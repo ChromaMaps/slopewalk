@@ -404,7 +404,7 @@ export function createLidar2D(ctx) {
       mount(); clearTimeout(shrinkT);
       on = v; cv.style.transition = instant ? 'none' : 'opacity .25s'; document.body.classList.toggle('lidarMap', v);
       const pub = v && !getINDEX();
-      if (PUB_LIDAR) PUB_LIDAR.setOn(pub);
+      if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(v); PUB_LIDAR.setOn(pub); }
       syncAlpha();
       covVis();
       if (map.boxZoom) { if (v) map.boxZoom.disable(); else map.boxZoom.enable(); }
@@ -435,7 +435,7 @@ export function createLidar2D(ctx) {
         freeLoaded();
         if (!on) return;
         const pub = !getINDEX();
-        if (PUB_LIDAR) PUB_LIDAR.setOn(pub);
+        if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(on); PUB_LIDAR.setOn(pub); }
         syncAlpha();
         if (pub) { if (PUB_LIDAR) PUB_LIDAR.refresh(); return; }
         gatherGen++; scheduleGather(0);

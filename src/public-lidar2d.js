@@ -6,9 +6,12 @@
 export function createPublicLidar2D({ map, L, $, getSun }) {
   const MAPTERHORN = 'https://tiles.mapterhorn.com';
   const NRCAN_WMS = 'https://datacube.services.geo.ca/ows/elevation';
+  const ESRI_REF = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
   const SLOPE_RGB = [[102, 168, 92], [176, 198, 86], [234, 198, 72], [232, 134, 62], [204, 64, 58]];
 
-  let on = false, alpha = 1;
+  let on = false, alpha = 1, lidarActive = false;
+  let showLabels = true;
+  try { const v = localStorage.getItem('sw.lidLabels'); if (v === '0') showLabels = false; } catch (e) {}
   // LRU cache of decoded elevation Float32Arrays (key: "z/x/y", value: { h, sz, res })
   const demCache = new Map();
   const DEM_MAX = 96;
@@ -165,6 +168,28 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     attribution: 'NRCan HRDEM · Mapterhorn',
   });
 
+  // Crisp provincial/country boundaries + city/place labels above both Public & Local 2D LiDAR (zIndex 350)
+  const REF_PANE = 'refOverlayPane';
+  if (!map.getPane(REF_PANE)) {
+    const rp = map.createPane(REF_PANE);
+    rp.style.zIndex = '350';
+    rp.style.pointerEvents = 'none';
+  }
+  const refLayer = L.tileLayer(ESRI_REF, {
+    pane: REF_PANE,
+    maxZoom: 19,
+    maxNativeZoom: 19,
+    keepBuffer: 2,
+    updateWhenZooming: false,
+    opacity: 0.92,
+  });
+
+  function syncLabels() {
+    const want = lidarActive && showLabels;
+    if (want) { if (!map.hasLayer(refLayer)) refLayer.addTo(map); }
+    else if (map.hasLayer(refLayer)) map.removeLayer(refLayer);
+  }
+
   function syncLayers() {
     const isSlope = $('colour')?.value === 'slope';
     if (on) {
@@ -180,6 +205,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
       if (map.hasLayer(baseLayer)) map.removeLayer(baseLayer);
       if (map.hasLayer(wmsLayer)) map.removeLayer(wmsLayer);
     }
+    syncLabels();
   }
 
   function refresh() {
@@ -230,5 +256,16 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     }
   }
 
-  return { setOn, setAlpha, refresh, sampleLatLng, get on() { return on; } };
+  function setLidarActive(v) {
+    lidarActive = !!v;
+    syncLabels();
+  }
+
+  function setLabels(v) {
+    showLabels = !!v;
+    try { localStorage.setItem('sw.lidLabels', showLabels ? '1' : '0'); } catch (e) {}
+    syncLabels();
+  }
+
+  return { setOn, setLidarActive, setLabels, setAlpha, refresh, sampleLatLng, get on() { return on; }, get labels() { return showLabels; } };
 }
