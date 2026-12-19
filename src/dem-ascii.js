@@ -154,19 +154,26 @@
     let n = 0;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
 
+    // Zero-allocation char-code line scanner for X, Y, Z (avoids per-line split() GC churn on 1M+ point XYZs)
+    const isSep = c => c <= 32 || c === 44 || c === 59; // whitespace, ',', ';'
     let pos = 0;
     while (pos < len) {
       let nl = txt.indexOf('\n', pos);
       if (nl < 0) nl = len;
-      const line = txt.slice(pos, nl).trim();
+      let i = pos;
       pos = nl + 1;
-      if (!line) continue;
-      const c0 = line.charCodeAt(0);
+      while (i < nl && isSep(txt.charCodeAt(i))) i++;
+      if (i >= nl) continue;
+      const c0 = txt.charCodeAt(i);
       // Skip comments or header lines (not starting with digit, '-', '+', '.')
       if (!((c0 >= 48 && c0 <= 57) || c0 === 45 || c0 === 43 || c0 === 46)) continue;
-      const parts = line.split(/[\s,;]+/);
-      if (parts.length < 3) continue;
-      const x = +parts[0], y = +parts[1], z = +parts[2];
+      let s0 = i; while (i < nl && !isSep(txt.charCodeAt(i))) i++; const x = +txt.slice(s0, i);
+      while (i < nl && isSep(txt.charCodeAt(i))) i++;
+      if (i >= nl) continue;
+      let s1 = i; while (i < nl && !isSep(txt.charCodeAt(i))) i++; const y = +txt.slice(s1, i);
+      while (i < nl && isSep(txt.charCodeAt(i))) i++;
+      if (i >= nl) continue;
+      let s2 = i; while (i < nl && !isSep(txt.charCodeAt(i))) i++; const z = +txt.slice(s2, i);
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
       if (n >= cap) {
         cap = Math.min(cap * 2, 12_000_000);
@@ -188,11 +195,17 @@
     const spanX = maxX - minX, spanY = maxY - minY;
     if (!(spanX > 0 && spanY > 0)) throw new Error(`${name}: degenerate XYZ extent`);
 
-    // Detect regular grid spacing from a sample of up to 8000 points
-    const sampleN = Math.min(n, 8000);
-    const step = Math.max(1, Math.floor(n / sampleN));
+    // Detect regular grid spacing from first 4000 consecutive points + prime-strided global sample
+    // (consecutive prefix prevents stride aliasing on row-major/col-major grids whose width shares a factor with stride)
     const ux = [], uy = [];
-    for (let i = 0; i < n; i += step) { ux.push(xs[i]); uy.push(ys[i]); }
+    const headN = Math.min(n, 4000);
+    for (let i = 0; i < headN; i++) { ux.push(xs[i]); uy.push(ys[i]); }
+    if (n > headN) {
+      let stride = Math.max(1, Math.floor((n - headN) / 4000));
+      if (stride % 2 === 0) stride++;
+      for (let i = headN; i < n; i += stride) { ux.push(xs[i]); uy.push(ys[i]); }
+    }
+    const step = Math.max(1, Math.floor(n / 8000));
     ux.sort((a, b) => a - b);
     uy.sort((a, b) => a - b);
 

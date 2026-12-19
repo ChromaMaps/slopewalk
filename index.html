@@ -663,9 +663,9 @@ const plc = new PointerLockControls(camera, document.body);
 function vw() { return view.clientWidth; } function vh() { return view.clientHeight; }
 function resize() {
   camera.aspect = vw() / vh(); camera.updateProjectionMatrix();
-  if (typeof RENDER_BUDGET !== 'undefined') RENDER_BUDGET.onResize();
+  try { RENDER_BUDGET.onResize(); } catch (e) {}
   renderer.setSize(vw(), vh()); labels.setSize(vw(), vh()); kick();
-  if (typeof map !== 'undefined') map.invalidateSize();
+  try { map.invalidateSize(); } catch (e) {}
 }
 addEventListener('resize', resize);
 
@@ -907,6 +907,8 @@ const EPOCHS = (() => {
     if (!ep) return;
     const prevT = T ? { cx: T.cx, cy: T.cy, r: T.radius } : null;
     primaryId = ep.id;
+    if (T) T.CH = null;
+    try { if (CHG2D) CHG2D.clear(); } catch (e) {}
     if (ep.index) {
       INDEX = ep.index;
       TILECACHE.clear();
@@ -914,7 +916,7 @@ const EPOCHS = (() => {
       $('loadHere').disabled = !T;
       markCoverage();
       drawCoverage(); drawMini();
-      if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh();
+      try { if (LMAP.on) LMAP.refresh(); } catch (e) {}
     } else {
       ep.index = await indexEntries(ep.entries, ep.label, { fromEpochs: true, keepView: true });
     }
@@ -1084,7 +1086,7 @@ const TILECACHE = (() => {
       return best.entry;
     },
     put(k, e) { if (!this.fits(e.bytes)) return; const o = map.get(k); if (o) { map.delete(k); bytes -= o.bytes; } map.set(k, e); bytes += e.bytes; trim(); },
-    clear() { map.clear(); bytes = 0; if (typeof DRAIN !== 'undefined' && DRAIN.clearCache) DRAIN.clearCache(); if (typeof STREAM !== 'undefined') STREAM.clearCache(); },
+    clear() { map.clear(); bytes = 0; try { if (DRAIN && DRAIN.clearCache) DRAIN.clearCache(); } catch (e) {} try { if (STREAM) STREAM.clearCache(); } catch (e) {} },
     resetStats() { hits = 0; misses = 0; },
     get stats() { return { n: map.size, mb: bytes / 2 ** 20, hits, misses }; },
   };
@@ -1507,6 +1509,22 @@ async function loadFiles(files) {
     });
     const fe = parts.find(p => p.epsg); if (fe) setWorkCRS(fe.epsg, true);
     box = [Math.min(...parts.map(p => p.x0)), Math.min(...parts.map(p => p.y0)), Math.max(...parts.map(p => p.x1)), Math.max(...parts.map(p => p.y1))];
+    // Register single/multi-file loads into INDEX + EPOCHS so Layers & Multi-Epoch Change work identically to folder drops
+    const fileByName = new Map(files.map(f => [f.name, f]));
+    const idxTiles = parts.map(p => {
+      const f = fileByName.get(p.name) || files[0];
+      return { name: p.name, path: f.webkitRelativePath || p.name, getFile: async () => f, x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 };
+    });
+    const grid = new Map();
+    for (const t of idxTiles) for (let e = Math.floor(t.x0 / 1000); e < Math.ceil(t.x1 / 1000); e++)
+      for (let n = Math.floor(t.y0 / 1000); n < Math.ceil(t.y1 / 1000); n++) {
+        const k = e + ',' + n; (grid.get(k) || grid.set(k, []).get(k)).push(t);
+      }
+    const lbl = files.length === 1 ? files[0].name : `${files.length} files`;
+    INDEX = { label: lbl, tiles: idxTiles, bounds: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, grid };
+    if (typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, idxTiles);
+    $('idxStat').innerHTML = `<b>${idxTiles.length.toLocaleString()}</b> tile${idxTiles.length === 1 ? '' : 's'} · ${esc(lbl)} · EPSG:${WORK_EPSG}`;
+    drawCoverage();
     busy('Building terrain…'); await tick();
     buildGrid(parts, box);
     await buildMeshAsync();
@@ -7529,7 +7547,7 @@ const BUSYCV = (() => {
            progress(p) { prog = p == null ? (prog != null ? prog : null) : Math.max(prog || 0, p); } };
 })();
 // slider fill (the steel part of the track) follows the value on every range input
-(() => { const f = el => { const lo = +el.min || 0, hi = +el.max || 100; el.style.setProperty('--fill', ((+el.value - lo) / (hi - lo || 1) * 100) + '%'); };
+(() => { const f = el => { const lo = +el.min || 0, hi = +el.max || 100, pct = ((+el.value - lo) / (hi - lo || 1) * 100) + '%'; if (el._lastFill === pct) return; el._lastFill = pct; el.style.setProperty('--fill', pct); };
   document.querySelectorAll('input[type=range]').forEach(f); addEventListener('input', e => { if (e.target.type === 'range') f(e.target); }, true);
   new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.querySelectorAll) n.querySelectorAll('input[type=range]').forEach(f); }).observe(document.body, { childList: true, subtree: true });
   setInterval(() => { if (!document.hidden) document.querySelectorAll('input[type=range]').forEach(f); }, 1000);   // values set from code (multiplayer, presets)
