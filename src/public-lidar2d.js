@@ -126,14 +126,24 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     },
   });
 
+  // Dedicated Leaflet pane above satellite tilePane (200) and below overlays (400),
+  // so body.lidarMap:not(.lidarBlend) hiding .leaflet-tile-pane never hides Public LiDAR!
+  const PANE = 'pubLidarPane';
+  if (!map.getPane(PANE)) {
+    const p = map.createPane(PANE);
+    p.style.zIndex = '250';
+    p.style.pointerEvents = 'none';
+  }
+
   const baseLayer = new MapterhornLayer({
+    pane: PANE,
     tileSize: 256,
     maxNativeZoom: 12,
     maxZoom: 18,
     minZoom: 2,
     updateWhenZooming: false,
     keepBuffer: 2,
-    zIndex: 205,
+    zIndex: 1,
   });
   baseLayer.on('tileunload', e => {
     if (e.tile && e.tile._abort) e.tile._abort.abort();
@@ -142,6 +152,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
 
   // High-res NRCan HRDEM 1-2 m bare-earth hillshade WMS overlay (z >= 10, transparent outside coverage)
   const wmsLayer = L.tileLayer.wms(NRCAN_WMS, {
+    pane: PANE,
     layers: 'dtm-hillshade',
     format: 'image/png',
     transparent: true,
@@ -150,7 +161,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     maxZoom: 18,
     tileSize: 512,
     updateWhenIdle: true,
-    zIndex: 206,
+    zIndex: 2,
     attribution: 'NRCan HRDEM · Mapterhorn',
   });
 
