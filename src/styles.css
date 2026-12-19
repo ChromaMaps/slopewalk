@@ -809,3 +809,27 @@
   #csvMapDlg .cmPrev th{background:rgba(255,255,255,.06);color:#4fd1c5;font-weight:600}
   #csvMapDlg .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
   #csvMapDlg .cmApp{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cfd8dc;cursor:pointer}
+
+  /* Phase 2: Global Mapper-style Layers Control Center (#p_lidar) */
+  #p_lidar #idxStat{display:none}
+  #p_lidar .lyrHint{margin:8px 0 10px;padding:7px 10px;border-radius:10px;border:1px dashed rgba(255,255,255,.16);background:rgba(255,255,255,.03);color:#9fb0ba;font-size:11.5px;line-height:1.35}
+  #p_lidar #layersSec{margin:0 0 10px}
+  #p_lidar .lyrList{display:grid;gap:5px}
+  #p_lidar .lyrRow{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:11px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);transition:background .15s,opacity .15s}
+  #p_lidar .lyrRow:hover{background:rgba(255,255,255,.075)}
+  #p_lidar .lyrRow.off{opacity:.52}
+  #p_lidar .lyrDot{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(255,255,255,.1)}
+  #p_lidar .lyrInfo{flex:1;min-width:0}
+  #p_lidar .lyrName{font:600 12.5px/1.25 system-ui,Segoe UI,sans-serif;color:#eef2f4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #p_lidar .lyrSub{font-size:11px;color:#8fa1ac;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  #p_lidar .lyrActs{display:flex;align-items:center;gap:4px;flex:none}
+  #p_lidar button.lyrAct{width:26px;height:26px;padding:0!important;border-radius:8px!important;display:grid;place-items:center;background:rgba(255,255,255,.06)!important;border:1px solid rgba(255,255,255,.1)!important;color:#c7d3da!important;box-shadow:none!important}
+  #p_lidar button.lyrAct:hover{background:rgba(255,255,255,.14)!important;color:#fff!important;border-color:rgba(255,255,255,.24)!important}
+  #p_lidar button.lyrAct.rm:hover{background:rgba(232,96,60,.22)!important;color:#ffb4a8!important;border-color:rgba(232,96,60,.5)!important}
+  #p_lidar .chgStrip{padding:9px 10px;border-radius:12px;background:rgba(232,96,60,.08);border:1px solid rgba(232,96,60,.28)}
+  #p_lidar .chgHd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:11px;color:#c7d3da}
+  #p_lidar .chgHd > span:first-child{text-transform:uppercase;letter-spacing:.07em;font-weight:600;color:#ffab94;flex:none}
+  #p_lidar .chgPair{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9fb0ba;font-size:11.5px}
+  #p_lidar .chgPair b{color:#fff;font-weight:600}
+  #p_lidar #cmpSec .row{gap:6px}
+  #p_lidar #cmpToggle.on{border-color:rgba(79,209,197,.65)!important;color:#4fd1c5}
