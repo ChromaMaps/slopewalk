@@ -850,10 +850,13 @@
   #p_lidar .abBtns button i{width:7px;height:7px;border-radius:50%;background:#6c7c86;display:inline-block}
   #p_lidar #abPipesBtn.on i{background:#e8c547}
   #p_lidar #abHydroBtn.on i{background:#3a8fd6}
-  #p_lidar #abCrossBtn.on i{background:#ffd24a;box-shadow:0 0 0 2px #3a8fd6}
+  #p_lidar #abFillBtn.on i{background:#5c94b8;box-shadow:0 0 0 2px rgba(92,148,184,.4)}
   #p_lidar .abBtns button span{font-size:10px;opacity:.8;font-variant-numeric:tabular-nums}
   #p_lidar .abFilt{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:7px}
   #p_lidar .abFilt select{width:100%;min-width:0;padding:4px 6px;font-size:11px}
+  #p_lidar .abCoRow{margin-top:6px}
+  #p_lidar #abCo{width:100%;box-sizing:border-box;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:9px;color:#eef2f4;padding:5px 8px;font:11.5px system-ui,Segoe UI,sans-serif}
+  #p_lidar #abCo:focus{outline:0;border-color:rgba(79,209,197,.65)}
   #p_lidar .abLeg{display:flex;flex-wrap:wrap;gap:6px 9px;margin-top:7px;font-size:10.5px;color:#aebec8}
   #p_lidar .abLeg span{display:inline-flex;align-items:center;gap:4px}
   #p_lidar .abLeg i{width:8px;height:3px;border-radius:2px;display:inline-block}

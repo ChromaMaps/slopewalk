@@ -1,16 +1,15 @@
 // ======================================================================
 //  Alberta Public Infrastructure (src/ab-infra.js)
 //  AER Pipelines (chunked PMTiles via Terraform's GitHub Pages archive)
-//  + Government of Alberta Base Hydrography (watercourses)
-//  + Automatic Pipeline–Watercourse Crossing detection (2D Canvas + 3D terrain drape)
-//  Substance colors & crossing styling matched directly to Terraform.
+//  + Government of Alberta Base Hydrography (watercourses + filled river/lake polygons)
+//  + LiDAR Thalweg Snap (slides 3D creeks into the true LiDAR gully bottom)
+//  Substance colors & water styling matched directly to Terraform.
 // ======================================================================
 import { readRange } from './read-range.js';
 
 const PIPELINES_MANIFEST = 'https://chromamaps.github.io/terraform/data/pipelines.json';
 const AB_HYDRO = 'https://geospatial.alberta.ca/titan/rest/services/environment/base_water_feature/MapServer';
 
-// Alberta bounding box (WGS84)
 const inAlbertaBox = (w, s, e, n) => !(e < -120.1 || w > -109.9 || n < 48.9 || s > 60.1);
 
 // Exact Terraform substance color palette
@@ -69,19 +68,7 @@ class ChunkedSource {
   }
 }
 
-// Segment intersection helper (2D)
-function segHit(ax, ay, bx, by, cx, cy, dx, dy) {
-  const rx = bx - ax, ry = by - ay;
-  const sx = dx - cx, sy = dy - cy;
-  const den = rx * sy - ry * sx;
-  if (Math.abs(den) < 1e-12) return null;
-  const t = ((cx - ax) * sy - (cy - ay) * sx) / den;
-  const u = ((cx - ax) * ry - (cy - ay) * rx) / den;
-  return (t >= 0 && t <= 1 && u >= 0 && u <= 1) ? t : null;
-}
-
-export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, esc, toast, loadArea, toggleBig, kick, getT, getVex }) {
-  // Dedicated panes above Satellite + 2D LiDAR (250) & Ref Labels (350), below popups/markers
+export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, kick, getT, getVex }) {
   const ensurePane = (name, z) => {
     let p = map.getPane(name);
     if (!p) { p = map.createPane(name); p.style.zIndex = String(z); }
@@ -89,29 +76,27 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
   };
   ensurePane('abHydroPane', 360);
   ensurePane('abPipePane', 370);
-  ensurePane('abCrossPane', 380);
 
   const hydroRenderer = L.canvas({ pane: 'abHydroPane', padding: 0.3 });
   const pipeRenderer = L.canvas({ pane: 'abPipePane', padding: 0.3 });
   const hydroGroup = L.layerGroup();
   const pipeGroup = L.layerGroup();
-  const crossGroup = L.layerGroup();
 
-  // 3D drape group
   const group3D = new THREE.Group();
   scene.add(group3D);
 
   const state = {
     pipes: false,
     hydro: false,
-    crossings: true,
-    st: '',
+    fillWater: true,
+    st: 'Operating',
     sub: '',
-    statuses: [],
+    co: '',
+    statuses: ['Operating'],
     substances: [],
+    operators: [],
     pipeCount: 0,
     hydroCount: 0,
-    crossCount: 0,
     busy: false,
     note: '',
   };
@@ -121,9 +106,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
   let pmHeader = null;
   const tileCache = new Map();
   const hydroCache = new Map();
-  let lastPipes = [];   // [{ coords: [[lon,lat],...], props, bbox }]
-  let lastHydro = [];   // [{ coords: [[lon,lat],...], name, ftype, inter, bbox }]
-  let lastCross = [];   // [{ lat, lon, pipe, water }]
+  let lastPipes = [];      // [{ coords: [[lon,lat],...], props }]
+  let lastHydroLines = []; // [{ coords: [[lon,lat],...], name, ftype, inter }]
+  let lastHydroPolys = []; // [{ rings: [[[lon,lat],...],...], name, ftype }]
   let updateTimer = 0, runGen = 0;
 
   function lruPut(m, k, v, max) {
@@ -152,7 +137,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
         try {
           const meta = await pm.getMetadata();
           const attrs = meta?.tilestats?.layers?.[0]?.attributes || [];
-          state.statuses = (attrs.find(a => a.attribute === 'st')?.values || []).filter(Boolean).sort();
+          const sts = (attrs.find(a => a.attribute === 'st')?.values || []).filter(Boolean).sort();
+          if (sts.length) {
+            state.statuses = sts;
+            const op = sts.find(v => /^operat/i.test(v));
+            if (op && /^operat/i.test(state.st)) state.st = op;
+          }
           state.substances = (attrs.find(a => a.attribute === 'sub')?.values || []).filter(Boolean).sort();
         } catch (e) {}
         return pm;
@@ -193,12 +183,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
           const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
           for (const coords of lines) {
             if (coords.length < 2) continue;
-            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-            for (const [lo, la] of coords) {
-              if (lo < x0) x0 = lo; if (lo > x1) x1 = lo;
-              if (la < y0) y0 = la; if (la > y1) y1 = la;
-            }
-            feats.push({ coords, props: gj.properties || {}, bbox: [x0, y0, x1, y1] });
+            feats.push({ coords, props: gj.properties || {} });
           }
         }
       }
@@ -209,7 +194,6 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
   }
 
   async function fetchHydro(w, s, e, n) {
-    // Quantize bbox to ~0.02 deg (~1.5-2 km) for clean caching
     const q = v => Math.round(v * 50) / 50;
     const qw = q(w) - 0.01, qs = q(s) - 0.01, qe = q(e) + 0.01, qn = q(n) + 0.01;
     const key = `${qw.toFixed(2)},${qs.toFixed(2)},${qe.toFixed(2)},${qn.toFixed(2)}`;
@@ -223,32 +207,30 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
           .then(j => (j.features || []).map(f => ({ ...f, _lid: id })))
           .catch(() => [])
       ));
-      const out = [];
+      const lines = [], polys = [];
       for (const f of res.flat()) {
         const g = f.geometry; if (!g) continue;
-        const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
         const name = f.properties?.NAME || '';
         const ftype = f.properties?.FEATURE_TYPE || '';
         const inter = /intermittent|indefinite|seasonal/i.test(ftype) || f._lid === 77;
-        for (const coords of lines) {
-          if (coords.length < 2) continue;
-          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-          for (const [lo, la] of coords) {
-            if (lo < x0) x0 = lo; if (lo > x1) x1 = lo;
-            if (la < y0) y0 = la; if (la > y1) y1 = la;
-          }
-          out.push({ coords, name, ftype, inter, bbox: [x0, y0, x1, y1] });
+        if (g.type === 'LineString' || g.type === 'MultiLineString') {
+          const arr = g.type === 'LineString' ? [g.coordinates] : g.coordinates;
+          for (const coords of arr) if (coords.length >= 2) lines.push({ coords, name, ftype, inter });
+        } else if (g.type === 'Polygon' || g.type === 'MultiPolygon') {
+          const arr = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+          for (const rings of arr) if (rings[0] && rings[0].length >= 3) polys.push({ rings, name, ftype });
         }
       }
-      return out;
+      return { lines, polys };
     })();
     lruPut(hydroCache, key, p, 32);
     return p;
   }
 
   function matchesFilter(pr) {
-    if (state.st && pr?.st !== state.st) return false;
+    if (state.st && String(pr?.st || '').toLowerCase() !== state.st.toLowerCase()) return false;
     if (state.sub && pr?.sub !== state.sub) return false;
+    if (state.co && !String(pr?.co || '').toLowerCase().includes(state.co.toLowerCase())) return false;
     return true;
   }
 
@@ -265,52 +247,35 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
     return `<div style="min-width:170px;line-height:1.4"><b>AER Licence ${esc(lic)}</b><br>${rows.join('<br>')}</div>`;
   }
 
-  function computeCrossings(pipes, streams) {
-    const out = [];
-    for (const p of pipes) {
-      const pb = p.bbox;
-      for (const s of streams) {
-        const sb = s.bbox;
-        if (pb[2] < sb[0] || pb[0] > sb[2] || pb[3] < sb[1] || pb[1] > sb[3]) continue;
-        const pc = p.coords, sc = s.coords;
-        for (let i = 0; i < pc.length - 1; i++) {
-          const ax = pc[i][0], ay = pc[i][1], bx = pc[i + 1][0], by = pc[i + 1][1];
-          const px0 = ax < bx ? ax : bx, px1 = ax > bx ? ax : bx;
-          const py0 = ay < by ? ay : by, py1 = ay > by ? ay : by;
-          if (px1 < sb[0] || px0 > sb[2] || py1 < sb[1] || py0 > sb[3]) continue;
-          for (let j = 0; j < sc.length - 1; j++) {
-            const cx = sc[j][0], cy = sc[j][1], dx = sc[j + 1][0], dy = sc[j + 1][1];
-            const t = segHit(ax, ay, bx, by, cx, cy, dx, dy);
-            if (t !== null) {
-              const lon = ax + (bx - ax) * t;
-              const lat = ay + (by - ay) * t;
-              // Dedupe crossings within ~12 m for same pipeline licence
-              const pKey = `${p.props?.lic || '?'}-${p.props?.line || '?'}`;
-              if (!out.some(o => o.pKey === pKey && Math.abs(o.lat - lat) < 0.00012 && Math.abs(o.lon - lon) < 0.0002)) {
-                out.push({ lat, lon, pKey, pipe: p.props || {}, water: s.name || s.ftype || 'Watercourse' });
-              }
-            }
-          }
-        }
-      }
-    }
-    return out;
-  }
-
   function paint2D() {
     hydroGroup.clearLayers();
     pipeGroup.clearLayers();
-    crossGroup.clearLayers();
 
-    if (state.hydro && lastHydro.length) {
+    if (state.hydro && (lastHydroLines.length || lastHydroPolys.length)) {
       if (!map.hasLayer(hydroGroup)) hydroGroup.addTo(map);
-      for (const s of lastHydro) {
+      if (state.fillWater) {
+        for (const p of lastHydroPolys) {
+          const latlngs = p.rings.map(r => r.map(([lo, la]) => [la, lo]));
+          const poly = L.polygon(latlngs, {
+            renderer: hydroRenderer,
+            pane: 'abHydroPane',
+            color: '#3a8fd6',
+            weight: 1.2,
+            opacity: 0.75,
+            fillColor: '#4a8eb8',
+            fillOpacity: 0.45,
+          });
+          if (p.name || p.ftype) poly.bindTooltip(esc(p.name || p.ftype), { className: 'sw', sticky: true });
+          hydroGroup.addLayer(poly);
+        }
+      }
+      for (const s of lastHydroLines) {
         const lls = s.coords.map(([lo, la]) => [la, lo]);
         const line = L.polyline(lls, {
           renderer: hydroRenderer,
           pane: 'abHydroPane',
           color: s.inter ? '#68b5e8' : '#3a8fd6',
-          weight: s.inter ? 1.4 : 2.1,
+          weight: s.inter ? 1.4 : (state.fillWater ? 3.0 : 2.0),
           opacity: s.inter ? 0.7 : 0.9,
           dashArray: s.inter ? '4 4' : null,
         });
@@ -345,41 +310,6 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
     } else if (map.hasLayer(pipeGroup)) {
       map.removeLayer(pipeGroup);
     }
-
-    lastCross = (state.pipes && state.hydro && state.crossings && visPipes.length && lastHydro.length)
-      ? computeCrossings(visPipes, lastHydro)
-      : [];
-    state.crossCount = lastCross.length;
-    if (lastCross.length) {
-      if (!map.hasLayer(crossGroup)) crossGroup.addTo(map);
-      for (const c of lastCross) {
-        const mk = L.circleMarker([c.lat, c.lon], {
-          pane: 'abCrossPane',
-          radius: 5.5,
-          color: '#ffd24a',
-          weight: 2,
-          fillColor: '#3a8fd6',
-          fillOpacity: 0.95,
-        });
-        const tip = `<b>Watercourse Crossing</b><br>AER ${esc(c.pKey)} (${esc(c.pipe.sub || 'Pipeline')})<br>× ${esc(c.water)}`;
-        mk.bindTooltip(tip, { className: 'sw', direction: 'top', offset: [0, -6] });
-        mk.on('click', ev => {
-          L.DomEvent.stop(ev);
-          const [E, N] = utm(c.lat, c.lon);
-          const pop = L.popup({ closeButton: true })
-            .setLatLng([c.lat, c.lon])
-            .setContent(`<div style="line-height:1.45"><b>Watercourse Crossing</b><br>AER <b>${esc(c.pKey)}</b> · ${esc(c.pipe.sub || 'Pipeline')}${c.pipe.co ? `<br>${esc(c.pipe.co)}` : ''}<br>Watercourse: <b>${esc(c.water)}</b><br><span style="opacity:.7;font-size:11px">${c.lat.toFixed(5)}°, ${c.lon.toFixed(5)}°</span><br><button type="button" class="abGo3d" style="margin-top:6px;padding:4px 10px;border-radius:8px;border:0;background:#4fd1c5;color:#0f1418;font-weight:600;cursor:pointer">Inspect in 3D</button></div>`)
-            .openOn(map);
-          setTimeout(() => {
-            const btn = pop.getElement()?.querySelector('.abGo3d');
-            if (btn) btn.onclick = () => { map.closePopup(); toggleBig(false); loadArea(E, N, 500); };
-          }, 20);
-        });
-        crossGroup.addLayer(mk);
-      }
-    } else if (map.hasLayer(crossGroup)) {
-      map.removeLayer(crossGroup);
-    }
   }
 
   function clear3D() {
@@ -390,6 +320,33 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
     }
   }
 
+  // Snap a 3D creek polyline (array of [E, N]) perpendicular ±24 m to the lowest LiDAR thalweg
+  function snapCreekToThalweg(pts, T) {
+    if (pts.length < 2) return pts;
+    const raw = pts.map(([E, N], i) => {
+      const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(pts.length - 1, i + 1)];
+      let dx = next[0] - prev[0], dy = next[1] - prev[1];
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-3) return [E, N];
+      const nx = -dy / len, ny = dx / len;
+      let bestE = E, bestN = N, bestZ = heightAt(E, N);
+      if (!isFinite(bestZ)) return [E, N];
+      for (let d = -24; d <= 24; d += 2) {
+        const te = E + nx * d, tn = N + ny * d;
+        if (te < T.x0 || te > T.x1 || tn < T.y0 || tn > T.y1) continue;
+        const z = heightAt(te, tn);
+        if (isFinite(z) && z < bestZ - 0.08) { bestZ = z; bestE = te; bestN = tn; }
+      }
+      return [bestE, bestN];
+    });
+    // Light 1-pass smoothing so snapped vertices flow smoothly along the gully
+    return raw.map((p, i) => {
+      if (i === 0 || i === raw.length - 1) return p;
+      const a = raw[i - 1], b = raw[i + 1];
+      return [a[0] * 0.25 + p[0] * 0.5 + b[0] * 0.25, a[1] * 0.25 + p[1] * 0.5 + b[1] * 0.25];
+    });
+  }
+
   function rebuild3D() {
     clear3D();
     const T = getT();
@@ -397,7 +354,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
     const vex = getVex ? getVex() : 1;
     const visPipes = state.pipes ? lastPipes.filter(p => matchesFilter(p.props)) : [];
 
-    // Drape pipelines on 3D ground (0.45 m above terrain)
+    // 1) Drape pipelines on 3D ground (0.45 m above terrain)
     if (visPipes.length) {
       const pos = [], col = [];
       const cTmp = new THREE.Color();
@@ -424,52 +381,106 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        const m = new THREE.LineBasicMaterial({ vertexColors: true });
-        group3D.add(new THREE.LineSegments(g, m));
+        group3D.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true })));
       }
     }
 
-    // Drape Alberta watercourses on 3D ground (0.3 m above terrain)
-    if (state.hydro && lastHydro.length) {
-      const pos = [];
-      for (const s of lastHydro) {
+    // 2) Filled 3D river/lake water polygons (matched to Terraform water look)
+    if (state.hydro && state.fillWater && lastHydroPolys.length) {
+      const waterMat = new THREE.MeshLambertMaterial({ color: 0x5c94b8, transparent: true, opacity: 0.76, side: THREE.DoubleSide, depthWrite: false });
+      const triPos = [];
+      for (const poly of lastHydroPolys) {
+        const outer = poly.rings[0];
+        if (!outer || outer.length < 3) continue;
+        const pts2 = [];
+        let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+        for (let i = 0; i < outer.length; i++) {
+          const [E, N] = utm(outer[i][1], outer[i][0]);
+          if (E < minE) minE = E; if (E > maxE) maxE = E;
+          if (N < minN) minN = N; if (N > maxN) maxN = N;
+          pts2.push(new THREE.Vector2(E - T.cx, T.cy - N));
+        }
+        if (maxE < T.x0 || minE > T.x1 || maxN < T.y0 || minN > T.y1) continue;
+        if (pts2.length > 2 && pts2[0].distanceTo(pts2[pts2.length - 1]) < 0.01) pts2.pop();
+        if (pts2.length < 3) continue;
+        const holes = poly.rings.slice(1).map(r => {
+          const hp = r.map(([lo, la]) => { const [E, N] = utm(la, lo); return new THREE.Vector2(E - T.cx, T.cy - N); });
+          if (hp.length > 2 && hp[0].distanceTo(hp[hp.length - 1]) < 0.01) hp.pop();
+          return hp;
+        }).filter(h => h.length >= 3);
+        const faces = THREE.ShapeUtils.triangulateShape(pts2, holes);
+        const all = pts2.concat(...holes);
+        for (const [ia, ib, ic] of faces) {
+          const a = all[ia], b = all[ib], c = all[ic];
+          const za = heightAt(a.x + T.cx, T.cy - a.y);
+          const zb = heightAt(b.x + T.cx, T.cy - b.y);
+          const zc = heightAt(c.x + T.cx, T.cy - c.y);
+          if (!isFinite(za) || !isFinite(zb) || !isFinite(zc)) continue;
+          triPos.push(
+            a.x, (za - T.z0) * vex + 0.35, a.y,
+            b.x, (zb - T.z0) * vex + 0.35, b.y,
+            c.x, (zc - T.z0) * vex + 0.35, c.y
+          );
+        }
+      }
+      if (triPos.length) {
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.Float32BufferAttribute(triPos, 3));
+        wg.computeVertexNormals();
+        const wm = new THREE.Mesh(wg, waterMat);
+        wm.renderOrder = 2;
+        group3D.add(wm);
+      }
+    }
+
+    // 3) Creek centerlines / filled channel ribbons — snapped to LiDAR thalweg so creeks sit inside the gully!
+    if (state.hydro && lastHydroLines.length) {
+      const linePos = [];
+      const ribPos = [];
+      for (const s of lastHydroLines) {
+        const dense = [];
         for (let i = 0; i < s.coords.length - 1; i++) {
           const [e0, n0] = utm(s.coords[i][1], s.coords[i][0]);
           const [e1, n1] = utm(s.coords[i + 1][1], s.coords[i + 1][0]);
-          if (Math.max(e0, e1) < T.x0 || Math.min(e0, e1) > T.x1 || Math.max(n0, n1) < T.y0 || Math.min(n0, n1) > T.y1) continue;
-          const steps = Math.max(1, Math.min(60, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 5)));
-          for (let k = 0; k < steps; k++) {
-            const ae = e0 + (e1 - e0) * k / steps, an = n0 + (n1 - n0) * k / steps;
-            const be = e0 + (e1 - e0) * (k + 1) / steps, bn = n0 + (n1 - n0) * (k + 1) / steps;
-            const za = heightAt(ae, an), zb = heightAt(be, bn);
-            if (!isFinite(za) || !isFinite(zb)) continue;
-            pos.push(ae - T.cx, (za - T.z0) * vex + 0.3, T.cy - an, be - T.cx, (zb - T.z0) * vex + 0.3, T.cy - bn);
+          if (Math.max(e0, e1) < T.x0 - 30 || Math.min(e0, e1) > T.x1 + 30 || Math.max(n0, n1) < T.y0 - 30 || Math.min(n0, n1) > T.y1 + 30) continue;
+          const steps = Math.max(1, Math.min(40, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 8)));
+          for (let k = 0; k < steps; k++) dense.push([e0 + (e1 - e0) * k / steps, n0 + (n1 - n0) * k / steps]);
+          if (i === s.coords.length - 2) dense.push([e1, n1]);
+        }
+        if (dense.length < 2) continue;
+        const snapped = snapCreekToThalweg(dense, T);
+        const halfW = s.inter ? 1.2 : 2.6;
+        for (let i = 0; i < snapped.length - 1; i++) {
+          const [ae, an] = snapped[i], [be, bn] = snapped[i + 1];
+          const za = heightAt(ae, an), zb = heightAt(be, bn);
+          if (!isFinite(za) || !isFinite(zb)) continue;
+          if (state.fillWater) {
+            const dx = be - ae, dy = bn - an, len = Math.hypot(dx, dy);
+            if (len < 0.1) continue;
+            const nx = (-dy / len) * halfW, ny = (dx / len) * halfW;
+            const ax0 = ae - nx - T.cx, az0 = T.cy - (an - ny);
+            const ax1 = ae + nx - T.cx, az1 = T.cy - (an + ny);
+            const bx0 = be - nx - T.cx, bz0 = T.cy - (bn - ny);
+            const bx1 = be + nx - T.cx, bz1 = T.cy - (bn + ny);
+            const ya = (za - T.z0) * vex + 0.35, yb = (zb - T.z0) * vex + 0.35;
+            ribPos.push(ax0, ya, az0, ax1, ya, az1, bx1, yb, bz1, ax0, ya, az0, bx1, yb, bz1, bx0, yb, bz0);
+          } else {
+            linePos.push(ae - T.cx, (za - T.z0) * vex + 0.35, T.cy - an, be - T.cx, (zb - T.z0) * vex + 0.35, T.cy - bn);
           }
         }
       }
-      if (pos.length) {
-        const g = new THREE.BufferGeometry();
-        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        group3D.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x3a8fd6 })));
+      if (ribPos.length) {
+        const rg = new THREE.BufferGeometry();
+        rg.setAttribute('position', new THREE.Float32BufferAttribute(ribPos, 3));
+        rg.computeVertexNormals();
+        const rm = new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ color: 0x5c94b8, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false }));
+        rm.renderOrder = 2;
+        group3D.add(rm);
       }
-    }
-
-    // Crossing discs on 3D ground (matched to Terraform: 2.2 m cyan-blue disc with gold ring)
-    if (lastCross.length) {
-      const pts = [];
-      for (const c of lastCross) {
-        const [E, N] = utm(c.lat, c.lon);
-        if (E < T.x0 || E > T.x1 || N < T.y0 || N > T.y1) continue;
-        const z = heightAt(E, N);
-        if (isFinite(z)) pts.push([E - T.cx, (z - T.z0) * vex + 0.35, T.cy - N]);
-      }
-      if (pts.length) {
-        const disc = new THREE.CylinderGeometry(2.4, 2.4, 0.55, 16);
-        const im = new THREE.InstancedMesh(disc, new THREE.MeshBasicMaterial({ color: 0x3a8fd6 }), pts.length);
-        const mtx = new THREE.Matrix4();
-        pts.forEach(([x, y, z], i) => { mtx.makeTranslation(x, y, z); im.setMatrixAt(i, mtx); });
-        im.instanceMatrix.needsUpdate = true;
-        group3D.add(im);
+      if (linePos.length) {
+        const lg = new THREE.BufferGeometry();
+        lg.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
+        group3D.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x3a8fd6 })));
       }
     }
     if (kick) kick();
@@ -477,8 +488,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
 
   async function refresh() {
     if (!state.pipes && !state.hydro) {
-      lastPipes = []; lastHydro = []; lastCross = [];
-      state.pipeCount = state.hydroCount = state.crossCount = 0; state.note = '';
+      lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
+      state.pipeCount = state.hydroCount = 0; state.note = '';
       paint2D(); clear3D();
       return;
     }
@@ -487,8 +498,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
     const w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
     const z = map.getZoom();
     if (!inAlbertaBox(w, s, e, n)) {
-      lastPipes = []; lastHydro = []; lastCross = [];
-      state.pipeCount = state.hydroCount = state.crossCount = 0;
+      lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
+      state.pipeCount = state.hydroCount = 0;
       state.note = 'Pan over Alberta to load AER/AGS data';
       paint2D(); clear3D();
       return;
@@ -511,6 +522,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
             const tiles = await Promise.all(coords.map(([zz, x, y]) => fetchPipeTile(pm, zz, x, y)));
             if (gen !== runGen) return;
             lastPipes = tiles.flat();
+            const ops = new Set();
+            for (const p of lastPipes) if (p.props?.co) ops.add(p.props.co);
+            state.operators = [...ops].sort();
           })().catch(err => { notes.push('AER tiles unavailable'); console.warn('AB pipes:', err); }));
         }
       } else {
@@ -519,18 +533,19 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
 
       if (state.hydro) {
         if (z < 10) {
-          lastHydro = [];
+          lastHydroLines = []; lastHydroPolys = [];
           notes.push('Zoom in (z ≥ 10) for watercourses');
         } else {
           tasks.push((async () => {
             const h = await fetchHydro(w, s, e, n);
             if (gen !== runGen) return;
-            lastHydro = h;
-            state.hydroCount = h.length;
+            lastHydroLines = h.lines;
+            lastHydroPolys = h.polys;
+            state.hydroCount = h.lines.length + h.polys.length;
           })().catch(err => { notes.push('AB hydro unavailable'); console.warn('AB hydro:', err); }));
         }
       } else {
-        lastHydro = []; state.hydroCount = 0;
+        lastHydroLines = []; lastHydroPolys = []; state.hydroCount = 0;
       }
 
       await Promise.all(tasks);
@@ -555,8 +570,13 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, ll, heightAt, es
     state,
     setPipes(v) { state.pipes = !!v; refresh(); },
     setHydro(v) { state.hydro = !!v; refresh(); },
-    setCrossings(v) { state.crossings = !!v; paint2D(); rebuild3D(); },
-    setFilter(st, sub) { state.st = st || ''; state.sub = sub || ''; paint2D(); rebuild3D(); },
+    setFillWater(v) { state.fillWater = !!v; paint2D(); rebuild3D(); },
+    setFilter(st, sub, co) {
+      if (st !== undefined) state.st = st;
+      if (sub !== undefined) state.sub = sub;
+      if (co !== undefined) state.co = co;
+      paint2D(); rebuild3D();
+    },
     onTerrain() { if (state.pipes || state.hydro) rebuild3D(); },
     refresh,
   };
