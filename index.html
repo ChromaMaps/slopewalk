@@ -506,6 +506,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { CREW } from './src/crew.js';
 import { createLidar2D } from './src/lidar2d.js';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
+import { createPublicLidar2D } from './src/public-lidar2d.js';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
@@ -861,6 +862,7 @@ async function indexEntries(entries, label, opts) {
   $('loadHere').disabled = !T;
   markCoverage();
   miniFit(true);
+  try { if (LMAP.on) LMAP.refresh(); } catch (e) {}
   busy(null);
   if (!T && !(opts && opts.keepView) && !document.body.classList.contains('mp-guest') && new URLSearchParams(location.search).get('nostart') !== '1') toggleBig(true);   // map is already sized & framed before smooth fade-in
   return INDEX;
@@ -7981,7 +7983,7 @@ const LAYOUT = (() => {
         const frac = ((lb.getEast() - lb.getWest()) * (lb.getNorth() - lb.getSouth())) / Math.max(1e-12, (vb.getEast() - vb.getWest()) * (vb.getNorth() - vb.getSouth()));
         if (!vb.pad(-0.1).contains(lb.getCenter()) || frac < 0.04) map.fitBounds(lb.pad(0.9), { animate: false });
       }
-      const wantLid = mapPref === 'lidar' && INDEX && !MP.active;
+      const wantLid = mapPref === 'lidar' && !MP.active;
       if (wantLid && !LMAP.on) LMAP.setOn(true, true);
       PIN.here(); LMAP.photos(); updateCamMarker(performance.now(), true); sw();
       setTimeout(() => { if (!body.classList.contains('bigmap')) return; map.invalidateSize(false); if (LMAP && LMAP.updateScale) LMAP.updateScale(); PIN.here(); LMAP.photos(); sw(); }, 220);
@@ -7990,8 +7992,8 @@ const LAYOUT = (() => {
   function openMap(kind) {
     kind = kind || mapPref;                                    // the Map button & M key reopen whichever map you used last
     if (MAP2D.on) MAP2D.exit(true);
-    const lid = kind === 'lidar' && INDEX && !MP.active;
-    if (kind === 'lidar' && !lid) toast(MP.active ? 'The LiDAR map is off in a room' : 'Open a LiDAR folder first', 1600);
+    const lid = kind === 'lidar' && !MP.active;
+    if (kind === 'lidar' && !lid) toast('The LiDAR map is off in a room', 1600);
     if (kind === 'sat' || lid) mapPref = lid ? 'lidar' : 'sat';
     if (!body.classList.contains('bigmap')) toggleBig(true);
     else { LMAP.photos(); if (lid !== LMAP.on) LMAP.setOn(lid); }
@@ -8109,7 +8111,7 @@ const LAYOUT = (() => {
     bM.classList.toggle('open', mapOpen());
     if (!body.classList.contains('bigmap')) return;
     const k = LMAP.on ? 'lidar' : 'sat';
-    for (const b of document.querySelectorAll('.mswitch button')) { b.classList.toggle('on', b.dataset.k === k); if (b.dataset.k !== 'sat') { const off = !INDEX || MP.active; b.classList.toggle('dim', off); b.title = off ? (MP.active ? 'Off in a room' : 'Open a LiDAR folder first') : 'LiDAR hillshade'; } }
+    for (const b of document.querySelectorAll('.mswitch button')) { b.classList.toggle('on', b.dataset.k === k); if (b.dataset.k !== 'sat') { const off = MP.active; b.classList.toggle('dim', off); b.title = off ? 'Off in a room' : (INDEX ? 'Local LiDAR hillshade' : 'Public LiDAR (HRDEM 1–2 m + Mapterhorn)'); } }
     const col = $('colour').value, isChg = col === 'chg';
     for (const b of lidTools.querySelectorAll('.lseg button')) b.classList.toggle('on', b.dataset.c === col || (b.dataset.c === 'hill' && !['slope', 'chg'].includes(col)));
     lidTools.querySelector('#lidBlendW').classList.toggle('hidden', isChg);
@@ -10899,13 +10901,16 @@ CHG2D = createChg2D({
   readTileWindow, CHG, SUN, CHG_GAIN, CHG_LOSS, CHG_RGB, chgClass,
 });
 
+// Hybrid Public LiDAR 2D layer (Mapterhorn instant shaded base + NRCan HRDEM 1-2 m WMS overlay)
+const PUB_LIDAR = createPublicLidar2D({ map, L, $, getSun: () => SUN });
+
 // 2D LiDAR Map Suite (LMAP, PROF2D, BOX2D, MEAS2D, ZBOX) -> src/lidar2d.js
 const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = createLidar2D({
   $, map, L, PHONE, utm, ll, tilesIn, makeTexture, tick, esc, toggleBig,
   flyToLL: (...a) => flyToLL(...a),
   covLayer, drawMini, heightAt, cellVal,
   loadArea: (...a) => loadArea(...a),
-  applyColour, toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D,
+  applyColour, toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR,
   getT: () => T, getINDEX: () => INDEX, getLoading: () => loading,
 });
 PROF2D = _PROF2D; BOX2D = _BOX2D; MEAS2D = _MEAS2D; ZBOX = _ZBOX;

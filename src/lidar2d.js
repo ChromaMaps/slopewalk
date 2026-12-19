@@ -10,7 +10,7 @@ export function createLidar2D(ctx) {
   const {
     $, map, L, PHONE, utm, ll, tilesIn, makeTexture, tick, esc, toggleBig,
     flyToLL, covLayer, drawMini, heightAt, cellVal, loadArea, applyColour,
-    toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, getT, getINDEX, getLoading,
+    toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR, getT, getINDEX, getLoading,
   } = ctx;
 
   let PROF2D, BOX2D, MEAS2D, ZBOX;
@@ -39,8 +39,9 @@ export function createLidar2D(ctx) {
       return entry;
     }
     function syncAlpha() {
-      if (!cv) return;
-      cv.style.opacity = on ? String(alpha) : '0';
+      const pub = on && !getINDEX() && !!PUB_LIDAR;
+      if (cv) cv.style.opacity = on && !pub ? String(alpha) : '0';
+      if (PUB_LIDAR) PUB_LIDAR.setAlpha(alpha);
       document.body.classList.toggle('lidarBlend', on && alpha < 0.99);
     }
     function setAlpha(v) {
@@ -61,7 +62,13 @@ export function createLidar2D(ctx) {
           return { z, slope, aspect, hiRes: true, cell: T.cell };
         }
       }
-      if (!getINDEX()) return null;
+      if (!getINDEX()) {
+        if (PUB_LIDAR && PUB_LIDAR.on) {
+          const [lat, lon] = ll(E, N);
+          return PUB_LIDAR.sampleLatLng(lat, lon);
+        }
+        return null;
+      }
       const cand = tilesIn(E, N, E, N);
       if (HI2D) {
         for (const t of cand) {
@@ -394,9 +401,10 @@ export function createLidar2D(ctx) {
     let mt = 0; const redraw = () => { if (!on) return; cancelAnimationFrame(mt); mt = requestAnimationFrame(draw); };
     function covVis() { const want = !on || map.getZoom() < 11; if (want && !map.hasLayer(covLayer)) covLayer.addTo(map); else if (!want && map.hasLayer(covLayer)) map.removeLayer(covLayer); }
     function setOn(v, instant) {
-      if (v && !getINDEX()) { toast('Open a LiDAR folder first', 1600); return; }
       mount(); clearTimeout(shrinkT);
       on = v; cv.style.transition = instant ? 'none' : 'opacity .25s'; document.body.classList.toggle('lidarMap', v);
+      const pub = v && !getINDEX();
+      if (PUB_LIDAR) PUB_LIDAR.setOn(pub);
       syncAlpha();
       covVis();
       if (map.boxZoom) { if (v) map.boxZoom.disable(); else map.boxZoom.enable(); }
@@ -412,11 +420,27 @@ export function createLidar2D(ctx) {
         freeLoaded();
         shrinkT = setTimeout(() => { if (!on && cv) { cv.width = 0; cv.height = 0; } }, 300);
       }
-      if (v) { draw(); updateScale(); gather().catch(e => console.warn('lidar map', e)); setTimeout(redraw, 300); }
+      if (v) {
+        updateScale();
+        if (!pub) { draw(); gather().catch(e => console.warn('lidar map', e)); setTimeout(redraw, 300); }
+        else if (PUB_LIDAR) PUB_LIDAR.refresh();
+      }
       if (instant) requestAnimationFrame(() => { if (cv) cv.style.transition = 'opacity .25s'; });
     }
     addEventListener('pagehide', () => { clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); if (cv) { cv.width = 0; cv.height = 0; } });
-    return { setOn, setAlpha, sampleAt, updateScale, photos, get alpha() { return alpha; }, get on() { return on; }, get n() { return srcs.size; }, get busy() { return building; }, refresh: () => { freeLoaded(); if (!on) return; gatherGen++; scheduleGather(0); } };
+    return {
+      setOn, setAlpha, sampleAt, updateScale, photos,
+      get alpha() { return alpha; }, get on() { return on; }, get n() { return srcs.size; }, get busy() { return building; },
+      refresh: () => {
+        freeLoaded();
+        if (!on) return;
+        const pub = !getINDEX();
+        if (PUB_LIDAR) PUB_LIDAR.setOn(pub);
+        syncAlpha();
+        if (pub) { if (PUB_LIDAR) PUB_LIDAR.refresh(); return; }
+        gatherGen++; scheduleGather(0);
+      },
+    };
   })();
 
   // ---- PROF2D: 2D LiDAR cross-section profile (draggable A/B ends + Global Mapper slope angle tool) ----
