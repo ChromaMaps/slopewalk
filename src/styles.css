@@ -841,3 +841,20 @@
   #p_lidar .chgPick{display:grid;gap:6px;margin-bottom:8px}
   #p_lidar .chgPick label{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:6px;font-size:11.5px;color:#b9c7cf}
   #p_lidar .chgPick select{width:100%;min-width:0;padding:4px 8px;font-size:12px}
+  #p_lidar #abSec{margin-top:10px}
+  #p_lidar .abCard{padding:9px 10px;border-radius:12px;background:rgba(58,143,214,.07);border:1px solid rgba(58,143,214,.25)}
+  #p_lidar .abHd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;font-weight:600;color:#8cc8f5}
+  #p_lidar .abBusy{font-size:10px;text-transform:none;letter-spacing:0;color:#ffd27a;font-weight:500}
+  #p_lidar .abBtns{display:flex;flex-wrap:wrap;gap:5px}
+  #p_lidar .abBtns button{display:inline-flex;align-items:center;gap:5px;padding:5px 9px!important;font-size:11.5px;border-radius:9px!important}
+  #p_lidar .abBtns button i{width:7px;height:7px;border-radius:50%;background:#6c7c86;display:inline-block}
+  #p_lidar #abPipesBtn.on i{background:#e8c547}
+  #p_lidar #abHydroBtn.on i{background:#3a8fd6}
+  #p_lidar #abCrossBtn.on i{background:#ffd24a;box-shadow:0 0 0 2px #3a8fd6}
+  #p_lidar .abBtns button span{font-size:10px;opacity:.8;font-variant-numeric:tabular-nums}
+  #p_lidar .abFilt{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:7px}
+  #p_lidar .abFilt select{width:100%;min-width:0;padding:4px 6px;font-size:11px}
+  #p_lidar .abLeg{display:flex;flex-wrap:wrap;gap:6px 9px;margin-top:7px;font-size:10.5px;color:#aebec8}
+  #p_lidar .abLeg span{display:inline-flex;align-items:center;gap:4px}
+  #p_lidar .abLeg i{width:8px;height:3px;border-radius:2px;display:inline-block}
+  #p_lidar .abNote{margin-top:6px;font-size:11px;color:#9fb0ba}

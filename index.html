@@ -507,6 +507,7 @@ import { CREW } from './src/crew.js';
 import { createLidar2D } from './src/lidar2d.js';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js';
+import { createAlbertaInfra } from './src/ab-infra.js';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
@@ -1298,6 +1299,7 @@ async function loadArea(E, N, R, focus, keep, customWin, opts) {
       drawMini();
       showLoadedOnMap();
       TOD.refresh(); WATER.refresh(); MP.onTerrain();
+      try { AB_INFRA.onTerrain(); } catch (e) {}
       if (typeof STREAM !== 'undefined') STREAM.onTerrainLoaded();
       if (typeof RADIO !== 'undefined') RADIO.onTerrainLoaded();
     }
@@ -1535,6 +1537,7 @@ async function loadFiles(files) {
     renderInfo(); showTerrainUI();
     frameOn(T.center[0], T.center[1], T.radius);
     buildOverlay(); buildContours(); drawMini(); showLoadedOnMap(); TOD.refresh(); WATER.refresh(); MP.onTerrain();
+    try { AB_INFRA.onTerrain(); } catch (e) {}
     if (typeof STREAM !== 'undefined') STREAM.onTerrainLoaded();
     if (typeof RADIO !== 'undefined') RADIO.onTerrainLoaded();
   } catch (err) { console.error(err); toast('Could not load: ' + err.message, 7000); }
@@ -5643,6 +5646,7 @@ const AREA = (() => {
       frameOn(T.center[0], T.center[1], T.radius);
       if (!isGuest) { buildOverlay(); buildContours(); drawMini(); showLoadedOnMap(); }
       TOD.refresh(); WATER.refresh(); MP.onTerrain();
+      try { AB_INFRA.onTerrain(); } catch (e) {}
       if (typeof STREAM !== 'undefined') STREAM.onTerrainLoaded();
       if (typeof RADIO !== 'undefined') RADIO.onTerrainLoaded();
       return true;
@@ -7625,6 +7629,8 @@ const LAYOUT = (() => {
   pL.appendChild(lyrSec);
   const cmp = h('div', { class: 'sec', id: 'cmpSec' });
   pL.appendChild(cmp);
+  const abSec = h('div', { class: 'sec', id: 'abSec' });
+  pL.appendChild(abSec);
   const cmpGo = kind => { if (!T && !INDEX) return toast('Load or drop a primary LiDAR first, then compare', 1800); LAYOUT.close?.(); $('colour').value = 'chg'; CHG.pick(kind); };
   const L_EYE = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="10" r="2.3" fill="currentColor"/></svg>';
   const L_EYEOFF = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".45"/><path d="M3 3l14 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -7655,8 +7661,13 @@ const LAYOUT = (() => {
     let phN = 0, phVis = true, inN = 0, inVis = true;
     try { phN = PHOTOS.list.length; phVis = PHOTOS.visible; } catch (e) {}
     try { inN = INSTR.stations.length; inVis = INSTR.visible; } catch (e) {}
+    let abSig = '';
+    try {
+      const s = AB_INFRA.state;
+      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.crossings ? 1 : 0, s.st, s.sub, s.pipeCount, s.hydroCount, s.crossCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length].join(',');
+    } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
-    const sig = [epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.public ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
+    const sig = [abSig, epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.public ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
     if (!force && sig === lastLyrSig) return;
     lastLyrSig = sig;
     const rows = [];
@@ -7777,6 +7788,35 @@ const LAYOUT = (() => {
       const q = id => cmp.querySelector('#' + id);
       q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
       q('cmpFiles').onclick = e => { e.currentTarget.blur(); cmpGo('files'); };
+    }
+    // Alberta Public Infrastructure (AER Pipelines + AB Watercourses + Crossings)
+    let abS = null;
+    try { abS = AB_INFRA.state; } catch (e) {}
+    if (abS) {
+      const stOpts = '<option value="">All statuses</option>' + abS.statuses.map(v => `<option value="${esc(v)}"${abS.st === v ? ' selected' : ''}>${esc(v)}</option>`).join('');
+      const subOpts = '<option value="">All substances</option>' + abS.substances.map(v => `<option value="${esc(v)}"${abS.sub === v ? ' selected' : ''}>${esc(v)}</option>`).join('');
+      abSec.innerHTML = `<div class="abCard">` +
+        `<div class="abHd"><span>Alberta Public (AER / AGS)</span>${abS.busy ? '<span class="abBusy">Loading…</span>' : ''}</div>` +
+        `<div class="abBtns">` +
+        `<button type="button" id="abPipesBtn" class="${abS.pipes ? 'on' : ''}"><i></i>Pipelines${abS.pipes && abS.pipeCount ? ` <span>${abS.pipeCount}</span>` : ''}</button>` +
+        `<button type="button" id="abHydroBtn" class="${abS.hydro ? 'on' : ''}"><i></i>Watercourses${abS.hydro && abS.hydroCount ? ` <span>${abS.hydroCount}</span>` : ''}</button>` +
+        `<button type="button" id="abCrossBtn" class="${abS.crossings && abS.pipes && abS.hydro ? 'on' : ''}" title="Highlight pipeline–watercourse crossings"><i></i>Crossings${abS.crossCount ? ` <span>${abS.crossCount}</span>` : ''}</button>` +
+        `</div>` +
+        (abS.pipes ? `<div class="abFilt"><select id="abSt">${stOpts}</select><select id="abSub">${subOpts}</select></div>` +
+          `<div class="abLeg"><span><i style="background:#e8c547"></i>Gas</span><span><i style="background:#b07a10"></i>Sour</span><span><i style="background:#8b5a3c"></i>Oil</span><span><i style="background:#d9622b"></i>HVP/NGL</span><span><i style="background:#3a8fd6"></i>Water</span><span><i style="background:#8e5aa8"></i>Effluent</span></div>` : '') +
+        (abS.note ? `<div class="abNote">${esc(abS.note)}</div>` : '') +
+        `</div>`;
+      const qa = id => abSec.querySelector('#' + id);
+      qa('abPipesBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setPipes(!abS.pipes); paintLayers(true); };
+      qa('abHydroBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setHydro(!abS.hydro); paintLayers(true); };
+      qa('abCrossBtn').onclick = e => {
+        e.currentTarget.blur();
+        if (!abS.pipes || !abS.hydro) { AB_INFRA.setPipes(true); AB_INFRA.setHydro(true); AB_INFRA.setCrossings(true); }
+        else AB_INFRA.setCrossings(!abS.crossings);
+        paintLayers(true);
+      };
+      if (qa('abSt')) qa('abSt').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value); paintLayers(true); };
+      if (qa('abSub')) qa('abSub').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value); paintLayers(true); };
     }
   };
   lyrSec.addEventListener('click', async e => {
@@ -10907,6 +10947,13 @@ CHG2D = createChg2D({
 // Hybrid Public LiDAR 2D layer (Mapterhorn instant shaded base + NRCan HRDEM 1-2 m WMS overlay)
 const PUB_LIDAR = createPublicLidar2D({ map, L, $, getSun: () => SUN });
 
+// Alberta Public Infrastructure (AER Pipelines + AB Base Hydrography + Watercourse Crossings)
+const AB_INFRA = createAlbertaInfra({
+  map, L, THREE, scene, utm, ll, heightAt, esc, toast,
+  loadArea: (...a) => loadArea(...a), toggleBig, kick,
+  getT: () => T, getVex: () => vex,
+});
+
 // 2D LiDAR Map Suite (LMAP, PROF2D, BOX2D, MEAS2D, ZBOX) -> src/lidar2d.js
 const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = createLidar2D({
   $, map, L, PHONE, utm, ll, tilesIn, makeTexture, tick, esc, toggleBig,
@@ -10989,7 +11036,7 @@ const START = (() => {
   getSiteLL: () => T ? ll(T.cx, T.cy) : null,
 }));
 
-window.__slopeWalk = { EPOCHS, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
+window.__slopeWalk = { EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 </script>
 </body>
 </html>
