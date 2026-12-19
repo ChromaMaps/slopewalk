@@ -771,7 +771,7 @@ async function readHeader(e) {
   const [x0, y0, x1, y1] = img.getBoundingBox(), geo = img.getGeoKeys() || {};
   return { x0, y0, x1, y1, epsg: geo.ProjectedCSTypeGeoKey || null };
 }
-async function indexEntries(entries, label) {
+async function indexEntries(entries, label, opts) {
   busy(`Indexing ${entries.length} tiles…`); await tick();
   const tiles = [], named = [];
   let unknown = [], epsgs = new Set();
@@ -855,14 +855,153 @@ async function indexEntries(entries, label) {
       const k = e + ',' + n; (grid.get(k) || grid.set(k, []).get(k)).push(t);
     }
   INDEX = { label, tiles, bounds: b, grid };
+  if (!(opts && opts.fromEpochs) && typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, entries, opts && opts.dirHandle);
   TILECACHE.clear();
   $('idxStat').innerHTML = `<b>${tiles.length.toLocaleString()}</b> tiles indexed · ${esc(label)} · EPSG:${WORK_EPSG}`;
   $('loadHere').disabled = !T;
   markCoverage();
   miniFit(true);
   busy(null);
-  if (!T && !document.body.classList.contains('mp-guest') && new URLSearchParams(location.search).get('nostart') !== '1') toggleBig(true);   // map is already sized & framed before smooth fade-in
+  if (!T && !(opts && opts.keepView) && !document.body.classList.contains('mp-guest') && new URLSearchParams(location.search).get('nostart') !== '1') toggleBig(true);   // map is already sized & framed before smooth fade-in
+  return INDEX;
 }
+
+// ======================================================================
+//  EPOCHS: Multi-epoch LiDAR registry (supports 3+ LiDAR years without reloading).
+//  Tracks all loaded LiDAR folders/sets and maps any chosen pair onto INDEX (Primary) + CHG (Compare).
+// ======================================================================
+const EPOCHS = (() => {
+  const list = [];
+  let nextId = 1, primaryId = null, compareId = null;
+  const parseYear = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
+  const byId = id => list.find(e => e.id === id) || null;
+  const findSame = (label, count) => list.find(e => e.label === label && e.entries.length === count) || null;
+
+  function registerPrimary(idx, entries, dirHandle) {
+    let ep = findSame(idx.label, entries.length);
+    if (!ep) {
+      ep = { id: nextId++, label: idx.label || 'Primary LiDAR', year: parseYear(idx.label), entries, index: idx, dirHandle: dirHandle || null };
+      list.push(ep);
+    } else {
+      ep.index = idx; ep.entries = entries; if (dirHandle) ep.dirHandle = dirHandle;
+    }
+    primaryId = ep.id;
+    if (compareId === primaryId) compareId = null;
+    return ep;
+  }
+
+  function registerCompare(entries, label, dirHandle) {
+    const nm = label || (entries.length === 1 ? entries[0].name : entries.length + ' tiles');
+    let ep = findSame(nm, entries.length);
+    if (!ep) {
+      ep = { id: nextId++, label: nm, year: parseYear(nm) || parseYear(entries.slice(0, 6).map(e => e.path || e.name).join(' ')), entries, index: null, dirHandle: dirHandle || null };
+      list.push(ep);
+    } else {
+      ep.entries = entries; if (dirHandle) ep.dirHandle = dirHandle;
+    }
+    if (ep.id !== primaryId) compareId = ep.id;
+    return ep;
+  }
+
+  async function activatePrimary(ep, reloadTerrain = true) {
+    if (!ep) return;
+    const prevT = T ? { cx: T.cx, cy: T.cy, r: T.radius } : null;
+    primaryId = ep.id;
+    if (ep.index) {
+      INDEX = ep.index;
+      TILECACHE.clear();
+      $('idxStat').innerHTML = `<b>${INDEX.tiles.length.toLocaleString()}</b> tiles indexed · ${esc(INDEX.label)} · EPSG:${WORK_EPSG}`;
+      $('loadHere').disabled = !T;
+      markCoverage();
+      drawCoverage(); drawMini();
+      if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh();
+    } else {
+      ep.index = await indexEntries(ep.entries, ep.label, { fromEpochs: true, keepView: true });
+    }
+    if (reloadTerrain && prevT && !T?.public) {
+      await loadArea(prevT.cx, prevT.cy, prevT.r);
+    }
+  }
+
+  async function setPair(newerId, baseId) {
+    if (newerId === baseId) return toast('Pick two different epochs to compare', 1800);
+    const epN = byId(newerId), epB = byId(baseId);
+    if (!epN || !epB) return;
+    // Fast path: if either requested epoch is already Primary, never rebuild 3D terrain!
+    if (newerId === primaryId) {
+      if (compareId !== baseId) {
+        compareId = baseId;
+        CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, signOverride: 1 });
+      } else {
+        CHG.sign = 1;
+        $('colour').value = 'chg';
+        if (mesh) applyColour('chg'); else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+      }
+      return;
+    }
+    if (baseId === primaryId) {
+      if (compareId !== newerId) {
+        compareId = newerId;
+        CHG.takeEntries(epN.entries, epN.label, { fromEpochs: true, signOverride: -1 });
+      } else {
+        CHG.sign = -1;
+        $('colour').value = 'chg';
+        if (mesh) applyColour('chg'); else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+      }
+      return;
+    }
+    // Neither is currently Primary: promote Newer to Primary, load Baseline into CHG
+    await activatePrimary(epN, true);
+    compareId = epB.id;
+    CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, signOverride: 1 });
+  }
+
+  async function remove(id) {
+    const idx = list.findIndex(e => e.id === id);
+    if (idx < 0) return;
+    const [removed] = list.splice(idx, 1);
+    if (id === compareId) {
+      compareId = null;
+      const alt = list.find(e => e.id !== primaryId);
+      if (alt) {
+        compareId = alt.id;
+        CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true });
+      } else {
+        CHG.files.length = 0; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
+        if (T) T.CH = null;
+        if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
+        if ($('colour').value === 'chg') { $('colour').value = 'hill'; $('colour').dispatchEvent(new Event('change')); }
+      }
+    } else if (id === primaryId) {
+      primaryId = null;
+      const nextPri = list.find(e => e.id !== compareId) || list[0] || null;
+      if (nextPri) {
+        if (nextPri.id === compareId) {
+          compareId = null;
+          CHG.files.length = 0; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
+          if (T) T.CH = null;
+          if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
+          if ($('colour').value === 'chg') { $('colour').value = 'hill'; $('colour').dispatchEvent(new Event('change')); }
+        }
+        await activatePrimary(nextPri, false);
+      } else {
+        INDEX = null;
+        try { kv.del('dir'); } catch (e) {}
+        $('reopen').classList.add('hidden');
+        $('idxStat').textContent = 'No local folder · Public HRDEM ready (click map)';
+        drawCoverage(); drawMini();
+        if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh();
+      }
+    }
+    toast(`Removed “${removed.label}”`, 1400);
+  }
+
+  return {
+    list, byId, registerPrimary, registerCompare, activatePrimary, setPair, remove,
+    get primaryId() { return primaryId; },
+    get compareId() { return compareId; },
+  };
+})();
 
 function tilesIn(x0, y0, x1, y1) {
   if (!INDEX) return [];
@@ -1277,7 +1416,7 @@ addEventListener('drop', async e => {
         kv.set('cmpDir', dir).catch(() => {});
         $('colour').value = 'chg';
         await CHG.openHandle(dir);
-        toast(`Loaded “${dir.name}” for Change Detection`, 2600);
+        toast(EPOCHS.list.length >= 3 ? `Added “${dir.name}” (${EPOCHS.list.length} epochs) · Change ON` : `Loaded “${dir.name}” for Change Detection`, 2600);
       }
       continue;
     }
@@ -1310,7 +1449,7 @@ addEventListener('drop', async e => {
       else if (typeof CHG !== 'undefined') {
         $('colour').value = 'chg';
         CHG.takeEntries(tifs, ent.name);
-        toast(`Loaded “${ent.name}” for Change Detection`, 2600);
+        toast(EPOCHS.list.length >= 3 ? `Added “${ent.name}” (${EPOCHS.list.length} epochs) · Change ON` : `Loaded “${ent.name}” for Change Detection`, 2600);
       }
       continue;
     }
@@ -2026,14 +2165,16 @@ const CHG = (() => {
   const fileOf = f => f.getFile ? f.getFile() : Promise.resolve(f);
   let savedDir = null;
   kv.get('cmpDir').then(d => { if (d && d.kind === 'directory') savedDir = d; }).catch(() => {});
-  function takeEntries(entries, label) {
-    if (!entries.length) return toast('No GeoTIFFs in that selection', 2000);
+  function takeEntries(entries, label, opts) {
+    if (!entries.length) return toast('No elevation tiles in that selection', 2000);
     C.files = entries; C.hdr = []; C.idxFor = null;
     C.name = label || (entries.length === 1 ? entries[0].name : entries.length + ' tiles');
+    if (!(opts && opts.fromEpochs) && typeof EPOCHS !== 'undefined') EPOCHS.registerCompare(entries, C.name, opts && opts.dirHandle);
     const yr = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
     const yA = yr(INDEX && INDEX.label), yB = yr(C.name) || yr(entries.slice(0, 8).map(pathOf).join(' '));
     C.years = yA && yB && yA !== yB ? [yA, yB] : null;
-    if (C.years) C.sign = yA > yB ? 1 : -1;
+    if (opts && (opts.signOverride === 1 || opts.signOverride === -1)) C.sign = opts.signOverride;
+    else if (C.years) C.sign = yA > yB ? 1 : -1;
     if (T) T.CH = null;
     if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
     $('colour').value = 'chg';
@@ -7495,20 +7636,31 @@ const LAYOUT = (() => {
     const phVis = typeof PHOTOS !== 'undefined' ? PHOTOS.visible : true;
     const inN = typeof INSTR !== 'undefined' ? INSTR.stations.length : 0;
     const inVis = typeof INSTR !== 'undefined' ? INSTR.visible : true;
-    const sig = [INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.public ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
+    const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
+    const sig = [epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.public ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
     if (!force && sig === lastLyrSig) return;
     lastLyrSig = sig;
     const rows = [];
-    if (INDEX) {
-      const pName = INDEX.label || INDEX.name || 'Primary LiDAR';
-      const hasAsc = INDEX.tiles.some(t => /\.(asc|xyz)$/i.test(t.name));
-      rows.push({ id: 'pri', col: '#4fd1c5', name: pName, sub: `${INDEX.tiles.length} tile${INDEX.tiles.length === 1 ? '' : 's'} · ${hasAsc ? 'local DEM' : 'local GeoTIFF'}`, zoom: true, rm: true });
+    if (EPOCHS.list.length) {
+      for (const ep of EPOCHS.list) {
+        const isPri = ep.id === EPOCHS.primaryId;
+        const isCmp = ep.id === EPOCHS.compareId;
+        const hasAsc = ep.entries.some(t => /\.(asc|xyz)$/i.test(t.name));
+        const role = isPri ? 'Primary' : isCmp ? 'Compare' : 'Standby';
+        const col = isPri ? '#4fd1c5' : isCmp ? '#e8603c' : '#7b8e99';
+        rows.push({
+          id: 'ep_' + ep.id, epId: ep.id, col, name: ep.label,
+          badge: role, badgeCls: isPri ? 'pri' : isCmp ? 'cmp' : 'stby',
+          sub: `${ep.entries.length} tile${ep.entries.length === 1 ? '' : 's'} · ${hasAsc ? 'local DEM' : 'local GeoTIFF'}`,
+          use: !isPri, zoom: !!(ep.index || isPri || (isCmp && CHG.hdr?.length)), rm: true
+        });
+      }
     } else if (T && T.public) {
       rows.push({ id: 'pri', col: '#4fd1c5', name: 'Public HRDEM 1–2 m', sub: 'Active Canada terrain', zoom: true });
     } else {
       rows.push({ id: 'pri', col: '#5b6c75', name: 'Public HRDEM 1–2 m', sub: 'Ready · click map or drop LiDAR', muted: true });
     }
-    if (chgHas) {
+    if (!EPOCHS.list.length && chgHas) {
       rows.push({ id: 'cmp', col: '#e8603c', name: CHG.name || 'Comparison LiDAR', sub: `${CHG.files.length} tile${CHG.files.length === 1 ? '' : 's'} · change pair`, zoom: !!(CHG.hdr?.length || INDEX || T), rm: true });
     }
     if (SITES.length) {
@@ -7526,14 +7678,55 @@ const LAYOUT = (() => {
       const off = r.eye === false || r.muted;
       return `<div class="lyrRow${off ? ' off' : ''}" data-lyr="${r.id}">` +
         `<i class="lyrDot" style="background:${r.col}"></i>` +
-        `<div class="lyrInfo"><div class="lyrName" title="${esc(r.name)}">${esc(r.name)}</div><div class="lyrSub">${esc(r.sub)}</div></div>` +
+        `<div class="lyrInfo"><div class="lyrName" title="${esc(r.name)}">${esc(r.name)}${r.badge ? `<span class="lyrTag ${r.badgeCls}">${r.badge}</span>` : ''}</div><div class="lyrSub">${esc(r.sub)}</div></div>` +
         `<div class="lyrActs">` +
+        (r.use ? `<button type="button" class="lyrAct" data-act="use" title="Set as Primary terrain" aria-label="Use ${esc(r.name)} as Primary">★</button>` : '') +
         (r.eye !== undefined ? `<button type="button" class="lyrAct" data-act="eye" title="${r.eye ? 'Hide layer' : 'Show layer'}" aria-label="${r.eye ? 'Hide' : 'Show'} ${esc(r.name)}">${r.eye ? L_EYE : L_EYEOFF}</button>` : '') +
         (r.zoom ? `<button type="button" class="lyrAct" data-act="zoom" title="Zoom to extent" aria-label="Zoom to ${esc(r.name)}">${L_ZOOM}</button>` : '') +
         (r.rm ? `<button type="button" class="lyrAct rm" data-act="rm" title="Remove layer" aria-label="Remove ${esc(r.name)}">${L_RM}</button>` : '') +
         `</div></div>`;
     }).join('');
-    if (chgHas) {
+    if (EPOCHS.list.length >= 2) {
+      const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
+      const newerId = CHG.sign > 0 ? pId : cId;
+      const baseId = CHG.sign > 0 ? cId : pId;
+      const optsHtml = selId => EPOCHS.list.map(e => `<option value="${e.id}"${e.id === selId ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
+      cmp.innerHTML = `<div class="chgStrip">` +
+        `<div class="chgHd"><span>Change Detection</span><span class="chgCnt">${EPOCHS.list.length} epochs</span></div>` +
+        `<div class="chgPick">` +
+        `<label><span>Newer</span><select id="chgNewer">${optsHtml(newerId)}</select></label>` +
+        `<label><span>Baseline</span><select id="chgBase">${optsHtml(baseId)}</select></label>` +
+        `</div>` +
+        `<div class="row">` +
+        `<button type="button" id="cmpToggle" class="${chgOn ? 'on' : ''}">${chgOn ? 'Change ON' : 'Show change'}</button>` +
+        `<button type="button" id="cmpSwap" title="Swap newer and baseline">⇄ Swap</button>` +
+        `<button type="button" id="cmpAdd" title="Add another LiDAR epoch folder">+ Epoch</button>` +
+        `</div></div>`;
+      const q = id => cmp.querySelector('#' + id);
+      const applySel = async () => {
+        const nId = +q('chgNewer').value, bId = +q('chgBase').value;
+        if (nId === bId) { toast('Pick two different epochs', 1600); paintLayers(true); return; }
+        await EPOCHS.setPair(nId, bId);
+        paintLayers(true);
+      };
+      q('chgNewer').onchange = applySel;
+      q('chgBase').onchange = applySel;
+      q('cmpToggle').onclick = e => {
+        e.currentTarget.blur();
+        if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
+        $('colour').value = $('colour').value === 'chg' ? 'hill' : 'chg';
+        $('colour').dispatchEvent(new Event('change'));
+        paintLayers(true);
+      };
+      q('cmpSwap').onclick = e => {
+        e.currentTarget.blur();
+        CHG.sign = -CHG.sign;
+        if (mesh) applyColour('chg');
+        else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+        paintLayers(true);
+      };
+      q('cmpAdd').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
+    } else if (chgHas) {
       const pLabel = INDEX?.label || INDEX?.name || (T?.public ? 'Public HRDEM' : 'Primary');
       const cLabel = CHG.name || 'Comparison';
       const newer = CHG.sign > 0 ? pLabel : cLabel;
@@ -7561,23 +7754,36 @@ const LAYOUT = (() => {
       };
     } else {
       cmp.innerHTML = `<div class="row"><button type="button" id="cmpFolder">+ 2nd LiDAR folder</button><button type="button" id="cmpFiles">Files</button></div>` +
-        `<div class="stat">Or drop a 2nd LiDAR folder anywhere for Change Detection.</div>`;
+        `<div class="stat">Or drop 2+ LiDAR folders anywhere for Multi-Epoch Change Detection.</div>`;
       const q = id => cmp.querySelector('#' + id);
       q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
       q('cmpFiles').onclick = e => { e.currentTarget.blur(); cmpGo('files'); };
     }
   };
-  lyrSec.addEventListener('click', e => {
+  lyrSec.addEventListener('click', async e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
     b.blur();
     const id = b.closest('.lyrRow')?.dataset.lyr, act = b.dataset.act;
-    if (act === 'eye') {
+    const epId = id && id.startsWith('ep_') ? +id.slice(3) : null;
+    if (act === 'use' && epId) {
+      const ep = EPOCHS.byId(epId);
+      if (ep) {
+        await EPOCHS.activatePrimary(ep, true);
+        paintLayers(true);
+        toast(`Primary set to “${ep.label}”`, 1600);
+      }
+    } else if (act === 'eye') {
       if (id === 'sites') setSitesVisible(!sitesVisible);
       else if (id === 'instr' && typeof INSTR !== 'undefined') INSTR.setVisible(!INSTR.visible);
       else if (id === 'photos' && typeof PHOTOS !== 'undefined') PHOTOS.setVisible(!PHOTOS.visible);
       paintLayers(true);
     } else if (act === 'zoom') {
-      if (id === 'pri') {
+      if (epId) {
+        const ep = EPOCHS.byId(epId);
+        if (ep?.index) fitLatLngs([ll(ep.index.bounds.x0, ep.index.bounds.y0), ll(ep.index.bounds.x1, ep.index.bounds.y1)]);
+        else if (epId === EPOCHS.compareId && CHG.hdr?.length) fitLatLngs(CHG.hdr.flatMap(t => [ll(t.x0, t.y0), ll(t.x1, t.y1)]));
+        else if (INDEX) fitLatLngs([ll(INDEX.bounds.x0, INDEX.bounds.y0), ll(INDEX.bounds.x1, INDEX.bounds.y1)]);
+      } else if (id === 'pri') {
         if (INDEX) fitLatLngs([ll(INDEX.bounds.x0, INDEX.bounds.y0), ll(INDEX.bounds.x1, INDEX.bounds.y1)]);
         else if (T) fitLatLngs([ll(T.x0, T.y0), ll(T.x1, T.y1)]);
       } else if (id === 'cmp') {
@@ -7592,7 +7798,8 @@ const LAYOUT = (() => {
         fitLatLngs(PHOTOS.list.filter(r => isFinite(r.lat) && isFinite(r.lon)).map(r => [r.lat, r.lon]));
       }
     } else if (act === 'rm') {
-      if (id === 'pri') clearPrimaryLidar();
+      if (epId) await EPOCHS.remove(epId);
+      else if (id === 'pri') clearPrimaryLidar();
       else if (id === 'cmp') {
         CHG.files.length = 0; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
         if (T) T.CH = null;
@@ -10757,7 +10964,7 @@ const START = (() => {
   getSiteLL: () => T ? ll(T.cx, T.cy) : null,
 }));
 
-window.__slopeWalk = { DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
+window.__slopeWalk = { EPOCHS, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 </script>
 </body>
 </html>

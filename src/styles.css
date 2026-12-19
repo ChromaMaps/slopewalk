@@ -833,3 +833,11 @@
   #p_lidar .chgPair b{color:#fff;font-weight:600}
   #p_lidar #cmpSec .row{gap:6px}
   #p_lidar #cmpToggle.on{border-color:rgba(79,209,197,.65)!important;color:#4fd1c5}
+  #p_lidar .lyrTag{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:5px;font-size:9.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle}
+  #p_lidar .lyrTag.pri{background:rgba(79,209,197,.16);color:#6be6da;border:1px solid rgba(79,209,197,.35)}
+  #p_lidar .lyrTag.cmp{background:rgba(232,96,60,.16);color:#ffab94;border:1px solid rgba(232,96,60,.35)}
+  #p_lidar .lyrTag.stby{background:rgba(255,255,255,.06);color:#9fb0ba;border:1px solid rgba(255,255,255,.12)}
+  #p_lidar .chgCnt{font-size:10.5px;color:#9fb0ba}
+  #p_lidar .chgPick{display:grid;gap:6px;margin-bottom:8px}
+  #p_lidar .chgPick label{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:6px;font-size:11.5px;color:#b9c7cf}
+  #p_lidar .chgPick select{width:100%;min-width:0;padding:4px 8px;font-size:12px}
