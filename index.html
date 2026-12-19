@@ -22,6 +22,7 @@
 <script src="https://cdn.jsdelivr.net/npm/proj4@2.12.1/dist/proj4.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="./src/dem-ascii.js"></script>
 </head>
 <body>
 <aside id="side">
@@ -366,7 +367,7 @@
   <div class="row"><input type="text" id="sayIn" maxlength="140" placeholder="Message everyone…" autocomplete="off"><button class="primary" id="saySend">Send</button></div>
 </div>
 <div id="busy"><div><canvas id="busyCv" width="440" height="300" aria-hidden="true"></canvas><div id="busyT" role="status">Loading</div></div></div>
-<input type="file" id="fileIn" multiple accept=".tif,.tiff,image/tiff" class="hidden">
+<input type="file" id="fileIn" multiple accept=".tif,.tiff,.asc,.xyz,image/tiff" class="hidden">
 <input type="file" id="dirIn" webkitdirectory class="hidden">
 <input type="file" id="kmzIn" accept=".kmz,.kml,.csv,.tsv,.txt" class="hidden">
 
@@ -717,11 +718,13 @@ async function verifyNameRule(named, readFn) {
   return { h0, h1, mid, dx: dx0, dy: dy0, w: w0, ht: ht0, epsg: h0.epsg || h1.epsg || null, ok };
 }
 
+const DEM_RE = /\.(tiff?|asc|xyz)$/i;
 async function walkHandle(dir, prefix, out) {
   const subs = [];
   for await (const [name, h] of dir.entries()) {
     if (h.kind === 'directory') subs.push([h, prefix + name + '/']);
-    else if (/\.tiff?$/i.test(name)) out.push({ name, path: prefix + name, getFile: () => h.getFile() });
+    else if (DEM_RE.test(name)) out.push({ name, path: prefix + name, getFile: () => h.getFile() });
+    else if (/\.prj$/i.test(name) && !out._prj) out._prj = h;
   }
   if (subs.length) await Promise.all(subs.map(([h, p]) => walkHandle(h, p, out)));
 }
@@ -757,6 +760,12 @@ addEventListener('pagehide', () => { try { _tiffPool && _tiffPool.destroy && _ti
 
 async function readHeader(e) {
   const file = await e.getFile();
+  const nm = e.name || file.name || '';
+  if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(nm)) {
+    const h = await DEM_ASCII.readHeader(file, nm);
+    if (h.scattered) toast(`Gridded scattered XYZ “${nm}” at ${h.cell} m cells`, 3200);
+    return h;
+  }
   const tiff = await GeoTIFF.fromBlob(file);
   const img = await tiff.getImage();
   const [x0, y0, x1, y1] = img.getBoundingBox(), geo = img.getGeoKeys() || {};
@@ -831,7 +840,10 @@ async function indexEntries(entries, label) {
       });
     }
   }
-  if (!tiles.length) throw new Error('No GeoTIFF tiles found in that folder.');
+  if (entries._prj && !epsgs.size && typeof DEM_ASCII !== 'undefined') {
+    try { const prjEpsg = DEM_ASCII.parsePrjEpsg(await (await entries._prj.getFile()).text()); if (prjEpsg) epsgs.add(prjEpsg); } catch (e) {}
+  }
+  if (!tiles.length) throw new Error('No GeoTIFF, ASC, or XYZ elevation tiles found in that folder.');
   if (epsgs.size > 1) toast(`Folder mixes CRSs (${[...epsgs].join(', ')}). Using EPSG:${[...epsgs][0]}.`, 8000);
   if (epsgs.size) setWorkCRS([...epsgs][0]);
   const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
@@ -875,7 +887,7 @@ $('openFolder').onclick = async () => {
   $('dirIn').click();
 };
 $('dirIn').onchange = async e => {
-  const files = [...e.target.files].filter(f => /\.tiff?$/i.test(f.name));
+  const files = [...e.target.files].filter(f => DEM_RE.test(f.name));
   e.target.value = '';
   if (!files.length) return toast('No .tif files in that folder.');
   const root = (files[0].webkitRelativePath || '').split('/')[0] || 'folder';
@@ -951,6 +963,14 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
     if (win && (fastHit.x1 <= win[0] || fastHit.x0 >= win[2] || fastHit.y1 <= win[1] || fastHit.y0 >= win[3])) return null;
     return { name, epsg: fastHit.epsg, nd: fastHit.nd, rx: fastHit.rx, ry: fastHit.ry, native: fastHit.native || fastHit.rx,
              w: fastHit.w, h: fastHit.h, data: fastHit.data, cached: true, x0: fastHit.x0, x1: fastHit.x1, y1: fastHit.y1, y0: fastHit.y0 };
+  }
+  if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(name || file.name)) {
+    const rec = await DEM_ASCII.readRaster(file, name || file.name);
+    if (win && (rec.x1 <= win[0] || rec.x0 >= win[2] || rec.y1 <= win[1] || rec.y0 >= win[3])) return null;
+    if (!skipCache && TILECACHE.fits(rec.data.byteLength)) {
+      TILECACHE.put(`${baseKey}|0`, { data: rec.data, bytes: rec.data.byteLength, w: rec.w, h: rec.h, x0: rec.x0, x1: rec.x1, y1: rec.y1, y0: rec.y0, rx: rec.rx, ry: rec.ry, nd: null, epsg: rec.epsg, native: rec.native });
+    }
+    return { name, epsg: rec.epsg, nd: null, rx: rec.rx, ry: rec.ry, native: rec.native, w: rec.w, h: rec.h, data: rec.data, cached: false, x0: rec.x0, x1: rec.x1, y1: rec.y1, y0: rec.y0 };
   }
   const tiff = await GeoTIFF.fromBlob(file);
   const base = await tiff.getImage();
@@ -1282,7 +1302,9 @@ addEventListener('drop', async e => {
     const allEnt = [];
     try { await walkWebkitEntry(ent, '', allEnt); } catch (_) {}
     busy(null);
-    const tifs = allEnt.filter(x => /\.tiff?$/i.test(x.name));
+    const tifs = allEnt.filter(x => DEM_RE.test(x.name));
+    const prjEnt = allEnt.find(x => /\.prj$/i.test(x.name));
+    if (prjEnt) tifs._prj = { getFile: () => Promise.resolve(prjEnt.file) };
     if (tifs.length) {
       if (!INDEX && !T) await indexEntries(tifs, ent.name);
       else if (typeof CHG !== 'undefined') {
@@ -1305,7 +1327,11 @@ addEventListener('drop', async e => {
   if (siteFiles.length) {
     for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], i > 0);
   }
-  const tifs = plainFiles.filter(f => /\.tiff?$/i.test(f.name));
+  const prjFile = plainFiles.find(f => /\.prj$/i.test(f.name));
+  if (prjFile && typeof DEM_ASCII !== 'undefined') {
+    try { const pe = DEM_ASCII.parsePrjEpsg(await prjFile.text()); if (pe) setWorkCRS(pe, true); } catch (e) {}
+  }
+  const tifs = plainFiles.filter(f => DEM_RE.test(f.name));
   if (tifs.length) {
     if (!INDEX && !T) await loadFiles(tifs);
     else if (typeof CHG !== 'undefined') {
@@ -1991,7 +2017,7 @@ function chgClass(ad, lim) { if (ad < CHG_B0) return -1; if (ad >= lim) return 5
 //  Volumes count only cells past the threshold (default ±0.15 m, about LiDAR vertical noise).
 // ======================================================================
 const CHG = (() => {
-  const inF = document.createElement('input'); inF.type = 'file'; inF.multiple = true; inF.accept = '.tif,.tiff'; inF.className = 'hidden';
+  const inF = document.createElement('input'); inF.type = 'file'; inF.multiple = true; inF.accept = '.tif,.tiff,.asc,.xyz'; inF.className = 'hidden';
   const inD = document.createElement('input'); inD.id = 'chgDir'; inD.type = 'file'; inD.multiple = true; inD.setAttribute('webkitdirectory', ''); inD.className = 'hidden';
   document.body.append(inF, inD);
   const HC = new WeakMap();
@@ -2015,7 +2041,7 @@ const CHG = (() => {
     else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
   }
   function take(list) {
-    const fs = [...list].filter(f => /\.tiff?$/i.test(f.name));
+    const fs = [...list].filter(f => DEM_RE.test(f.name));
     if (!fs.length) return toast('No GeoTIFFs in that selection', 2000);
     const dir = (fs[0].webkitRelativePath || '').split('/')[0];
     takeEntries(fs.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, getFile: async () => f })), dir);
@@ -7433,7 +7459,7 @@ const LAYOUT = (() => {
     kick();
   }
   const pL = pnl('lidar', bL, 'Layers'); pL.appendChild($('lidarSec'));
-  pL.appendChild(h('div', { class: 'lyrHint' }, 'Drop folders, GeoTIFF, KMZ, CSV, or photos anywhere · stays on your device'));
+  pL.appendChild(h('div', { class: 'lyrHint' }, 'Drop folders, GeoTIFF, ASC, XYZ, KMZ, CSV, or photos anywhere · stays on your device'));
   const lyrSec = h('div', { class: 'sec', id: 'layersSec' }, '<h3>Loaded layers</h3><div class="lyrList" id="layerList"></div>');
   pL.appendChild(lyrSec);
   const cmp = h('div', { class: 'sec', id: 'cmpSec' });
@@ -7469,12 +7495,14 @@ const LAYOUT = (() => {
     const phVis = typeof PHOTOS !== 'undefined' ? PHOTOS.visible : true;
     const inN = typeof INSTR !== 'undefined' ? INSTR.stations.length : 0;
     const inVis = typeof INSTR !== 'undefined' ? INSTR.visible : true;
-    const sig = [INDEX?.name || '', INDEX?.tiles?.length || 0, T?.public ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
+    const sig = [INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.public ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
     if (!force && sig === lastLyrSig) return;
     lastLyrSig = sig;
     const rows = [];
     if (INDEX) {
-      rows.push({ id: 'pri', col: '#4fd1c5', name: INDEX.name || 'Primary LiDAR', sub: `${INDEX.tiles.length} tile${INDEX.tiles.length === 1 ? '' : 's'} · local GeoTIFF`, zoom: true, rm: true });
+      const pName = INDEX.label || INDEX.name || 'Primary LiDAR';
+      const hasAsc = INDEX.tiles.some(t => /\.(asc|xyz)$/i.test(t.name));
+      rows.push({ id: 'pri', col: '#4fd1c5', name: pName, sub: `${INDEX.tiles.length} tile${INDEX.tiles.length === 1 ? '' : 's'} · ${hasAsc ? 'local DEM' : 'local GeoTIFF'}`, zoom: true, rm: true });
     } else if (T && T.public) {
       rows.push({ id: 'pri', col: '#4fd1c5', name: 'Public HRDEM 1–2 m', sub: 'Active Canada terrain', zoom: true });
     } else {
@@ -7506,7 +7534,7 @@ const LAYOUT = (() => {
         `</div></div>`;
     }).join('');
     if (chgHas) {
-      const pLabel = INDEX?.name || (T?.public ? 'Public HRDEM' : 'Primary');
+      const pLabel = INDEX?.label || INDEX?.name || (T?.public ? 'Public HRDEM' : 'Primary');
       const cLabel = CHG.name || 'Comparison';
       const newer = CHG.sign > 0 ? pLabel : cLabel;
       const older = CHG.sign > 0 ? cLabel : pLabel;
@@ -9801,6 +9829,23 @@ const MAP2D = (() => {
       }
     }
     const file = await t.getFile();
+    if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(t.name || file.name)) {
+      const rec = await DEM_ASCII.readRaster(file, t.name || file.name);
+      const S = 112;
+      const sw = Math.max(8, Math.min(rec.w, Math.round(S * Math.min(1, w / h))));
+      const sh = Math.max(8, Math.min(rec.h, Math.round(S * Math.min(1, h / w))));
+      const d = new Float32Array(sw * sh);
+      for (let r = 0; r < sh; r++) {
+        const sr = Math.min(rec.h - 1, Math.floor((r + 0.5) * rec.h / sh));
+        for (let c = 0; c < sw; c++) {
+          const sc = Math.min(rec.w - 1, Math.floor((c + 0.5) * rec.w / sw));
+          d[r * sw + c] = rec.data[sr * rec.w + sc];
+        }
+      }
+      const ok = v => v > -1000 && v === v, cx = w / sw, cy = h / sh;
+      ovIdbPut(idbKey, { ...packOvData(d, ok), sw, sh, cx, cy, nd: null });
+      return { d, sw, sh, cx, cy, nd: null, ok };
+    }
     const tiff = await GeoTIFF.fromBlob(file), n = await tiff.getImageCount(), img = await tiff.getImage(n - 1);
     let nd = img.getGDALNoData();
     if (nd == null && n > 1) { try { nd = (await tiff.getImage(0)).getGDALNoData(); } catch (e) {} }

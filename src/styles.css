@@ -141,7 +141,7 @@
   #empty h1{margin:0 0 6px;font-size:20px}
   #empty p{margin:6px 0;color:var(--mute)}
   body.dragging #empty .card{border-color:var(--acc)}
-  body.dragging::after{content:"Drop LiDAR folder, GeoTIFF, KMZ, CSV or photos";position:fixed;inset:16px;z-index:999;display:grid;place-items:center;border:2px dashed #4fd1c5;border-radius:18px;background:rgba(11,17,22,.72);color:#eef4f8;font:600 18px/1.3 system-ui,sans-serif;letter-spacing:.01em;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none}
+  body.dragging::after{content:"Drop LiDAR folder, GeoTIFF, ASC, XYZ, KMZ, CSV or photos";position:fixed;inset:16px;z-index:999;display:grid;place-items:center;border:2px dashed #4fd1c5;border-radius:18px;background:rgba(11,17,22,.72);color:#eef4f8;font:600 18px/1.3 system-ui,sans-serif;letter-spacing:.01em;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);pointer-events:none}
   #busy{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#0008;font-size:15px;z-index:20}
   #busy div{background:var(--panel);border:1px solid var(--line);padding:14px 20px;border-radius:10px;min-width:280px;text-align:center}
   #toast{position:fixed;top:60px;left:calc(50% + var(--side)/2);transform:translateX(-50%);background:#3a2a12;border:1px solid #6b5020;color:#ffd9a0;padding:8px 14px;border-radius:9px;display:none;z-index:15}

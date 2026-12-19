@@ -1,6 +1,7 @@
 // Slope Walk streaming terrain chunk worker (src/stream-worker.js)
 // Decodes GeoTIFF windows, mosaics a padded (N+3)x(N+3) height grid (1-cell border overlap for seamless heights & normals),
 // computes central-difference gradients, curvature (when active), hillshade/colour RGBA texture, and Three.js mesh buffers.
+try { importScripts('./dem-ascii.js'); } catch (e) {}
 let geoReady = false, geoErr = null;
 try {
   importScripts('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js');
@@ -33,6 +34,12 @@ async function readWorkerTile(spec, win, wantCell) {
   }
   const hit = cacheGet(spec.cacheKey);
   if (hit) return { ...hit, fromCache: true };
+  if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(spec.name || spec.file?.name)) {
+    const rec = await DEM_ASCII.readRaster(spec.file, spec.name || spec.file?.name);
+    const out = { data: rec.data, w: rec.w, h: rec.h, x0: rec.x0, x1: rec.x1, y0: rec.y0, y1: rec.y1, rx: rec.rx, ry: rec.ry, nd: null, bytes: rec.data.byteLength, fullKey: spec.baseKey + '|0' };
+    cachePut(out.fullKey, out);
+    return { ...out, fromCache: false };
+  }
   if (!geoReady) throw new Error('GeoTIFF worker unavailable: ' + (geoErr || 'offline'));
   const tiff = await GeoTIFF.fromBlob(spec.file);
   const base = await tiff.getImage();
