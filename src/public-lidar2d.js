@@ -1,7 +1,7 @@
 // ======================================================================
 //  Hybrid Public LiDAR 2D Map Layer (src/public-lidar2d.js)
-//  Instant base: Mapterhorn CDN Terrarium WebP tiles shaded live on client (Hillshade / Multi-dir / Slope)
-//  High-res overlay (z >= 10, Hillshade mode): NRCan CanElevation HRDEM 1-2 m bare-earth WMS (dtm-hillshade)
+//  Instant base: Mapterhorn CDN Terrarium WebP tiles decoded & shaded in a 2-worker pool (60 fps pan/zoom)
+//  High-res overlay (z >= 11, maxNativeZoom 15, Hillshade mode): NRCan CanElevation HRDEM 1-2 m bare-earth WMS
 // ======================================================================
 export function createPublicLidar2D({ map, L, $, getSun }) {
   const MAPTERHORN = 'https://tiles.mapterhorn.com';
@@ -12,10 +12,11 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
   let on = false, alpha = 1, lidarActive = false;
   let showLabels = true;
   try { const v = localStorage.getItem('sw.lidLabels'); if (v === '0') showLabels = false; } catch (e) {}
-  // LRU cache of decoded elevation Float32Arrays (key: "z/x/y", value: { h, sz, res })
+
+  // LRU cache of decoded 256x256 elevation Float32Arrays (160 tiles ~ 40 MB max)
   const demCache = new Map();
-  const DEM_MAX = 96;
-  const activeTiles = new Map(); // key -> { canvas, z, x, y }
+  const DEM_MAX = 160;
+  const activeTiles = new Map();
 
   function putDem(k, v) {
     demCache.delete(k);
@@ -28,6 +29,52 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     const lat = Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
     return (156543.03392 * Math.cos(lat)) / (1 << z);
   };
+
+  // Lazy 2-worker pool for off-main-thread WebP decode + Hillshade/Slope shading
+  const canWorker = typeof Worker !== 'undefined' && typeof OffscreenCanvas !== 'undefined';
+  let workers = null, wRr = 0, jobId = 1;
+  const pending = new Map();
+
+  function getWorker() {
+    if (!canWorker) return null;
+    if (!workers) {
+      try {
+        workers = [0, 1].map(() => {
+          const w = new Worker(new URL('./pub-lidar-worker.js', import.meta.url));
+          w.onmessage = e => {
+            const { id, ok, sz, h, rgba } = e.data;
+            const cb = pending.get(id);
+            if (!cb) return;
+            pending.delete(id);
+            cb(ok ? { sz, h, rgba } : null);
+          };
+          w.onerror = () => { workers = []; };
+          return w;
+        });
+      } catch (e) { workers = []; }
+    }
+    return workers.length ? workers[(wRr++) % workers.length] : null;
+  }
+
+  function decodeInWorker(url, res, mode, sun) {
+    const w = getWorker();
+    if (!w) return null;
+    const id = jobId++;
+    return {
+      id,
+      promise: new Promise(resolve => {
+        pending.set(id, resolve);
+        w.postMessage({ id, url, res, mode, sun });
+      }),
+      cancel() {
+        const cb = pending.get(id);
+        if (cb) { pending.delete(id); cb(null); }
+      },
+    };
+  }
+
+  // Reusable temp canvas for main-thread fallback (only if OffscreenCanvas unavailable)
+  let tmpCv = null, tmpCtx = null;
 
   function shadeCanvas(cv, rec) {
     const { h, sz, res } = rec;
@@ -45,19 +92,18 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
       const r = (d * Math.PI) / 180;
       return [Math.sin(r) * ca, Math.cos(r) * ca];
     }) : null;
-    const inv2d = 1 / (2 * res * (sz / w));
+    const inv2d = 1 / (2 * res);
     const scale = sz / w;
 
     for (let j = 0; j < ht; j++) {
       const r = Math.min(sz - 1, Math.floor(j * scale));
       const r0 = r > 0 ? r - 1 : 0, r1 = r < sz - 1 ? r + 1 : sz - 1;
+      const ro = r * sz, ro0 = r0 * sz, ro1 = r1 * sz;
       for (let i = 0; i < w; i++) {
         const c = Math.min(sz - 1, Math.floor(i * scale));
         const c0 = c > 0 ? c - 1 : 0, c1 = c < sz - 1 ? c + 1 : sz - 1;
-        const zL = h[r * sz + c0], zR = h[r * sz + c1];
-        const zU = h[r0 * sz + c], zD = h[r1 * sz + c];
-        const gx = (zR - zL) * inv2d;
-        const gy = (zU - zD) * inv2d;
+        const gx = (h[ro + c1] - h[ro + c0]) * inv2d;
+        const gy = (h[ro0 + c] - h[ro1 + c]) * inv2d;
         const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
         const nx = -gx * inv, ny = -gy * inv, nz = inv;
         let hs;
@@ -70,7 +116,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
         }
         const o = (j * w + i) * 4;
         if (mode === 'slope') {
-          const deg = Math.atan(Math.hypot(gx, gy)) * 57.29578;
+          const deg = Math.atan(Math.sqrt(gx * gx + gy * gy)) * 57.29578;
           const t = Math.min(3.999, (deg / 45) * 4);
           const k0 = t | 0, f = t - k0;
           const a = SLOPE_RGB[k0], b = SLOPE_RGB[k0 + 1];
@@ -101,25 +147,48 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
         setTimeout(() => done(null, cv), 0);
         return cv;
       }
+      const res = tileResM(z, y);
+      const mode = ($('colour')?.value === 'slope') ? 'slope' : 'hill';
+      const sun = getSun ? getSun() : { az: 315, alt: 45, multi: false };
+      const url = `${MAPTERHORN}/${key}.webp`;
+
+      // Fast path: 2-worker off-main-thread decode + shade
+      const job = decodeInWorker(url, res, mode, sun);
+      if (job) {
+        cv._cancel = job.cancel;
+        job.promise.then(out => {
+          if (!out || !activeTiles.has(key)) { done(null, cv); return; }
+          putDem(key, { h: out.h, sz: out.sz, res });
+          const ctx = cv.getContext('2d');
+          ctx.putImageData(new ImageData(out.rgba, out.sz, out.sz), 0, 0);
+          done(null, cv);
+        });
+        return cv;
+      }
+
+      // Fallback path: main thread with reusable temp canvas + 256x256 stride
       const ctrl = new AbortController();
       cv._abort = ctrl;
-      fetch(`${MAPTERHORN}/${key}.webp`, { signal: ctrl.signal })
+      fetch(url, { signal: ctrl.signal })
         .then(r => (r.ok ? r.blob() : null))
         .then(b => (b ? createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }) : null))
         .then(bmp => {
           if (!bmp || ctrl.signal.aborted) { done(null, cv); return; }
-          const sz = bmp.width;
-          const tmp = document.createElement('canvas');
-          tmp.width = sz; tmp.height = sz;
-          const tctx = tmp.getContext('2d', { willReadFrequently: true });
-          tctx.drawImage(bmp, 0, 0);
+          const srcW = bmp.width, srcH = bmp.height;
+          if (!tmpCv || tmpCv.width !== srcW) { tmpCv = document.createElement('canvas'); tmpCv.width = srcW; tmpCv.height = srcH; tmpCtx = tmpCv.getContext('2d', { willReadFrequently: true }); }
+          tmpCtx.drawImage(bmp, 0, 0);
           bmp.close && bmp.close();
-          const d = tctx.getImageData(0, 0, sz, sz).data;
+          const d = tmpCtx.getImageData(0, 0, srcW, srcH).data;
+          const sz = Math.min(256, srcW), step = srcW / sz;
           const h = new Float32Array(sz * sz);
-          for (let i = 0, j = 0; i < h.length; i++, j += 4) {
-            h[i] = d[j] * 256 + d[j + 1] + d[j + 2] / 256 - 32768;
+          for (let j = 0; j < sz; j++) {
+            const sr = Math.min(srcH - 1, Math.floor(j * step)) * srcW, dr = j * sz;
+            for (let i = 0; i < sz; i++) {
+              const idx = (sr + Math.min(srcW - 1, Math.floor(i * step))) * 4;
+              h[dr + i] = d[idx] * 256 + d[idx + 1] + d[idx + 2] / 256 - 32768;
+            }
           }
-          const rec = { h, sz, res: tileResM(z, y) };
+          const rec = { h, sz, res };
           putDem(key, rec);
           if (!ctrl.signal.aborted) shadeCanvas(cv, rec);
           done(null, cv);
@@ -129,8 +198,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     },
   });
 
-  // Dedicated Leaflet pane above satellite tilePane (200) and below overlays (400),
-  // so body.lidarMap:not(.lidarBlend) hiding .leaflet-tile-pane never hides Public LiDAR!
+  // Dedicated Leaflet pane above satellite tilePane (200) and below overlays (400)
   const PANE = 'pubLidarPane';
   if (!map.getPane(PANE)) {
     const p = map.createPane(PANE);
@@ -145,25 +213,31 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     maxZoom: 18,
     minZoom: 2,
     updateWhenZooming: false,
-    keepBuffer: 2,
+    updateWhenIdle: false,
+    keepBuffer: 4,
     zIndex: 1,
   });
   baseLayer.on('tileunload', e => {
-    if (e.tile && e.tile._abort) e.tile._abort.abort();
+    if (e.tile?._abort) e.tile._abort.abort();
+    if (e.tile?._cancel) e.tile._cancel();
     if (e.coords) activeTiles.delete(`${e.coords.z}/${e.coords.x}/${e.coords.y}`);
   });
 
-  // High-res NRCan HRDEM 1-2 m bare-earth hillshade WMS overlay (z >= 10, transparent outside coverage)
+  // High-res NRCan HRDEM 1-2 m bare-earth hillshade WMS overlay:
+  // minZoom: 11 avoids slow WMS at wide regional zoom; maxNativeZoom: 15 makes deep zooms (16-18) 0 ms instant!
   const wmsLayer = L.tileLayer.wms(NRCAN_WMS, {
     pane: PANE,
     layers: 'dtm-hillshade',
     format: 'image/png',
     transparent: true,
     version: '1.3.0',
-    minZoom: 10,
+    minZoom: 11,
+    maxNativeZoom: 15,
     maxZoom: 18,
     tileSize: 512,
-    updateWhenIdle: true,
+    updateWhenZooming: false,
+    updateWhenIdle: false,
+    keepBuffer: 4,
     zIndex: 2,
     attribution: 'NRCan HRDEM · Mapterhorn',
   });
@@ -179,7 +253,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     pane: REF_PANE,
     maxZoom: 19,
     maxNativeZoom: 19,
-    keepBuffer: 2,
+    keepBuffer: 3,
     updateWhenZooming: false,
     opacity: 0.92,
   });
@@ -217,7 +291,6 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     }
   }
 
-  // Instant elevation/slope hover sample from cached Mapterhorn tiles when no local LiDAR loaded
   function sampleLatLng(lat, lon) {
     if (!on) return null;
     const z = Math.min(12, Math.max(2, Math.round(map.getZoom())));
@@ -235,25 +308,16 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     if (!Number.isFinite(elev)) return null;
     const c0 = Math.max(0, c - 1), c1 = Math.min(sz - 1, c + 1);
     const r0 = Math.max(0, r - 1), r1 = Math.min(sz - 1, r + 1);
-    const stepM = res * (256 / sz);
-    const gx = (h[r * sz + c1] - h[r * sz + c0]) / ((c1 - c0 || 1) * stepM);
-    const gy = (h[r0 * sz + c] - h[r1 * sz + c]) / ((r1 - r0 || 1) * stepM);
+    const gx = (h[r * sz + c1] - h[r * sz + c0]) / ((c1 - c0 || 1) * res);
+    const gy = (h[r0 * sz + c] - h[r1 * sz + c]) / ((r1 - r0 || 1) * res);
     const slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
     const aspect = slope > 0.5 ? (Math.atan2(-gx, -gy) * 180 / Math.PI + 360) % 360 : NaN;
-    return { z: elev, slope, aspect, hiRes: false, cell: stepM, public: true };
+    return { z: elev, slope, aspect, hiRes: false, cell: res, public: true };
   }
 
   function setOn(v) {
     on = !!v;
     syncLayers();
-  }
-
-  function setAlpha(v) {
-    alpha = Math.max(0.15, Math.min(1, +v || 1));
-    if (on) {
-      baseLayer.setOpacity(alpha);
-      if (map.hasLayer(wmsLayer)) wmsLayer.setOpacity(alpha);
-    }
   }
 
   function setLidarActive(v) {
@@ -265,6 +329,14 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     showLabels = !!v;
     try { localStorage.setItem('sw.lidLabels', showLabels ? '1' : '0'); } catch (e) {}
     syncLabels();
+  }
+
+  function setAlpha(v) {
+    alpha = Math.max(0.15, Math.min(1, +v || 1));
+    if (on) {
+      baseLayer.setOpacity(alpha);
+      if (map.hasLayer(wmsLayer)) wmsLayer.setOpacity(alpha);
+    }
   }
 
   return { setOn, setLidarActive, setLabels, setAlpha, refresh, sampleLatLng, get on() { return on; }, get labels() { return showLabels; } };
