@@ -7632,10 +7632,9 @@ const LAYOUT = (() => {
   const paintLayers = (force = false) => {
     const chgHas = !!(CHG.files && CHG.files.length);
     const chgOn = $('colour').value === 'chg';
-    const phN = typeof PHOTOS !== 'undefined' ? PHOTOS.list.length : 0;
-    const phVis = typeof PHOTOS !== 'undefined' ? PHOTOS.visible : true;
-    const inN = typeof INSTR !== 'undefined' ? INSTR.stations.length : 0;
-    const inVis = typeof INSTR !== 'undefined' ? INSTR.visible : true;
+    let phN = 0, phVis = true, inN = 0, inVis = true;
+    try { phN = PHOTOS.list.length; phVis = PHOTOS.visible; } catch (e) {}
+    try { inN = INSTR.stations.length; inVis = INSTR.visible; } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
     const sig = [epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.public ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
     if (!force && sig === lastLyrSig) return;
@@ -7811,7 +7810,7 @@ const LAYOUT = (() => {
       paintLayers(true);
     }
   });
-  paintLayers(true);
+  setTimeout(() => paintLayers(true), 0);
   bL.addEventListener('click', () => paintLayers(true));
   setInterval(() => { if (!document.hidden && pL.classList.contains('on')) paintLayers(); }, 700);
   const pV = pnl('view', bV, 'View');
