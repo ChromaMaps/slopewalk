@@ -1207,18 +1207,117 @@ async function handleDropSiteOrInstr(file, append) {
   if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append });
   return loadKmz(file);
 }
+async function walkWebkitEntry(entry, prefix, out) {
+  if (entry.isFile) {
+    const file = await new Promise((res, rej) => entry.file(res, rej));
+    out.push({ name: file.name, path: prefix + file.name, file, getFile: async () => file });
+  } else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    while (true) {
+      const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const ch of batch) await walkWebkitEntry(ch, prefix + entry.name + '/', out);
+    }
+  }
+}
 addEventListener('drop', async e => {
   if (!hasDropFiles(e)) return;
   e.preventDefault(); e.stopPropagation();
   dragDepth = 0; document.body.classList.remove('dragging');
-  const all = [...(e.dataTransfer.files || [])];
-  const siteFiles = all.filter(f => /\.(km[lz]|csv|tsv)$/i.test(f.name));
+  const items = [...(e.dataTransfer.items || [])];
+  const plainFiles = [...(e.dataTransfer.files || [])];
+
+  // 1) Check for dropped directories first (modern FileSystemDirectoryHandle, with webkitGetAsEntry fallback)
+  const dirHandles = [];
+  const webkitDirs = [];
+  if (items.length) {
+    for (const it of items) {
+      if (it.kind !== 'file') continue;
+      if (typeof it.getAsFileSystemHandle === 'function') {
+        try {
+          const h = await it.getAsFileSystemHandle();
+          if (h && h.kind === 'directory') { dirHandles.push(h); continue; }
+        } catch (_) {}
+      }
+      if (typeof it.webkitGetAsEntry === 'function') {
+        const ent = it.webkitGetAsEntry();
+        if (ent && ent.isDirectory) webkitDirs.push(ent);
+      }
+    }
+  }
+
+  for (const dir of dirHandles) {
+    const tifEntries = [];
+    await walkHandle(dir, '', tifEntries);
+    if (tifEntries.length) {
+      if (!INDEX && !T) {
+        kv.set('dir', dir).catch(() => {});
+        await openDirHandle(dir);
+      } else if (typeof CHG !== 'undefined') {
+        kv.set('cmpDir', dir).catch(() => {});
+        $('colour').value = 'chg';
+        await CHG.openHandle(dir);
+        toast(`Loaded “${dir.name}” for Change Detection`, 2600);
+      }
+      continue;
+    }
+    // Check if dropped folder holds JPEG field photos
+    const jpgs = [];
+    const walkJpg = async (d) => {
+      for await (const [n, h] of d.entries()) {
+        if (h.kind === 'directory') await walkJpg(h);
+        else if (/\.jpe?g$/i.test(n)) jpgs.push(await h.getFile());
+      }
+    };
+    try { await walkJpg(dir); } catch (_) {}
+    if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
+      await PHOTOS.loadFiles(jpgs);
+      continue;
+    }
+    toast(`No GeoTIFFs or photos found in “${dir.name}”`, 2600);
+  }
+
+  for (const ent of webkitDirs) {
+    busy(`Scanning “${ent.name}”…`); await tick();
+    const allEnt = [];
+    try { await walkWebkitEntry(ent, '', allEnt); } catch (_) {}
+    busy(null);
+    const tifs = allEnt.filter(x => /\.tiff?$/i.test(x.name));
+    if (tifs.length) {
+      if (!INDEX && !T) await indexEntries(tifs, ent.name);
+      else if (typeof CHG !== 'undefined') {
+        $('colour').value = 'chg';
+        CHG.takeEntries(tifs, ent.name);
+        toast(`Loaded “${ent.name}” for Change Detection`, 2600);
+      }
+      continue;
+    }
+    const jpgs = allEnt.filter(x => /\.jpe?g$/i.test(x.name)).map(x => x.file);
+    if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
+      await PHOTOS.loadFiles(jpgs);
+      continue;
+    }
+  }
+  if (dirHandles.length || webkitDirs.length) return;
+
+  // 2) Dropped individual/multiple files: KMZ/KML/CSV, GeoTIFFs (1st = Primary, 2nd = auto Change Detection), or JPEGs
+  const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv)$/i.test(f.name));
   if (siteFiles.length) {
     for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], i > 0);
-    return;
   }
-  const f = all.filter(f => /\.tiff?$/i.test(f.name));
-  if (f.length) loadFiles(f);
+  const tifs = plainFiles.filter(f => /\.tiff?$/i.test(f.name));
+  if (tifs.length) {
+    if (!INDEX && !T) await loadFiles(tifs);
+    else if (typeof CHG !== 'undefined') {
+      $('colour').value = 'chg';
+      CHG.loadFiles(tifs);
+      toast(`Loaded ${tifs.length} tile${tifs.length > 1 ? 's' : ''} for Change Detection`, 2600);
+    }
+  }
+  const jpgs = plainFiles.filter(f => /\.jpe?g$/i.test(f.name));
+  if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
+    await PHOTOS.loadFiles(jpgs);
+  }
 }, true);
 async function loadFiles(files) {
   if (loading) return toast('Still loading — one moment.', 1500);
@@ -2738,7 +2837,7 @@ const CHG = (() => {
   }
   // the crosshair / cursor readout: change at that spot
   function at(E, N) { if (!T || !T.CH || $('colour').value !== 'chg') return NaN; const c = Math.floor((E - T.x0) / T.cell), r = Math.floor((T.y1 - N) / T.cell); if (c < 0 || r < 0 || c >= T.nx || r >= T.ny) return NaN; return view()[r * T.nx + c] * C.sign; }
-  return Object.assign(C, { compute, ensureIndexed: indexCmpFiles, hitsIn, prepareView, coregAsync, runViewAsync, runViewRgbaAsync, fileOf, pathOf, legend, wire, at, stats, view, probe, probeAt, arm, clearProbe, get armed() { return armed; }, pick: k => (k === 'dir' ? pickDir() : inF.click()), reopenSaved });
+  return Object.assign(C, { compute, ensureIndexed: indexCmpFiles, hitsIn, prepareView, coregAsync, runViewAsync, runViewRgbaAsync, fileOf, pathOf, legend, wire, at, stats, view, probe, probeAt, arm, clearProbe, get armed() { return armed; }, pick: k => (k === 'dir' ? pickDir() : inF.click()), reopenSaved, openHandle: openCmpHandle, loadFiles: take, takeEntries });
 })();
 // snow cover on the terrain: settles where the ground is gentle (from the true, unexaggerated normal), thins out on
 // steep faces, with a broken edge; it covers the colour map but the lighting still shows the relief
@@ -7285,7 +7384,7 @@ const LAYOUT = (() => {
   const top = h('header', { id: 'top' });
   top.appendChild(h('div', { class: 'brand' }, '<svg width="20" height="20" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 24 L10 12 L15 18 L21 8 L28 24 Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>Slope Walk'));
   const btn = (id, ico, text, title) => { const b = h('button', { id, class: 'gb', type: 'button', title: title || text, 'aria-label': text }, ICO[ico] + `<span class="t">${text}</span>`); top.appendChild(b); return b; };
-  const bL = btn('tLidar', 'folder', 'Load LiDAR');
+  const bL = btn('tLidar', 'folder', 'Layers');
   const bM = btn('tMap', 'map', 'Map', 'Map (M)');
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Mode' });
   document.querySelectorAll('#bar [data-mode]').forEach(b => { seg.appendChild(b); b.addEventListener('click', () => b.blur()); });
@@ -8309,9 +8408,9 @@ const PHOTOS = (() => {
     rec.thumb = c; return tex;
   }
 
-  // ---------- load a folder ----------
-  inp.onchange = async e => {
-    const files = [...e.target.files].filter(f => /\.jpe?g$/i.test(f.name)); e.target.value = '';
+  // ---------- load a folder or dropped JPEG files ----------
+  async function loadPhotoFiles(rawFiles) {
+    const files = [...rawFiles].filter(f => /\.jpe?g$/i.test(f.name));
     if (!files.length) { $('phStat').textContent = 'No JPEG photos in that folder.'; return; }
     clear(); let n = 0, noGps = 0; const run = ++linkGen; reading = true;
     await pool(files, 6, async f => {                   // a few reads in flight at once: slow storage (phones, synced folders) costs one wait, not one per photo
@@ -8328,7 +8427,8 @@ const PHOTOS = (() => {
     $('phShow').classList.remove('hidden');
     await place();
     if (!T && list.length) toast('Photos linked. Load LiDAR around them to see the bubbles (click one in the list).', 4000);
-  };
+  }
+  inp.onchange = e => { const fs = [...e.target.files]; e.target.value = ''; loadPhotoFiles(fs); };
   $('phOpen').onclick = e => { e.currentTarget.blur(); inp.click(); };
   // top/2024/Site A/IMG.jpg → year 2024, site "Site A". A year folder anywhere in the path counts; otherwise the photo's own date.
   function where(f, x) {
@@ -8782,7 +8882,7 @@ const PHOTOS = (() => {
     });
   }
   LAYOUT.dots(() => shown ? list.filter(r => r.in).map(r => [r.E, r.N, 4, r.aerial ? '#bfe3ff' : '#ffffff', '#0009']) : []);
-  return { frame, syncStream, get active() { return performance.now() / 1000 < activeT || (shown && onScreen > 0 && !!T); }, get list() { return list; }, open, exif, aimOpen, padView, camStep, get viewing() { return cur >= 0; } };
+  return { frame, syncStream, loadFiles: loadPhotoFiles, get active() { return performance.now() / 1000 < activeT || (shown && onScreen > 0 && !!T); }, get list() { return list; }, open, exif, aimOpen, padView, camStep, get viewing() { return cur >= 0; } };
 })();
 // ======================================================================
 //  TAPE: a measuring tape. Click points on the ground in any view, or pull it out in walk mode: it's anchored at your
