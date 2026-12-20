@@ -3948,7 +3948,8 @@ function sunChanged() {
     if (T && $('colour').value !== 'img') {
       applyColour($('colour').value);
       if (typeof STREAM !== 'undefined') STREAM.recolorAll();
-    } else if (typeof LMAP !== 'undefined' && LMAP.on) {
+    }
+    if (typeof LMAP !== 'undefined' && LMAP.on) {
       LMAP.refresh();
     }
   }, 85);

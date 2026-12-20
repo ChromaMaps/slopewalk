@@ -266,10 +266,13 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
 
   function syncLayers() {
     const isSlope = $('colour')?.value === 'slope';
+    const sun = getSun ? getSun() : { az: 315, alt: 45, multi: false };
+    const customSun = !!sun.multi || Math.abs((sun.az ?? 315) - 315) > 5 || Math.abs((sun.alt ?? 45) - 45) > 5;
     if (on) {
       if (!map.hasLayer(baseLayer)) baseLayer.addTo(map);
       baseLayer.setOpacity(alpha);
-      if (!isSlope) {
+      // Show NRCan 1-2 m fixed-sun WMS in default Hillshade mode; hide in Slope or custom Sun mode so live client shading shows!
+      if (!isSlope && !customSun) {
         if (!map.hasLayer(wmsLayer)) wmsLayer.addTo(map);
         wmsLayer.setOpacity(alpha);
       } else if (map.hasLayer(wmsLayer)) {
@@ -293,26 +296,37 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
 
   function sampleLatLng(lat, lon) {
     if (!on) return null;
-    const z = Math.min(12, Math.max(2, Math.round(map.getZoom())));
-    const n = 1 << z;
-    const xf = ((lon + 180) / 360) * n;
+    const zBase = Math.min(12, Math.max(2, Math.floor(map.getZoom())));
+    const tryZ = [zBase, zBase - 1, zBase + 1];
+    for (let z = zBase - 2; z >= 2; z--) tryZ.push(z);
     const latR = (lat * Math.PI) / 180;
-    const yf = ((1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2) * n;
-    const tx = Math.floor(xf), ty = Math.floor(yf);
-    const rec = demCache.get(`${z}/${tx}/${ty}`);
-    if (!rec) return null;
-    const { h, sz, res } = rec;
-    const c = Math.max(0, Math.min(sz - 1, Math.floor((xf - tx) * sz)));
-    const r = Math.max(0, Math.min(sz - 1, Math.floor((yf - ty) * sz)));
-    const elev = h[r * sz + c];
-    if (!Number.isFinite(elev)) return null;
-    const c0 = Math.max(0, c - 1), c1 = Math.min(sz - 1, c + 1);
-    const r0 = Math.max(0, r - 1), r1 = Math.min(sz - 1, r + 1);
-    const gx = (h[r * sz + c1] - h[r * sz + c0]) / ((c1 - c0 || 1) * res);
-    const gy = (h[r0 * sz + c] - h[r1 * sz + c]) / ((r1 - r0 || 1) * res);
-    const slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
-    const aspect = slope > 0.5 ? (Math.atan2(-gx, -gy) * 180 / Math.PI + 360) % 360 : NaN;
-    return { z: elev, slope, aspect, hiRes: false, cell: res, public: true };
+    const yfNorm = (1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2;
+    const xfNorm = (lon + 180) / 360;
+    for (const z of tryZ) {
+      if (z < 2 || z > 12) continue;
+      const n = 1 << z;
+      const xf = xfNorm * n, yf = yfNorm * n;
+      const tx = Math.floor(xf), ty = Math.floor(yf);
+      const rec = demCache.get(`${z}/${tx}/${ty}`);
+      if (!rec) continue;
+      const { h, sz, res } = rec;
+      const u = (xf - tx) * sz - 0.5, v = (yf - ty) * sz - 0.5;
+      const c0 = Math.max(0, Math.min(sz - 1, Math.floor(u)));
+      const r0 = Math.max(0, Math.min(sz - 1, Math.floor(v)));
+      const c1 = Math.min(sz - 1, c0 + 1), r1 = Math.min(sz - 1, r0 + 1);
+      const fx = Math.max(0, Math.min(1, u - c0)), fy = Math.max(0, Math.min(1, v - r0));
+      const z00 = h[r0 * sz + c0], z10 = h[r0 * sz + c1], z01 = h[r1 * sz + c0], z11 = h[r1 * sz + c1];
+      const elev = (z00 * (1 - fx) + z10 * fx) * (1 - fy) + (z01 * (1 - fx) + z11 * fx) * fy;
+      if (!Number.isFinite(elev)) continue;
+      const cl = Math.max(0, c0 - 1), cr = Math.min(sz - 1, c0 + 1);
+      const ru = Math.max(0, r0 - 1), rd = Math.min(sz - 1, r0 + 1);
+      const gx = (h[r0 * sz + cr] - h[r0 * sz + cl]) / ((cr - cl || 1) * res);
+      const gy = (h[ru * sz + c0] - h[rd * sz + c0]) / ((rd - ru || 1) * res);
+      const slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
+      const aspect = slope > 0.5 ? (Math.atan2(-gx, -gy) * 180 / Math.PI + 360) % 360 : NaN;
+      return { z: elev, slope, aspect, hiRes: false, cell: res, public: true };
+    }
+    return null;
   }
 
   function setOn(v) {

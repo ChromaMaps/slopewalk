@@ -467,7 +467,7 @@ export function createLidar2D(ctx) {
     function toggle(force) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
-        if (!getINDEX() && !getT()) { toast('Open a LiDAR folder first to plot a profile', 2200); return; }
+        if (!getINDEX() && !getT() && !(PUB_LIDAR && PUB_LIDAR.on)) { toast('Open a LiDAR folder or switch to Public LiDAR first', 2200); return; }
         BOX2D.cancel();
         if (MEAS2D) MEAS2D.cancel();
         if (ZBOX) ZBOX.cancel();
