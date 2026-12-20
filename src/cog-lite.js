@@ -93,7 +93,36 @@ export async function cacheStats() {
 }
 // For tests: put/get through the cache, and a smaller limit.
 export const _cache = { put: cachePut, get: cacheGet, setBudget: b => { budget = b; }, index, trim };
+// Share a bounded working set across overlapping windows and COGs.
+// The disk cache still holds compressed data. Decoded pixels are read-only.
+const decoded = new Map(), decoding = new Map();
+const pixelBudget = (globalThis.navigator?.deviceMemory <= 4 ? 12 : 32) * 1048576;
+let pixelBytes = 0;
+function hotPixels(key) {
+  const hit = decoded.get(key);
+  if (hit) { decoded.delete(key); decoded.set(key, hit); }
+  return hit;
+}
+function pixelsFor(key, decode) {
+  const hit = hotPixels(key) || decoding.get(key);
+  if (hit) return hit;
+  const promise = decode().then(px => {
+    if (decoding.get(key) === promise && px.byteLength <= pixelBudget) {
+      decoded.set(key, px);
+      pixelBytes += px.byteLength;
+      while (pixelBytes > pixelBudget) {
+        const oldest = decoded.keys().next().value;
+        pixelBytes -= decoded.get(oldest).byteLength;
+        decoded.delete(oldest);
+      }
+    }
+    return px;
+  }).finally(() => { if (decoding.get(key) === promise) decoding.delete(key); });
+  decoding.set(key, promise);
+  return promise;
+}
 export async function clearCache() {
+  decoded.clear(); decoding.clear(); pixelBytes = 0;
   clearTimeout(flushT);
   if (typeof caches !== 'undefined') await caches.delete(CACHE_NAME);
   cacheP = null; indexP = null;
@@ -118,7 +147,11 @@ export class Cog {
         parts.forEach((b, k) => { if (b.length === BLOCK) cachePut(this.url, `b${s + k}`, b.slice()); });
         return parts;
       })();
-      for (let k = 0; k < n; k++) this.blocks.set(s + k, p.then(a => a[k]));
+      for (let k = 0; k < n; k++) {
+        const part = p.then(a => a[k]);
+        this.blocks.set(s + k, part);
+        part.catch(() => { if (this.blocks.get(s + k) === part) this.blocks.delete(s + k); });
+      }
       i = j + 1;
     }
     const parts = await Promise.all(Array.from({ length: b1 - b0 + 1 }, (_, k) => this.blocks.get(b0 + k)));
@@ -226,7 +259,7 @@ export class Cog {
   // Read pixel window [x0, x1) Ã— [y0, y1) of a level as Float32Array (nodata as NaN).
   async read(l, x0, y0, x1, y1, { onBytes, onTotal } = {}) {
     x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(l.w, x1); y1 = Math.min(l.h, y1);
-    const W = x1 - x0, H = y1 - y0, out = new Float32Array(Math.max(0, W * H)).fill(NaN);
+    const W = x1 - x0, H = y1 - y0, out = new Float32Array(W > 0 && H > 0 ? W * H : 0).fill(NaN);
     if (W <= 0 || H <= 0) return { data: out, w: 0, h: 0 };
     const tx0 = Math.floor(x0 / l.tw), tx1 = Math.floor((x1 - 1) / l.tw), ty0 = Math.floor(y0 / l.th), ty1 = Math.floor((y1 - 1) / l.th);
     if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 4096) throw new Error('Window too large');
@@ -239,11 +272,16 @@ export class Cog {
     }
     // Tiles already on disk; the rest are fetched, with neighbours merged into requests of up to 4 MB
     // (gap up to 256 KB): several mid-size requests ride out a slow one better than one big one.
-    const hits = await Promise.all(tiles.map(t => cacheGet(this.url, `t${t.off}-${t.len}`, t.len)));
+    const hits = await Promise.all(tiles.map(t => {
+      t.key = this.url + '|' + t.off + '-' + t.len;
+      t.pixels = hotPixels(t.key);
+      return t.pixels ? null : cacheGet(this.url, `t${t.off}-${t.len}`, t.len);
+    }));
     const todo = [], waits = [];
     tiles.forEach((t, i) => {
+      if (t.pixels) return;
       if (hits[i]) t.bytes = hits[i];
-      else if (this.pending.has(t.off)) waits.push(this.pending.get(t.off).then(b => { t.bytes = b; }));   // another read is fetching it
+      else if (this.pending.has(t.off)) waits.push(this.pending.get(t.off).then(b => decodeInto(t, b)));   // another read is fetching it
       else todo.push(t);
     });
     onTotal?.(todo.reduce((a, t) => a + t.len, 0), tiles.reduce((a, t) => a + t.len, 0));
@@ -261,13 +299,13 @@ export class Cog {
         this.pending.set(t.off, p); p.finally(() => this.pending.delete(t.off)).catch(() => {});
       }
     }
-    await Promise.all(waits);
+
     const le = this.le, bpp = l.bps / 8;
     // Big windows decode on a pool of helper threads; small ones here (a message costs more than a tile or two).
     const usePool = tiles.length >= 6;
     const decodeInto = async (t, src) => {
         const job = { src, comp: l.comp, size: l.tw * l.th * bpp, pred: l.pred, tw: l.tw, th: l.th, bpp, le };
-        const px = usePool ? await decodePooled(job) : await decodeTile(job);
+        const px = t.pixels || await pixelsFor(t.key, () => usePool ? decodePooled(job) : decodeTile(job));
         const ax = t.tx * l.tw, ay = t.ty * l.th, nd = this.nodata;
         const sx0 = Math.max(x0, ax), sx1 = Math.min(x1, ax + l.tw), sy0 = Math.max(y0, ay), sy1 = Math.min(y1, ay + l.th);
         if (l.sf === 3 && l.bps === 32 && le === HOST_LE && px.byteOffset % 4 === 0) {   // float32 in host order: read in place
@@ -289,7 +327,8 @@ export class Cog {
         }
     };
     await Promise.all([
-      ...tiles.filter(t => t.bytes).map(t => decodeInto(t, t.bytes)),
+      ...waits,
+      ...tiles.filter(t => t.pixels || t.bytes).map(t => decodeInto(t, t.bytes)),
       ...runs.map(async r => {
         const buf = await r.data;
         await Promise.all(r.tiles.map(t => {

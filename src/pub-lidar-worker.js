@@ -61,13 +61,21 @@ function shade(h, sz, res, mode, sun) {
   return rgba;
 }
 
+const active = new Map();
 self.onmessage = async e => {
+  if (e.data.cancel != null) {
+    active.get(e.data.cancel)?.abort();
+    return;
+  }
   const { id, url, res, mode, sun } = e.data;
+  const controller = new AbortController();
+  active.set(id, controller);
   try {
-    const r = await fetch(url);
+    const r = await fetch(url, { signal: controller.signal });
     if (!r.ok) { self.postMessage({ id, ok: false }); return; }
     const blob = await r.blob();
     const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    if (controller.signal.aborted) { bmp.close?.(); return; }
     const srcW = bmp.width, srcH = bmp.height;
     const ctx = ensureCanvas(srcW);
     ctx.drawImage(bmp, 0, 0);
@@ -88,6 +96,6 @@ self.onmessage = async e => {
     const rgba = shade(h, sz, res, mode, sun);
     self.postMessage({ id, ok: true, sz, h, rgba }, [h.buffer, rgba.buffer]);
   } catch (err) {
-    self.postMessage({ id, ok: false });
-  }
+    if (!controller.signal.aborted) self.postMessage({ id, ok: false });
+  } finally { active.delete(id); }
 };

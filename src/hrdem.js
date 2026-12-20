@@ -63,6 +63,14 @@ async function findHrdemTiles(collection, ll) {
   }));
 }
 
+// Start both catalogues together, but never block a 1 m read on 2 m results.
+async function bestHrdem(ll) {
+  const fine = findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []);
+  const coarse = findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []);
+  const tiles = await fine;
+  return tiles.length ? {tiles, native: 1} : {tiles: await coarse, native: 2};
+}
+
 function openCog(href) {
   if (cogCache.has(href)) return cogCache.get(href);
   const p = Cog.open(href).then(c => ({
@@ -119,12 +127,18 @@ function warpGrid(x0, y1, nx, ny, cell, fn, C = 32) {
     const k = 2 * (b * (C + 1) + a);
     ctl[k] = x; ctl[k + 1] = y;
   }
+  // Column indices and interpolation weights repeat on every row.
+  const cols = new Uint32Array(nx), weights = new Float64Array(nx);
+  for (let i = 0; i < nx; i++) {
+    const fx = nx > 1 ? i / (nx - 1) * C : 0;
+    cols[i] = Math.min(C - 1, Math.floor(fx));
+    weights[i] = fx - cols[i];
+  }
   for (let j = 0; j < ny; j++) {
     const fy = ny > 1 ? j / (ny - 1) * C : 0;
     const b = Math.min(C - 1, Math.floor(fy)), ty = fy - b;
     for (let i = 0; i < nx; i++) {
-      const fx = nx > 1 ? i / (nx - 1) * C : 0;
-      const a = Math.min(C - 1, Math.floor(fx)), tx = fx - a;
+      const a = cols[i], tx = weights[i];
       const k0 = 2 * (b * (C + 1) + a), k1 = k0 + 2 * (C + 1), o = 2 * (j * nx + i);
       out[o] = (ctl[k0] * (1 - tx) + ctl[k0 + 2] * tx) * (1 - ty) + (ctl[k1] * (1 - tx) + ctl[k1 + 2] * tx) * ty;
       out[o + 1] = (ctl[k0 + 1] * (1 - tx) + ctl[k0 + 3] * tx) * (1 - ty) + (ctl[k1 + 1] * (1 - tx) + ctl[k1 + 3] * tx) * ty;
@@ -250,11 +264,7 @@ export function prefetchPublicDem(lat, lon, radius = 500) {
     const [E, N] = proj4('EPSG:4326', crsStr, [lon, lat]);
     const R = Math.max(150, Math.min(2500, +radius || 500));
     const { ll } = frameRingBounds(crsStr, E - R, N - R, E + R, N + R, 0);
-    Promise.all([
-      findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []),
-      findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []),
-    ]).then(([t1, t2]) => {
-      const list = t1.length ? t1 : t2;
+    bestHrdem(ll).then(({tiles: list}) => {
       for (const t of list.slice(0, 4)) openCog(t.href).catch(() => {});
     }).catch(() => {});
   } catch (e) {}
@@ -275,12 +285,12 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
   if (ca) {
     onStatus('Checking public HRDEM LiDAR…');
     try {
-      const [t1, t2] = await Promise.all([
-        findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []),
-        findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []),
-      ]);
-      if (t1.length) { tiles = t1; native = 1; source = 'Public HRDEM 1 m (NRCan)'; }
-      else if (t2.length) { tiles = t2; native = 2; source = 'Public HRDEM 2 m (NRCan)'; }
+      const best = await bestHrdem(ll);
+      if (best.tiles.length) {
+        tiles = best.tiles;
+        native = best.native;
+        source = 'Public HRDEM ' + native + ' m (NRCan)';
+      }
     } catch (err) {
       console.warn('NRCan STAC unavailable, falling back to terrain tiles:', err);
     }
@@ -393,11 +403,7 @@ export async function loadPublicChunk({ x0, y0, size, cell, epsg }) {
   let hits = 0;
   if (ca) {
     try {
-      const [t1, t2] = await Promise.all([
-        findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []),
-        findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []),
-      ]);
-      const tiles = t1.length ? t1 : t2;
+      const {tiles} = await bestHrdem(ll);
       if (tiles.length) {
         const { lcc } = frameRingBounds(crsStr, x0, y0, x1, y1, cell * 2);
         const samplers = (await Promise.all(tiles.map(t => readCogWindow(t.href, lcc, cell).catch(() => null)))).filter(Boolean);

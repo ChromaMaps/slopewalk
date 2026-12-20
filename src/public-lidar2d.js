@@ -17,6 +17,17 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
   const demCache = new Map();
   const DEM_MAX = 160;
   const activeTiles = new Map();
+  // Keep recent shaded pixels separately from the elevation grid (at most 10 MiB).
+  const shaded = new Map();
+  const styleKey = (mode, sun) => [mode, sun.az ?? 315, sun.alt ?? 45, !!sun.multi].join('/');
+  function currentStyle() {
+    return styleKey($('colour')?.value === 'slope' ? 'slope' : 'hill', getSun?.() || {});
+  }
+  function remember(key, style, image) {
+    shaded.delete(key);
+    shaded.set(key, { style, image });
+    if (shaded.size > 40) shaded.delete(shaded.keys().next().value);
+  }
 
   function putDem(k, v) {
     demCache.delete(k);
@@ -41,7 +52,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
       try {
         const nW = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
         workers = Array.from({ length: nW }, () => {
-          const w = new Worker(new URL('./pub-lidar-worker.js', import.meta.url));
+          const w = new Worker(new URL('./pub-lidar-worker.js?v=2', import.meta.url));
           w.onmessage = e => {
             const { id, ok, sz, h, rgba } = e.data;
             const cb = pending.get(id);
@@ -49,7 +60,12 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
             pending.delete(id);
             cb(ok ? { sz, h, rgba } : null);
           };
-          w.onerror = () => { workers = []; };
+          w.onerror = w.onmessageerror = () => {
+            for (const worker of workers || []) worker.terminate();
+            workers = [];
+            for (const resolve of pending.values()) resolve(null);
+            pending.clear();
+          };
           return w;
         });
       } catch (e) { workers = []; }
@@ -69,7 +85,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
       }),
       cancel() {
         const cb = pending.get(id);
-        if (cb) { pending.delete(id); cb(null); }
+        if (cb) { pending.delete(id); cb(null); w.postMessage({cancel: id}); }
       },
     };
   }
@@ -77,7 +93,16 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
   // Reusable temp canvas for main-thread fallback (only if OffscreenCanvas unavailable)
   let tmpCv = null, tmpCtx = null;
 
-  function shadeCanvas(cv, rec) {
+  function shadeCanvas(cv, rec, key) {
+    const style = currentStyle();
+    if (cv._shadeStyle === style) return;
+    const hit = shaded.get(key);
+    if (hit?.style === style) {
+      cv.getContext('2d').putImageData(hit.image, 0, 0);
+      cv._shadeStyle = style;
+      remember(key, style, hit.image);
+      return;
+    }
     const { h, sz, res } = rec;
     const w = cv.width, ht = cv.height;
     const ctx = cv.getContext('2d');
@@ -133,6 +158,8 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
       }
     }
     ctx.putImageData(img, 0, 0);
+    cv._shadeStyle = style;
+    remember(key, style, img);
   }
 
   const MapterhornLayer = L.GridLayer.extend({
@@ -144,7 +171,8 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
       activeTiles.set(key, { cv, z, x, y });
       const hit = demCache.get(key);
       if (hit) {
-        shadeCanvas(cv, hit);
+        putDem(key, hit);
+        shadeCanvas(cv, hit, key);
         setTimeout(() => done(null, cv), 0);
         return cv;
       }
@@ -154,14 +182,22 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
       const url = `${MAPTERHORN}/${key}.webp`;
 
       // Fast path: 2-worker off-main-thread decode + shade
-      const job = decodeInWorker(url, res, mode, sun);
+      const job = decodeInWorker(url, res, mode, {...sun});
       if (job) {
+        const requestedStyle = styleKey(mode, sun);
         cv._cancel = job.cancel;
         job.promise.then(out => {
-          if (!out || !activeTiles.has(key)) { done(null, cv); return; }
+          if (activeTiles.get(key)?.cv !== cv) return;
+          if (!out) { done(null, cv); return; }
           putDem(key, { h: out.h, sz: out.sz, res });
-          const ctx = cv.getContext('2d');
-          ctx.putImageData(new ImageData(out.rgba, out.sz, out.sz), 0, 0);
+          const style = requestedStyle;
+          if (style !== currentStyle()) shadeCanvas(cv, demCache.get(key), key);
+          else {
+            const img = new ImageData(out.rgba, out.sz, out.sz);
+            cv.getContext('2d').putImageData(img, 0, 0);
+            cv._shadeStyle = style;
+            remember(key, style, img);
+          }
           done(null, cv);
         });
         return cv;
@@ -191,7 +227,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
           }
           const rec = { h, sz, res };
           putDem(key, rec);
-          if (!ctrl.signal.aborted) shadeCanvas(cv, rec);
+          if (!ctrl.signal.aborted) shadeCanvas(cv, rec, key);
           done(null, cv);
         })
         .catch(() => done(null, cv));
@@ -216,12 +252,16 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     updateWhenZooming: false,
     updateWhenIdle: false,
     keepBuffer: 4,
+    updateInterval: 100,
     zIndex: 1,
   });
   baseLayer.on('tileunload', e => {
     if (e.tile?._abort) e.tile._abort.abort();
     if (e.tile?._cancel) e.tile._cancel();
-    if (e.coords) activeTiles.delete(`${e.coords.z}/${e.coords.x}/${e.coords.y}`);
+    if (e.coords) {
+      const key = `${e.coords.z}/${e.coords.x}/${e.coords.y}`;
+      if (activeTiles.get(key)?.cv === e.tile) activeTiles.delete(key);
+    }
   });
 
   // High-res NRCan HRDEM 1-2 m bare-earth hillshade WMS overlay:
@@ -238,7 +278,8 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     tileSize: 512,
     updateWhenZooming: false,
     updateWhenIdle: false,
-    keepBuffer: 1,
+    keepBuffer: 2,
+    updateInterval: 120,
     zIndex: 2,
     attribution: 'NRCan HRDEM · Mapterhorn',
   });
@@ -289,13 +330,27 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     syncLabels();
   }
 
+  let paintFrame = 0;
   function refresh() {
     if (!on) return;
     syncLayers();
-    for (const [key, entry] of activeTiles) {
-      const rec = demCache.get(key);
-      if (rec && entry.cv) shadeCanvas(entry.cv, rec);
+    // Coalesce rapid sun changes and yield between expensive groups of tiles.
+    if (paintFrame) cancelAnimationFrame(paintFrame);
+    const style = currentStyle();
+    const queue = [...activeTiles].filter(([, entry]) => entry.cv._shadeStyle !== style);
+    function paint() {
+      paintFrame = 0;
+      if (!on) return;
+      const end = performance.now() + 5;
+      while (queue.length) {
+        const [key, entry] = queue.shift();
+        const rec = demCache.get(key);
+        if (rec && activeTiles.get(key) === entry) shadeCanvas(entry.cv, rec, key);
+        if (performance.now() >= end) break;
+      }
+      if (queue.length) paintFrame = requestAnimationFrame(paint);
     }
+    if (queue.length) paintFrame = requestAnimationFrame(paint);
   }
 
   function sampleLatLng(lat, lon) {

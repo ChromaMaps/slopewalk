@@ -126,11 +126,13 @@ export function createStream(ctx) {
     if (ch.imgTex) ch.imgTex.dispose();
     if (ch.miniCv) { ch.miniCv.width = 0; ch.miniCv.height = 0; ch.miniCv = null; }
     if (ch.state === 'ready') readyCount = Math.max(0, readyCount - 1);
+    ch.windowPromise = null;
     ch.H = ch.GX = ch.GY = ch.C = ch.rgba = ch.mesh = ch.tex = ch.imgTex = ch.imgMeta = null;
   }
 
   function clearChunks(keepMeshVisible = true) {
     epoch++;
+    ahead = null;
     inflight = null;
     clearTimeout(covTimer);
     for (const ch of chunks.values()) disposeChunk(ch);
@@ -325,12 +327,28 @@ export function createStream(ctx) {
     pump();
   }
 
+  // Retain a padded elevation window only for its chunk lifetime. Upgrading
+  // the mesh detail doesn't change the source samples.
+  let ahead = null;
+  function publicWindow(ch) {
+    const epsg = getWORK_EPSG();
+    const key = [epsg, S, cell].join('/');
+    if (ch.windowKey === key && ch.windowPromise) return ch.windowPromise;
+    const padding = cell * 2;
+    ch.windowKey = key;
+    const p = loadPublicChunk({ x0: ch.ix * S - padding, y0: ch.iy * S - padding,
+      size: S + 2 * padding, cell, epsg });
+    ch.windowPromise = p;
+    p.catch(() => { if (ch.windowPromise === p) ch.windowPromise = null; });
+    return p;
+  }
+
   async function pump() {
     if (inflight || !streaming()) return;
     const f = focusEN(); if (!f) return;
     const [E, N] = f, curIx = Math.floor(E / S), curIy = Math.floor(N / S);
     const lookE = E + velE * 6, lookN = N + velN * 6;
-    let best = null, bestScore = Infinity, isUpgrade = false;
+    let best = null, bestScore = Infinity, isUpgrade = false, next = null, nextScore = Infinity;
     for (const ch of chunks.values()) {
       const wantLoad = ch.state === 'queued';
       const wantUp = ch.state === 'ready' && ch.lodPending;
@@ -341,7 +359,10 @@ export function createStream(ctx) {
       const ringPen = cheb <= 1 ? 0 : cheb === 2 ? 1200 : 2800;
       const sc = isCur && wantLoad ? -1e9
         : (wantUp ? 4000 : ringPen) + Math.hypot(cx - lookE, cy - lookN) + Math.hypot(cx - E, cy - N) * 0.35;
-      if (sc < bestScore) { bestScore = sc; best = ch; isUpgrade = wantUp; }
+      if (sc < bestScore) {
+        next = best; nextScore = bestScore;
+        bestScore = sc; best = ch; isUpgrade = wantUp;
+      } else if (sc < nextScore) { next = ch; nextScore = sc; }
     }
     if (!best) return;
     const cheb = Math.max(Math.abs(best.ix - curIx), Math.abs(best.iy - curIy));
@@ -360,9 +381,22 @@ export function createStream(ctx) {
     try {
       const tileSpecs = [];
       if (isPub) {
-        const pub = await loadPublicChunk({ x0: padWin[0], y0: padWin[1], size: S + cell * 4, cell, epsg: getWORK_EPSG() });
+        const current = publicWindow(best);
+        // Overlap one likely next window with the current read. Keep mesh jobs
+        // serialized, and recheck the camera priority on every pump.
+        if (ahead === current) ahead = null;
+        if (!ahead && next && !next.windowPromise) {
+          const p = ahead = publicWindow(next);
+          const release = () => { if (ahead === p) ahead = null; };
+          p.then(release, release);
+        }
+        const pub = await current;
         if (jobEpoch !== epoch || !streaming()) { if (inflight && inflight.id === jobId) inflight = null; return; }
-        const pKey = `pub|${best.key}|${cell}`;
+        if (chunks.get(best.key) !== best) {
+          if (inflight?.id === jobId) inflight = null;
+          pump(); return;
+        }
+        const pKey = `pub|${getWORK_EPSG()}|${best.key}|${cell}`;
         tileSpecs.push({ cached: true, cacheKey: pKey, baseKey: pKey, w: pub.w, h: pub.h, x0: pub.x0, x1: pub.x1, y0: pub.y0, y1: pub.y1, rx: pub.rx, ry: pub.ry, nd: null, data: pub.data });
       } else {
         for (const e of hitTiles) {
