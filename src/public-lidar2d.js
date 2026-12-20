@@ -260,10 +260,13 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
   });
 
   function syncLabels() {
-    const want = lidarActive && showLabels;
+    const base = $('basemap')?.value || 'img';
+    const satNeedsRef = !lidarActive && (base === 'img' || base === 'dark');
+    const want = showLabels && (lidarActive || satNeedsRef);
     if (want) { if (!map.hasLayer(refLayer)) refLayer.addTo(map); }
     else if (map.hasLayer(refLayer)) map.removeLayer(refLayer);
   }
+  syncLabels();
 
   function syncLayers() {
     const isSlope = $('colour')?.value === 'slope';
@@ -354,5 +357,5 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     }
   }
 
-  return { setOn, setLidarActive, setLabels, setAlpha, refresh, sampleLatLng, get on() { return on; }, get labels() { return showLabels; } };
+  return { setOn, setLidarActive, setLabels, syncLabels, setAlpha, refresh, sampleLatLng, get on() { return on; }, get labels() { return showLabels; } };
 }

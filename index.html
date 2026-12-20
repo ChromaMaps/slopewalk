@@ -3380,6 +3380,7 @@ let baseOn = null;
 function setBase(k) {
   if (baseOn) BASE[baseOn].forEach(l => map.removeLayer(l));
   baseOn = BASE[k] ? k : 'img'; BASE[baseOn].forEach(l => l.addTo(map)); $('basemap').value = baseOn; $('mapWrap').classList.toggle('mono', baseOn === 'dark');
+  try { PUB_LIDAR.syncLabels(); } catch (e) {}
   try { localStorage.setItem('sw_base3', baseOn); } catch (e) {}
 }
 setBase((() => { try { return localStorage.getItem('sw_base3'); } catch (e) { return null; } })() || 'img');
@@ -8063,11 +8064,13 @@ const LAYOUT = (() => {
   const mapNav = h('div', { id: 'mapNav', title: 'Map zoom & view navigation' },
     '<button type="button" class="nbtn" id="mapZBox" title="Drag a box to zoom in (Z · hold Shift to keep armed)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8L17 17M8.5 6v5M6 8.5h5"/></svg>Zoom</button>' +
     '<button type="button" class="nbtn" id="mapFit" title="Zoom to full LiDAR &amp; sites extent (Home)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><rect x="7" y="7" width="6" height="6" rx="1"/></svg>Fit</button>' +
-    '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>');
+    '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>' +
+    '<button type="button" class="nbtn" id="lidLbl" title="Show/hide provincial boundaries &amp; place labels">Labels</button>');
   head.insertBefore(mapNav, sw1.nextSibling);
   mapNav.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return; b.blur();
     if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { ZBOX.toggle(); sw(); }
+    else if (b.id === 'lidLbl') { try { PUB_LIDAR.setLabels(!PUB_LIDAR.labels); } catch (er) {} sw(); }
     else if (b.id === 'mapFit') {
       if (!INDEX && !SITES.length) return toast('No LiDAR or sites loaded yet', 1600);
       if (typeof ZBOX !== 'undefined') ZBOX.pushView(true);
@@ -8080,7 +8083,6 @@ const LAYOUT = (() => {
     '<label class="lop" id="lidBlendW" title="Blend 2D LiDAR over Satellite imagery"><span>LiDAR</span><input type="range" id="lidBlend" min="0.15" max="1" step="0.05" value="1"></label>' +
     '<label class="lop hidden" id="lidOpW" title="Blend Change Detection colours over LiDAR hillshade"><span>Change</span><input type="range" id="lidOp" min="0" max="1" step="0.05" value="0.9"></label>' +
     '<button type="button" class="lbtn" id="lidSun" title="Adjust 2D LiDAR sun angle &amp; multi-direction hillshade">Sun</button>' +
-    '<button type="button" class="lbtn" id="lidLbl" title="Show/hide provincial boundaries &amp; place labels">Labels</button>' +
     '<button type="button" class="lbtn" id="lidProf" title="Click two points anywhere on the 2D LiDAR map to plot an elevation &amp; Change profile">Profile</button>' +
     '<button type="button" class="lbtn" id="lidMeas" title="Click points on the 2D LiDAR map to measure distance, bearing, elevation &amp; grade">Measure</button>');
   head.insertBefore(lidTools, mapNav.nextSibling);
@@ -8177,7 +8179,7 @@ const LAYOUT = (() => {
     lidTools.querySelector('#lidOpW').classList.toggle('hidden', !isChg);
     const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) opIn.value = String(CHG.opacity ?? 0.9);
     const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.toggle('on', !lidSunPop.classList.contains('hidden'));
-    const lb2 = lidTools.querySelector('#lidLbl'); if (lb2) { try { lb2.classList.toggle('on', PUB_LIDAR.labels); } catch (e) {} }
+    const lb2 = mapNav.querySelector('#lidLbl'); if (lb2) { try { lb2.classList.toggle('on', PUB_LIDAR.labels); } catch (e) {} }
     const zb = mapNav.querySelector('#mapZBox'); if (zb) zb.classList.toggle('on', typeof ZBOX !== 'undefined' && ZBOX.armed);
     const bb = mapNav.querySelector('#mapBack'); if (bb) bb.disabled = !(typeof ZBOX !== 'undefined' && ZBOX.canBack);
     const bxb = lidTools.querySelector('#lidBox'); if (bxb) bxb.classList.toggle('on', typeof BOX2D !== 'undefined' && BOX2D.armed);
