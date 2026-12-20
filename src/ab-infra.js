@@ -135,6 +135,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
 
   const state = {
     pipes: false,
+    mbSource: 'both',
+    mbVisible: false,
     hydro: false,
     fillWater: true,
     st: 'Operating',
@@ -420,7 +422,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   const skFields = 'OBJECTID,LICENCENUMBER,SEGMENTNUMBER,OWNERNAME,SEGMENTSTATUS,SUBSTANCE';
   const textField = v => String(v ?? '').trim();
   function pipeTitle(pr) {
-    if (pr.src === 'OSM') return esc(pr.name || 'OSM way ' + pr.lic);
+    if (pr.src === 'MBREF') return 'MB Reference · ' + esc(pr.name || 'Feature ' + pr.lic);
+    if (pr.src === 'OSM') return 'OSM · ' + esc(pr.name || 'Way ' + pr.lic);
     const label = pr.src === 'BCER' ? 'BCER Project' : pr.src === 'SK' ? 'SK Pipeline' :
       pr.src === 'SKFL' ? 'SK Flowline' : 'AER Licence';
     return label + ' ' + esc(pr.lic || '?') + '-' + esc(pr.line || '?');
@@ -447,6 +450,27 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       (f.geometry?.paths || []).forEach((coords, i) => {
         if (coords.length >= 2) feats.push({ coords, _id: label + ':' + a.OBJECTID + '.' + i,
           ...(pipes ? { props } : water) });
+      });
+    }
+    return { feats, trunc: arcTrunc(j) };
+  }
+
+  // Manitoba Reference Pipeline, ArcGIS item 1759643598f24a9cb8144fdfe5d770a3.
+  // Southern MB only. NAME is not necessarily an operator or licence number.
+  const mbReference = 'https://services2.arcgis.com/QoeQkfdOG126FqSi/ArcGIS/rest/services/ReferencePipeline/FeatureServer/0';
+  async function referencePipes(box) {
+    const url = mbReference + '/query?where=1%3D1&geometry=' + box.join(',') +
+      '&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326' +
+      '&outFields=OBJECTID,NAME,Substance&returnGeometry=true&geometryPrecision=6&f=json';
+    const j = await getJSON(url, 15000);
+    if (j.error || !Array.isArray(j.features)) throw Error(j.error?.message || 'Invalid MB response');
+    const feats = [];
+    for (const f of j.features) {
+      const a = f.attributes;
+      const props = { src: 'MBREF', lic: String(a.OBJECTID), name: textField(a.NAME),
+        sub: textField(a.Substance), st: 'Unknown', co: '' };
+      (f.geometry?.paths || []).forEach((coords, i) => {
+        if (coords.length >= 2) feats.push({ coords, props, _id: 'mbref:' + props.lic + '.' + i });
       });
     }
     return { feats, trunc: arcTrunc(j) };
@@ -801,6 +825,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       ? [Math.max(west,w), Math.max(49,s), Math.min(east,e), Math.min(60,n)] : null;
     const sk = clip(-110.01, -101.35);
     const mb = clip(-102.01, -88.9);
+    state.mbVisible = !!mb;
     // Do not hide unknown statuses behind the AB default. Respect manual selections.
     if (!statusChosen) state.st = sk || mb ? '' : 'Operating';
     if (!inAB && !inBC && !sk && !mb) {
@@ -884,10 +909,27 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         if (z < 10 || mb[2]-mb[0] > 2 || mb[3]-mb[1] > 1.5) notes.push('Zoom in for MB pipelines');
         else {
           const box = mb.map((v,i) => (i < 2 ? Math.floor : Math.ceil)(v*20)/20);
-          tasks.push(cached(prairieCache, 'osm:' + box, 180, () => mbPipelines(box))
-            .then(feats => { pipeBuckets.push(...feats); })
-            .catch(() => { notes.push('MB pipelines unavailable'); }));
-          notes.push('MB pipelines: © OpenStreetMap contributors · incomplete coverage, status unverified');
+          const inRef = e > -101.448 && w < -95.153 && s < 50.206 && n > 49;
+          if (state.mbSource !== 'osm') {
+            if (inRef) {
+              notes.push('MB Reference (2021) · status unknown');
+              tasks.push(cached(prairieCache, 'mbref:' + box, 180, () => referencePipes(box))
+                .then(r => {
+                  pipeBuckets.push(...r.feats);
+                  if (r.trunc) notes.push('MB Reference partial, zoom in');
+                  if (!r.feats.length) notes.push('No reference lines here');
+                })
+                .catch(() => { notes.push('MB Reference unavailable'); }));
+            } else if (state.mbSource === 'ref') notes.push('Outside southern MB reference coverage. Select OpenStreetMap.');
+          }
+          if (state.mbSource !== 'ref') {
+            tasks.push(cached(prairieCache, 'osm:' + box, 180, () => mbPipelines(box))
+              .then(feats => { pipeBuckets.push(...feats); })
+              .catch(() => { notes.push('MB OpenStreetMap unavailable'); }));
+            notes.push('© OpenStreetMap contributors · partial coverage');
+            if (inRef && state.mbSource === 'both') notes.push('Sources may overlap');
+          }
+
         }
       }
       if (state.hydro && z >= 10) {
@@ -1151,6 +1193,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
 
   return {
     state,
+    setMbSource(value) {
+      if (!['both', 'ref', 'osm'].includes(value)) return;
+      state.mbSource = value;
+      return refresh();
+    },
     setPipes(v) { state.pipes = !!v; refresh(); },
     setHydro(v) { state.hydro = !!v; refresh(); },
     setFillWater(v) { state.fillWater = !!v; paint2D(); sync3D(); },

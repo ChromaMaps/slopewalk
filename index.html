@@ -7683,7 +7683,7 @@ const LAYOUT = (() => {
     let abSig = '';
     try {
       const s = AB_INFRA.state;
-      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length].join(',');
+      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, s.mbVisible, s.mbSource].join(',');
     } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
     const sig = [abSig, epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
@@ -7825,6 +7825,8 @@ const LAYOUT = (() => {
           (abS.hydro ? `<button type="button" id="abFillBtn" class="${abS.fillWater ? 'on' : ''}" title="Fill river polygons &amp; snap creek channels into LiDAR gullies"><i></i>Fill water</button>` : '') +
           `</div>` +
           (abS.pipes ? `<div class="abFilt"><select id="abSt">${stOpts}</select><select id="abSub">${subOpts}</select></div>` +
+            (abS.mbVisible ? `<div class="abFilt"><select id="mbSource" aria-label="Manitoba pipeline source" style="width:100%;grid-column:1/-1">${[['both','MB · Both sources'],['ref','MB · Reference (2021)'],['osm','MB · OpenStreetMap']].map(([v,t]) => `<option value="${v}"${abS.mbSource === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>` +
+              (abS.st && abS.st !== 'Unknown' ? '<div class="abNote">Choose All statuses to see unverified lines.</div>' : '') : '') +
             `<div class="abCoRow"><input type="search" id="abCo" list="abOps" placeholder="Filter operator or owner…" value="${esc(abS.co)}"><datalist id="abOps">${opOpts}</datalist></div>` +
             `<div class="abLeg"><span><i style="background:#e8c547"></i>Gas</span><span><i style="background:#b07a10"></i>Sour</span><span><i style="background:#8b5a3c"></i>Oil</span><span><i style="background:#d9622b"></i>HVP/NGL</span><span><i style="background:#3a8fd6"></i>Water</span><span><i style="background:#8e5aa8"></i>Effluent</span></div>` : '') +
           (abS.note ? `<div class="abNote">${esc(abS.note).replace('© OpenStreetMap contributors', '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">© OpenStreetMap contributors</a>')}</div>` : '') +
@@ -7833,6 +7835,7 @@ const LAYOUT = (() => {
         qa('abPipesBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setPipes(!abS.pipes); paintLayers(true); };
         qa('abHydroBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setHydro(!abS.hydro); paintLayers(true); };
         if (qa('abFillBtn')) qa('abFillBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setFillWater(!abS.fillWater); paintLayers(true); };
+        if (qa('mbSource')) qa('mbSource').onchange = e => { AB_INFRA.setMbSource(e.target.value); paintLayers(true); };
         if (qa('abSt')) qa('abSt').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value, qa('abCo')?.value || ''); paintLayers(true); };
         if (qa('abSub')) qa('abSub').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value, qa('abCo')?.value || ''); paintLayers(true); };
         if (qa('abCo')) {
