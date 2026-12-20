@@ -3616,7 +3616,7 @@ map.on('click', e => {
     CHG.probeAt(E, N);
     return;
   }
-  if (INDEX && typeof PROF2D !== 'undefined' && PROF2D.armed) {
+  if (typeof PROF2D !== 'undefined' && PROF2D.armed) {
     PROF2D.onMapClick(e.latlng);
     return;
   }
