@@ -250,12 +250,12 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
   if (ca) {
     onStatus('Checking public HRDEM LiDAR…');
     try {
-      tiles = await findHrdemTiles('hrdem-mosaic-1m', ll);
-      if (tiles.length) { native = 1; source = 'Public HRDEM 1 m (NRCan)'; }
-      else {
-        tiles = await findHrdemTiles('hrdem-mosaic-2m', ll);
-        if (tiles.length) { native = 2; source = 'Public HRDEM 2 m (NRCan)'; }
-      }
+      const [t1, t2] = await Promise.all([
+        findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []),
+        findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []),
+      ]);
+      if (t1.length) { tiles = t1; native = 1; source = 'Public HRDEM 1 m (NRCan)'; }
+      else if (t2.length) { tiles = t2; native = 2; source = 'Public HRDEM 2 m (NRCan)'; }
     } catch (err) {
       console.warn('NRCan STAC unavailable, falling back to terrain tiles:', err);
     }

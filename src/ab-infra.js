@@ -109,7 +109,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   let lastPipes = [];      // [{ coords: [[lon,lat],...], props }]
   let lastHydroLines = []; // [{ coords: [[lon,lat],...], name, ftype, inter }]
   let lastHydroPolys = []; // [{ rings: [[[lon,lat],...],...], name, ftype }]
-  let updateTimer = 0, runGen = 0;
+  let updateTimer = 0, runGen = 0, dirty3D = false;
 
   function lruPut(m, k, v, max) {
     m.delete(k); m.set(k, v);
@@ -486,6 +486,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     if (kick) kick();
   }
 
+  function sync3D(force = false) {
+    if (!force && document.body.classList.contains('bigmap')) { dirty3D = true; return; }
+    dirty3D = false;
+    rebuild3D();
+  }
+
   async function refresh() {
     if (!state.pipes && !state.hydro) {
       lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
@@ -552,7 +558,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       if (gen !== runGen) return;
       state.note = notes.join(' · ');
       paint2D();
-      rebuild3D();
+      sync3D();
     } finally {
       if (gen === runGen) state.busy = false;
     }
@@ -570,14 +576,15 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     state,
     setPipes(v) { state.pipes = !!v; refresh(); },
     setHydro(v) { state.hydro = !!v; refresh(); },
-    setFillWater(v) { state.fillWater = !!v; paint2D(); rebuild3D(); },
+    setFillWater(v) { state.fillWater = !!v; paint2D(); sync3D(); },
     setFilter(st, sub, co) {
       if (st !== undefined) state.st = st;
       if (sub !== undefined) state.sub = sub;
       if (co !== undefined) state.co = co;
-      paint2D(); rebuild3D();
+      paint2D(); sync3D();
     },
-    onTerrain() { if (state.pipes || state.hydro) rebuild3D(); },
+    onTerrain() { if (state.pipes || state.hydro) sync3D(true); },
+    flush3D() { if (dirty3D) sync3D(true); },
     refresh,
   };
 }
