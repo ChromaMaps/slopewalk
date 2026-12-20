@@ -7805,7 +7805,7 @@ const LAYOUT = (() => {
         const subOpts = '<option value="">All substances</option>' + abS.substances.map(v => `<option value="${esc(v)}"${abS.sub === v ? ' selected' : ''}>${esc(v)}</option>`).join('');
         const opOpts = abS.operators.map(v => `<option value="${esc(v)}"></option>`).join('');
         abSec.innerHTML = `<div class="abCard">` +
-          `<div class="abHd"><span>Alberta Public (AER / AGS)</span>${abS.busy ? '<span class="abBusy">Loading…</span>' : ''}</div>` +
+          `<div class="abHd"><span>Public Infra (AB · BC)</span>${abS.busy ? '<span class="abBusy">Loading…</span>' : ''}</div>` +
           `<div class="abBtns">` +
           `<button type="button" id="abPipesBtn" class="${abS.pipes ? 'on' : ''}"><i></i>Pipelines${abS.pipes && abS.pipeCount ? ` <span>${abS.pipeCount}</span>` : ''}</button>` +
           `<button type="button" id="abHydroBtn" class="${abS.hydro ? 'on' : ''}"><i></i>Watercourses${abS.hydro && abS.hydroCount ? ` <span>${abS.hydroCount}</span>` : ''}</button>` +

@@ -9,8 +9,11 @@ import { readRange } from './read-range.js';
 
 const PIPELINES_MANIFEST = 'https://chromamaps.github.io/terraform/data/pipelines.json';
 const AB_HYDRO = 'https://geospatial.alberta.ca/titan/rest/services/environment/base_water_feature/MapServer';
+const BC_PIPES = 'https://geoweb-ags.bc-er.ca/arcgis/rest/services/PASR/PASR_PL_SEGMENT_LN/MapServer/0/query';
+const BC_FWA = 'https://features.hillcrestgeo.ca/fwa/collections';
 
 const inAlbertaBox = (w, s, e, n) => !(e < -120.1 || w > -109.9 || n < 48.9 || s > 60.1);
+const inBcBox = (w, s, e, n) => !(e < -139.1 || w > -114.0 || n < 48.2 || s > 60.1);
 
 // Exact Terraform substance color palette
 export const PIPE_SUB_COLORS = [
@@ -106,6 +109,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   let pmHeader = null;
   const tileCache = new Map();
   const hydroCache = new Map();
+  const bcPipeCache = new Map();
+  const bcHydroCache = new Map();
   let lastPipes = [];      // [{ coords: [[lon,lat],...], props }]
   let lastHydroLines = []; // [{ coords: [[lon,lat],...], name, ftype, inter }]
   let lastHydroPolys = []; // [{ rings: [[[lon,lat],...],...], name, ftype }]
@@ -227,6 +232,83 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     return p;
   }
 
+  async function fetchBcPipes(w, s, e, n) {
+    const q = v => Math.round(v * 25) / 25;
+    const qw = q(w) - 0.02, qs = q(s) - 0.02, qe = q(e) + 0.02, qn = q(n) + 0.02;
+    const key = `bc|${qw.toFixed(2)},${qs.toFixed(2)},${qe.toFixed(2)},${qn.toFixed(2)}`;
+    if (bcPipeCache.has(key)) return bcPipeCache.get(key);
+    const env = `${qw},${qs},${qe},${qn}`;
+    const p = (async () => {
+      const url = `${BC_PIPES}?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=PROJECT_NUMBER,SEGMENT_NUMBER,LINE_TYPE_DESC,STATUS,PROPONENT,PHYSICAL_PIPE_LENGTH&returnGeometry=true&geometryPrecision=6&resultRecordCount=1200&f=geojson`;
+      const r = await fetch(url, { signal: AbortSignal.timeout(14000) });
+      if (!r.ok) return [];
+      const j = await r.json();
+      const out = [];
+      for (const f of (j.features || [])) {
+        const g = f.geometry; if (!g) continue;
+        const pr0 = f.properties || {};
+        // Normalize BCER attributes to shared schema (lic, line, co, st, sub, src)
+        const rawSt = String(pr0.STATUS || '');
+        const props = {
+          src: 'BCER',
+          lic: pr0.PROJECT_NUMBER || '?',
+          line: pr0.SEGMENT_NUMBER != null ? String(pr0.SEGMENT_NUMBER) : '1',
+          co: pr0.PROPONENT || '',
+          st: /^active$/i.test(rawSt) ? 'Operating' : (rawSt || 'Operating'),
+          rawSt,
+          sub: pr0.LINE_TYPE_DESC || 'Pipeline',
+          lenM: pr0.PHYSICAL_PIPE_LENGTH ? Math.round(pr0.PHYSICAL_PIPE_LENGTH) : null,
+        };
+        const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+        for (const coords of lines) if (coords.length >= 2) out.push({ coords, props });
+      }
+      return out;
+    })().catch(() => []);
+    lruPut(bcPipeCache, key, p, 32);
+    return p;
+  }
+
+  async function fetchBcHydro(w, s, e, n) {
+    const q = v => Math.round(v * 50) / 50;
+    const qw = q(w) - 0.01, qs = q(s) - 0.01, qe = q(e) + 0.01, qn = q(n) + 0.01;
+    const key = `bcfwa|${qw.toFixed(2)},${qs.toFixed(2)},${qe.toFixed(2)},${qn.toFixed(2)}`;
+    if (bcHydroCache.has(key)) return bcHydroCache.get(key);
+    const bbox = `${qw},${qs},${qe},${qn}`;
+    const p = (async () => {
+      const getCol = (col, lim) =>
+        fetch(`${BC_FWA}/${col}/items.json?bbox=${bbox}&limit=${lim}`, { signal: AbortSignal.timeout(12000) })
+          .then(r => (r.ok ? r.json() : { features: [] }))
+          .then(j => j.features || [])
+          .catch(() => []);
+      const [streams, rivers, lakes] = await Promise.all([
+        getCol('whse_basemapping.fwa_stream_networks_sp', 700),
+        getCol('whse_basemapping.fwa_rivers_poly', 200),
+        getCol('whse_basemapping.fwa_lakes_poly', 200),
+      ]);
+      const lines = [], polys = [];
+      for (const f of streams) {
+        const g = f.geometry; if (!g) continue;
+        const pr = f.properties || {};
+        const name = pr.gnis_name || '';
+        const inter = pr.edge_type === 1050;
+        const ftype = inter ? 'Intermittent stream (BC FWA)' : 'Stream (BC FWA)';
+        const arr = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+        for (const coords of arr) if (coords.length >= 2) lines.push({ coords, name, ftype, inter });
+      }
+      for (const f of [...rivers, ...lakes]) {
+        const g = f.geometry; if (!g) continue;
+        const pr = f.properties || {};
+        const name = pr.gnis_name_1 || '';
+        const ftype = pr.waterbody_type === 'R' ? 'River (BC FWA)' : 'Lake (BC FWA)';
+        const arr = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+        for (const rings of arr) if (rings[0] && rings[0].length >= 3) polys.push({ rings, name, ftype });
+      }
+      return { lines, polys };
+    })();
+    lruPut(bcHydroCache, key, p, 32);
+    return p;
+  }
+
   function matchesFilter(pr) {
     if (state.st && String(pr?.st || '').toLowerCase() !== state.st.toLowerCase()) return false;
     if (state.sub && pr?.sub !== state.sub) return false;
@@ -236,15 +318,17 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
 
   function formatPipePopup(pr) {
     const lic = `${pr.lic || '?'}-${pr.line || '?'}`;
+    const hdr = pr.src === 'BCER' ? `BCER Project ${esc(lic)}` : `AER Licence ${esc(lic)}`;
     const rows = [
       pr.co && `<b>Operator:</b> ${esc(pr.co)}`,
-      pr.sub && `<b>Substance:</b> ${esc(pr.sub)}`,
-      pr.st && `<b>Status:</b> ${esc(pr.st)}`,
+      pr.sub && `<b>${pr.src === 'BCER' ? 'Type' : 'Substance'}:</b> ${esc(pr.sub)}`,
+      (pr.rawSt || pr.st) && `<b>Status:</b> ${esc(pr.rawSt || pr.st)}`,
       pr.od && `<b>OD:</b> ${esc(pr.od)} mm`,
       pr.maop && `<b>MAOP:</b> ${esc(pr.maop)} kPa`,
       pr.mat && `<b>Material:</b> ${esc(pr.mat)}`,
+      pr.lenM && `<b>Length:</b> ${pr.lenM.toLocaleString()} m`,
     ].filter(Boolean);
-    return `<div style="min-width:170px;line-height:1.4"><b>AER Licence ${esc(lic)}</b><br>${rows.join('<br>')}</div>`;
+    return `<div style="min-width:170px;line-height:1.4"><b>${hdr}</b><br>${rows.join('<br>')}</div>`;
   }
 
   function paint2D() {
@@ -503,10 +587,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     const b = map.getBounds();
     const w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
     const z = map.getZoom();
-    if (!inAlbertaBox(w, s, e, n)) {
+    const inAB = inAlbertaBox(w, s, e, n);
+    const inBC = inBcBox(w, s, e, n);
+    if (!inAB && !inBC) {
       lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
       state.pipeCount = state.hydroCount = 0;
-      state.note = 'Pan over Alberta to load AER/AGS data';
+      state.note = 'Pan over Alberta or BC to load public data';
       paint2D(); clear3D();
       return;
     }
@@ -514,48 +600,68 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     state.note = '';
     const notes = [];
     try {
+      const pipeBuckets = [], hydroLineBuckets = [], hydroPolyBuckets = [];
       const tasks = [];
       if (state.pipes) {
         if (z < 8) {
-          lastPipes = [];
-          notes.push('Zoom in (z ≥ 8) for AER pipelines');
+          notes.push('Zoom in (z ≥ 8) for pipelines');
         } else {
-          tasks.push((async () => {
-            const pm = await getPMTiles();
-            const maxZ = pmHeader?.maxZoom || 14;
-            const tz = Math.min(maxZ, Math.max(8, Math.floor(z)));
-            const coords = tileCoordsFor(w, s, e, n, tz).slice(0, 24);
-            const tiles = await Promise.all(coords.map(([zz, x, y]) => fetchPipeTile(pm, zz, x, y)));
-            if (gen !== runGen) return;
-            lastPipes = tiles.flat();
-            const ops = new Set();
-            for (const p of lastPipes) if (p.props?.co) ops.add(p.props.co);
-            state.operators = [...ops].sort();
-          })().catch(err => { notes.push('AER tiles unavailable'); console.warn('AB pipes:', err); }));
+          if (inAB) {
+            tasks.push((async () => {
+              const pm = await getPMTiles();
+              const maxZ = pmHeader?.maxZoom || 14;
+              const tz = Math.min(maxZ, Math.max(8, Math.floor(z)));
+              const coords = tileCoordsFor(w, s, e, n, tz).slice(0, 24);
+              const tiles = await Promise.all(coords.map(([zz, x, y]) => fetchPipeTile(pm, zz, x, y)));
+              if (gen !== runGen) return;
+              pipeBuckets.push(...tiles.flat());
+            })().catch(err => { notes.push('AB AER tiles unavailable'); console.warn('AB pipes:', err); }));
+          }
+          if (inBC) {
+            if (z < 9) notes.push('Zoom in (z ≥ 9) for BCER pipelines');
+            else {
+              tasks.push((async () => {
+                const bp = await fetchBcPipes(w, s, e, n);
+                if (gen !== runGen) return;
+                pipeBuckets.push(...bp);
+              })().catch(err => { notes.push('BCER pipes unavailable'); console.warn('BC pipes:', err); }));
+            }
+          }
         }
-      } else {
-        lastPipes = [];
       }
 
       if (state.hydro) {
         if (z < 10) {
-          lastHydroLines = []; lastHydroPolys = [];
           notes.push('Zoom in (z ≥ 10) for watercourses');
         } else {
-          tasks.push((async () => {
-            const h = await fetchHydro(w, s, e, n);
-            if (gen !== runGen) return;
-            lastHydroLines = h.lines;
-            lastHydroPolys = h.polys;
-            state.hydroCount = h.lines.length + h.polys.length;
-          })().catch(err => { notes.push('AB hydro unavailable'); console.warn('AB hydro:', err); }));
+          if (inAB) {
+            tasks.push((async () => {
+              const h = await fetchHydro(w, s, e, n);
+              if (gen !== runGen) return;
+              hydroLineBuckets.push(...h.lines);
+              hydroPolyBuckets.push(...h.polys);
+            })().catch(err => { notes.push('AB hydro unavailable'); console.warn('AB hydro:', err); }));
+          }
+          if (inBC) {
+            tasks.push((async () => {
+              const h = await fetchBcHydro(w, s, e, n);
+              if (gen !== runGen) return;
+              hydroLineBuckets.push(...h.lines);
+              hydroPolyBuckets.push(...h.polys);
+            })().catch(err => { notes.push('BC FWA unavailable'); console.warn('BC hydro:', err); }));
+          }
         }
-      } else {
-        lastHydroLines = []; lastHydroPolys = []; state.hydroCount = 0;
       }
 
       await Promise.all(tasks);
       if (gen !== runGen) return;
+      lastPipes = pipeBuckets;
+      lastHydroLines = hydroLineBuckets;
+      lastHydroPolys = hydroPolyBuckets;
+      state.hydroCount = lastHydroLines.length + lastHydroPolys.length;
+      const ops = new Set();
+      for (const p of lastPipes) if (p.props?.co) ops.add(p.props.co);
+      state.operators = [...ops].sort();
       state.note = notes.join(' · ');
       paint2D();
       sync3D();
