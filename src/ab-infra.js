@@ -109,13 +109,13 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   const hi3D = new THREE.Group();
   hi3D.renderOrder = 10;
   scene.add(hi3D);
-  const utmCache = new WeakMap();
+  let utmCache = new WeakMap();
   const enOf = f => {
     let a = utmCache.get(f);
     if (!a) { a = f.coords.map(([lo, la]) => utm(la, lo)); utmCache.set(f, a); }
     return a;
   };
-  const bbCache = new WeakMap();
+  let bbCache = new WeakMap();
   const bbOf = f => {
     let b = bbCache.get(f);
     if (!b) {
@@ -125,7 +125,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     }
     return b;
   };
-  const ringCache = new WeakMap();
+  let ringCache = new WeakMap();
   const ringsEN = poly => {
     let r = ringCache.get(poly);
     if (!r) { r = poly.rings.map(ring => ring.map(([lo, la]) => utm(la, lo))); ringCache.set(poly, r); }
@@ -1368,6 +1368,20 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     clearIdentify,
     clearIdentify3D,
     // new terrain square: reload for its area (cells already cached come back instantly)
+    onCrsChange() {
+      ++runGen;
+      clearTimeout(updateTimer);
+      state.busy = false;
+      utmCache = new WeakMap();
+      bbCache = new WeakMap();
+      ringCache = new WeakMap();
+      terrainGen++;
+      clear3D();
+      clearIdentify3D();
+      clearIdentify();
+      dirty3D = true;
+      if (document.body.classList.contains('bigmap')) schedule(60);
+    },
     onTerrain() { terrainGen++; if (state.pipes || state.hydro) { if (ll) { dirty3D = true; schedule(60); } else sync3D(true); } },
     // back from the 2D map: re-query for the terrain square, then draw
     flush3D() { if (ll && (state.pipes || state.hydro)) { dirty3D = true; schedule(60); } else if (dirty3D) sync3D(true); },

@@ -171,23 +171,26 @@ export function createSitesTool(ctx) {
   }
 
   const numOf = v => {
-    if (v == null || v === '') return NaN;
-    const s = String(v).trim().replace(/[°'"]/g, '').replace(/,/g, '');
-    const n = Number(s);
-    return Number.isFinite(n) ? n : NaN;
+    // Decimal degrees or metres, including correctly grouped thousands.
+    const s = String(v ?? '').trim().replace(/\s*°$/, '');
+    if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) return NaN;
+    const value = Number(s.replace(/,/g, ''));
+    return Number.isFinite(value) ? value : NaN;
   };
 
-  function resolveEpsgVal(v, fallback) {
-    if (v == null || v === '') return fallback;
-    const s = String(v).trim().toUpperCase();
-    const em = s.match(/(\d{4,5})/);
-    if (em && +em[1] >= 2000) return +em[1];
-    const zm = s.match(/^(\d{1,2})\s*([NS])?$/);
-    if (zm) {
-      const z = +zm[1], south = zm[2] === 'S';
-      if (z >= 1 && z <= 60) return (south ? 32700 : 32600) + z;
-    }
-    return fallback;
+  function resolveEpsgVal(value, fallback, zoneColumn = false) {
+    const s = String(value ?? '').trim().toUpperCase();
+    if (!s) return fallback;
+    const code = s.match(/^(?:EPSG\s*:?\s*)?(\d{4,5})$/);
+    if (code) return Number(code[1]);
+    if (/^WGS\s*84$/.test(s)) return 4326;
+    if (/^NAD\s*83$/.test(s)) return 4269;
+    const zone = s.match(/^(?:(NAD\s*83|WGS\s*84)\s*[/_-]?\s*)?(?:UTM\s*)?(?:ZONE\s*)?(\d{1,2})\s*([NS])?$/);
+    if (!zone || (!zoneColumn && !zone[1] && !zone[3] && !/UTM|ZONE/.test(s))) return null;
+    const z = Number(zone[2]);
+    if (z < 1 || z > 60) return null;
+    if (zone[1]?.startsWith('NAD')) return z <= 23 && zone[3] !== 'S' ? 26900 + z : null;
+    return (zone[3] === 'S' ? 32700 : 32600) + z;
   }
 
   function autoDetectCsv(rows) {
@@ -264,12 +267,17 @@ export function createSitesTool(ctx) {
     const { headers, dataRows } = parsed;
     const { crsMode, xCol, yCol, nameCol, folderCol, descCol, colorCol, epsgCol, utmEpsg } = cfg;
     const fallbackEpsg = utmEpsg || getWORK_EPSG();
+    const zoneColumn = /^(utm[ _-]*)?zone$/i.test(headers[epsgCol] || '');
+    const dual = headers.some(h => /^easting$/i.test(h)) && headers.some(h => /^northing$/i.test(h));
     const projCache = new Map();
     const toWgs = code => {
       if (projCache.has(code)) return projCache.get(code);
-      defineEPSG(code);
+      if (!code || !Number.isInteger(code)) return null;
       let fn = null;
-      try { fn = proj4('EPSG:' + code, 'EPSG:4326'); } catch (e) { fn = null; }
+      try {
+        if (defineEPSG(code) && proj4.defs('EPSG:' + code)?.projName !== 'longlat')
+          fn = proj4('EPSG:' + code, 'EPSG:4326');
+      } catch (e) { fn = null; }
       projCache.set(code, fn);
       return fn;
     };
@@ -283,14 +291,21 @@ export function createSitesTool(ctx) {
       const xv = numOf(row[xCol]), yv = numOf(row[yCol]);
       if (!Number.isFinite(xv) || !Number.isFinite(yv)) { skipped++; continue; }
       let lon, lat;
+      const rawCode = epsgCol >= 0 ? String(row[epsgCol] ?? '').trim() : '';
+      const code = resolveEpsgVal(rawCode, crsMode === 'll' ? 4326 : fallbackEpsg, zoneColumn);
       if (crsMode === 'll') {
+        // Exported files also include projected coordinates and their EPSG.
+        if (![4326,4269].includes(code) && !(dual && toWgs(code))) { skipped++; continue; }
         lon = xv; lat = yv;
         if (Math.abs(lat) > 90 || Math.abs(lon) > 180) { skipped++; continue; }
       } else {
-        const code = epsgCol >= 0 ? resolveEpsgVal(row[epsgCol], fallbackEpsg) : fallbackEpsg;
+        if (!rawCode && cfg.requireCode) { skipped++; continue; }
         const fn = toWgs(code);
         if (!fn) { skipped++; continue; }
-        [lon, lat] = fn.forward([xv, yv]);
+        if (proj4.defs('EPSG:' + code)?.projName === 'utm' &&
+            (xv < 100000 || xv > 900000 || yv < 0 || yv > 10000000)) { skipped++; continue; }
+        try { [lon, lat] = fn.forward([xv, yv]); }
+        catch { skipped++; continue; }
         if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > 90 || Math.abs(lon) > 180) { skipped++; continue; }
       }
       const name = (nameCol >= 0 && row[nameCol]) ? String(row[nameCol]).trim() : `Site ${out.length + 1}`;
@@ -314,7 +329,7 @@ export function createSitesTool(ctx) {
 
   function applyImportedSites(out, fname, append, skipped = 0) {
     if (!out.length) {
-      toast('No valid coordinates found in that file — check column mapping.', 4000);
+      toast('No valid coordinates. Check the X/Y columns, coordinate ranges and EPSG codes.', 4000);
       return false;
     }
     if (append && getSITES().length) {
@@ -327,7 +342,7 @@ export function createSitesTool(ctx) {
       sourceName = fname;
     }
     commitAll(true);
-    toast(`${append ? 'Added' : 'Loaded'} ${out.length} site${out.length === 1 ? '' : 's'} from ${fname}${skipped ? ` (${skipped} row${skipped === 1 ? '' : 's'} skipped)` : ''}`, 3200);
+    toast(`${append ? 'Added' : 'Loaded'} ${out.length} site${out.length === 1 ? '' : 's'} from ${fname}${skipped ? ` (${skipped} row${skipped === 1 ? '' : 's'} skipped for invalid coordinates or CRS)` : ''}`, 3200);
     return true;
   }
 
@@ -355,7 +370,8 @@ export function createSitesTool(ctx) {
         <label>Coordinates</label><select id="cmCrs"><option value="ll"${parsed.crsMode === 'll' ? ' selected' : ''}>Latitude / Longitude (WGS84)</option><option value="utm"${parsed.crsMode === 'utm' ? ' selected' : ''}>UTM Easting / Northing</option></select>
         <label id="cmXLbl">${parsed.crsMode === 'll' ? 'Longitude (X)' : 'Easting (X)'}</label><select id="cmXCol">${opts(parsed.xCol >= 0 ? parsed.xCol : 0, false)}</select>
         <label id="cmYLbl">${parsed.crsMode === 'll' ? 'Latitude (Y)' : 'Northing (Y)'}</label><select id="cmYCol">${opts(parsed.yCol >= 0 ? parsed.yCol : Math.min(1, headers.length - 1), false)}</select>
-        <label class="cmUtm">UTM Zone / CRS</label><select id="cmEpsg" class="cmUtm">${utmZones.map(([c, l]) => `<option value="${c}"${c === workEpsg ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <label class="cmUtm">CRS column</label><select id="cmCode" class="cmUtm">${opts(parsed.epsgCol, true)}</select>
+        <label class="cmUtm">CRS for missing codes</label><select id="cmEpsg" class="cmUtm">${utmZones.map(([c, l]) => `<option value="${c}"${c === workEpsg ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <label>Category / Folder</label><select id="cmFold">${opts(parsed.folderCol, true)}</select>
         <label>Notes / Description</label><select id="cmDesc">${opts(parsed.descCol, true)}</select>
       </div>
@@ -391,9 +407,10 @@ export function createSitesTool(ctx) {
         folderCol: +mapDlg.querySelector('#cmFold').value,
         descCol: +mapDlg.querySelector('#cmDesc').value,
         colorCol: parsed.colorCol,
-        epsgCol: parsed.epsgCol,
+        epsgCol: mapDlg.querySelector('#cmCrs').value === 'utm' ? +mapDlg.querySelector('#cmCode').value : parsed.epsgCol,
         utmEpsg: +mapDlg.querySelector('#cmEpsg').value,
       };
+      if (cfg.xCol === cfg.yCol) return toast('Choose different columns for X and Y.', 3500);
       const append = mapDlg.querySelector('#cmAppend').checked;
       const { out, skipped } = buildSitesFromCsv(parsed, cfg);
       if (applyImportedSites(out, fname, append, skipped)) close();
@@ -413,8 +430,10 @@ export function createSitesTool(ctx) {
         if (rows.length < 2) { toast('CSV needs at least a header row and 1 data row.', 3500); return; }
         const parsed = autoDetectCsv(rows);
         if (!parsed) { toast('Could not parse columns in ' + file.name, 3500); return; }
-        if (parsed.confident && !opts.forceMap) {
-          const { out, skipped } = buildSitesFromCsv(parsed, { ...parsed, utmEpsg: getWORK_EPSG() });
+        const needsCrs = parsed.crsMode === 'utm' && (parsed.epsgCol < 0 ||
+          parsed.dataRows.some(row => !String(row[parsed.epsgCol] ?? '').trim()));
+        if (parsed.confident && !needsCrs && !opts.forceMap) {
+          const { out, skipped } = buildSitesFromCsv(parsed, { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true });
           if (out.length) { applyImportedSites(out, file.name, append, skipped); return; }
         }
         openCsvMapper(parsed, file.name, append);

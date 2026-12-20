@@ -367,7 +367,7 @@
   <div class="row"><input type="text" id="sayIn" maxlength="140" placeholder="Message everyone…" autocomplete="off"><button class="primary" id="saySend">Send</button></div>
 </div>
 <div id="busy"><div><canvas id="busyCv" width="440" height="300" aria-hidden="true"></canvas><div id="busyT" role="status">Loading</div></div></div>
-<input type="file" id="fileIn" multiple accept=".tif,.tiff,.asc,.xyz,image/tiff" class="hidden">
+<input type="file" id="fileIn" multiple accept=".tif,.tiff,.asc,.xyz,.prj,image/tiff" class="hidden">
 <input type="file" id="dirIn" webkitdirectory class="hidden">
 <input type="file" id="kmzIn" accept=".kmz,.kml,.csv,.tsv,.txt" class="hidden">
 
@@ -581,6 +581,7 @@ function defineEPSG(code) {
   let def = null, z = code % 100;
   if (code >= 26901 && code <= 26923) def = `+proj=utm +zone=${z} +datum=NAD83 +units=m +no_defs`;
   else if (code >= 32601 && code <= 32660) def = `+proj=utm +zone=${z} +datum=WGS84 +units=m +no_defs`;
+  else if (code >= 32701 && code <= 32760) def = `+proj=utm +zone=${z} +south +datum=WGS84 +units=m +no_defs`;
   else if (code >= 22807 && code <= 22822) def = `+proj=utm +zone=${z} ${CSRS}`;            // NAD83(CSRS)v2
   else if (CSRS_UTM[code]) def = `+proj=utm +zone=${CSRS_UTM[code]} ${CSRS}`;
   else if (TM10[code]) def = `+proj=tmerc +lat_0=0 +lon_0=-115 +k=0.9992 +x_0=${TM10[code][1]} +y_0=0 ${TM10[code][0]} +units=m +no_defs`;
@@ -688,45 +689,13 @@ let vex = 1;
 // ======================================================================
 // Each entry: { name, path, getFile(), x0,y0,x1,y1 (m) }
 let INDEX = null;
-// Supports both km (EEE_NNNN, E456_N6234, 456E-6234N) and metre (EEEEEE_NNNNNNN, E456000_N6234000) tile naming conventions
-const NAME_M_RE = /(?:^|[_\-])E?(\d{6})E?[_\-]N?(\d{7})N?(?:[_\-.]|$)/i;
-const NAME_KM_RE = /(?:^|[_\-])E?(\d{3})E?[_\-]N?(\d{4})N?(?:[_\-.]|$)/i;
-function parseTileCoords(name) {
-  let m = name.match(NAME_M_RE);
-  if (m) return { E: +m[1], N: +m[2] };
-  m = name.match(NAME_KM_RE);
-  if (m) return { E: +m[1] * 1000, N: +m[2] * 1000 };
-  return null;
-}
-// Verify a constant offset rule (exact corner, centre-named, or overlap-collared tiles) using 2 separate sample tiles
-async function verifyNameRule(named, readFn) {
-  if (!named.length) return null;
-  let h0 = null;
-  try { h0 = await readFn(named[0]); } catch (e) {}
-  if (!h0) return null;
-  const w0 = h0.x1 - h0.x0, ht0 = h0.y1 - h0.y0;
-  if (!(w0 > 0 && ht0 > 0)) return { h0 };
-  const dx0 = h0.x0 - named[0].E, dy0 = h0.y0 - named[0].N;
-  if (named.length === 1) return { h0, dx: dx0, dy: dy0, w: w0, ht: ht0, epsg: h0.epsg || null, ok: true };
-  const mid = named[named.length >> 1];
-  let h1 = null;
-  try { h1 = await readFn(mid); } catch (e) {}
-  if (!h1) return { h0 };
-  const w1 = h1.x1 - h1.x0, ht1 = h1.y1 - h1.y0;
-  const dx1 = h1.x0 - mid.E, dy1 = h1.y0 - mid.N;
-  const ok = Math.abs(dx0 - dx1) < 0.5 && Math.abs(dy0 - dy1) < 0.5 &&
-    Math.abs(w0 - w1) < 0.5 && Math.abs(ht0 - ht1) < 0.5 &&
-    Math.abs(dx0) <= w0 + 50 && Math.abs(dy0) <= ht0 + 50;
-  return { h0, h1, mid, dx: dx0, dy: dy0, w: w0, ht: ht0, epsg: h0.epsg || h1.epsg || null, ok };
-}
-
 const DEM_RE = /\.(tiff?|asc|xyz)$/i;
 async function walkHandle(dir, prefix, out) {
   const subs = [];
   for await (const [name, h] of dir.entries()) {
     if (h.kind === 'directory') subs.push([h, prefix + name + '/']);
     else if (DEM_RE.test(name)) out.push({ name, path: prefix + name, getFile: () => h.getFile() });
-    else if (/\.prj$/i.test(name) && !out._prj) out._prj = h;
+    else if (/\.prj$/i.test(name)) (out._prjs ||= []).push(h);
   }
   if (subs.length) await Promise.all(subs.map(([h, p]) => walkHandle(h, p, out)));
 }
@@ -771,83 +740,70 @@ async function readHeader(e) {
   const tiff = await GeoTIFF.fromBlob(file);
   const img = await tiff.getImage();
   const [x0, y0, x1, y1] = img.getBoundingBox(), geo = img.getGeoKeys() || {};
-  return { x0, y0, x1, y1, epsg: geo.ProjectedCSTypeGeoKey || null };
+  return { x0, y0, x1, y1, epsg: geo.ProjectedCSTypeGeoKey || (geo.GTModelTypeGeoKey === 2 ? (geo.GeographicTypeGeoKey || 4326) : null) };
+}
+// Verify each tile before indexing. Filenames can encode XY but not a reliable CRS.
+function elevationCrs(values) {
+  const codes = [...new Set(values.filter(v => v != null && v !== '').map(Number))].sort((a,b) => a-b);
+  if (codes.length > 1) throw Error('Mixed LiDAR coordinate systems (' +
+    codes.map(c => 'EPSG:' + c).join(', ') + '). Separate the tiles by CRS or reproject them before loading.');
+  if (!codes.length) return null;
+  const code = codes[0];
+  if (!Number.isInteger(code) || code <= 0 || !defineEPSG(code)) throw Error('Unsupported LiDAR CRS EPSG:' + code);
+  const def = proj4.defs('EPSG:' + code);
+  if (def.projName === 'longlat' || (def.units && def.units !== 'm'))
+    throw Error('LiDAR requires projected metre coordinates. Reproject EPSG:' + code + ' before loading.');
+  return code;
+}
+function withPrj(entries, files) {
+  entries._prjs = [...files].filter(f => /\.prj$/i.test(f.name));
+  return entries;
+}
+async function prjCodes(entries) {
+  const codes = [];
+  for (const src of entries._prjs || []) {
+    const file = src.getFile ? await src.getFile() : src;
+    const code = DEM_ASCII.parsePrjEpsg(await file.text());
+    if (code) codes.push(code);
+  }
+  return codes;
+}
+async function verifiedHeaders(entries, label) {
+  const key = 'crsHeadersV1:' + label + ':' + entries.length;
+  const prior = new Map((await kv.get(key)) || []);
+  const saved = [], headers = new Array(entries.length);
+  const codes = await prjCodes(entries);
+  let count = 0;
+  await runPool(entries, 12, async (entry,i) => {
+    const name = entry.path || entry.webkitRelativePath || entry.name;
+    try {
+      const file = entry.getFile ? await entry.getFile() : entry;
+      const prev = prior.get(name);
+      const h = prev && file.lastModified && file.size === prev.size && file.lastModified === prev.modified
+        ? prev.header : await readHeader({name: entry.name, getFile: async () => file});
+      if (![h.x0,h.y0,h.x1,h.y1].every(Number.isFinite) || h.x1 <= h.x0 || h.y1 <= h.y0) throw Error('Invalid bounds');
+      headers[i] = h;
+      saved.push([name, {size:file.size, modified:file.lastModified, header:h}]);
+      if (h.epsg != null) codes.push(h.epsg);
+    } catch (err) {
+      headers[i] = null;
+      console.warn('Unreadable LiDAR tile', name, err);
+    }
+    if (++count % 32 === 0 && isBusy) busy('Checking tile coordinates ' + count + '/' + entries.length + '…');
+  });
+  if (!saved.length) throw Error('No readable elevation tiles in this selection.');
+  const epsg = elevationCrs(codes);
+  if (saved.length !== entries.length) toast('Skipped ' + (entries.length - saved.length) + ' unreadable elevation tiles.', 6000);
+  if (!epsg) toast('No CRS found. Assuming EPSG:' + WORK_EPSG + '. Verify the coordinates before use.', 7000);
+  kv.set(key, saved);
+  return {headers, epsg};
 }
 async function indexEntries(entries, label, opts) {
   busy(`Indexing ${entries.length} tiles…`); await tick();
-  const tiles = [], named = [];
-  let unknown = [], epsgs = new Set();
-  // Fast-path: check IndexedDB folder index cache (instant re-open even if a couple stray files failed previously)
-  const sortedNames = entries.map(e => e.path || e.name).sort();
-  const cacheKey = `idxv1:${label}:${entries.length}:${sortedNames[0] || ''}:${sortedNames[sortedNames.length - 1] || ''}`;
-  let hitCache = false;
-  try {
-    const cached = await kv.get(cacheKey);
-    if (cached && Array.isArray(cached.tiles) && cached.tiles.length > 0 && (cached.total === entries.length || cached.tiles.length === entries.length)) {
-      const byPath = new Map(entries.map(e => [e.path || e.name, e]));
-      let okAll = true;
-      for (const c of cached.tiles) {
-        const e = byPath.get(c[0]);
-        if (!e) { okAll = false; break; }
-        tiles.push({ ...e, x0: c[1], y0: c[2], x1: c[3], y1: c[4] });
-      }
-      if (okAll && tiles.length) {
-        if (cached.epsg) epsgs.add(cached.epsg);
-        hitCache = true;
-      } else tiles.length = 0;
-    }
-  } catch (e) {}
-
-  if (!hitCache) {
-    for (const e of entries) {
-      const c = parseTileCoords(e.name);
-      if (c) named.push({ e, E: c.E, N: c.N }); else unknown.push(e);
-    }
-    // Names with coordinates (km or metres): verify 2 sample headers for constant offset (supports corners, centres & overlap collars)
-    if (named.length) {
-      const vr = await verifyNameRule(named, t => readHeader(t.e));
-      if (vr && vr.epsg) epsgs.add(vr.epsg);
-      if (vr && vr.ok) {
-        for (const t of named)
-          tiles.push({ ...t.e, x0: t.E + vr.dx, x1: t.E + vr.dx + vr.w, y0: t.N + vr.dy, y1: t.N + vr.dy + vr.ht, guessed: true });
-      } else {
-        if (vr && vr.h0) { if (vr.h0.epsg) epsgs.add(vr.h0.epsg); tiles.push({ ...named[0].e, x0: vr.h0.x0, y0: vr.h0.y0, x1: vr.h0.x1, y1: vr.h0.y1 }); }
-        if (vr && vr.h1 && vr.mid) { if (vr.h1.epsg) epsgs.add(vr.h1.epsg); tiles.push({ ...vr.mid.e, x0: vr.h1.x0, y0: vr.h1.y0, x1: vr.h1.x1, y1: vr.h1.y1 }); }
-        for (let i = 0; i < named.length; i++) {
-          if ((vr && vr.h0 && i === 0) || (vr && vr.h1 && vr.mid && named[i] === vr.mid)) continue;
-          unknown.push(named[i].e);
-        }
-      }
-    }
-    // Names that don't carry coordinates: read only the GeoTIFF header concurrently (10-way avoids HDD/OneDrive thrashing)
-    if (unknown.length) {
-      let done = 0;
-      busy(`Reading tile headers 0/${unknown.length}…`); await tick();
-      await runPool(unknown, 16, async u => {
-        try {
-          const h = await readHeader(u);
-          if (h.epsg) epsgs.add(h.epsg);
-          tiles.push({ ...u, x0: h.x0, y0: h.y0, x1: h.x1, y1: h.y1 });
-        } catch (err) { console.warn('skip', u.name, err); }
-        done++;
-        if (done % 16 === 0 || done === unknown.length) busy(`Reading tile headers ${done}/${unknown.length}…`);
-      });
-    }
-    // Persist compact folder index to IndexedDB for instant future loads (even if a few stray files failed)
-    if (tiles.length) {
-      kv.set(cacheKey, {
-        total: entries.length,
-        epsg: epsgs.size ? [...epsgs][0] : null,
-        tiles: tiles.map(t => [t.path || t.name, t.x0, t.y0, t.x1, t.y1]),
-      });
-    }
-  }
-  if (entries._prj && !epsgs.size && typeof DEM_ASCII !== 'undefined') {
-    try { const prjEpsg = DEM_ASCII.parsePrjEpsg(await (await entries._prj.getFile()).text()); if (prjEpsg) epsgs.add(prjEpsg); } catch (e) {}
-  }
-  if (!tiles.length) throw new Error('No GeoTIFF, ASC, or XYZ elevation tiles found in that folder.');
-  if (epsgs.size > 1) toast(`Folder mixes CRSs (${[...epsgs].join(', ')}). Using EPSG:${[...epsgs][0]}.`, 8000);
-  if (epsgs.size) setWorkCRS([...epsgs][0]);
+  const {headers, epsg} = await verifiedHeaders(entries, label);
+  const tiles = [];
+  headers.forEach((h,i) => { if (h) tiles.push({...entries[i], ...h}); });
+  if (epsg) setWorkCRS(epsg);
   const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   for (const t of tiles) { b.x0 = Math.min(b.x0, t.x0); b.y0 = Math.min(b.y0, t.y0); b.x1 = Math.max(b.x1, t.x1); b.y1 = Math.max(b.y1, t.y1); }
   // fast lookup by 1 km cell
@@ -856,7 +812,7 @@ async function indexEntries(entries, label, opts) {
     for (let n = Math.floor(t.y0 / 1000); n < Math.ceil(t.y1 / 1000); n++) {
       const k = e + ',' + n; (grid.get(k) || grid.set(k, []).get(k)).push(t);
     }
-  INDEX = { label, tiles, bounds: b, grid };
+  INDEX = { label, tiles, bounds: b, grid, epsg: WORK_EPSG };
   if (!(opts && opts.fromEpochs) && typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, entries, opts && opts.dirHandle);
   TILECACHE.clear();
   $('idxStat').innerHTML = `<b>${tiles.length.toLocaleString()}</b> tiles indexed · ${esc(label)} · EPSG:${WORK_EPSG}`;
@@ -908,24 +864,28 @@ const EPOCHS = (() => {
 
   async function activatePrimary(ep, reloadTerrain = true) {
     if (!ep) return;
-    const prevT = T ? { cx: T.cx, cy: T.cy, r: T.radius } : null;
-    primaryId = ep.id;
-    if (T) T.CH = null;
-    try { if (CHG2D) CHG2D.clear(); } catch (e) {}
-    if (ep.index) {
+    const prevT = T ? { center: proj4('EPSG:' + T.epsg, 'EPSG:4326', [T.cx,T.cy]).reverse(), r: T.radius } : null;
+    if (!ep.index) {
+      try { ep.index = await indexEntries(ep.entries, ep.label, { fromEpochs: true, keepView: true }); }
+      catch (err) { busy(null); toast(err.message, 8500); return false; }
+    } else {
       INDEX = ep.index;
+      if (INDEX.epsg) setWorkCRS(INDEX.epsg, true);
       TILECACHE.clear();
       $('idxStat').innerHTML = `<b>${INDEX.tiles.length.toLocaleString()}</b> tiles indexed · ${esc(INDEX.label)} · EPSG:${WORK_EPSG}`;
       $('loadHere').disabled = !T;
       markCoverage();
       drawCoverage(); drawMini();
       try { if (LMAP.on) LMAP.refresh(); } catch (e) {}
-    } else {
-      ep.index = await indexEntries(ep.entries, ep.label, { fromEpochs: true, keepView: true });
     }
-    if (reloadTerrain && prevT && !T?.isPublic) {
-      await loadArea(prevT.cx, prevT.cy, prevT.r);
+    primaryId = ep.id;
+    if (T) T.CH = null;
+    try { if (CHG2D) CHG2D.clear(); } catch (e) {}
+    if (reloadTerrain && prevT && (!T?.isPublic || +T.epsg !== WORK_EPSG)) {
+      const [e,n] = utm(...prevT.center);
+      await loadArea(e,n,prevT.r);
     }
+    return true;
   }
 
   async function setPair(newerId, baseId) {
@@ -956,7 +916,7 @@ const EPOCHS = (() => {
       return;
     }
     // Neither is currently Primary: promote Newer to Primary, load Baseline into CHG
-    await activatePrimary(epN, true);
+    if (!await activatePrimary(epN, true)) return;
     compareId = epB.id;
     CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, signOverride: 1 });
   }
@@ -1023,7 +983,6 @@ $('openFolder').onclick = async () => {
   if (window.showDirectoryPicker) {
     try {
       const dir = await showDirectoryPicker({ id: 'slopewalk-lidar', mode: 'read' });
-      await kv.set('dir', dir);
       await openDirHandle(dir);
       return;
     } catch (err) { if (err.name === 'AbortError') return; console.warn('picker failed, using fallback', err); }
@@ -1031,17 +990,20 @@ $('openFolder').onclick = async () => {
   $('dirIn').click();
 };
 $('dirIn').onchange = async e => {
-  const files = [...e.target.files].filter(f => DEM_RE.test(f.name));
+  const picked = [...e.target.files];
+  const files = picked.filter(f => DEM_RE.test(f.name));
   e.target.value = '';
   if (!files.length) return toast('No .tif files in that folder.');
   const root = (files[0].webkitRelativePath || '').split('/')[0] || 'folder';
-  try { await indexEntries(files.map(f => ({ name: f.name, path: f.webkitRelativePath, getFile: async () => f })), root); }
+  try { await indexEntries(withPrj(files.map(f => ({ name: f.name, path: f.webkitRelativePath, getFile: async () => f })), picked), root); }
   catch (err) { busy(null); toast(err.message, 7000); }
 };
 async function openDirHandle(dir) {
   busy('Listing folder…'); await tick();
   const entries = []; await walkHandle(dir, '', entries);
-  await indexEntries(entries, dir.name);
+  try { await indexEntries(entries, dir.name); }
+  catch (err) { busy(null); toast(err.message, 8500); return; }
+  kv.set('dir', dir);
   $('reopen').classList.add('hidden');
 }
 // offer to reopen the last folder
@@ -1419,12 +1381,10 @@ addEventListener('drop', async e => {
     await walkHandle(dir, '', tifEntries);
     if (tifEntries.length) {
       if (!INDEX && !T) {
-        kv.set('dir', dir).catch(() => {});
         await openDirHandle(dir);
       } else if (typeof CHG !== 'undefined') {
         kv.set('cmpDir', dir).catch(() => {});
-        $('colour').value = 'chg';
-        await CHG.openHandle(dir);
+        if (!await CHG.openHandle(dir)) continue;
         toast(EPOCHS.list.length >= 3 ? `Added “${dir.name}” (${EPOCHS.list.length} epochs) · Change ON` : `Loaded “${dir.name}” for Change Detection`, 2600);
       }
       continue;
@@ -1451,13 +1411,14 @@ addEventListener('drop', async e => {
     try { await walkWebkitEntry(ent, '', allEnt); } catch (_) {}
     busy(null);
     const tifs = allEnt.filter(x => DEM_RE.test(x.name));
-    const prjEnt = allEnt.find(x => /\.prj$/i.test(x.name));
-    if (prjEnt) tifs._prj = { getFile: () => Promise.resolve(prjEnt.file) };
+    withPrj(tifs, allEnt);
     if (tifs.length) {
-      if (!INDEX && !T) await indexEntries(tifs, ent.name);
+      if (!INDEX && !T) {
+        try { await indexEntries(tifs, ent.name); }
+        catch (err) { busy(null); toast(err.message, 8500); return; }
+      }
       else if (typeof CHG !== 'undefined') {
-        $('colour').value = 'chg';
-        CHG.takeEntries(tifs, ent.name);
+        if (!await CHG.takeEntries(tifs, ent.name)) continue;
         toast(EPOCHS.list.length >= 3 ? `Added “${ent.name}” (${EPOCHS.list.length} epochs) · Change ON` : `Loaded “${ent.name}” for Change Detection`, 2600);
       }
       continue;
@@ -1475,16 +1436,11 @@ addEventListener('drop', async e => {
   if (siteFiles.length) {
     for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], i > 0);
   }
-  const prjFile = plainFiles.find(f => /\.prj$/i.test(f.name));
-  if (prjFile && typeof DEM_ASCII !== 'undefined') {
-    try { const pe = DEM_ASCII.parsePrjEpsg(await prjFile.text()); if (pe) setWorkCRS(pe, true); } catch (e) {}
-  }
-  const tifs = plainFiles.filter(f => DEM_RE.test(f.name));
+  const tifs = withPrj(plainFiles.filter(f => DEM_RE.test(f.name)), plainFiles);
   if (tifs.length) {
     if (!INDEX && !T) await loadFiles(tifs);
     else if (typeof CHG !== 'undefined') {
-      $('colour').value = 'chg';
-      CHG.loadFiles(tifs);
+      if (!await CHG.loadFiles([...tifs, ...tifs._prjs])) return;
       toast(`Loaded ${tifs.length} tile${tifs.length > 1 ? 's' : ''} for Change Detection`, 2600);
     }
   }
@@ -1495,16 +1451,21 @@ addEventListener('drop', async e => {
 }, true);
 async function loadFiles(files) {
   if (loading) return toast('Still loading — one moment.', 1500);
+  const projections = files._prjs || files.filter(f => /\.prj$/i.test(f.name));
+  files = files.filter(f => DEM_RE.test(f.name));
+  if (!files.length) return toast('Choose at least one elevation file.');
   if (files.length > MAX_TILES) { toast(`Loading the first ${MAX_TILES} tiles only.`); files = files.slice(0, MAX_TILES); }
   const t0 = performance.now();
   loading = true;
   try {
     const parts = [];
     let box = null;
+    const codes = await prjCodes({_prjs: projections});
     let hb = [Infinity, Infinity, -Infinity, -Infinity];
     await runPool(files, 8, async f => {
-      try { const h = await readHeader({ getFile: async () => f }); hb = [Math.min(hb[0], h.x0), Math.min(hb[1], h.y0), Math.max(hb[2], h.x1), Math.max(hb[3], h.y1)]; } catch (e) {}
+      try { const h = await readHeader({ getFile: async () => f }); if (h.epsg) codes.push(h.epsg); hb = [Math.min(hb[0], h.x0), Math.min(hb[1], h.y0), Math.max(hb[2], h.x1), Math.max(hb[3], h.y1)]; } catch (e) {}
     });
+    elevationCrs(codes);
     const wantCell = isFinite(hb[0]) ? Math.max(0.5, Math.max(hb[2] - hb[0], hb[3] - hb[1]) / MAX_GRID) : 0.5;
     let done = 0;
     busy(`Reading LiDAR (0/${files.length})…`); await tick();
@@ -1515,7 +1476,10 @@ async function loadFiles(files) {
       done++;
       busy(`Reading LiDAR (${done}/${files.length})…`);
     });
-    const fe = parts.find(p => p.epsg); if (fe) setWorkCRS(fe.epsg, true);
+    if (!parts.length) throw Error('No readable LiDAR tiles.');
+    const epsg = elevationCrs([...codes, ...parts.map(p => p.epsg)]);
+    if (epsg) setWorkCRS(epsg, true);
+    else toast('No CRS found. Assuming EPSG:' + WORK_EPSG + '. Verify the coordinates before use.', 7000);
     box = [Math.min(...parts.map(p => p.x0)), Math.min(...parts.map(p => p.y0)), Math.max(...parts.map(p => p.x1)), Math.max(...parts.map(p => p.y1))];
     // Register single/multi-file loads into INDEX + EPOCHS so Layers & Multi-Epoch Change work identically to folder drops
     const fileByName = new Map(files.map(f => [f.name, f]));
@@ -1529,10 +1493,10 @@ async function loadFiles(files) {
         const k = e + ',' + n; (grid.get(k) || grid.set(k, []).get(k)).push(t);
       }
     const lbl = files.length === 1 ? files[0].name : `${files.length} files`;
-    INDEX = { label: lbl, tiles: idxTiles, bounds: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, grid };
+    INDEX = { label: lbl, epsg: WORK_EPSG, tiles: idxTiles, bounds: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, grid };
     if (typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, idxTiles);
     $('idxStat').innerHTML = `<b>${idxTiles.length.toLocaleString()}</b> tile${idxTiles.length === 1 ? '' : 's'} · ${esc(lbl)} · EPSG:${WORK_EPSG}`;
-    drawCoverage();
+    markCoverage(); drawCoverage();
     busy('Building terrain…'); await tick();
     buildGrid(parts, box);
     await buildMeshAsync();
@@ -1557,6 +1521,7 @@ function showTerrainUI() {
 
 // Mosaic parts into one regular grid over box [x0,y0,x1,y1] with exact-centre bilinear resampling (eliminates nearest-neighbour banding on slopes)
 function buildGrid(parts, box) {
+  elevationCrs([WORK_EPSG, ...parts.map(p => p.epsg)]);
   const [x0, y0, x1, y1] = box;
   const native = Math.min(...parts.map(t => t.rx));
   const cell = Math.max(native, (x1 - x0) / MAX_GRID, (y1 - y0) / MAX_GRID);
@@ -2183,18 +2148,33 @@ function chgClass(ad, lim) { if (ad < CHG_B0) return -1; if (ad >= lim) return 5
 //  Volumes count only cells past the threshold (default ±0.15 m, about LiDAR vertical noise).
 // ======================================================================
 const CHG = (() => {
-  const inF = document.createElement('input'); inF.type = 'file'; inF.multiple = true; inF.accept = '.tif,.tiff,.asc,.xyz'; inF.className = 'hidden';
+  const inF = document.createElement('input'); inF.type = 'file'; inF.multiple = true; inF.accept = '.tif,.tiff,.asc,.xyz,.prj'; inF.className = 'hidden';
   const inD = document.createElement('input'); inD.id = 'chgDir'; inD.type = 'file'; inD.multiple = true; inD.setAttribute('webkitdirectory', ''); inD.className = 'hidden';
   document.body.append(inF, inD);
-  const HC = new WeakMap();
+
   const C = { files: [], name: '', thr: 0.15, sign: 1, id: 0, lim: 2, align: true, smooth: 0, hdr: [], idxFor: null, slopeAware: true, minA: 20, hErr: 0.3, style: 'class', coreg: true, opacity: 0.9 };
   const pathOf = f => f.path || f.webkitRelativePath || f.name;
   const fileOf = f => f.getFile ? f.getFile() : Promise.resolve(f);
   let savedDir = null;
   kv.get('cmpDir').then(d => { if (d && d.kind === 'directory') savedDir = d; }).catch(() => {});
-  function takeEntries(entries, label, opts) {
+  let comparisonPick = 0;
+  async function takeEntries(entries, label, opts) {
     if (!entries.length) return toast('No elevation tiles in that selection', 2000);
-    C.files = entries; C.hdr = []; C.idxFor = null;
+    const pick = ++comparisonPick;
+    let checked;
+    if (!opts?.fromEpochs) {
+      busy('Checking comparison tile coordinates…');
+      try { checked = await verifiedHeaders(entries, label || entries[0].name); }
+      catch (err) { if (pick === comparisonPick) toast(err.message, 8500); return false; }
+      finally { if (pick === comparisonPick) busy(null); }
+      if (pick !== comparisonPick) return false;
+    }
+    C.files = entries; C.hdr = []; C.idxFor = null; cmpGrid = null;
+    if (checked) {
+      C.hdr = checked.headers.map(h => h && ({...h, epsg: h.epsg || checked.epsg}));
+      C.idxFor = entries;
+      buildCmpGrid();
+    }
     C.name = label || (entries.length === 1 ? entries[0].name : entries.length + ' tiles');
     if (!(opts && opts.fromEpochs) && typeof EPOCHS !== 'undefined') EPOCHS.registerCompare(entries, C.name, opts && opts.dirHandle);
     const yr = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
@@ -2207,12 +2187,13 @@ const CHG = (() => {
     $('colour').value = 'chg';
     if (mesh) applyColour('chg');
     else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+    return true;
   }
   function take(list) {
     const fs = [...list].filter(f => DEM_RE.test(f.name));
     if (!fs.length) return toast('No GeoTIFFs in that selection', 2000);
     const dir = (fs[0].webkitRelativePath || '').split('/')[0];
-    takeEntries(fs.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, getFile: async () => f })), dir);
+    return takeEntries(withPrj(fs.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, getFile: async () => f })), list), dir);
   }
   async function openCmpHandle(dir) {
     busy('Listing comparison folder…'); await tick();
@@ -2220,7 +2201,7 @@ const CHG = (() => {
       const entries = [];
       await walkHandle(dir, '', entries);
       busy(null);
-      takeEntries(entries, dir.name);
+      return await takeEntries(entries, dir.name);
     } catch (err) { busy(null); toast('Could not open comparison folder: ' + err.message, 5000); }
   }
   async function pickDir() {
@@ -2266,74 +2247,25 @@ const CHG = (() => {
         for (const i of cmpGrid.get(e + ',' + n) || []) out.add(i);
     return [...out];
   }
-  // Fast comparison folder indexing: IndexedDB cache -> 2-sample coordinate offset rule -> 10-way concurrent header scan
+  // Compare epochs may differ from one another. Each epoch must be internally consistent.
   async function indexCmpFiles() {
     const fs = C.files;
     if (!fs.length || (C.idxFor === fs && C.hdr.length === fs.length)) return;
-    C.hdr = new Array(fs.length).fill(null);
-    cmpGrid = null;
-    const sorted = fs.map(pathOf).sort();
-    const cacheKey = `cmpidxv1:${C.name}:${fs.length}:${sorted[0] || ''}:${sorted[sorted.length - 1] || ''}`;
-    try {
-      const cached = await kv.get(cacheKey);
-      if (cached && Array.isArray(cached.tiles) && cached.tiles.length === fs.length) {
-        const byPath = new Map(fs.map((f, i) => [pathOf(f), i]));
-        let okAll = true;
-        for (const c of cached.tiles) {
-          const idx = byPath.get(c[0]);
-          if (idx === undefined) { okAll = false; break; }
-          if (c.length >= 5) {
-            const h = { x0: c[1], y0: c[2], x1: c[3], y1: c[4], epsg: c[5] || null };
-            C.hdr[idx] = h; HC.set(fs[idx], h);
-          }
-        }
-        if (okAll) { C.idxFor = fs; buildCmpGrid(); return; }
-        C.hdr.fill(null);
+    let checked;
+    try { checked = await verifiedHeaders(fs, C.name); }
+    catch (err) {
+      if (fs === C.files) {
+        C.hdr = []; cmpGrid = null;
+        toast(err.message, 8500);
       }
-    } catch (e) {}
-    const named = []; let unknown = [];
-    for (let i = 0; i < fs.length; i++) {
-      const f = fs[i], cachedH = HC.get(f);
-      if (cachedH) { C.hdr[i] = cachedH; continue; }
-      const c = parseTileCoords(f.name);
-      if (c) named.push({ idx: i, f, E: c.E, N: c.N }); else unknown.push({ idx: i, f });
+      return false;
     }
-    if (named.length) {
-      const vr = await verifyNameRule(named, t => readHeader({ getFile: () => fileOf(t.f), name: t.f.name }));
-      if (vr && vr.ok) {
-        for (const t of named) {
-          const th = { x0: t.E + vr.dx, x1: t.E + vr.dx + vr.w, y0: t.N + vr.dy, y1: t.N + vr.dy + vr.ht, epsg: vr.epsg };
-          C.hdr[t.idx] = th; HC.set(t.f, th);
-        }
-      } else {
-        if (vr && vr.h0) { C.hdr[named[0].idx] = vr.h0; HC.set(named[0].f, vr.h0); }
-        if (vr && vr.h1 && vr.mid) { C.hdr[vr.mid.idx] = vr.h1; HC.set(vr.mid.f, vr.h1); }
-        for (let i = 0; i < named.length; i++) {
-          if ((vr && vr.h0 && i === 0) || (vr && vr.h1 && vr.mid && named[i] === vr.mid)) continue;
-          unknown.push(named[i]);
-        }
-      }
-    }
-    if (unknown.length) {
-      let done = 0;
-      busy(`Indexing comparison tiles (0/${unknown.length})…`); await tick();
-      await runPool(unknown, 16, async u => {
-        try {
-          const h = await readHeader({ getFile: () => fileOf(u.f), name: u.f.name });
-          C.hdr[u.idx] = h; HC.set(u.f, h);
-        } catch (e) { HC.set(u.f, null); }
-        done++;
-        if (done % 16 === 0 || done === unknown.length) busy(`Indexing comparison tiles (${done}/${unknown.length})…`);
-      });
-    }
+    if (fs !== C.files) return false;
+    const {headers, epsg} = checked;
+    C.hdr = headers.map(h => h && ({...h, epsg: h.epsg || epsg}));
+
     C.idxFor = fs;
     buildCmpGrid();
-    kv.set(cacheKey, {
-      tiles: fs.map((f, i) => {
-        const h = C.hdr[i];
-        return h ? [pathOf(f), h.x0, h.y0, h.x1, h.y1, h.epsg] : [pathOf(f)];
-      }),
-    });
   }
   // Background Web Worker for Change Detection co-registration + filters (median smoothing & minA despeckle)
   let chgW = null, chgWSeq = 0, viewReqId = 0;
@@ -2694,7 +2626,7 @@ const CHG = (() => {
     const fwdFor = ep => { if (!ep || String(ep) === String(WORK_EPSG) || !defineEPSG(ep)) return null; if (!reproj.has(ep)) reproj.set(ep, proj4('EPSG:' + WORK_EPSG, 'EPSG:' + ep)); return reproj.get(ep); };
     const winIn = fwd => { const P = [[win[0], win[1]], [win[2], win[1]], [win[0], win[3]], [win[2], win[3]]].map(p => fwd.forward(p)); return [Math.min(...P.map(p => p[0])) - 5, Math.min(...P.map(p => p[1])) - 5, Math.max(...P.map(p => p[0])) + 5, Math.max(...P.map(p => p[1])) + 5]; };
     try {
-      await indexCmpFiles();
+      if (await indexCmpFiles() === false) return;
       if (T !== myT) return;
       const cur = tilesIn(win[0], win[1], win[2], win[3]);
       const hitsB = [];
@@ -2931,11 +2863,11 @@ const CHG = (() => {
     return { near, bil: bil === bil ? bil : near, res: t.rx, epsg: t.epsg };
   }
   async function probe(E, N) {
-    if (!T) return null;
+    if (!T || await indexCmpFiles() === false) return null;
     const box = [E - 3, N - 3, E + 3, N + 3], out = { E, N, A: null, B: null };
     for (const e of tilesIn(...box)) { try { const t = await readTileWindow(await e.getFile(), e.name, box, 1e-6, e.path); if (!t) continue; const s = samp(t, E, N); if (s.near === s.near) { out.A = { ...s, file: e.name }; break; } } catch (err) { console.warn(err); } }
     for (let i = 0; i < C.files.length; i++) {
-      const f = C.files[i]; let h = C.hdr[i]; if (!h) { h = await readHeader({ getFile: () => fileOf(f), name: f.name }).catch(() => null); C.hdr[i] = h; } if (!h) continue;
+      const f = C.files[i], h = C.hdr[i]; if (!h) continue;
       let X = E, Y = N, ep = h.epsg; if (ep && String(ep) !== String(WORK_EPSG) && defineEPSG(ep)) [X, Y] = proj4('EPSG:' + WORK_EPSG, 'EPSG:' + ep).forward([E, N]);
       if (X < h.x0 || X > h.x1 || Y < h.y0 || Y > h.y1) continue;
       try { const t = await readTileWindow(await fileOf(f), f.name, [X - 3, Y - 3, X + 3, Y + 3], 1e-6, 'cmp/' + pathOf(f)); if (!t) continue; const s = samp(t, X, Y); if (s.near === s.near) { out.B = { ...s, file: f.name, X, Y }; break; } } catch (err) { console.warn(err); }
@@ -3173,8 +3105,9 @@ function parseKml(text, fname) {
   const kids = (el, tag) => [...el.children].filter(c => c.localName === tag);
   const first = (el, tag) => el.getElementsByTagNameNS('*', tag)[0];
   const txt = (el, tag) => { const k = kids(el, tag)[0]; return k ? k.textContent.trim() : ''; };
-  const parseCoords = s => s.trim().split(/\s+/).map(p => p.split(',').map(Number))
-    .filter(a => a.length >= 2 && isFinite(a[0]) && isFinite(a[1])).map(([lon, lat]) => [lon, lat]);
+  const parseCoords = s => s.trim().split(/\s+/).map(p => p.split(','))
+    .filter(a => a.length >= 2 && a[0] !== '' && a[1] !== '' && Math.abs(+a[0]) <= 180 && Math.abs(+a[1]) <= 90)
+    .map(([lon,lat]) => [+lon,+lat]);
   const out = [];
   const pms = doc.getElementsByTagNameNS('*', 'Placemark');
   for (const pm of pms) {
@@ -3215,6 +3148,8 @@ function setWorkCRS(code, quiet) {
   if (!code || code === WORK_EPSG) return;
   if (!defineEPSG(code)) { toast(`Unknown CRS EPSG:${code} — positions may be off. Using EPSG:${WORK_EPSG}.`, 7000); return; }
   WORK_EPSG = code; toLL = proj4('EPSG:' + code, 'EPSG:4326');
+  AB_INFRA.onCrsChange?.();
+  $('id3d')?.classList.add('hidden');
   projectSites();
   if (T && !quiet) toast(`Tiles use EPSG:${code} — reload an area to refresh the 3D view.`, 6000);
 }
@@ -3263,17 +3198,24 @@ async function goSite(s) {
   let R = +$('radius').value;
   if (s.kind !== 'point') R = Math.min(1500, Math.max(R, (s.box[2] - s.box[0]) / 2 + 60, (s.box[3] - s.box[1]) / 2 + 60));
   if (!INDEX || s.covered === false) {
+    const [lat, lon] = s.kind === 'point'
+      ? [s.geoms[0].lonlat[0][1], s.geoms[0].lonlat[0][0]]
+      : ll((s.box[0] + s.box[2]) / 2, (s.box[1] + s.box[3]) / 2);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat)>90 || Math.abs(lon)>180) {
+      toast('Site has invalid coordinates. Check the site geometry.', 4500);
+      return;
+    }
     if (document.body.classList.contains('bigmap')) toggleBig(false);
-    const ok = await loadPublicArea(s.lat, s.lon, R, true);
+    const ok = await loadPublicArea(lat, lon, R, true);
     if (ok && s.kind === 'point') {
-      const [e2, n2] = utm(s.lat, s.lon);
+      const [e2, n2] = utm(lat, lon);
       frameOn(e2, n2, R, true);
     }
     return;
   }
   const E = s.kind === 'point' ? s.E : (s.box[0] + s.box[2]) / 2, N = s.kind === 'point' ? s.N : (s.box[1] + s.box[3]) / 2;
   // already loaded and inside? just fly there
-  if (T && T.center && E - R * 0.6 > T.x0 && E + R * 0.6 < T.x1 && N - R * 0.6 > T.y0 && N + R * 0.6 < T.y1) {
+  if (T && Number(T.epsg) === WORK_EPSG && T.center && E - R * 0.6 > T.x0 && E + R * 0.6 < T.x1 && N - R * 0.6 > T.y0 && N + R * 0.6 < T.y1) {
     setMode('orbit'); frameOn(s.E, s.N, R * 0.8, true); drawMini(); return;
   }
   const ok = await loadArea(E, N, R, true);
@@ -7854,7 +7796,7 @@ const LAYOUT = (() => {
     if (act === 'use' && epId) {
       const ep = EPOCHS.byId(epId);
       if (ep) {
-        await EPOCHS.activatePrimary(ep, true);
+        if (!await EPOCHS.activatePrimary(ep, true)) return;
         paintLayers(true);
         toast(`Primary set to “${ep.label}”`, 1600);
       }
@@ -10996,7 +10938,7 @@ const PUB_LIDAR = createPublicLidar2D({ map, L, $, getSun: () => SUN });
 // Alberta Public Infrastructure (AER Pipelines + AB Base Hydrography)
 const AB_INFRA = createAlbertaInfra({
   map, L, THREE, scene, utm, heightAt, esc, kick,
-  getT: () => T, getVex: () => vex, ll: (E, N) => ll(E, N),
+  getT: () => T && +T.epsg === WORK_EPSG ? T : null, getVex: () => vex, ll: (E, N) => ll(E, N),
 });
 
 // 3D game-view Identify (I): click terrain (or aim the crosshair in mouse-look) to inspect pipelines & watercourses
