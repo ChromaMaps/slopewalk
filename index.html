@@ -3604,7 +3604,13 @@ const PIN = (() => {
   }
   map.doubleClickZoom.disable();
   map.on('dblclick', e => {
-    if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) { MEAS2D.finish(); return; }
+    if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) {
+    const [E, N] = utm(e.latlng.lat, e.latlng.lng);
+    const sp = typeof LMAP !== 'undefined' && LMAP.sampleAt ? LMAP.sampleAt(E, N) : null;
+    AB_INFRA.identifyAt(e.latlng, sp);
+    return;
+  }
+  if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) { MEAS2D.finish(); return; }
     if ((typeof CHG !== 'undefined' && CHG.armed) || (typeof PROF2D !== 'undefined' && PROF2D.armed) || (typeof BOX2D !== 'undefined' && BOX2D.busy) || (typeof ZBOX !== 'undefined' && ZBOX.busy)) return;
     place(e.latlng); if (mk) defaultGo();
   });
@@ -3623,6 +3629,12 @@ map.on('click', e => {
     PROF2D.onMapClick(e.latlng);
     return;
   }
+  if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) {
+    const [E, N] = utm(e.latlng.lat, e.latlng.lng);
+    const sp = typeof LMAP !== 'undefined' && LMAP.sampleAt ? LMAP.sampleAt(E, N) : null;
+    AB_INFRA.identifyAt(e.latlng, sp);
+    return;
+  }
   if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) {
     MEAS2D.onMapClick(e.latlng);
     return;
@@ -3639,6 +3651,7 @@ function toggleBig(on) {
     if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.setOn(false);
     if (typeof MEAS2D !== 'undefined' && MEAS2D.open) MEAS2D.cancel();
     if (typeof ZBOX !== 'undefined' && ZBOX.armed) ZBOX.cancel();
+    try { if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false); } catch (e) {}
     if (typeof SITES_UI !== 'undefined' && SITES_UI.busy) SITES_UI.cancelModes();
     if (typeof PIN !== 'undefined') PIN.hide();
   }
@@ -8059,12 +8072,27 @@ const LAYOUT = (() => {
     '<button type="button" class="nbtn" id="mapZBox" title="Drag a box to zoom in (Z · hold Shift to keep armed)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8L17 17M8.5 6v5M6 8.5h5"/></svg>Zoom</button>' +
     '<button type="button" class="nbtn" id="mapFit" title="Zoom to full LiDAR &amp; sites extent (Home)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><rect x="7" y="7" width="6" height="6" rx="1"/></svg>Fit</button>' +
     '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>' +
-    '<button type="button" class="nbtn" id="lidLbl" title="Show/hide provincial boundaries &amp; place labels">Labels</button>');
+    '<button type="button" class="nbtn" id="lidLbl" title="Show/hide provincial boundaries &amp; place labels">Labels</button>' +
+    '<button type="button" class="nbtn" id="mapId" title="Identify pipelines &amp; watercourses (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
   head.insertBefore(mapNav, sw1.nextSibling);
   mapNav.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return; b.blur();
-    if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { ZBOX.toggle(); sw(); }
+    if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { try { AB_INFRA.setIdentify(false); } catch (er) {} ZBOX.toggle(); sw(); }
     else if (b.id === 'lidLbl') { try { PUB_LIDAR.setLabels(!PUB_LIDAR.labels); } catch (er) {} sw(); }
+    else if (b.id === 'mapId') {
+      try {
+        const next = !AB_INFRA.identifyArmed;
+        if (next) {
+          if (typeof ZBOX !== 'undefined') ZBOX.cancel();
+          if (typeof PROF2D !== 'undefined') PROF2D.cancel();
+          if (typeof MEAS2D !== 'undefined') MEAS2D.cancel();
+          if (typeof PIN !== 'undefined') PIN.hide();
+          toast('Click any pipeline or watercourse to identify (Esc to exit)', 2400);
+        }
+        AB_INFRA.setIdentify(next);
+      } catch (er) {}
+      sw();
+    }
     else if (b.id === 'mapFit') {
       if (!INDEX && !SITES.length) return toast('No LiDAR or sites loaded yet', 1600);
       if (typeof ZBOX !== 'undefined') ZBOX.pushView(true);
@@ -8174,6 +8202,7 @@ const LAYOUT = (() => {
     const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) opIn.value = String(CHG.opacity ?? 0.9);
     const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.toggle('on', !lidSunPop.classList.contains('hidden'));
     const lb2 = mapNav.querySelector('#lidLbl'); if (lb2) { try { lb2.classList.toggle('on', PUB_LIDAR.labels); } catch (e) {} }
+    const idb = mapNav.querySelector('#mapId'); if (idb) { try { idb.classList.toggle('on', AB_INFRA.identifyArmed); } catch (e) {} }
     const zb = mapNav.querySelector('#mapZBox'); if (zb) zb.classList.toggle('on', typeof ZBOX !== 'undefined' && ZBOX.armed);
     const bb = mapNav.querySelector('#mapBack'); if (bb) bb.disabled = !(typeof ZBOX !== 'undefined' && ZBOX.canBack);
     const bxb = lidTools.querySelector('#lidBox'); if (bxb) bxb.classList.toggle('on', typeof BOX2D !== 'undefined' && BOX2D.armed);
@@ -8185,6 +8214,7 @@ const LAYOUT = (() => {
   addEventListener('keydown', e => {
     if (body.classList.contains('bigmap') && !e.target.closest('input,textarea,select,[contenteditable]')) {
       if ((e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey && !e.altKey) && typeof ZBOX !== 'undefined') { e.preventDefault(); ZBOX.toggle(); sw(); return; }
+      if (e.code === 'KeyI' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); mapNav.querySelector('#mapId')?.click(); return; }
       if (e.key === 'Home') { e.preventDefault(); if (INDEX || SITES.length) { if (typeof ZBOX !== 'undefined') ZBOX.pushView(true); miniFit(false); sw(); } return; }
       if ((e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) && typeof ZBOX !== 'undefined' && ZBOX.canBack) { e.preventDefault(); ZBOX.back(); sw(); return; }
     }
@@ -8194,6 +8224,7 @@ const LAYOUT = (() => {
     if (e.key === 'Escape' && body.classList.contains('bigmap') && !e.target.closest('input,textarea,select')) {
       if (typeof SITES_UI !== 'undefined' && (SITES_UI.busy || SITES_UI.editing)) { if (SITES_UI.busy) SITES_UI.cancelModes(); else SITES_UI.closeEditor(); return; }
       if (typeof ZBOX !== 'undefined' && ZBOX.armed) { ZBOX.cancel(); sw(); return; }
+      try { if (AB_INFRA.identifyArmed) { AB_INFRA.setIdentify(false); sw(); return; } } catch (er) {}
       if (typeof CHG !== 'undefined' && CHG.armed) { CHG.arm(false); return; }
       if (typeof PROF2D !== 'undefined' && (PROF2D.armed || PROF2D.open)) { PROF2D.cancel(); sw(); return; }
       if (typeof MEAS2D !== 'undefined' && (MEAS2D.armed || MEAS2D.open)) { MEAS2D.cancel(); sw(); return; }

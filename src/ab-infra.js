@@ -84,6 +84,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   const pipeRenderer = L.canvas({ pane: 'abPipePane', padding: 0.3 });
   const hydroGroup = L.layerGroup();
   const pipeGroup = L.layerGroup();
+  const hiGroup = L.layerGroup().addTo(map);
+  let idArmed = false;
 
   const group3D = new THREE.Group();
   scene.add(group3D);
@@ -678,6 +680,128 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
 
   map.on('moveend zoomend', () => schedule(240));
 
+  // Point-to-segment distance in screen pixels for generous 14 px Identify hit-testing
+  function distToPolylinePx(pt, coords) {
+    let best = Infinity;
+    let prev = null;
+    for (let i = 0; i < coords.length; i++) {
+      const cur = map.latLngToContainerPoint([coords[i][1], coords[i][0]]);
+      if (prev) {
+        const dx = cur.x - prev.x, dy = cur.y - prev.y;
+        const l2 = dx * dx + dy * dy;
+        let t = l2 > 0 ? ((pt.x - prev.x) * dx + (pt.y - prev.y) * dy) / l2 : 0;
+        t = Math.max(0, Math.min(1, t));
+        const d = Math.hypot(pt.x - (prev.x + t * dx), pt.y - (prev.y + t * dy));
+        if (d < best) best = d;
+      }
+      prev = cur;
+    }
+    return best;
+  }
+
+  function pointInRing(lon, lat, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if (((yi > lat) !== (yj > lat)) && (lon < (xj - xi) * (lat - yi) / (yj - yi + 1e-12) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+
+  function clearIdentify() {
+    hiGroup.clearLayers();
+    map.closePopup();
+  }
+
+  function setIdentify(v) {
+    idArmed = !!v;
+    const c = map.getContainer?.();
+    if (c) c.style.cursor = idArmed ? 'help' : '';
+    if (!idArmed) hiGroup.clearLayers();
+  }
+
+  function identifyAt(latlng, extraInfo) {
+    hiGroup.clearLayers();
+    const pt = map.latLngToContainerPoint(latlng);
+    const tol = 14;
+    const pipeHits = [];
+    const seenPipe = new Set();
+    if (state.pipes) {
+      for (const p of lastPipes) {
+        if (!matchesFilter(p.props)) continue;
+        const d = distToPolylinePx(pt, p.coords);
+        if (d <= tol) {
+          const k = `${p.props?.src || 'AER'}|${p.props?.lic || '?'}|${p.props?.line || '?'}`;
+          if (!seenPipe.has(k)) { seenPipe.add(k); pipeHits.push({ d, p }); }
+        }
+      }
+    }
+    pipeHits.sort((a, b) => a.d - b.d);
+
+    const waterHits = [];
+    const seenWater = new Set();
+    if (state.hydro) {
+      for (const s of lastHydroLines) {
+        const d = distToPolylinePx(pt, s.coords);
+        if (d <= tol) {
+          const k = `L|${s.name || ''}|${s.ftype || ''}`;
+          if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d, kind: 'line', s }); }
+        }
+      }
+      for (const poly of lastHydroPolys) {
+        if (poly.rings[0] && pointInRing(latlng.lng, latlng.lat, poly.rings[0])) {
+          const k = `P|${poly.name || ''}|${poly.ftype || ''}`;
+          if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d: 0, kind: 'poly', poly }); }
+        }
+      }
+    }
+    waterHits.sort((a, b) => a.d - b.d);
+
+    // Highlight matched features in bright gold
+    for (const h of pipeHits.slice(0, 6)) {
+      L.polyline(h.p.coords.map(([lo, la]) => [la, lo]), { pane: 'abPipePane', color: '#ffd24a', weight: 5, opacity: 0.95, interactive: false }).addTo(hiGroup);
+    }
+    for (const h of waterHits.slice(0, 4)) {
+      if (h.kind === 'line') L.polyline(h.s.coords.map(([lo, la]) => [la, lo]), { pane: 'abHydroPane', color: '#7ce8ff', weight: 4.5, opacity: 0.95, interactive: false }).addTo(hiGroup);
+      else L.polygon(h.poly.rings.map(r => r.map(([lo, la]) => [la, lo])), { pane: 'abHydroPane', color: '#7ce8ff', weight: 2.5, fillColor: '#7ce8ff', fillOpacity: 0.25, interactive: false }).addTo(hiGroup);
+    }
+
+    const [E, N] = utm(latlng.lat, latlng.lng);
+    const sections = [];
+    for (const { p } of pipeHits.slice(0, 6)) {
+      const pr = p.props || {};
+      const col = pipeColorHex(pr);
+      const lic = `${pr.lic || '?'}-${pr.line || '?'}`;
+      const hdr = pr.src === 'BCER' ? `BCER Project ${esc(lic)}` : `AER Licence ${esc(lic)}`;
+      const meta = [
+        pr.co && `<b>Operator:</b> ${esc(pr.co)}`,
+        pr.sub && `<b>${pr.src === 'BCER' ? 'Type' : 'Substance'}:</b> ${esc(pr.sub)}`,
+        (pr.rawSt || pr.st) && `<b>Status:</b> ${esc(pr.rawSt || pr.st)}`,
+        pr.od && `<b>OD:</b> ${esc(pr.od)} mm`,
+        pr.maop && `<b>MAOP:</b> ${esc(pr.maop)} kPa`,
+        pr.mat && `<b>Material:</b> ${esc(pr.mat)}`,
+        pr.lenM && `<b>Length:</b> ${pr.lenM.toLocaleString()} m`,
+      ].filter(Boolean).join('<br>');
+      sections.push(`<div class="idItem"><div class="idHd"><i style="background:${col}"></i><b>${hdr}</b></div><div class="idMeta">${meta}</div></div>`);
+    }
+    for (const h of waterHits.slice(0, 4)) {
+      const nm = h.kind === 'line' ? (h.s.name || 'Unnamed watercourse') : (h.poly.name || 'Unnamed waterbody');
+      const ft = h.kind === 'line' ? (h.s.ftype || (h.s.inter ? 'Intermittent stream' : 'Watercourse')) : (h.poly.ftype || 'River / Lake');
+      sections.push(`<div class="idItem"><div class="idHd"><i style="background:#3a8fd6"></i><b>${esc(nm)}</b></div><div class="idMeta">${esc(ft)}</div></div>`);
+    }
+    if (!sections.length) {
+      const hint = (!state.pipes && !state.hydro) ? 'Turn on Pipelines or Watercourses in Layers first.' : 'No pipeline or watercourse within 14 px of click.';
+      sections.push(`<div class="idEmpty">${hint}</div>`);
+    }
+    const elevLine = extraInfo && isFinite(extraInfo.z) ? ` · Elev ${extraInfo.z.toFixed(1)} m${isFinite(extraInfo.slope) ? ` · ${extraInfo.slope.toFixed(1)}°` : ''}` : '';
+    const foot = `<div class="idFoot">${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}° · E ${E.toFixed(0)} N ${N.toFixed(0)}${elevLine}</div>`;
+    L.popup({ className: 'idPop', maxWidth: 320, closeButton: true })
+      .setLatLng(latlng)
+      .setContent(`<div class="idWrap">${sections.join('')}${foot}</div>`)
+      .openOn(map);
+    return pipeHits.length + waterHits.length;
+  }
+
   return {
     state,
     setPipes(v) { state.pipes = !!v; refresh(); },
@@ -689,6 +813,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       if (co !== undefined) state.co = co;
       paint2D(); sync3D();
     },
+    get identifyArmed() { return idArmed; },
+    setIdentify,
+    toggleIdentify(force) { setIdentify(force !== undefined ? force : !idArmed); },
+    identifyAt,
+    clearIdentify,
     onTerrain() { if (state.pipes || state.hydro) sync3D(true); },
     flush3D() { if (dirty3D) sync3D(true); },
     refresh,
