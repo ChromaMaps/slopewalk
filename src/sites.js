@@ -44,14 +44,51 @@ export function createSitesTool(ctx) {
     }));
   }
 
+  let revision = 0, committed = 0, writing = false, restoreId = 0;
+  const status = $('siteSaveStatus'), retry = $('siteSaveRetry');
+  function warnOnExit(event) {
+    if (revision === committed) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }
+  function showStorage(message, action = null) {
+    status.textContent = message;
+    status.style.color = action ? '#ffc36f' : '';
+    retry.classList.toggle('hidden', !action);
+    retry.onclick = action;
+  }
+
+  // Serialize writes, coalescing edits made while the transaction is pending.
+  // Only the newest successfully committed revision can display "Saved".
+  async function flushSites() {
+    if (writing) return;
+    writing = true;
+    try {
+      while (committed !== revision) {
+        const target = revision;
+        const items = serializeSites();
+        showStorage('Saving sites…');
+        await kv.writeSites(items.length ? { name: sourceName || 'sites', items } : null);
+        committed = target;
+        if (committed === revision) {
+          removeEventListener('beforeunload', warnOnExit);
+          showStorage(items.length ? 'Saved on this device' : 'Sites cleared on this device');
+        }
+      }
+    } catch (err) {
+      const reason = err?.name === 'QuotaExceededError' ? 'Storage full. ' : '';
+      const message = reason + (getSITES().length
+        ? 'Sites not saved. Retry or export a KMZ before closing.'
+        : 'Clear not saved. Previous sites may return on reload.');
+      showStorage(message, flushSites);
+      toast(message, 7500);
+      console.warn('Site save failed', err);
+    } finally { writing = false; }
+  }
   function saveSites() {
-    const list = getSITES();
-    if (!list.length) {
-      kv.del('sites_v1').catch(() => {});
-      kv.del('kmz').catch(() => {});
-      return;
-    }
-    kv.set('sites_v1', { name: sourceName || 'sites', items: serializeSites() }).catch(() => {});
+    revision++;
+    addEventListener('beforeunload', warnOnExit);
+    return flushSites();
   }
 
   function syncStat(fname) {
@@ -87,8 +124,15 @@ export function createSitesTool(ctx) {
   }
 
   async function restoreSaved() {
+    const ticket = ++restoreId;
+    const initial = getSITES();
+    const current = () => ticket === restoreId && revision === 0 && getSITES() === initial;
+    if (!current() || initial.length) return false;
+    showStorage('Checking saved sites…');
     try {
-      const saved = await kv.get('sites_v1');
+      const saved = await kv.readSites('sites_v1');
+      if (!current()) return false;
+      if (saved != null && !Array.isArray(saved.items)) throw Error('Invalid saved site list');
       if (saved && Array.isArray(saved.items) && saved.items.length) {
         const list = saved.items.map((o, i) => ({
           i, name: o.name || '(unnamed)', id: o.id || '', desc: o.desc || '',
@@ -96,6 +140,10 @@ export function createSitesTool(ctx) {
           kind: o.kind || (o.geoms && o.geoms[0] ? o.geoms[0].type : 'point'),
           geoms: o.geoms || [],
         })).filter(s => s.geoms.length && s.geoms[0].lonlat && s.geoms[0].lonlat.length);
+        if (list.length !== saved.items.length || list.some(s => s.geoms.some(g =>
+          !Array.isArray(g.lonlat) || !g.lonlat.length || g.lonlat.some(p => !Array.isArray(p) ||
+            !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || Math.abs(p[0]) > 180 || Math.abs(p[1]) > 90))))
+          throw Error('Invalid saved site coordinates');
         if (list.length) {
           sourceName = saved.name || 'sites';
           setSITES(list);
@@ -107,16 +155,27 @@ export function createSitesTool(ctx) {
           buildOverlay();
           miniFit();
           sitesChanged();
+          showStorage('Saved on this device');
           return true;
         }
       }
-      const k = await kv.get('kmz');
+      const k = await kv.readSites('kmz');
+      if (!current()) return false;
       if (k && k.text) {
         parseKml(k.text, k.name);
         syncStat(k.name);
+        showStorage('Saved on this device');
         return true;
       }
-    } catch (e) { console.warn('sites restore', e); }
+      showStorage('');
+    } catch (e) {
+      if (ticket === restoreId && !revision) {
+        const message = 'Could not read saved sites. Retry before editing.';
+        showStorage(message, restoreSaved);
+        toast(message, 6500);
+        console.warn('Site restore failed', e);
+      }
+    }
     return false;
   }
 

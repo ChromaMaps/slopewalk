@@ -25,7 +25,7 @@ export function createChg2D(ctx) {
 
   function currentCmpSig() {
     const idx = getINDEX();
-    return `${idx ? idx.label + '|' + idx.tiles.length : ''}|${CHG.name}|${CHG.files.length}|${CHG.hdr.length}`;
+    return `${CHG.revision || 0}|${idx ? idx.label + '|' + idx.tiles.length : ''}|${CHG.name}|${CHG.files.length}|${CHG.hdr.length}`;
   }
 
   function renderKey() {
@@ -451,7 +451,7 @@ export function createChg2D(ctx) {
       rec = await inflight.get(tile);
       return rec && !rec.empty ? await renderTile(rec) : null;
     }
-    const p = computeTile(tile).finally(() => inflight.delete(tile));
+    const p = computeTile(tile).finally(() => { if (inflight.get(tile) === p) inflight.delete(tile); });
     inflight.set(tile, p);
     rec = await p;
     return rec && !rec.empty ? await renderTile(rec) : null;

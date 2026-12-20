@@ -126,6 +126,7 @@
       <button id="appendSiteBtn" title="Import another CSV or KMZ and append to current sites">+ Add</button>
     </div>
     <div class="stat" id="kmzStat">No sites loaded</div>
+    <div class="row" style="align-items:center;gap:6px"><span class="stat" id="siteSaveStatus" role="status" aria-live="polite"></span><button type="button" id="siteSaveRetry" class="hidden">Retry</button></div>
     <div style="margin-top:8px"><input type="search" id="q" placeholder="Search name, folder or ID…"></div>
     <div id="siteList"></div>
   </div>
@@ -617,15 +618,46 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 // IndexedDB key/value: remembers the folder handle and last KMZ between visits
 const kv = (() => {
   let dbp = null;
-  const db = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('slopewalk', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('kv');
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-  }));
-  const run = async (mode, fn) => { const d = await db(); return new Promise((res, rej) => {
-    const tx = d.transaction('kv', mode); const q = fn(tx.objectStore('kv'));
-    tx.oncomplete = () => res(q && q.result); tx.onerror = () => rej(tx.error); }); };
+  function db() {
+    if (dbp) return dbp;
+    const attempt = new Promise((resolve, reject) => {
+      const request = indexedDB.open('slopewalk', 1);
+      let blocked = false;
+      request.onupgradeneeded = () => request.result.createObjectStore('kv');
+      request.onblocked = () => { blocked = true; reject(Error('Close other Slope Walk tabs and retry.')); };
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const conn = request.result;
+        if (blocked) { conn.close(); return; }
+        const reset = () => { if (dbp === attempt) dbp = null; };
+        conn.onversionchange = () => { conn.close(); reset(); };
+        conn.onclose = reset;
+        resolve(conn);
+      };
+    });
+    dbp = attempt;
+    attempt.catch(() => { if (dbp === attempt) dbp = null; });
+    return attempt;
+  }
+  async function run(mode, fn) {
+    const d = await db();
+    return new Promise((resolve, reject) => {
+      const tx = d.transaction('kv', mode);
+      let request;
+      tx.oncomplete = () => resolve(request?.result);
+      tx.onabort = () => reject(tx.error || Error('Storage transaction aborted.'));
+      try { request = fn(tx.objectStore('kv')); }
+      catch (err) { try { tx.abort(); } catch {} reject(err); }
+    });
+  }
   return {
+    // Site data must report commit failures. Disposable caches remain best effort.
+    readSites: key => run('readonly', s => s.get(key)),
+    writeSites: record => run('readwrite', store => {
+      if (record) return store.put(record, 'sites_v1');
+      store.delete('kmz');
+      return store.delete('sites_v1');
+    }),
     get: k => run('readonly', s => s.get(k)).catch(() => undefined),
     set: (k, v) => run('readwrite', s => s.put(v, k)).catch(() => undefined),
     del: k => run('readwrite', s => s.delete(k)).catch(() => undefined),
@@ -770,7 +802,9 @@ async function prjCodes(entries) {
 }
 async function verifiedHeaders(entries, label) {
   const key = 'crsHeadersV1:' + label + ':' + entries.length;
-  const prior = new Map((await kv.get(key)) || []);
+  let prior = new Map();
+  try { prior = new Map((await kv.get(key)) || []); }
+  catch { /* Corrupt cache. Rebuild from the files. */ }
   const saved = [], headers = new Array(entries.length);
   const codes = await prjCodes(entries);
   let count = 0;
@@ -779,9 +813,11 @@ async function verifiedHeaders(entries, label) {
     try {
       const file = entry.getFile ? await entry.getFile() : entry;
       const prev = prior.get(name);
-      const h = prev && file.lastModified && file.size === prev.size && file.lastModified === prev.modified
-        ? prev.header : await readHeader({name: entry.name, getFile: async () => file});
-      if (![h.x0,h.y0,h.x1,h.y1].every(Number.isFinite) || h.x1 <= h.x0 || h.y1 <= h.y0) throw Error('Invalid bounds');
+      const valid = h => h && [h.x0,h.y0,h.x1,h.y1].every(Number.isFinite) && h.x1 > h.x0 && h.y1 > h.y0;
+      const hit = prev && file.lastModified && file.size === prev.size &&
+        file.lastModified === prev.modified && valid(prev.header);
+      const h = hit ? prev.header : await readHeader({name: entry.name, getFile: async () => file});
+      if (!valid(h)) throw Error('Invalid bounds');
       headers[i] = h;
       saved.push([name, {size:file.size, modified:file.lastModified, header:h}]);
       if (h.epsg != null) codes.push(h.epsg);
@@ -812,7 +848,9 @@ async function indexEntries(entries, label, opts) {
     for (let n = Math.floor(t.y0 / 1000); n < Math.ceil(t.y1 / 1000); n++) {
       const k = e + ',' + n; (grid.get(k) || grid.set(k, []).get(k)).push(t);
     }
-  INDEX = { label, tiles, bounds: b, grid, epsg: WORK_EPSG };
+  INDEX = { label, tiles, bounds: b, grid, epsg: WORK_EPSG, dirHandle: opts?.dirHandle || null };
+  if (T) T.CH = null;
+  if (typeof CHG2D !== 'undefined') CHG2D?.clear();
   if (!(opts && opts.fromEpochs) && typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, entries, opts && opts.dirHandle);
   TILECACHE.clear();
   $('idxStat').innerHTML = `<b>${tiles.length.toLocaleString()}</b> tiles indexed · ${esc(label)} · EPSG:${WORK_EPSG}`;
@@ -834,15 +872,17 @@ const EPOCHS = (() => {
   let nextId = 1, primaryId = null, compareId = null;
   const parseYear = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
   const byId = id => list.find(e => e.id === id) || null;
-  const findSame = (label, count) => list.find(e => e.label === label && e.entries.length === count) || null;
+  const findSame = (label, count, handle, exclude = null) => list.find(e =>
+    e.id !== exclude && e.label === label &&
+    ((handle && e.dirHandle === handle) || e.entries.length === count)) || null;
 
   function registerPrimary(idx, entries, dirHandle) {
-    let ep = findSame(idx.label, entries.length);
+    let ep = findSame(idx.label, entries.length, dirHandle);
     if (!ep) {
       ep = { id: nextId++, label: idx.label || 'Primary LiDAR', year: parseYear(idx.label), entries, index: idx, dirHandle: dirHandle || null };
       list.push(ep);
     } else {
-      ep.index = idx; ep.entries = entries; if (dirHandle) ep.dirHandle = dirHandle;
+      ep.index = idx; ep.entries = entries; ep.dirHandle = dirHandle || null;
     }
     primaryId = ep.id;
     if (compareId === primaryId) compareId = null;
@@ -851,12 +891,12 @@ const EPOCHS = (() => {
 
   function registerCompare(entries, label, dirHandle) {
     const nm = label || (entries.length === 1 ? entries[0].name : entries.length + ' tiles');
-    let ep = findSame(nm, entries.length);
+    let ep = findSame(nm, entries.length, dirHandle, primaryId);
     if (!ep) {
       ep = { id: nextId++, label: nm, year: parseYear(nm) || parseYear(entries.slice(0, 6).map(e => e.path || e.name).join(' ')), entries, index: null, dirHandle: dirHandle || null };
       list.push(ep);
     } else {
-      ep.entries = entries; if (dirHandle) ep.dirHandle = dirHandle;
+      ep.entries = entries; ep.index = null; ep.dirHandle = dirHandle || null;
     }
     if (ep.id !== primaryId) compareId = ep.id;
     return ep;
@@ -865,25 +905,26 @@ const EPOCHS = (() => {
   async function activatePrimary(ep, reloadTerrain = true) {
     if (!ep) return;
     const prevT = T ? { center: proj4('EPSG:' + T.epsg, 'EPSG:4326', [T.cx,T.cy]).reverse(), r: T.radius } : null;
-    if (!ep.index) {
-      try { ep.index = await indexEntries(ep.entries, ep.label, { fromEpochs: true, keepView: true }); }
-      catch (err) { busy(null); toast(err.message, 8500); return false; }
-    } else {
-      INDEX = ep.index;
-      if (INDEX.epsg) setWorkCRS(INDEX.epsg, true);
-      TILECACHE.clear();
-      $('idxStat').innerHTML = `<b>${INDEX.tiles.length.toLocaleString()}</b> tiles indexed · ${esc(INDEX.label)} · EPSG:${WORK_EPSG}`;
-      $('loadHere').disabled = !T;
-      markCoverage();
-      drawCoverage(); drawMini();
-      try { if (LMAP.on) LMAP.refresh(); } catch (e) {}
-    }
+    // Re-list live directory handles on activation to detect additions and deletions.
+    // File inputs are snapshots. Recheck their entries without using an old epoch index.
+    try {
+      let entries = ep.entries;
+      if (ep.dirHandle) {
+        entries = [];
+        await walkHandle(ep.dirHandle, '', entries);
+      }
+      const updated = await indexEntries(entries, ep.label, {
+        fromEpochs: true, keepView: true, dirHandle: ep.dirHandle
+      });
+      ep.entries = entries;
+      ep.index = updated;
+    } catch (err) { busy(null); toast(err.message, 8500); return false; }
     primaryId = ep.id;
     if (T) T.CH = null;
     try { if (CHG2D) CHG2D.clear(); } catch (e) {}
     if (reloadTerrain && prevT && (!T?.isPublic || +T.epsg !== WORK_EPSG)) {
       const [e,n] = utm(...prevT.center);
-      await loadArea(e,n,prevT.r);
+      if (!await loadArea(e,n,prevT.r)) return false;
     }
     return true;
   }
@@ -895,8 +936,7 @@ const EPOCHS = (() => {
     // Fast path: if either requested epoch is already Primary, never rebuild 3D terrain!
     if (newerId === primaryId) {
       if (compareId !== baseId) {
-        compareId = baseId;
-        CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, signOverride: 1 });
+        if (await CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, epoch: epB, signOverride: 1 })) compareId = baseId;
       } else {
         CHG.sign = 1;
         $('colour').value = 'chg';
@@ -906,8 +946,7 @@ const EPOCHS = (() => {
     }
     if (baseId === primaryId) {
       if (compareId !== newerId) {
-        compareId = newerId;
-        CHG.takeEntries(epN.entries, epN.label, { fromEpochs: true, signOverride: -1 });
+        if (await CHG.takeEntries(epN.entries, epN.label, { fromEpochs: true, epoch: epN, signOverride: -1 })) compareId = newerId;
       } else {
         CHG.sign = -1;
         $('colour').value = 'chg';
@@ -917,8 +956,7 @@ const EPOCHS = (() => {
     }
     // Neither is currently Primary: promote Newer to Primary, load Baseline into CHG
     if (!await activatePrimary(epN, true)) return;
-    compareId = epB.id;
-    CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, signOverride: 1 });
+    if (await CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, epoch: epB, signOverride: 1 })) compareId = epB.id;
   }
 
   async function remove(id) {
@@ -1001,7 +1039,7 @@ $('dirIn').onchange = async e => {
 async function openDirHandle(dir) {
   busy('Listing folder…'); await tick();
   const entries = []; await walkHandle(dir, '', entries);
-  try { await indexEntries(entries, dir.name); }
+  try { await indexEntries(entries, dir.name, { dirHandle: dir }); }
   catch (err) { busy(null); toast(err.message, 8500); return; }
   kv.set('dir', dir);
   $('reopen').classList.add('hidden');
@@ -1488,10 +1526,13 @@ async function loadFiles(files) {
       return { name: p.name, path: f.webkitRelativePath || p.name, getFile: async () => f, x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 };
     });
     const grid = new Map();
+    idxTiles._prjs = projections;
     for (const t of idxTiles) for (let e = Math.floor(t.x0 / 1000); e < Math.ceil(t.x1 / 1000); e++)
       for (let n = Math.floor(t.y0 / 1000); n < Math.ceil(t.y1 / 1000); n++) {
         const k = e + ',' + n; (grid.get(k) || grid.set(k, []).get(k)).push(t);
       }
+    TILECACHE.clear();
+    if (typeof CHG2D !== 'undefined') CHG2D?.clear();
     const lbl = files.length === 1 ? files[0].name : `${files.length} files`;
     INDEX = { label: lbl, epsg: WORK_EPSG, tiles: idxTiles, bounds: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, grid };
     if (typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, idxTiles);
@@ -2162,14 +2203,25 @@ const CHG = (() => {
     if (!entries.length) return toast('No elevation tiles in that selection', 2000);
     const pick = ++comparisonPick;
     let checked;
-    if (!opts?.fromEpochs) {
+    if (!opts?.fromEpochs || opts.epoch) {
       busy('Checking comparison tile coordinates…');
-      try { checked = await verifiedHeaders(entries, label || entries[0].name); }
+      try {
+        if (opts?.epoch?.dirHandle) {
+          entries = [];
+          await walkHandle(opts.epoch.dirHandle, '', entries);
+        }
+        checked = await verifiedHeaders(entries, label || entries[0].name);
+      }
       catch (err) { if (pick === comparisonPick) toast(err.message, 8500); return false; }
       finally { if (pick === comparisonPick) busy(null); }
       if (pick !== comparisonPick) return false;
     }
+    if (opts?.epoch) {
+      opts.epoch.entries = entries;
+      opts.epoch.index = null;
+    }
     C.files = entries; C.hdr = []; C.idxFor = null; cmpGrid = null;
+    C.revision = (C.revision || 0) + 1;
     if (checked) {
       C.hdr = checked.headers.map(h => h && ({...h, epsg: h.epsg || checked.epsg}));
       C.idxFor = entries;
@@ -2201,7 +2253,7 @@ const CHG = (() => {
       const entries = [];
       await walkHandle(dir, '', entries);
       busy(null);
-      return await takeEntries(entries, dir.name);
+      return await takeEntries(entries, dir.name, { dirHandle: dir });
     } catch (err) { busy(null); toast('Could not open comparison folder: ' + err.message, 5000); }
   }
   async function pickDir() {
@@ -3090,7 +3142,7 @@ let SITES = [];
 let selected = null;
 $('openKmz').onclick = () => $('kmzIn').click();
 $('kmzIn').onchange = e => { if (e.target.files[0]) loadKmz(e.target.files[0]); e.target.value = ''; };
-$('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []; selected = null; kv.del('kmz'); kv.del('sites_v1'); renderSites(); buildOverlay(); drawMini(); $('kmzStat').textContent = 'No sites loaded'; $('clearKmz').classList.add('hidden'); if ($('sitesExpRow')) $('sitesExpRow').classList.add('hidden'); sitesChanged(); };
+$('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []; selected = null; SITES_UI?.saveSites(); renderSites(); buildOverlay(); drawMini(); $('kmzStat').textContent = 'No sites loaded'; $('clearKmz').classList.add('hidden'); if ($('sitesExpRow')) $('sitesExpRow').classList.add('hidden'); sitesChanged(); };
 // patrol line list follows the KMZ (the dropdown is disabled when empty, so it can't refresh itself on focus)
 function sitesChanged() { apStop(false, 'Autopilot off: sites changed'); if (mode === 'heli') apUI.refresh(); else apUI.invalidate(); }
 $('q').oninput = renderSites;
@@ -5545,9 +5597,11 @@ const AREA = (() => {
 
   async function pack(res) {
     const t = T;
+    if (!t || +t.epsg !== WORK_EPSG) throw Error('Reload terrain in the current coordinate system before sharing.');
     // phone: ≥ 1 m cells and ≤ 1000 cells a side (block average of valid cells)
     const k = res === 'phone' ? Math.max(1, Math.round(Math.max(1 / t.cell, Math.max(t.nx, t.ny) / 1000))) : 1;
     const nx = Math.floor(t.nx / k), ny = Math.floor(t.ny / k), cell = t.cell * k;
+    if (nx < 2 || ny < 2 || nx > 2500 || ny > 2500) throw Error('Choose an area with at least two rows and columns and at most 2500 per side.');
     const H = k === 1 ? t.H : new Float32Array(nx * ny);
     if (k > 1) for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
       let s = 0, n = 0;
@@ -5556,6 +5610,7 @@ const AREA = (() => {
     }
     let zmin = Infinity, zmax = -Infinity;
     for (let i = 0; i < H.length; i++) { const v = H[i]; if (v === v) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
+    if (!Number.isFinite(zmin) || !Number.isFinite(zmax)) throw Error('No valid elevations to share.');
     const scale = Math.max(0.01, (zmax - zmin) / 65534);                // 1 cm unless relief > 655 m
     const q = new Uint16Array(nx * ny);
     for (let i = 0; i < H.length; i++) { const v = H[i]; q[i] = v === v ? Math.round((v - zmin) / scale) : ND; }
@@ -5564,6 +5619,7 @@ const AREA = (() => {
     const name = `Area E${E} N${N} (${Math.round(box[2] - box[0])} m)`;
     const head = new TextEncoder().encode(JSON.stringify({ v: 1, name, epsg: WORK_EPSG, box, cell, nx, ny, zmin, scale,
       sites: res === 'phone' ? '' : sitesKml(t), tiles: t.tiles.length, created: new Date().toISOString() }));
+    if (head.length > MAX_HEADER) throw Error('Too much site data in this area.');
     const off = 8 + head.length + ((8 + head.length) & 1);
     const raw = new Uint8Array(off + q.byteLength);
     raw.set(new TextEncoder().encode(MAGIC), 0); new DataView(raw.buffer).setUint32(4, head.length, true);
@@ -5572,19 +5628,76 @@ const AREA = (() => {
     return { bytes: out, name, file: `slope-walk_E${E}_N${N}_${Math.round(box[2] - box[0])}m.swarea`, cell, nx, ny };
   }
 
+  // Version 1 uses a uint16 per cell. Bound both the download and the
+  // expanded payload before allocating the decoded terrain.
+  const MAX_CELLS = 2500 * 2500, MAX_HEADER = 4 * 1024 * 1024;
+  const MAX_BYTES = 2 * MAX_CELLS + MAX_HEADER + 65536;
+  async function readBounded(stream) {
+    const reader = stream.getReader();
+    const parts = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_BYTES) {
+          await reader.cancel().catch(() => {});
+          throw Error('Area is too large. Choose a smaller area.');
+        }
+        parts.push(value);
+      }
+    } finally { reader.releaseLock(); }
+    const bytes = new Uint8Array(size);
+    let pos = 0;
+    for (const part of parts) { bytes.set(part, pos); pos += part.byteLength; }
+    return bytes;
+  }
+
   async function unpack(buf) {
-    let u8 = new Uint8Array(buf);
+    if (!buf || buf.byteLength > MAX_BYTES) throw Error('Invalid or oversized area file.');
+    let u8 = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
     if (u8[0] === 0x1f && u8[1] === 0x8b) {
-      if (!canGz) throw new Error('This browser can’t unzip area files (needs iOS 16.4+ / Chrome 80+).');
-      u8 = await pipe(u8, new DecompressionStream('gzip'));
+      if (!canGz) throw Error('This browser cannot unzip area files.');
+      u8 = await readBounded(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip')));
     }
-    if (new TextDecoder().decode(u8.subarray(0, 4)) !== MAGIC) throw new Error('Not a Slope Walk area file.');
-    const hl = new DataView(u8.buffer, u8.byteOffset).getUint32(4, true);
-    const h = JSON.parse(new TextDecoder().decode(u8.subarray(8, 8 + hl)));
-    if (h.v !== 1) throw new Error('Area file version ' + h.v + ' is newer than this Slope Walk.');
-    const off = 8 + hl + ((8 + hl) & 1), n = h.nx * h.ny;
-    const q = new Uint16Array(u8.slice(off, off + n * 2).buffer), H = new Float32Array(n);
-    for (let i = 0; i < n; i++) H[i] = q[i] === ND ? NaN : h.zmin + q[i] * h.scale;
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    if (u8.length < 8 || decoder.decode(u8.subarray(0, 4)) !== MAGIC) throw Error('Not a Slope Walk area file.');
+    const hl = new DataView(u8.buffer, u8.byteOffset, u8.byteLength).getUint32(4, true);
+    if (!hl || hl > MAX_HEADER || 8 + hl > u8.length) throw Error('Missing or truncated area header.');
+    let h;
+    try { h = JSON.parse(decoder.decode(u8.subarray(8, 8 + hl))); }
+    catch { throw Error('Cannot read the area header.'); }
+    if (h?.v !== 1) throw Error('Unsupported area file version.');
+    const { nx, ny, cell, box, zmin, scale } = h;
+    if (![nx,ny].every(v => Number.isSafeInteger(v) && v >= 2 && v <= 2500) ||
+        nx * ny > MAX_CELLS || !Number.isFinite(cell) || cell <= 0)
+      throw Error('Invalid terrain grid size or resolution.');
+    const off = 8 + hl + (hl & 1), n = nx * ny;
+    if (off + 2 * n !== u8.length) throw Error('Area data length does not match the grid.');
+    if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) ||
+        box[2] <= box[0] || box[3] <= box[1] ||
+        !Number.isFinite(Math.max(nx,ny) * cell) ||
+        Math.abs(box[2] - box[0] - nx * cell) > Math.max(1e-5, cell * 1e-5) ||
+        Math.abs(box[3] - box[1] - ny * cell) > Math.max(1e-5, cell * 1e-5))
+      throw Error('Area bounds do not match the terrain grid.');
+    if (!Number.isFinite(zmin) || !Number.isFinite(scale) || scale <= 0 ||
+        !Number.isFinite(Math.fround(zmin)) || !Number.isFinite(Math.fround(zmin + 65534 * scale)))
+      throw Error('Invalid elevation values or scale.');
+    if (!Number.isInteger(h.epsg) || !elevationCrs([h.epsg])) throw Error('Invalid area coordinate system.');
+    if (typeof h.name !== 'string' || (h.sites != null && typeof h.sites !== 'string'))
+      throw Error('Invalid area name or site data.');
+    if (h.sites && new DOMParser().parseFromString(h.sites, 'text/xml').getElementsByTagName('parsererror').length)
+      throw Error('The area contains invalid site XML.');
+    const q = new DataView(u8.buffer, u8.byteOffset + off, n * 2);
+    const H = new Float32Array(n);
+    let valid = 0;
+    for (let i = 0; i < n; i++) {
+      const v = q.getUint16(i * 2, true);
+      if (v === ND) H[i] = NaN;
+      else { H[i] = zmin + v * scale; valid++; }
+    }
+    if (!valid) throw Error('Area contains no valid elevations.');
     return { h, H };
   }
 
@@ -5620,7 +5733,7 @@ const AREA = (() => {
   // ?area=<url>: open a hosted package directly (used for demos and, later, by multiplayer)
   const u = Q.get('area');
   if (u) (async () => {
-    try { busy('Downloading area…'); const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const buf = await r.arrayBuffer(); busy(null); await openBuffer(buf, u.split('/').pop()); }
+    try { busy('Downloading area…'); const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); const buf = await readBounded(r.body); busy(null); await openBuffer(buf, u.split('/').pop()); }
     catch (err) { busy(null); toast('Could not download area: ' + err.message, 7000); }
   })();
   return { pack, unpack, openBuffer };
@@ -10076,8 +10189,9 @@ const MAP2D = (() => {
   // Decode compact overview heights (shared by primary ovRaster & comparison ovHeightsCmp, with IndexedDB + non-COG fast paths)
   async function decodeOvHeights(t, keyPref) {
     const w = t.x1 - t.x0, h = t.y1 - t.y0;
-    const idbKey = `${keyPref}${t.name}:${Math.round(t.x0)},${Math.round(t.y0)},${Math.round(w)},${Math.round(h)}`;
-    const cached = await kv.get(idbKey);
+    const file = await t.getFile();
+    const idbKey = keyPref + JSON.stringify([t.path || t.name, file.size, file.lastModified, t.x0, t.y0, w, h]);
+    const cached = file.lastModified ? await kv.get(idbKey) : null;
     if (cached && (cached.q || cached.d) && cached.sw && cached.sh) {
       const d = unpackOvData(cached);
       if (d) {
@@ -10085,7 +10199,6 @@ const MAP2D = (() => {
         return { d, sw: cached.sw, sh: cached.sh, cx: cached.cx, cy: cached.cy, nd, ok };
       }
     }
-    const file = await t.getFile();
     if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(t.name || file.name)) {
       const rec = await DEM_ASCII.readRaster(file, t.name || file.name);
       const S = 112;
