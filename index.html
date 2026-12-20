@@ -7683,7 +7683,7 @@ const LAYOUT = (() => {
     let abSig = '';
     try {
       const s = AB_INFRA.state;
-      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, typeof ID3D !== 'undefined' && ID3D.armed ? 1 : 0].join(',');
+      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length].join(',');
     } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
     const sig = [abSig, epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
@@ -7818,23 +7818,21 @@ const LAYOUT = (() => {
         const subOpts = '<option value="">All substances</option>' + abS.substances.map(v => `<option value="${esc(v)}"${abS.sub === v ? ' selected' : ''}>${esc(v)}</option>`).join('');
         const opOpts = abS.operators.map(v => `<option value="${esc(v)}"></option>`).join('');
         abSec.innerHTML = `<div class="abCard">` +
-          `<div class="abHd"><span>Public Infra (AB · BC)</span>${abS.busy ? '<span class="abBusy">Loading…</span>' : ''}</div>` +
+          `<div class="abHd"><span>Public Infra (AB · BC · SK · MB)</span>${abS.busy ? '<span class="abBusy">Loading…</span>' : ''}</div>` +
           `<div class="abBtns">` +
           `<button type="button" id="abPipesBtn" class="${abS.pipes ? 'on' : ''}"><i></i>Pipelines${abS.pipes && abS.pipeCount ? ` <span>${abS.pipeCount}</span>` : ''}</button>` +
           `<button type="button" id="abHydroBtn" class="${abS.hydro ? 'on' : ''}"><i></i>Watercourses${abS.hydro && abS.hydroCount ? ` <span>${abS.hydroCount}</span>` : ''}</button>` +
           (abS.hydro ? `<button type="button" id="abFillBtn" class="${abS.fillWater ? 'on' : ''}" title="Fill river polygons &amp; snap creek channels into LiDAR gullies"><i></i>Fill water</button>` : '') +
-          ((abS.pipes || abS.hydro) ? `<button type="button" id="abIdBtn" class="${typeof ID3D !== 'undefined' && ID3D.armed ? 'on' : ''}" title="Click a pipeline or watercourse in 3D to see its details (I)"><i></i>Identify</button>` : '') +
           `</div>` +
           (abS.pipes ? `<div class="abFilt"><select id="abSt">${stOpts}</select><select id="abSub">${subOpts}</select></div>` +
-            `<div class="abCoRow"><input type="search" id="abCo" list="abOps" placeholder="Filter operator (e.g. Enbridge)…" value="${esc(abS.co)}"><datalist id="abOps">${opOpts}</datalist></div>` +
+            `<div class="abCoRow"><input type="search" id="abCo" list="abOps" placeholder="Filter operator or owner…" value="${esc(abS.co)}"><datalist id="abOps">${opOpts}</datalist></div>` +
             `<div class="abLeg"><span><i style="background:#e8c547"></i>Gas</span><span><i style="background:#b07a10"></i>Sour</span><span><i style="background:#8b5a3c"></i>Oil</span><span><i style="background:#d9622b"></i>HVP/NGL</span><span><i style="background:#3a8fd6"></i>Water</span><span><i style="background:#8e5aa8"></i>Effluent</span></div>` : '') +
-          (abS.note ? `<div class="abNote">${esc(abS.note)}</div>` : '') +
+          (abS.note ? `<div class="abNote">${esc(abS.note).replace('© OpenStreetMap contributors', '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" style="color:inherit">© OpenStreetMap contributors</a>')}</div>` : '') +
           `</div>`;
         const qa = id => abSec.querySelector('#' + id);
         qa('abPipesBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setPipes(!abS.pipes); paintLayers(true); };
         qa('abHydroBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setHydro(!abS.hydro); paintLayers(true); };
         if (qa('abFillBtn')) qa('abFillBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setFillWater(!abS.fillWater); paintLayers(true); };
-        if (qa('abIdBtn')) qa('abIdBtn').onclick = e => { const b = e.currentTarget; b.blur(); ID3D.toggle(); b.classList.toggle('on', ID3D.armed); };
         if (qa('abSt')) qa('abSt').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value, qa('abCo')?.value || ''); paintLayers(true); };
         if (qa('abSub')) qa('abSub').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value, qa('abCo')?.value || ''); paintLayers(true); };
         if (qa('abCo')) {

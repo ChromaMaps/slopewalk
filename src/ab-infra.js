@@ -1,5 +1,5 @@
 // ======================================================================
-//  Alberta Public Infrastructure (src/ab-infra.js)
+//  Western Canada Public Infrastructure (src/ab-infra.js)
 //  AER Pipelines (chunked PMTiles via Terraform's GitHub Pages archive)
 //  + Government of Alberta Base Hydrography (watercourses + filled river/lake polygons)
 //  + LiDAR Thalweg Snap (slides 3D creeks into the true LiDAR gully bottom)
@@ -411,6 +411,89 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     return { lines: mergeCells(ok, r => r.lines), polys: mergeCells(ok, r => r.polys), trunc: ok.some(r => r.trunc), failed: ok.length < cells.length };
   }
 
+  // Both provinces expose ArcGIS polylines. Keep layer IDs separate because
+  // object IDs repeat across services, and keep all parts of multipart lines.
+  const prairieCache = new Map();
+  const skRoot = 'https://gis.saskatchewan.ca/arcgis/rest/services/';
+  const skPipe = skRoot + 'Economy/Pipelines/MapServer/';
+  const mbHydro = 'https://rdmaps.gov.mb.ca/arcgis/rest/services/MapGallery/MG_PETROLEUM_CLIENT/MapServer/21';
+  const skFields = 'OBJECTID,LICENCENUMBER,SEGMENTNUMBER,OWNERNAME,SEGMENTSTATUS,SUBSTANCE';
+  const textField = v => String(v ?? '').trim();
+  function pipeTitle(pr) {
+    if (pr.src === 'OSM') return esc(pr.name || 'OSM way ' + pr.lic);
+    const label = pr.src === 'BCER' ? 'BCER Project' : pr.src === 'SK' ? 'SK Pipeline' :
+      pr.src === 'SKFL' ? 'SK Flowline' : 'AER Licence';
+    return label + ' ' + esc(pr.lic || '?') + '-' + esc(pr.line || '?');
+  }
+  async function prairieCell(url, label, pipes, bbox) {
+    const fields = pipes ? skFields : 'OBJECTID,NAMEEN,PERMANENCY';
+    const j = await getJSON(url + '/query?where=1%3D1&geometry=' + bbox.join(',') +
+      '&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=' +
+      fields + '&returnGeometry=true&geometryPrecision=6&f=json', 15000);
+    if (j.error || !Array.isArray(j.features)) throw Error(j.error?.message || 'Invalid ArcGIS response');
+    const feats = [];
+    for (const f of j.features) {
+      const a = f.attributes;
+      const rawSt = textField(a.SEGMENTSTATUS);
+      const props = pipes && {
+        src: label, lic: textField(a.LICENCENUMBER) || String(a.OBJECTID),
+        line: textField(a.SEGMENTNUMBER), co: textField(a.OWNERNAME), rawSt,
+        st: /^(active|operating|operational|in service|in operation)$/i.test(rawSt) ? 'Operating' : rawSt || 'Unknown',
+        sub: textField(a.SUBSTANCE)
+      };
+      const inter = /intermittent|seasonal/i.test(String(a.PERMANENCY));
+      const water = { name: textField(a.NAMEEN), inter,
+        ftype: (inter ? 'Intermittent stream' : 'Watercourse') + ' (' + label + ')' };
+      (f.geometry?.paths || []).forEach((coords, i) => {
+        if (coords.length >= 2) feats.push({ coords, _id: label + ':' + a.OBJECTID + '.' + i,
+          ...(pipes ? { props } : water) });
+      });
+    }
+    return { feats, trunc: arcTrunc(j) };
+  }
+
+  // One bounded Overpass query per view. No operator or status inferred.
+  async function mbPipelines(box) {
+    const [w,s,e,n] = box;
+    const query = '[out:json][timeout:18];way["man_made"="pipeline"](' + [s,w,n,e].join(',') + ');out geom;';
+    const j = await getJSON('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query), 22000);
+    if (j.remark || !Array.isArray(j.elements)) throw Error(j.remark || 'Invalid Overpass response');
+    const feats = [];
+    for (const way of j.elements) {
+      const t = way.tags || {};
+      if (!way.geometry || way.geometry.length < 2) continue;
+      const st = t.disused === 'yes' ? 'Disused' : t.abandoned === 'yes' ? 'Abandoned' : 'Unknown';
+      feats.push({ _id: 'osm:' + way.id, coords: way.geometry.map(p => [p.lon, p.lat]),
+        props: { src: 'OSM', lic: String(way.id), name: t.name || t.ref, co: t.operator || '',
+          st, sub: (t.substance || '').replaceAll('_',' ') } });
+    }
+    return feats;
+  }
+
+  async function prairieLayer(url, label, pipes, bounds, bucket, notes, gen) {
+    const cells = cellsFor(...bounds, 0.2, 17);
+    let partial = cells.length > 16, failed = false;
+    const results = [];
+    const pending = cells.slice(0,16);
+    async function worker() {
+      while (pending.length && gen === runGen) {
+        const c = pending.shift();
+        try {
+          const result = await cached(prairieCache, url + ':' + c.key, 180,
+            () => prairieCell(url, label, pipes, c.bbox));
+          results.push(result);
+          if (result.trunc) partial = true;
+        } catch { failed = true; }
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    const name = label + (pipes ? (label === 'SKFL' ? ' flowlines' : ' pipelines') : ' watercourses');
+    if (failed) notes.push(name + ': some areas unavailable');
+    if (partial) notes.push(name + ': partial, zoom in');
+    bucket.push(...mergeCells(results, r => r.feats));
+  }
+
+  let statusChosen = false;
   function matchesFilter(pr) {
     if (state.st && String(pr?.st || '').toLowerCase() !== state.st.toLowerCase()) return false;
     if (state.sub && pr?.sub !== state.sub) return false;
@@ -419,10 +502,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   }
 
   function formatPipePopup(pr) {
-    const lic = `${pr.lic || '?'}-${pr.line || '?'}`;
-    const hdr = pr.src === 'BCER' ? `BCER Project ${esc(lic)}` : `AER Licence ${esc(lic)}`;
+    const hdr = pipeTitle(pr);
     const rows = [
-      pr.co && `<b>Operator:</b> ${esc(pr.co)}`,
+      pr.co && `<b>${pr.src === 'SK' || pr.src === 'SKFL' ? 'Owner' : 'Operator'}:</b> ${esc(pr.co)}`,
       pr.sub && `<b>${pr.src === 'BCER' ? 'Type' : 'Substance'}:</b> ${esc(pr.sub)}`,
       (pr.rawSt || pr.st) && `<b>Status:</b> ${esc(pr.rawSt || pr.st)}`,
       pr.od && `<b>OD:</b> ${esc(pr.od)} mm`,
@@ -490,7 +572,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
           dashArray: live ? null : '5 4',
         });
         line.bindPopup(() => formatPipePopup(pr));
-        line.bindTooltip(`<b>${esc(pr.lic || '?')}-${esc(pr.line || '?')}</b> · ${esc(pr.sub || 'Pipeline')}${pr.co ? `<br><span style="opacity:.75">${esc(pr.co)}</span>` : ''}`, { className: 'sw', sticky: true });
+        line.bindTooltip(`<b>${pipeTitle(pr)}</b> · ${esc(pr.sub || 'Pipeline')}${pr.co ? `<br><span style="opacity:.75">${esc(pr.co)}</span>` : ''}`, { className: 'sw', sticky: true });
         pipeGroup.addLayer(line);
       }
     } else if (map.hasLayer(pipeGroup)) {
@@ -691,13 +773,14 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   }
 
   async function refresh() {
+    const gen = ++runGen;
+    state.busy = false;
     if (!state.pipes && !state.hydro) {
       lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
       state.pipeCount = state.hydroCount = 0; state.note = '';
       paint2D(); clear3D(); clearIdentify3D();
       return;
     }
-    const gen = ++runGen;
     let w, s, e, n, z;
     const T3 = getT();
     if (T3 && ll && !document.body.classList.contains('bigmap')) {
@@ -714,10 +797,16 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     }
     const inAB = inAlbertaBox(w, s, e, n);
     const inBC = inBcBox(w, s, e, n);
-    if (!inAB && !inBC) {
+    const clip = (west, east) => e > west && w < east && n > 49 && s < 60
+      ? [Math.max(west,w), Math.max(49,s), Math.min(east,e), Math.min(60,n)] : null;
+    const sk = clip(-110.01, -101.35);
+    const mb = clip(-102.01, -88.9);
+    // Do not hide unknown statuses behind the AB default. Respect manual selections.
+    if (!statusChosen) state.st = sk || mb ? '' : 'Operating';
+    if (!inAB && !inBC && !sk && !mb) {
       lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
       state.pipeCount = state.hydroCount = 0;
-      state.note = 'Pan over Alberta or BC to load public data';
+      state.note = 'Pan over AB, BC, SK or MB to load public data';
       paint2D(); clear3D();
       return;
     }
@@ -784,6 +873,27 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         }
       }
 
+      if (sk && state.pipes) {
+        if (z < 10) notes.push('Zoom in (z ≥ 10) for SK pipelines');
+        else {
+          tasks.push(prairieLayer(skPipe + '0', 'SK', true, sk, pipeBuckets, notes, gen));
+          tasks.push(prairieLayer(skPipe + '1', 'SKFL', true, sk, pipeBuckets, notes, gen));
+        }
+      }
+      if (mb && state.pipes) {
+        if (z < 10 || mb[2]-mb[0] > 2 || mb[3]-mb[1] > 1.5) notes.push('Zoom in for MB pipelines');
+        else {
+          const box = mb.map((v,i) => (i < 2 ? Math.floor : Math.ceil)(v*20)/20);
+          tasks.push(cached(prairieCache, 'osm:' + box, 180, () => mbPipelines(box))
+            .then(feats => { pipeBuckets.push(...feats); })
+            .catch(() => { notes.push('MB pipelines unavailable'); }));
+          notes.push('MB pipelines: © OpenStreetMap contributors · incomplete coverage, status unverified');
+        }
+      }
+      if (state.hydro && z >= 10) {
+        if (sk) tasks.push(prairieLayer(skRoot + 'Hydrography/MapServer/123', 'SK', false, sk, hydroLineBuckets, notes, gen));
+        if (mb) tasks.push(prairieLayer(mbHydro, 'MB', false, mb, hydroLineBuckets, notes, gen));
+      }
       await Promise.all(tasks);
       if (gen !== runGen) return;
       // cached cells return the same feature objects: if nothing changed, skip the costly repaint
@@ -793,6 +903,13 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       lastHydroLines = hydroLineBuckets;
       lastHydroPolys = hydroPolyBuckets;
       state.hydroCount = lastHydroLines.length + lastHydroPolys.length;
+      const statuses = new Set(state.statuses), substances = new Set(state.substances);
+      for (const {props} of lastPipes) {
+        if (props?.st) statuses.add(props.st);
+        if (props?.sub) substances.add(props.sub);
+      }
+      state.statuses = [...statuses].sort();
+      state.substances = [...substances].sort();
       const ops = new Set();
       for (const p of lastPipes) if (p.props?.co) ops.add(p.props.co);
       state.operators = [...ops].sort();
@@ -858,10 +975,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     for (const { p } of pipeHits.slice(0, 6)) {
       const pr = p.props || {};
       const col = pipeColorHex(pr);
-      const lic = `${pr.lic || '?'}-${pr.line || '?'}`;
-      const hdr = pr.src === 'BCER' ? `BCER Project ${esc(lic)}` : `AER Licence ${esc(lic)}`;
+      const hdr = pipeTitle(pr);
       const meta = [
-        pr.co && `<b>Operator:</b> ${esc(pr.co)}`,
+        pr.co && `<b>${pr.src === 'SK' || pr.src === 'SKFL' ? 'Owner' : 'Operator'}:</b> ${esc(pr.co)}`,
         pr.sub && `<b>${pr.src === 'BCER' ? 'Type' : 'Substance'}:</b> ${esc(pr.sub)}`,
         (pr.rawSt || pr.st) && `<b>Status:</b> ${esc(pr.rawSt || pr.st)}`,
         pr.od && `<b>OD:</b> ${esc(pr.od)} mm`,
@@ -1039,7 +1155,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     setHydro(v) { state.hydro = !!v; refresh(); },
     setFillWater(v) { state.fillWater = !!v; paint2D(); sync3D(); },
     setFilter(st, sub, co) {
-      if (st !== undefined) state.st = st;
+      if (st !== undefined) { statusChosen = true; state.st = st; }
       if (sub !== undefined) state.sub = sub;
       if (co !== undefined) state.co = co;
       paint2D(); sync3D();
