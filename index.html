@@ -10995,7 +10995,7 @@ const PUB_LIDAR = createPublicLidar2D({ map, L, $, getSun: () => SUN });
 // Alberta Public Infrastructure (AER Pipelines + AB Base Hydrography)
 const AB_INFRA = createAlbertaInfra({
   map, L, THREE, scene, utm, heightAt, esc, kick,
-  getT: () => T, getVex: () => vex,
+  getT: () => T, getVex: () => vex, ll: (E, N) => ll(E, N),
 });
 
 // 3D game-view Identify (I): click terrain (or aim the crosshair in mouse-look) to inspect pipelines & watercourses

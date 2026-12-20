@@ -12,8 +12,22 @@ const AB_HYDRO = 'https://geospatial.alberta.ca/titan/rest/services/environment/
 const BC_PIPES = 'https://geoweb-ags.bc-er.ca/arcgis/rest/services/PASR/PASR_PL_SEGMENT_LN/MapServer/0/query';
 const BC_FWA = 'https://features.hillcrestgeo.ca/fwa/collections';
 
-const inAlbertaBox = (w, s, e, n) => !(e < -120.1 || w > -109.9 || n < 48.9 || s > 60.1);
-const inBcBox = (w, s, e, n) => !(e < -139.1 || w > -114.0 || n < 48.2 || s > 60.1);
+// AB/BC border: 120°W north of ~53.8°N, then the Continental Divide down to ~114.05°W at 49°N.
+// Piecewise approximation + 0.3° margin, so Calgary / Grande Prairie views no longer fire BC queries.
+const BC_BORDER = [[49, -114.06], [49.6, -114.7], [50.5, -115.4], [51.4, -116.3], [52.2, -117.4], [52.9, -118.4], [53.6, -119.8], [53.8, -120]];
+const bcBorderLon = lat => {
+  if (lat <= 49) return -114.06;
+  if (lat >= 53.8) return -120;
+  for (let i = 1; i < BC_BORDER.length; i++) {
+    const [la1, lo1] = BC_BORDER[i];
+    if (lat <= la1) { const [la0, lo0] = BC_BORDER[i - 1]; return lo0 + (lo1 - lo0) * (lat - la0) / (la1 - la0); }
+  }
+  return -120;
+};
+// westmost / eastmost border longitude across a latitude band (border is monotone west going north)
+const borderW = (s, n) => bcBorderLon(Math.max(s, n)), borderE = (s, n) => bcBorderLon(Math.min(s, n));
+const inAlbertaBox = (w, s, e, n) => !(e < -120.1 || w > -109.9 || n < 48.9 || s > 60.1) && e > borderW(s, n) - 0.3;
+const inBcBox = (w, s, e, n) => !(e < -139.1 || w > -114.0 || n < 48.2 || s > 60.1) && w < borderE(s, n) + 0.3;
 
 // Exact Terraform substance color palette
 export const PIPE_SUB_COLORS = [
@@ -71,7 +85,7 @@ class ChunkedSource {
   }
 }
 
-export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, kick, getT, getVex }) {
+export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, kick, getT, getVex, ll }) {
   const ensurePane = (name, z) => {
     let p = map.getPane(name);
     if (!p) { p = map.createPane(name); p.style.zIndex = String(z); }
@@ -99,6 +113,25 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     if (!a) { a = f.coords.map(([lo, la]) => utm(la, lo)); utmCache.set(f, a); }
     return a;
   };
+  const bbCache = new WeakMap();
+  const bbOf = f => {
+    let b = bbCache.get(f);
+    if (!b) {
+      b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [E, N] of enOf(f)) { if (E < b[0]) b[0] = E; if (N < b[1]) b[1] = N; if (E > b[2]) b[2] = E; if (N > b[3]) b[3] = N; }
+      bbCache.set(f, b);
+    }
+    return b;
+  };
+  const ringCache = new WeakMap();
+  const ringsEN = poly => {
+    let r = ringCache.get(poly);
+    if (!r) { r = poly.rings.map(ring => ring.map(([lo, la]) => utm(la, lo))); ringCache.set(poly, r); }
+    return r;
+  };
+  const snapCache = new WeakMap();
+  let terrainGen = 0;   // bumped on every terrain change, so snapped creeks are redone on new heights
+  const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
   const state = {
     pipes: false,
@@ -184,9 +217,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   async function fetchPipeTile(pm, z, x, y) {
     const key = `${z}/${x}/${y}`;
     if (tileCache.has(key)) return tileCache.get(key);
-    const { VectorTile, Pbf } = await loadDeps();
     const p = (async () => {
-      const r = await pm.getZxy(z, x, y).catch(() => null);
+      const { VectorTile, Pbf } = await loadDeps();
+      const r = await pm.getZxy(z, x, y);   // network errors throw and are not cached (see below)
       if (!r || !r.data) return [];
       const vt = new VectorTile(new Pbf(new Uint8Array(r.data)));
       const feats = [];
@@ -206,119 +239,176 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       }
       return feats;
     })();
+    p.catch(() => { if (tileCache.get(key) === p) tileCache.delete(key); });
     lruPut(tileCache, key, p, 96);
     return p;
   }
 
-  async function fetchHydro(w, s, e, n) {
-    const q = v => Math.round(v * 50) / 50;
-    const qw = q(w) - 0.01, qs = q(s) - 0.01, qe = q(e) + 0.01, qn = q(n) + 0.01;
-    const key = `${qw.toFixed(2)},${qs.toFixed(2)},${qe.toFixed(2)},${qn.toFixed(2)}`;
-    if (hydroCache.has(key)) return hydroCache.get(key);
-    const env = `${qw},${qs},${qe},${qn}`;
-    const p = (async () => {
-      const layers = [72, 77, 107, 108];
-      const res = await Promise.all(layers.map(id =>
-        fetch(`${AB_HYDRO}/${id}/query?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=FEATURE_TYPE,NAME&returnGeometry=true&geometryPrecision=6&f=geojson`, { signal: AbortSignal.timeout(12000) })
-          .then(r => (r.ok ? r.json() : { features: [] }))
-          .then(j => (j.features || []).map(f => ({ ...f, _lid: id })))
-          .catch(() => [])
-      ));
-      const lines = [], polys = [];
-      for (const f of res.flat()) {
+  // ---- Grid-cell loading -------------------------------------------------
+  // Vector services are queried per fixed lat/lon cell, not per view box. Panning then reuses
+  // cached cells instead of re-downloading the whole view, and each request stays under the
+  // server's record cap. Failed or truncated-by-error cells are never cached.
+  const cellSize = z => (z >= 12 ? 0.25 : 0.5);
+  function cellsFor(w, s, e, n, size, max = 24) {
+    const out = [];
+    const x0 = Math.floor(w / size), x1 = Math.floor(e / size), y0 = Math.floor(s / size), y1 = Math.floor(n / size);
+    // nearest-to-centre first, so the area in view fills in before the edges
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push([x, y]);
+    out.sort((p, q) => Math.hypot(p[0] - cx, p[1] - cy) - Math.hypot(q[0] - cx, q[1] - cy));
+    return out.slice(0, max).map(([x, y]) => ({ key: `${size}|${x}|${y}`, bbox: [+(x * size).toFixed(4), +(y * size).toFixed(4), +((x + 1) * size).toFixed(4), +((y + 1) * size).toFixed(4)] }));
+  }
+  function cached(cache, key, max, make) {
+    if (cache.has(key)) { const v = cache.get(key); lruPut(cache, key, v, max); return v; }
+    const p = make().catch(err => { if (cache.get(key) === p) cache.delete(key); throw err; });
+    lruPut(cache, key, p, max);
+    return p;
+  }
+  async function getJSON(url, ms) {
+    const r = await fetch(url, { signal: AbortSignal.timeout(ms) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  }
+  // ArcGIS sets exceededTransferLimit (top level, or under properties for f=geojson)
+  const arcTrunc = j => !!(j && (j.exceededTransferLimit || j.properties?.exceededTransferLimit));
+  // Merge cells and drop the copies of features that cross a cell edge
+  function mergeCells(results, pick) {
+    const seen = new Set(), out = [];
+    for (const r of results) for (const f of pick(r)) {
+      const k = f._id;
+      if (k != null) { if (seen.has(k)) continue; seen.add(k); }
+      out.push(f);
+    }
+    return out;
+  }
+  const featId = (f, tag) => (f.id != null ? `${tag}:${f.id}` : null);
+
+  async function fetchHydroCell(bbox) {
+    const env = bbox.join(',');
+    const layers = [72, 77, 107, 108];
+    const res = await Promise.all(layers.map(id =>
+      getJSON(`${AB_HYDRO}/${id}/query?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=FEATURE_TYPE,NAME&returnGeometry=true&geometryPrecision=5&f=geojson`, 15000)
+        .then(j => ({ id, j }))
+    ));
+    const lines = [], polys = [];
+    let trunc = false;
+    for (const { id, j } of res) {
+      if (arcTrunc(j)) trunc = true;
+      for (const f of (j.features || [])) {
         const g = f.geometry; if (!g) continue;
         const name = f.properties?.NAME || '';
         const ftype = f.properties?.FEATURE_TYPE || '';
-        const inter = /intermittent|indefinite|seasonal/i.test(ftype) || f._lid === 77;
+        const inter = /intermittent|indefinite|seasonal/i.test(ftype) || id === 77;
+        const _id = featId(f, `ab${id}`);
         if (g.type === 'LineString' || g.type === 'MultiLineString') {
           const arr = g.type === 'LineString' ? [g.coordinates] : g.coordinates;
-          for (const coords of arr) if (coords.length >= 2) lines.push({ coords, name, ftype, inter });
+          arr.forEach((coords, i) => { if (coords.length >= 2) lines.push({ coords, name, ftype, inter, _id: _id && `${_id}.${i}` }); });
         } else if (g.type === 'Polygon' || g.type === 'MultiPolygon') {
           const arr = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
-          for (const rings of arr) if (rings[0] && rings[0].length >= 3) polys.push({ rings, name, ftype });
+          arr.forEach((rings, i) => { if (rings[0] && rings[0].length >= 3) polys.push({ rings, name, ftype, _id: _id && `${_id}.${i}` }); });
         }
       }
-      return { lines, polys };
-    })();
-    lruPut(hydroCache, key, p, 32);
-    return p;
+    }
+    return { lines, polys, trunc };
   }
 
-  async function fetchBcPipes(w, s, e, n) {
-    const q = v => Math.round(v * 25) / 25;
-    const qw = q(w) - 0.02, qs = q(s) - 0.02, qe = q(e) + 0.02, qn = q(n) + 0.02;
-    const key = `bc|${qw.toFixed(2)},${qs.toFixed(2)},${qe.toFixed(2)},${qn.toFixed(2)}`;
-    if (bcPipeCache.has(key)) return bcPipeCache.get(key);
-    const env = `${qw},${qs},${qe},${qn}`;
-    const p = (async () => {
-      const url = `${BC_PIPES}?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=PROJECT_NUMBER,SEGMENT_NUMBER,LINE_TYPE_DESC,STATUS,PROPONENT,PHYSICAL_PIPE_LENGTH&returnGeometry=true&geometryPrecision=6&resultRecordCount=1200&f=geojson`;
-      const r = await fetch(url, { signal: AbortSignal.timeout(14000) });
-      if (!r.ok) return [];
-      const j = await r.json();
-      const out = [];
-      for (const f of (j.features || [])) {
-        const g = f.geometry; if (!g) continue;
-        const pr0 = f.properties || {};
-        // Normalize BCER attributes to shared schema (lic, line, co, st, sub, src)
-        const rawSt = String(pr0.STATUS || '');
-        const props = {
-          src: 'BCER',
-          lic: pr0.PROJECT_NUMBER || '?',
-          line: pr0.SEGMENT_NUMBER != null ? String(pr0.SEGMENT_NUMBER) : '1',
-          co: pr0.PROPONENT || '',
-          st: /^active$/i.test(rawSt) ? 'Operating' : (rawSt || 'Operating'),
-          rawSt,
-          sub: pr0.LINE_TYPE_DESC || 'Pipeline',
-          lenM: pr0.PHYSICAL_PIPE_LENGTH ? Math.round(pr0.PHYSICAL_PIPE_LENGTH) : null,
-        };
-        const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-        for (const coords of lines) if (coords.length >= 2) out.push({ coords, props });
-      }
-      return out;
-    })().catch(() => []);
-    lruPut(bcPipeCache, key, p, 32);
-    return p;
+  async function fetchHydro(w, s, e, n, z) {
+    const cells = cellsFor(w, s, e, n, cellSize(z));
+    const res = await Promise.all(cells.map(c => cached(hydroCache, 'ab|' + c.key, 64, () => fetchHydroCell(c.bbox)).catch(() => null)));
+    const ok = res.filter(Boolean);
+    if (!ok.length && cells.length) throw new Error('AB hydro: all cells failed');
+    return { lines: mergeCells(ok, r => r.lines), polys: mergeCells(ok, r => r.polys), trunc: ok.some(r => r.trunc), failed: ok.length < cells.length };
   }
 
-  async function fetchBcHydro(w, s, e, n) {
-    const q = v => Math.round(v * 50) / 50;
-    const qw = q(w) - 0.01, qs = q(s) - 0.01, qe = q(e) + 0.01, qn = q(n) + 0.01;
-    const key = `bcfwa|${qw.toFixed(2)},${qs.toFixed(2)},${qe.toFixed(2)},${qn.toFixed(2)}`;
-    if (bcHydroCache.has(key)) return bcHydroCache.get(key);
-    const bbox = `${qw},${qs},${qe},${qn}`;
-    const p = (async () => {
-      const getCol = (col, lim) =>
-        fetch(`${BC_FWA}/${col}/items.json?bbox=${bbox}&limit=${lim}`, { signal: AbortSignal.timeout(12000) })
-          .then(r => (r.ok ? r.json() : { features: [] }))
-          .then(j => j.features || [])
-          .catch(() => []);
-      const [streams, rivers, lakes] = await Promise.all([
-        getCol('whse_basemapping.fwa_stream_networks_sp', 700),
-        getCol('whse_basemapping.fwa_rivers_poly', 200),
-        getCol('whse_basemapping.fwa_lakes_poly', 200),
-      ]);
-      const lines = [], polys = [];
-      for (const f of streams) {
-        const g = f.geometry; if (!g) continue;
-        const pr = f.properties || {};
-        const name = pr.gnis_name || '';
-        const inter = pr.edge_type === 1050;
-        const ftype = inter ? 'Intermittent stream (BC FWA)' : 'Stream (BC FWA)';
-        const arr = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-        for (const coords of arr) if (coords.length >= 2) lines.push({ coords, name, ftype, inter });
-      }
-      for (const f of [...rivers, ...lakes]) {
-        const g = f.geometry; if (!g) continue;
-        const pr = f.properties || {};
-        const name = pr.gnis_name_1 || '';
-        const ftype = pr.waterbody_type === 'R' ? 'River (BC FWA)' : 'Lake (BC FWA)';
-        const arr = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
-        for (const rings of arr) if (rings[0] && rings[0].length >= 3) polys.push({ rings, name, ftype });
-      }
-      return { lines, polys };
-    })();
-    lruPut(bcHydroCache, key, p, 32);
-    return p;
+  function bcPipeFeats(j) {
+    const out = [];
+    for (const f of (j.features || [])) {
+      const g = f.geometry; if (!g) continue;
+      const pr0 = f.properties || {};
+      // Normalize BCER attributes to shared schema (lic, line, co, st, sub, src)
+      const rawSt = String(pr0.STATUS || '');
+      const props = {
+        src: 'BCER',
+        lic: pr0.PROJECT_NUMBER || '?',
+        line: pr0.SEGMENT_NUMBER != null ? String(pr0.SEGMENT_NUMBER) : '1',
+        co: pr0.PROPONENT || '',
+        st: /^active$/i.test(rawSt) ? 'Operating' : (rawSt || 'Operating'),
+        rawSt,
+        sub: pr0.LINE_TYPE_DESC || 'Pipeline',
+        lenM: pr0.PHYSICAL_PIPE_LENGTH ? Math.round(pr0.PHYSICAL_PIPE_LENGTH) : null,
+      };
+      const _id = featId(f, 'bc') || `bc:${props.lic}-${props.line}`;
+      const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+      lines.forEach((coords, i) => { if (coords.length >= 2) out.push({ coords, props, _id: `${_id}.${i}` }); });
+    }
+    return out;
+  }
+
+  async function fetchBcPipeCell(bbox) {
+    const env = bbox.join(',');
+    const base = `${BC_PIPES}?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=PROJECT_NUMBER,SEGMENT_NUMBER,LINE_TYPE_DESC,STATUS,PROPONENT,PHYSICAL_PIPE_LENGTH&returnGeometry=true&geometryPrecision=5&orderByFields=OBJECTID&f=geojson`;
+    const out = [];
+    let trunc = false;
+    // up to 3 pages of 2000; dense NE BC (Montney) cells overflow a single page
+    for (let page = 0; page < 3; page++) {
+      let j;
+      try { j = await getJSON(`${base}&resultOffset=${page * 2000}&resultRecordCount=2000`, 20000); }
+      catch (err) { if (page === 0) throw err; trunc = true; break; }   // server without paging: keep page 1
+      out.push(...bcPipeFeats(j));
+      trunc = arcTrunc(j);
+      if (!trunc) break;
+    }
+    return { feats: out, trunc };
+  }
+
+  async function fetchBcPipes(w, s, e, n, z) {
+    const cells = cellsFor(w, s, e, n, cellSize(z + 1));
+    const res = await Promise.all(cells.map(c => cached(bcPipeCache, 'bc|' + c.key, 64, () => fetchBcPipeCell(c.bbox)).catch(() => null)));
+    const ok = res.filter(Boolean);
+    if (!ok.length && cells.length) throw new Error('BCER: all cells failed');
+    return { feats: mergeCells(ok, r => r.feats), trunc: ok.some(r => r.trunc), failed: ok.length < cells.length };
+  }
+
+  async function fetchBcHydroCell(bbox) {
+    const bb = bbox.join(',');
+    const STREAM_LIM = 3000, POLY_LIM = 500;
+    const getCol = (col, lim, props) =>
+      getJSON(`${BC_FWA}/${col}/items.json?bbox=${bb}&limit=${lim}&properties=${props}`, 15000).then(j => j.features || []);
+    // properties= trims each FWA feature from ~30 attributes to the 2 we use (much smaller payload)
+    const [streams, rivers, lakes] = await Promise.all([
+      getCol('whse_basemapping.fwa_stream_networks_sp', STREAM_LIM, 'gnis_name,edge_type'),
+      getCol('whse_basemapping.fwa_rivers_poly', POLY_LIM, 'gnis_name_1,waterbody_type'),
+      getCol('whse_basemapping.fwa_lakes_poly', POLY_LIM, 'gnis_name_1,waterbody_type'),
+    ]);
+    const lines = [], polys = [];
+    for (const f of streams) {
+      const g = f.geometry; if (!g) continue;
+      const pr = f.properties || {};
+      const name = pr.gnis_name || '';
+      const inter = pr.edge_type === 1050;
+      const ftype = inter ? 'Intermittent stream (BC FWA)' : 'Stream (BC FWA)';
+      const _id = featId(f, 'fs');
+      const arr = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+      arr.forEach((coords, i) => { if (coords.length >= 2) lines.push({ coords, name, ftype, inter, _id: _id && `${_id}.${i}` }); });
+    }
+    for (const [tag, list] of [['fr', rivers], ['fl', lakes]]) for (const f of list) {
+      const g = f.geometry; if (!g) continue;
+      const pr = f.properties || {};
+      const name = pr.gnis_name_1 || '';
+      const ftype = pr.waterbody_type === 'R' ? 'River (BC FWA)' : 'Lake (BC FWA)';
+      const _id = featId(f, tag);
+      const arr = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+      arr.forEach((rings, i) => { if (rings[0] && rings[0].length >= 3) polys.push({ rings, name, ftype, _id: _id && `${_id}.${i}` }); });
+    }
+    return { lines, polys, trunc: streams.length >= STREAM_LIM || rivers.length >= POLY_LIM || lakes.length >= POLY_LIM };
+  }
+
+  async function fetchBcHydro(w, s, e, n, z) {
+    const cells = cellsFor(w, s, e, n, cellSize(z + 1));
+    const res = await Promise.all(cells.map(c => cached(bcHydroCache, 'fwa|' + c.key, 64, () => fetchBcHydroCell(c.bbox)).catch(() => null)));
+    const ok = res.filter(Boolean);
+    if (!ok.length && cells.length) throw new Error('BC FWA: all cells failed');
+    return { lines: mergeCells(ok, r => r.lines), polys: mergeCells(ok, r => r.polys), trunc: ok.some(r => r.trunc), failed: ok.length < cells.length };
   }
 
   function matchesFilter(pr) {
@@ -455,12 +545,15 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       const pos = [], col = [];
       const cTmp = new THREE.Color();
       for (const p of visPipes) {
+        const bb = bbOf(p);
+        if (bb[2] < T.x0 || bb[0] > T.x1 || bb[3] < T.y0 || bb[1] > T.y1) continue;
         const live = !p.props?.st || /operat/i.test(p.props.st);
         cTmp.setHex(pipeColorInt(p.props));
         if (!live) cTmp.lerp(new THREE.Color(0xffffff), 0.5);
-        for (let i = 0; i < p.coords.length - 1; i++) {
-          const [e0, n0] = utm(p.coords[i][1], p.coords[i][0]);
-          const [e1, n1] = utm(p.coords[i + 1][1], p.coords[i + 1][0]);
+        const en = enOf(p);
+        for (let i = 0; i < en.length - 1; i++) {
+          const [e0, n0] = en[i];
+          const [e1, n1] = en[i + 1];
           if (Math.max(e0, e1) < T.x0 || Math.min(e0, e1) > T.x1 || Math.max(n0, n1) < T.y0 || Math.min(n0, n1) > T.y1) continue;
           const steps = Math.max(1, Math.min(80, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 4)));
           for (let k = 0; k < steps; k++) {
@@ -490,8 +583,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         if (!outer || outer.length < 3) continue;
         const pts2 = [];
         let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+        const outerEN = ringsEN(poly)[0];
         for (let i = 0; i < outer.length; i++) {
-          const [E, N] = utm(outer[i][1], outer[i][0]);
+          const [E, N] = outerEN[i];
           if (E < minE) minE = E; if (E > maxE) maxE = E;
           if (N < minN) minN = N; if (N > maxN) maxN = N;
           pts2.push(new THREE.Vector2(E - T.cx, T.cy - N));
@@ -499,8 +593,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         if (maxE < T.x0 || minE > T.x1 || maxN < T.y0 || minN > T.y1) continue;
         if (pts2.length > 2 && pts2[0].distanceTo(pts2[pts2.length - 1]) < 0.01) pts2.pop();
         if (pts2.length < 3) continue;
-        const holes = poly.rings.slice(1).map(r => {
-          const hp = r.map(([lo, la]) => { const [E, N] = utm(la, lo); return new THREE.Vector2(E - T.cx, T.cy - N); });
+        const holes = ringsEN(poly).slice(1).map(r => {
+          const hp = r.map(([E, N]) => new THREE.Vector2(E - T.cx, T.cy - N));
           if (hp.length > 2 && hp[0].distanceTo(hp[hp.length - 1]) < 0.01) hp.pop();
           return hp;
         }).filter(h => h.length >= 3);
@@ -534,17 +628,25 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       const linePos = [];
       const ribPos = [];
       for (const s of lastHydroLines) {
-        const dense = [];
-        for (let i = 0; i < s.coords.length - 1; i++) {
-          const [e0, n0] = utm(s.coords[i][1], s.coords[i][0]);
-          const [e1, n1] = utm(s.coords[i + 1][1], s.coords[i + 1][0]);
-          if (Math.max(e0, e1) < T.x0 - 30 || Math.min(e0, e1) > T.x1 + 30 || Math.max(n0, n1) < T.y0 - 30 || Math.min(n0, n1) > T.y1 + 30) continue;
-          const steps = Math.max(1, Math.min(40, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 8)));
-          for (let k = 0; k < steps; k++) dense.push([e0 + (e1 - e0) * k / steps, n0 + (n1 - n0) * k / steps]);
-          if (i === s.coords.length - 2) dense.push([e1, n1]);
+        const bb = bbOf(s);
+        if (bb[2] < T.x0 - 30 || bb[0] > T.x1 + 30 || bb[3] < T.y0 - 30 || bb[1] > T.y1 + 30) continue;
+        // thalweg snap is ~25 height samples per vertex: keep it per creek until the terrain changes
+        let sc = snapCache.get(s);
+        if (!sc || sc.T !== T || sc.gen !== terrainGen) {
+          const en = enOf(s), dense = [];
+          for (let i = 0; i < en.length - 1; i++) {
+            const [e0, n0] = en[i];
+            const [e1, n1] = en[i + 1];
+            if (Math.max(e0, e1) < T.x0 - 30 || Math.min(e0, e1) > T.x1 + 30 || Math.max(n0, n1) < T.y0 - 30 || Math.min(n0, n1) > T.y1 + 30) continue;
+            const steps = Math.max(1, Math.min(40, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 8)));
+            for (let k = 0; k < steps; k++) dense.push([e0 + (e1 - e0) * k / steps, n0 + (n1 - n0) * k / steps]);
+            if (i === en.length - 2) dense.push([e1, n1]);
+          }
+          sc = { T, gen: terrainGen, snapped: dense.length < 2 ? null : snapCreekToThalweg(dense, T) };
+          snapCache.set(s, sc);
         }
-        if (dense.length < 2) continue;
-        const snapped = snapCreekToThalweg(dense, T);
+        if (!sc.snapped) continue;
+        const snapped = sc.snapped;
         const halfW = s.inter ? 1.2 : 2.6;
         for (let i = 0; i < snapped.length - 1; i++) {
           const [ae, an] = snapped[i], [be, bn] = snapped[i + 1];
@@ -596,9 +698,20 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       return;
     }
     const gen = ++runGen;
-    const b = map.getBounds();
-    const w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
-    const z = map.getZoom();
+    let w, s, e, n, z;
+    const T3 = getT();
+    if (T3 && ll && !document.body.classList.contains('bigmap')) {
+      // 3D game view: load only the terrain square (+500 m), whatever the mini-map zoom is
+      const pad = 500;
+      const c = [ll(T3.x0 - pad, T3.y0 - pad), ll(T3.x1 + pad, T3.y0 - pad), ll(T3.x0 - pad, T3.y1 + pad), ll(T3.x1 + pad, T3.y1 + pad)];
+      s = Math.min(...c.map(p => p[0])); n = Math.max(...c.map(p => p[0]));
+      w = Math.min(...c.map(p => p[1])); e = Math.max(...c.map(p => p[1]));
+      z = Math.max(12, map.getZoom());
+    } else {
+      const b = map.getBounds();
+      w = b.getWest(); s = b.getSouth(); e = b.getEast(); n = b.getNorth();
+      z = map.getZoom();
+    }
     const inAB = inAlbertaBox(w, s, e, n);
     const inBC = inBcBox(w, s, e, n);
     if (!inAB && !inBC) {
@@ -633,9 +746,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
             if (z < 9) notes.push('Zoom in (z ≥ 9) for BCER pipelines');
             else {
               tasks.push((async () => {
-                const bp = await fetchBcPipes(w, s, e, n);
+                const bp = await fetchBcPipes(w, s, e, n, z);
                 if (gen !== runGen) return;
-                pipeBuckets.push(...bp);
+                pipeBuckets.push(...bp.feats);
+                if (bp.trunc) notes.push('BCER: too many pipelines here, zoom in for all');
+                if (bp.failed) notes.push('BCER: some areas failed, pan to retry');
               })().catch(err => { notes.push('BCER pipes unavailable'); console.warn('BC pipes:', err); }));
             }
           }
@@ -648,18 +763,22 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         } else {
           if (inAB) {
             tasks.push((async () => {
-              const h = await fetchHydro(w, s, e, n);
+              const h = await fetchHydro(w, s, e, n, z);
               if (gen !== runGen) return;
               hydroLineBuckets.push(...h.lines);
               hydroPolyBuckets.push(...h.polys);
+              if (h.trunc) notes.push('AB hydro: partial, zoom in');
+              if (h.failed) notes.push('AB hydro: some areas failed, pan to retry');
             })().catch(err => { notes.push('AB hydro unavailable'); console.warn('AB hydro:', err); }));
           }
           if (inBC) {
             tasks.push((async () => {
-              const h = await fetchBcHydro(w, s, e, n);
+              const h = await fetchBcHydro(w, s, e, n, z);
               if (gen !== runGen) return;
               hydroLineBuckets.push(...h.lines);
               hydroPolyBuckets.push(...h.polys);
+              if (h.trunc) notes.push('BC FWA: partial, zoom in');
+              if (h.failed) notes.push('BC FWA: some areas failed, pan to retry');
             })().catch(err => { notes.push('BC FWA unavailable'); console.warn('BC hydro:', err); }));
           }
         }
@@ -667,6 +786,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
 
       await Promise.all(tasks);
       if (gen !== runGen) return;
+      // cached cells return the same feature objects: if nothing changed, skip the costly repaint
+      const unchanged = sameList(lastPipes, pipeBuckets) && sameList(lastHydroLines, hydroLineBuckets) && sameList(lastHydroPolys, hydroPolyBuckets);
+      if (unchanged) { state.note = notes.join(' · '); if (dirty3D) sync3D(); return; }
       lastPipes = pipeBuckets;
       lastHydroLines = hydroLineBuckets;
       lastHydroPolys = hydroPolyBuckets;
@@ -843,7 +965,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     for (const h of pipeHits.slice(0, 6)) drapeHi(enOf(h.p), 0xffd24a, 0.9);
     for (const h of waterHits.slice(0, 4)) {
       if (h.kind === 'line') drapeHi(enOf(h.s), 0x7ce8ff, 0.8);
-      else for (const r of h.poly.rings) drapeHi(r.map(([lo, la]) => utm(la, lo)), 0x7ce8ff, 0.8);
+      else for (const r of ringsEN(h.poly)) drapeHi(r, 0x7ce8ff, 0.8);
     }
     kick?.();
 
@@ -929,8 +1051,10 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     identifyAtEN,
     clearIdentify,
     clearIdentify3D,
-    onTerrain() { if (state.pipes || state.hydro) sync3D(true); },
-    flush3D() { if (dirty3D) sync3D(true); },
+    // new terrain square: reload for its area (cells already cached come back instantly)
+    onTerrain() { terrainGen++; if (state.pipes || state.hydro) { if (ll) { dirty3D = true; schedule(60); } else sync3D(true); } },
+    // back from the 2D map: re-query for the terrain square, then draw
+    flush3D() { if (ll && (state.pipes || state.hydro)) { dirty3D = true; schedule(60); } else if (dirty3D) sync3D(true); },
     refresh,
   };
 }
