@@ -55,8 +55,6 @@
       <div class="mapBtns">
         <select id="basemap" title="Basemap">
           <option value="img">Imagery</option>
-          <option value="dark">Survey (muted)</option>
-          <option value="imglbl">Imagery + labels</option>
           <option value="topo">Topo</option>
           <option value="street">Streets</option>
         </select>
@@ -3368,11 +3366,7 @@ const map = L.map('map', { preferCanvas: true, zoomControl: false, attributionCo
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 const BASE_OPT = { maxZoom: 19, maxNativeZoom: 19, keepBuffer: 4, updateWhenZooming: false, updateInterval: 100 };
 const BASE = {
-  dark: [L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: ESRI_ATTR })],
   img: [L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: ESRI_ATTR })],
-  imglbl: [L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: ESRI_ATTR }),
-           L.tileLayer(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', BASE_OPT),
-           L.tileLayer(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}', BASE_OPT)],
   topo: [L.tileLayer(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
   street: [L.tileLayer(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
 };
