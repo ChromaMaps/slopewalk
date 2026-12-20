@@ -7683,7 +7683,7 @@ const LAYOUT = (() => {
     let abSig = '';
     try {
       const s = AB_INFRA.state;
-      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length].join(',');
+      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, typeof ID3D !== 'undefined' && ID3D.armed ? 1 : 0].join(',');
     } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
     const sig = [abSig, epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
@@ -7823,6 +7823,7 @@ const LAYOUT = (() => {
           `<button type="button" id="abPipesBtn" class="${abS.pipes ? 'on' : ''}"><i></i>Pipelines${abS.pipes && abS.pipeCount ? ` <span>${abS.pipeCount}</span>` : ''}</button>` +
           `<button type="button" id="abHydroBtn" class="${abS.hydro ? 'on' : ''}"><i></i>Watercourses${abS.hydro && abS.hydroCount ? ` <span>${abS.hydroCount}</span>` : ''}</button>` +
           (abS.hydro ? `<button type="button" id="abFillBtn" class="${abS.fillWater ? 'on' : ''}" title="Fill river polygons &amp; snap creek channels into LiDAR gullies"><i></i>Fill water</button>` : '') +
+          ((abS.pipes || abS.hydro) ? `<button type="button" id="abIdBtn" class="${typeof ID3D !== 'undefined' && ID3D.armed ? 'on' : ''}" title="Click a pipeline or watercourse in 3D to see its details (I)"><i></i>Identify</button>` : '') +
           `</div>` +
           (abS.pipes ? `<div class="abFilt"><select id="abSt">${stOpts}</select><select id="abSub">${subOpts}</select></div>` +
             `<div class="abCoRow"><input type="search" id="abCo" list="abOps" placeholder="Filter operator (e.g. Enbridge)…" value="${esc(abS.co)}"><datalist id="abOps">${opOpts}</datalist></div>` +
@@ -7833,6 +7834,7 @@ const LAYOUT = (() => {
         qa('abPipesBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setPipes(!abS.pipes); paintLayers(true); };
         qa('abHydroBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setHydro(!abS.hydro); paintLayers(true); };
         if (qa('abFillBtn')) qa('abFillBtn').onclick = e => { e.currentTarget.blur(); AB_INFRA.setFillWater(!abS.fillWater); paintLayers(true); };
+        if (qa('abIdBtn')) qa('abIdBtn').onclick = e => { const b = e.currentTarget; b.blur(); ID3D.toggle(); b.classList.toggle('on', ID3D.armed); };
         if (qa('abSt')) qa('abSt').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value, qa('abCo')?.value || ''); paintLayers(true); };
         if (qa('abSub')) qa('abSub').onchange = () => { AB_INFRA.setFilter(qa('abSt').value, qa('abSub').value, qa('abCo')?.value || ''); paintLayers(true); };
         if (qa('abCo')) {
@@ -10995,6 +10997,71 @@ const AB_INFRA = createAlbertaInfra({
   map, L, THREE, scene, utm, heightAt, esc, kick,
   getT: () => T, getVex: () => vex,
 });
+
+// 3D game-view Identify (I): click terrain (or aim the crosshair in mouse-look) to inspect pipelines & watercourses
+const ID3D = (() => {
+  let armed = false, down = null;
+  const card = document.createElement('div');
+  card.id = 'id3d'; card.className = 'hidden';
+  card.innerHTML = '<button type="button" class="x" aria-label="Close">✕</button><div class="body"></div>';
+  document.body.appendChild(card);
+  const body = card.querySelector('.body');
+  const cv = renderer.domElement;
+  const inMap = () => document.body.classList.contains('bigmap') || (typeof MAP2D !== 'undefined' && MAP2D.on);
+  function closeCard() { card.classList.add('hidden'); try { AB_INFRA.clearIdentify3D(); } catch (e) {} }
+  card.querySelector('.x').onclick = e => { e.stopPropagation(); closeCard(); };
+  function set(v) {
+    armed = !!v;
+    cv.style.cursor = armed ? 'help' : '';
+    document.body.classList.toggle('id3dOn', armed);
+    if (!armed) closeCard();
+    else {
+      const s = AB_INFRA.state;
+      toast(!s.pipes && !s.hydro ? 'Identify on: turn on Pipelines or Watercourses in Layers first' : (plc.isLocked ? 'Identify on: aim the crosshair and click (I or Esc to exit)' : 'Identify on: click a pipeline or watercourse (I or Esc to exit)'), 2600);
+    }
+  }
+  function at(sx, sy, cx, cy) {
+    if (!T) return;
+    const hit = pick(sx, sy);
+    if (!hit) { toast('Click on the terrain', 1400); return; }
+    const E = hit.x + T.cx, N = T.cy - hit.z, z = heightAt(E, N);
+    const gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N), slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
+    // 14 px on screen at the hit distance, never below 4 m
+    const d = camera.position.distanceTo(hit);
+    const mpp = 2 * d * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, vh());
+    const tolM = Math.max(4, Math.min(250, 14 * mpp));
+    const [lat, lng] = ll(E, N);
+    const r = AB_INFRA.identifyAtEN(E, N, tolM, { lat, lng }, { z, slope });
+    body.innerHTML = r.html;
+    card.classList.remove('hidden');
+    const w = card.offsetWidth, h = card.offsetHeight;
+    const x = Math.max(8, Math.min(innerWidth - w - 8, cx + 16)), y = Math.max(8, Math.min(innerHeight - h - 8, cy - h / 2));
+    card.style.left = x + 'px'; card.style.top = y + 'px';
+  }
+  cv.addEventListener('pointerdown', e => { down = armed && e.button === 0 ? [e.clientX, e.clientY] : null; }, true);
+  // capture on document so photo bubbles, pins and pointer-lock don't take the click first
+  document.addEventListener('click', e => {
+    if (!armed || inMap()) return;
+    if (plc.isLocked) {
+      e.stopImmediatePropagation();
+      at(null, null, innerWidth / 2, innerHeight / 2);
+      return;
+    }
+    if (e.target !== cv || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+    e.stopImmediatePropagation();
+    const r = cv.getBoundingClientRect();
+    at(e.clientX - r.left, e.clientY - r.top, e.clientX, e.clientY);
+  }, true);
+  addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || inMap()) return;
+    if (e.target && e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
+    if (e.code === 'KeyI' && !e.repeat) { e.preventDefault(); set(!armed); }
+    else if (e.key === 'Escape' && armed) { set(false); }
+  });
+  // leaving the 3D view for the 2D map drops the 3D identify
+  setInterval(() => { if (armed && inMap()) set(false); }, 500);
+  return { get armed() { return armed; }, set, toggle() { set(!armed); }, close: closeCard };
+})();
 
 // 2D LiDAR Map Suite (LMAP, PROF2D, BOX2D, MEAS2D, ZBOX) -> src/lidar2d.js
 const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = createLidar2D({

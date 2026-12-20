@@ -89,6 +89,16 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
 
   const group3D = new THREE.Group();
   scene.add(group3D);
+  // Identify highlight in the 3D scene (drawn over terrain so it is never hidden in a gully)
+  const hi3D = new THREE.Group();
+  hi3D.renderOrder = 10;
+  scene.add(hi3D);
+  const utmCache = new WeakMap();
+  const enOf = f => {
+    let a = utmCache.get(f);
+    if (!a) { a = f.coords.map(([lo, la]) => utm(la, lo)); utmCache.set(f, a); }
+    return a;
+  };
 
   const state = {
     pipes: false,
@@ -582,7 +592,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     if (!state.pipes && !state.hydro) {
       lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
       state.pipeCount = state.hydroCount = 0; state.note = '';
-      paint2D(); clear3D();
+      paint2D(); clear3D(); clearIdentify3D();
       return;
     }
     const gen = ++runGen;
@@ -720,6 +730,130 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     if (!idArmed) hiGroup.clearLayers();
   }
 
+  // Popup rows shared by the 2D map and the 3D game view
+  function buildSections(pipeHits, waterHits, tolLabel) {
+    const sections = [];
+    for (const { p } of pipeHits.slice(0, 6)) {
+      const pr = p.props || {};
+      const col = pipeColorHex(pr);
+      const lic = `${pr.lic || '?'}-${pr.line || '?'}`;
+      const hdr = pr.src === 'BCER' ? `BCER Project ${esc(lic)}` : `AER Licence ${esc(lic)}`;
+      const meta = [
+        pr.co && `<b>Operator:</b> ${esc(pr.co)}`,
+        pr.sub && `<b>${pr.src === 'BCER' ? 'Type' : 'Substance'}:</b> ${esc(pr.sub)}`,
+        (pr.rawSt || pr.st) && `<b>Status:</b> ${esc(pr.rawSt || pr.st)}`,
+        pr.od && `<b>OD:</b> ${esc(pr.od)} mm`,
+        pr.maop && `<b>MAOP:</b> ${esc(pr.maop)} kPa`,
+        pr.mat && `<b>Material:</b> ${esc(pr.mat)}`,
+        pr.lenM && `<b>Length:</b> ${pr.lenM.toLocaleString()} m`,
+      ].filter(Boolean).join('<br>');
+      sections.push(`<div class="idItem"><div class="idHd"><i style="background:${col}"></i><b>${hdr}</b></div><div class="idMeta">${meta}</div></div>`);
+    }
+    for (const h of waterHits.slice(0, 4)) {
+      const nm = h.kind === 'line' ? (h.s.name || 'Unnamed watercourse') : (h.poly.name || 'Unnamed waterbody');
+      const ft = h.kind === 'line' ? (h.s.ftype || (h.s.inter ? 'Intermittent stream' : 'Watercourse')) : (h.poly.ftype || 'River / Lake');
+      sections.push(`<div class="idItem"><div class="idHd"><i style="background:#3a8fd6"></i><b>${esc(nm)}</b></div><div class="idMeta">${esc(ft)}</div></div>`);
+    }
+    if (!sections.length) {
+      const hint = (!state.pipes && !state.hydro) ? 'Turn on Pipelines or Watercourses in Layers first.' : `No pipeline or watercourse within ${tolLabel} of click.`;
+      sections.push(`<div class="idEmpty">${hint}</div>`);
+    }
+    return sections;
+  }
+
+  // Point-to-polyline distance in UTM metres
+  function distToPolylineM(E, N, pts) {
+    let best = Infinity;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      let t = l2 > 0 ? ((E - ax) * dx + (N - ay) * dy) / l2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(E - (ax + t * dx), N - (ay + t * dy));
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  function clearIdentify3D() {
+    for (const o of [...hi3D.children]) { hi3D.remove(o); o.geometry?.dispose?.(); o.material?.dispose?.(); }
+    kick?.();
+  }
+
+  // Drape a highlight polyline on the terrain, drawn on top (no depth test)
+  function drapeHi(pts, color, lift) {
+    const T = getT(); if (!T) return;
+    const vex = getVex ? getVex() : 1;
+    const pos = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [e0, n0] = pts[i], [e1, n1] = pts[i + 1];
+      if (Math.max(e0, e1) < T.x0 || Math.min(e0, e1) > T.x1 || Math.max(n0, n1) < T.y0 || Math.min(n0, n1) > T.y1) continue;
+      const steps = Math.max(1, Math.min(120, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 3)));
+      for (let k = 0; k < steps; k++) {
+        const ae = e0 + (e1 - e0) * k / steps, an = n0 + (n1 - n0) * k / steps;
+        const be = e0 + (e1 - e0) * (k + 1) / steps, bn = n0 + (n1 - n0) * (k + 1) / steps;
+        const za = heightAt(ae, an), zb = heightAt(be, bn);
+        if (!isFinite(za) || !isFinite(zb)) continue;
+        pos.push(ae - T.cx, (za - T.z0) * vex + lift, T.cy - an, be - T.cx, (zb - T.z0) * vex + lift, T.cy - bn);
+      }
+    }
+    if (!pos.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const ln = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }));
+    ln.renderOrder = 10;
+    hi3D.add(ln);
+  }
+
+  // 3D game-view Identify: E/N is the ground point hit by the click ray, tolM the search radius in metres
+  function identifyAtEN(E, N, tolM, latlng, extraInfo) {
+    clearIdentify3D();
+    const pipeHits = [], seenPipe = new Set();
+    if (state.pipes) {
+      for (const p of lastPipes) {
+        if (!matchesFilter(p.props)) continue;
+        const d = distToPolylineM(E, N, enOf(p));
+        if (d <= tolM) {
+          const k = `${p.props?.src || 'AER'}|${p.props?.lic || '?'}|${p.props?.line || '?'}`;
+          if (!seenPipe.has(k)) { seenPipe.add(k); pipeHits.push({ d, p }); }
+        }
+      }
+    }
+    pipeHits.sort((a, b) => a.d - b.d);
+    const waterHits = [], seenWater = new Set();
+    if (state.hydro) {
+      // creeks are snapped up to 24 m into the LiDAR gully in 3D, so allow a little extra reach
+      const tolW = tolM + (state.fillWater ? 12 : 0);
+      for (const s of lastHydroLines) {
+        const d = distToPolylineM(E, N, enOf(s));
+        if (d <= tolW) {
+          const k = `L|${s.name || ''}|${s.ftype || ''}`;
+          if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d, kind: 'line', s }); }
+        }
+      }
+      if (latlng) for (const poly of lastHydroPolys) {
+        if (poly.rings[0] && pointInRing(latlng.lng, latlng.lat, poly.rings[0])) {
+          const k = `P|${poly.name || ''}|${poly.ftype || ''}`;
+          if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d: 0, kind: 'poly', poly }); }
+        }
+      }
+    }
+    waterHits.sort((a, b) => a.d - b.d);
+
+    for (const h of pipeHits.slice(0, 6)) drapeHi(enOf(h.p), 0xffd24a, 0.9);
+    for (const h of waterHits.slice(0, 4)) {
+      if (h.kind === 'line') drapeHi(enOf(h.s), 0x7ce8ff, 0.8);
+      else for (const r of h.poly.rings) drapeHi(r.map(([lo, la]) => utm(la, lo)), 0x7ce8ff, 0.8);
+    }
+    kick?.();
+
+    const sections = buildSections(pipeHits, waterHits, `${Math.round(tolM)} m`);
+    const elevLine = extraInfo && isFinite(extraInfo.z) ? ` · Elev ${extraInfo.z.toFixed(1)} m${isFinite(extraInfo.slope) ? ` · ${extraInfo.slope.toFixed(1)}°` : ''}` : '';
+    const llTxt = latlng ? `${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}° · ` : '';
+    const foot = `<div class="idFoot">${llTxt}E ${E.toFixed(0)} N ${N.toFixed(0)}${elevLine}</div>`;
+    return { count: pipeHits.length + waterHits.length, html: `<div class="idWrap">${sections.join('')}${foot}</div>` };
+  }
+
   function identifyAt(latlng, extraInfo) {
     hiGroup.clearLayers();
     const pt = map.latLngToContainerPoint(latlng);
@@ -767,32 +901,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     }
 
     const [E, N] = utm(latlng.lat, latlng.lng);
-    const sections = [];
-    for (const { p } of pipeHits.slice(0, 6)) {
-      const pr = p.props || {};
-      const col = pipeColorHex(pr);
-      const lic = `${pr.lic || '?'}-${pr.line || '?'}`;
-      const hdr = pr.src === 'BCER' ? `BCER Project ${esc(lic)}` : `AER Licence ${esc(lic)}`;
-      const meta = [
-        pr.co && `<b>Operator:</b> ${esc(pr.co)}`,
-        pr.sub && `<b>${pr.src === 'BCER' ? 'Type' : 'Substance'}:</b> ${esc(pr.sub)}`,
-        (pr.rawSt || pr.st) && `<b>Status:</b> ${esc(pr.rawSt || pr.st)}`,
-        pr.od && `<b>OD:</b> ${esc(pr.od)} mm`,
-        pr.maop && `<b>MAOP:</b> ${esc(pr.maop)} kPa`,
-        pr.mat && `<b>Material:</b> ${esc(pr.mat)}`,
-        pr.lenM && `<b>Length:</b> ${pr.lenM.toLocaleString()} m`,
-      ].filter(Boolean).join('<br>');
-      sections.push(`<div class="idItem"><div class="idHd"><i style="background:${col}"></i><b>${hdr}</b></div><div class="idMeta">${meta}</div></div>`);
-    }
-    for (const h of waterHits.slice(0, 4)) {
-      const nm = h.kind === 'line' ? (h.s.name || 'Unnamed watercourse') : (h.poly.name || 'Unnamed waterbody');
-      const ft = h.kind === 'line' ? (h.s.ftype || (h.s.inter ? 'Intermittent stream' : 'Watercourse')) : (h.poly.ftype || 'River / Lake');
-      sections.push(`<div class="idItem"><div class="idHd"><i style="background:#3a8fd6"></i><b>${esc(nm)}</b></div><div class="idMeta">${esc(ft)}</div></div>`);
-    }
-    if (!sections.length) {
-      const hint = (!state.pipes && !state.hydro) ? 'Turn on Pipelines or Watercourses in Layers first.' : 'No pipeline or watercourse within 14 px of click.';
-      sections.push(`<div class="idEmpty">${hint}</div>`);
-    }
+    const sections = buildSections(pipeHits, waterHits, '14 px');
     const elevLine = extraInfo && isFinite(extraInfo.z) ? ` · Elev ${extraInfo.z.toFixed(1)} m${isFinite(extraInfo.slope) ? ` · ${extraInfo.slope.toFixed(1)}°` : ''}` : '';
     const foot = `<div class="idFoot">${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}° · E ${E.toFixed(0)} N ${N.toFixed(0)}${elevLine}</div>`;
     L.popup({ className: 'idPop', maxWidth: 320, closeButton: true })
@@ -817,7 +926,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     setIdentify,
     toggleIdentify(force) { setIdentify(force !== undefined ? force : !idArmed); },
     identifyAt,
+    identifyAtEN,
     clearIdentify,
+    clearIdentify3D,
     onTerrain() { if (state.pipes || state.hydro) sync3D(true); },
     flush3D() { if (dirty3D) sync3D(true); },
     refresh,
