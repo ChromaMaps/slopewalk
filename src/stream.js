@@ -11,9 +11,9 @@ export function createStream(ctx) {
     $, PHONE, scene, renderer, orbit, camera, TILECACHE, SNOWMAT, SUN,
     ELEV_LUT, SLOPE_CLASSES, AUTO,
     tilesIn, ll, mercPx, fetchImagery, dropImage, dropCPU, smooth,
-    buildOverlay, renderInfo, covered, toast, kick,
+    buildOverlay, renderInfo, covered, toast, kick, loadPublicChunk,
     getT, getINDEX, getMesh, getMode, getVex, getTruck, getHeli,
-    getSITES, getLoading, getINSTR, getPHOTOS,
+    getSITES, getLoading, getINSTR, getPHOTOS, getWORK_EPSG,
   } = ctx;
 
   const group = new THREE.Group();
@@ -41,7 +41,7 @@ export function createStream(ctx) {
     return null;
   };
   const isLocked = () => !!lockReason();
-  const streaming = () => { const T = getT(); return enabled && !isLocked() && !!T && !!T.auto && !!getINDEX(); };
+  const streaming = () => { const T = getT(); return enabled && !isLocked() && !!T && ((!!T.auto && !!getINDEX()) || (!!T.isPublic && !!loadPublicChunk)); };
 
   function updateNote() {
     if (!note) return;
@@ -73,8 +73,9 @@ export function createStream(ctx) {
 
   function pickCellAndStep() {
     const T = getT();
-    const nat = T ? Math.max(0.5, T.cell) : 1;
-    S = nat >= 1.5 ? 500 : 250;
+    const isPub = !!(T && T.isPublic && !getINDEX());
+    const nat = T ? Math.max(isPub ? 2 : 0.5, T.cell) : 1;
+    S = (isPub || nat >= 1.5) ? 500 : 250;
     gridR = PHONE ? 1 : (S >= 500 ? 2 : 3);
     const cands = S === 500 ? [1, 2, 2.5, 5, 10] : [0.5, 1, 2, 2.5, 5];
     cell = cands.find(v => v >= nat * 0.99) || cands[cands.length - 1];
@@ -349,23 +350,32 @@ export function createStream(ctx) {
     if (!isUpgrade) best.state = 'loading';
     const x0 = best.ix * S, y0 = best.iy * S;
     const padWin = [x0 - cell * 2, y0 - cell * 2, x0 + S + cell * 2, y0 + S + cell * 2];
-    const hitTiles = tilesIn(...padWin);
-    if (!hitTiles.length) { if (!isUpgrade) best.state = 'empty'; else best.lodPending = false; pump(); return; }
+    const T0 = getT();
+    const isPub = !!(T0 && T0.isPublic && !getINDEX());
+    const hitTiles = isPub ? [] : tilesIn(...padWin);
+    if (!isPub && !hitTiles.length) { if (!isUpgrade) best.state = 'empty'; else best.lodPending = false; pump(); return; }
 
     const jobEpoch = epoch, jobId = ++jobSeq;
     inflight = { id: jobId, key: best.key, epoch: jobEpoch };
     try {
       const tileSpecs = [];
-      for (const e of hitTiles) {
-        const file = await e.getFile();
+      if (isPub) {
+        const pub = await loadPublicChunk({ x0: padWin[0], y0: padWin[1], size: S + cell * 4, cell, epsg: getWORK_EPSG() });
         if (jobEpoch !== epoch || !streaming()) { if (inflight && inflight.id === jobId) inflight = null; return; }
-        const baseKey = `${e.path || e.name}|${file.size}|${file.lastModified}`;
-        const hit = TILECACHE.findTile(baseKey, cell);
-        if (hit) {
-          const wKey = baseKey + '|c' + hit.rx;
-          if (workerKeys.has(wKey)) tileSpecs.push({ cached: false, cacheKey: wKey, baseKey, name: e.name, file });
-          else { workerKeys.add(wKey); tileSpecs.push({ cached: true, cacheKey: wKey, baseKey, w: hit.w, h: hit.h, x0: hit.x0, x1: hit.x1, y0: hit.y0, y1: hit.y1, rx: hit.rx, ry: hit.ry, nd: hit.nd, data: hit.data }); }
-        } else tileSpecs.push({ cached: false, cacheKey: baseKey + '|0', baseKey, name: e.name, file });
+        const pKey = `pub|${best.key}|${cell}`;
+        tileSpecs.push({ cached: true, cacheKey: pKey, baseKey: pKey, w: pub.w, h: pub.h, x0: pub.x0, x1: pub.x1, y0: pub.y0, y1: pub.y1, rx: pub.rx, ry: pub.ry, nd: null, data: pub.data });
+      } else {
+        for (const e of hitTiles) {
+          const file = await e.getFile();
+          if (jobEpoch !== epoch || !streaming()) { if (inflight && inflight.id === jobId) inflight = null; return; }
+          const baseKey = `${e.path || e.name}|${file.size}|${file.lastModified}`;
+          const hit = TILECACHE.findTile(baseKey, cell);
+          if (hit) {
+            const wKey = baseKey + '|c' + hit.rx;
+            if (workerKeys.has(wKey)) tileSpecs.push({ cached: false, cacheKey: wKey, baseKey, name: e.name, file });
+            else { workerKeys.add(wKey); tileSpecs.push({ cached: true, cacheKey: wKey, baseKey, w: hit.w, h: hit.h, x0: hit.x0, x1: hit.x1, y0: hit.y0, y1: hit.y1, rx: hit.rx, ry: hit.ry, nd: hit.nd, data: hit.data }); }
+          } else tileSpecs.push({ cached: false, cacheKey: baseKey + '|0', baseKey, name: e.name, file });
+        }
       }
       const T = getT();
       const w = ensureWorker();
@@ -411,7 +421,8 @@ export function createStream(ctx) {
             continue;
           }
           const x0 = ix * S, y0 = iy * S;
-          const hasCov = tilesIn(x0, y0, x0 + S, y0 + S).length > 0;
+          const T0 = getT();
+          const hasCov = (T0 && T0.isPublic && !getINDEX()) ? true : tilesIn(x0, y0, x0 + S, y0 + S).length > 0;
           chunks.set(k, { ix, iy, key: k, epoch, state: hasCov ? 'queued' : 'empty', lod: wantLod });
           if (hasCov) { rev++; changed = true; }
         }

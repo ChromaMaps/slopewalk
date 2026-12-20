@@ -149,6 +149,15 @@ function sampleInto(out, xy, samplers, onlyNaN = false) {
 // Mapterhorn Terrarium WebP tiles (backup & global Copernicus 30m / lidar)
 const mercRes = (lat, z) => 156543.034 * Math.cos(lat * Math.PI / 180) / (2 ** z) / 2;
 
+let mtCtx = null;
+function getMtCtx(size) {
+  if (!mtCtx || mtCtx.canvas.width !== size) {
+    const c = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(size, size) : Object.assign(document.createElement('canvas'), { width: size, height: size });
+    mtCtx = c.getContext('2d', { willReadFrequently: true });
+  }
+  return mtCtx;
+}
+
 async function fetchMtTile(z, x, y) {
   const key = `${z}/${x}/${y}`;
   if (mtCache.has(key)) return mtCache.get(key);
@@ -159,9 +168,7 @@ async function fetchMtTile(z, x, y) {
     const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const size = bmp.width;
     if (size !== 512 || bmp.height !== 512) { bmp.close(); return null; }
-    let ctx;
-    if (typeof OffscreenCanvas !== 'undefined') ctx = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true });
-    else { const c = document.createElement('canvas'); c.width = c.height = size; ctx = c.getContext('2d', { willReadFrequently: true }); }
+    const ctx = getMtCtx(size);
     ctx.drawImage(bmp, 0, 0);
     bmp.close();
     const d = ctx.getImageData(0, 0, size, size).data;
@@ -170,7 +177,7 @@ async function fetchMtTile(z, x, y) {
     return { z: out, w: size };
   })().catch(() => null);
   p.then(v => { if (!v && mtCache.get(key) === p) mtCache.delete(key); });
-  return lruSet(mtCache, key, p, 48);
+  return lruSet(mtCache, key, p, 64);
 }
 
 async function fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, zoom, onlyNaN = true) {
@@ -190,8 +197,6 @@ async function fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, zoom, onlyNaN
   const tx0 = Math.floor((mx0 - 1) / size), tx1 = Math.floor((mx1 + 1) / size);
   const ty0 = Math.floor((my0 - 1) / size), ty1 = Math.floor((my1 + 1) / size);
   if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 49) return 0;
-  // Probe centre tile first
-  if (!(await fetchMtTile(zoom, Math.floor((mx0 + mx1) / (2 * size)), Math.floor((my0 + my1) / (2 * size))))) return 0;
   const jobs = [], tiles = new Map();
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push([tx, ty]);
   await Promise.all(jobs.map(async ([tx, ty]) => { const t = await fetchMtTile(zoom, tx, ty); if (t) tiles.set(`${tx}/${ty}`, t); }));
@@ -233,6 +238,26 @@ function frameRingBounds(crsStr, x0, y0, x1, y1, padLcc = 0) {
     ll: [minLon, minLat, maxLon, maxLat],
     lcc: [minX - padLcc, minY - padLcc, maxX + padLcc, maxY + padLcc],
   };
+}
+
+// Silent background pre-warm of NRCan STAC + COG headers when user drops a pin on the 2D map
+export function prefetchPublicDem(lat, lon, radius = 500) {
+  if (!inCanada(lat, lon)) return;
+  try {
+    ensure3979();
+    const epsg = utmEpsgFor(lat, lon);
+    const crsStr = ensureEpsg(epsg);
+    const [E, N] = proj4('EPSG:4326', crsStr, [lon, lat]);
+    const R = Math.max(150, Math.min(2500, +radius || 500));
+    const { ll } = frameRingBounds(crsStr, E - R, N - R, E + R, N + R, 0);
+    Promise.all([
+      findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []),
+      findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []),
+    ]).then(([t1, t2]) => {
+      const list = t1.length ? t1 : t2;
+      for (const t of list.slice(0, 4)) openCog(t.href).catch(() => {});
+    }).catch(() => {});
+  } catch (e) {}
 }
 
 export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null, maxGrid = 1024, onStatus = () => {} }) {
@@ -302,9 +327,13 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
     }
   }
 
-  // Fill remaining NaN gaps: MRDEM-30 in Canada, then Mapterhorn (lidar zoom or Copernicus 30 m)
-  const hasGaps = () => { for (let i = 0; i < H.length; i++) if (H[i] !== H[i]) return true; return false; };
-  if (hasGaps() && ca) {
+  // Fill remaining NaN gaps: skip MRDEM-30 network fetch when HRDEM already covers >= 99.5% of cells!
+  const hasBigGaps = () => {
+    if (lidarHits >= H.length * 0.995) return false;
+    for (let i = 0; i < H.length; i++) if (H[i] !== H[i]) return true;
+    return false;
+  };
+  if (hasBigGaps() && ca) {
     onStatus(lidarHits ? 'Filling HRDEM gaps (MRDEM-30)…' : 'Loading public MRDEM-30 (NRCan)…');
     try {
       const { lcc } = frameRingBounds(crsStr, box[0], box[1], box[2], box[3], 90);
@@ -318,7 +347,7 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
     }
   }
 
-  if (hasGaps()) {
+  if (hasBigGaps()) {
     onStatus('Loading global terrain tiles…');
     // Try finest Mapterhorn zoom first (z15/z14/z13 for lidar areas, z12 Copernicus 30 m everywhere)
     const wantZ = !lidarHits ? (mercRes(lat, 14) > cell * 1.1 ? 15 : 14) : 12;
@@ -344,4 +373,50 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
     lidarPct: Math.round(100 * lidarHits / valid),
     tiles: [source],
   };
+}
+
+// Stream a single padded UTM chunk [x0, y0, x0+size, y0+size] for STREAM (3D infinite HRDEM streaming)
+export async function loadPublicChunk({ x0, y0, size, cell, epsg }) {
+  ensure3979();
+  const crsStr = ensureEpsg(epsg);
+  const nx = Math.max(2, Math.round(size / cell));
+  const ny = Math.max(2, Math.round(size / cell));
+  const x1 = x0 + nx * cell, y1 = y0 + ny * cell;
+  const { ll } = frameRingBounds(crsStr, x0, y0, x1, y1, 0);
+  const cLat = (ll[1] + ll[3]) * 0.5, cLon = (ll[0] + ll[2]) * 0.5;
+  const ca = inCanada(cLat, cLon);
+  const H = new Float32Array(nx * ny).fill(NaN);
+  const toLcc = proj4(crsStr, 'EPSG:3979');
+  let xyLcc = null;
+  const getXyLcc = () => (xyLcc ||= warpGrid(x0, y1, nx, ny, cell, (e, n) => toLcc.forward([e, n])));
+
+  let hits = 0;
+  if (ca) {
+    try {
+      const [t1, t2] = await Promise.all([
+        findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []),
+        findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []),
+      ]);
+      const tiles = t1.length ? t1 : t2;
+      if (tiles.length) {
+        const { lcc } = frameRingBounds(crsStr, x0, y0, x1, y1, cell * 2);
+        const samplers = (await Promise.all(tiles.map(t => readCogWindow(t.href, lcc, cell).catch(() => null)))).filter(Boolean);
+        if (samplers.length) hits = sampleInto(H, getXyLcc(), samplers, false);
+      }
+    } catch (e) {}
+  }
+
+  if (hits < H.length * 0.995) {
+    if (ca) {
+      try {
+        const { lcc } = frameRingBounds(crsStr, x0, y0, x1, y1, 90);
+        const mr = await readCogWindow(MRDEM_DTM, lcc, 30);
+        if (mr) hits += sampleInto(H, getXyLcc(), [mr], true);
+      } catch (e) {}
+    }
+    if (hits < H.length * 0.995) {
+      await fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, 12, true);
+    }
+  }
+  return { w: nx, h: ny, x0, x1, y0, y1, rx: cell, ry: cell, nd: null, data: H };
 }

@@ -39,7 +39,8 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     if (!canWorker) return null;
     if (!workers) {
       try {
-        workers = [0, 1].map(() => {
+        const nW = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
+        workers = Array.from({ length: nW }, () => {
           const w = new Worker(new URL('./pub-lidar-worker.js', import.meta.url));
           w.onmessage = e => {
             const { id, ok, sz, h, rgba } = e.data;
@@ -237,7 +238,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     tileSize: 512,
     updateWhenZooming: false,
     updateWhenIdle: false,
-    keepBuffer: 4,
+    keepBuffer: 1,
     zIndex: 2,
     attribution: 'NRCan HRDEM · Mapterhorn',
   });

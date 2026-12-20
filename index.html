@@ -514,7 +514,7 @@ import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
 import { createStream } from './src/stream.js';
-import { loadPublicDem } from './src/hrdem.js';
+import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
 var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRORS, SLING, RADIO;   // hoisted module bindings (no TDZ when referenced by earlier callbacks or startup hooks)
 // ======================================================================
 //  CONTROLS: your own keys, mouse and controller settings (Settings → Controls). Saved in this browser.
@@ -825,7 +825,7 @@ async function indexEntries(entries, label, opts) {
     if (unknown.length) {
       let done = 0;
       busy(`Reading tile headers 0/${unknown.length}…`); await tick();
-      await runPool(unknown, 10, async u => {
+      await runPool(unknown, 16, async u => {
         try {
           const h = await readHeader(u);
           if (h.epsg) epsgs.add(h.epsg);
@@ -2319,7 +2319,7 @@ const CHG = (() => {
     if (unknown.length) {
       let done = 0;
       busy(`Indexing comparison tiles (0/${unknown.length})…`); await tick();
-      await runPool(unknown, 10, async u => {
+      await runPool(unknown, 16, async u => {
         try {
           const h = await readHeader({ getFile: () => fileOf(u.f), name: u.f.name });
           C.hdr[u.idx] = h; HC.set(u.f, h);
@@ -3548,6 +3548,8 @@ const PIN = (() => {
     mk.setIcon(mkIcon(false));
     renderBar();
     syncFootprint();
+    const [pE, pN] = utm(latlng.lat, latlng.lng);
+    if (!covered(pE, pN)) prefetchPublicDem(latlng.lat, latlng.lng, +$('radius').value);
   }
   async function go(opts = {}) {
     if (!mk || loading) return;
@@ -3585,6 +3587,8 @@ const PIN = (() => {
     }
     renderBar();
     syncFootprint();
+    const [pE, pN] = utm(latlng.lat, latlng.lng);
+    if (!covered(pE, pN)) prefetchPublicDem(latlng.lat, latlng.lng, +$('radius').value);
   }
   function showBox(w, h, on3D, onChg, onClear) {
     if (mk) { map.removeLayer(mk); mk = null; }
@@ -5250,11 +5254,11 @@ STREAM = createStream({
   $, PHONE, scene, renderer, orbit, camera, TILECACHE, SNOWMAT, SUN,
   ELEV_LUT, SLOPE_CLASSES, AUTO,
   tilesIn, ll, mercPx, fetchImagery, dropImage, dropCPU, smooth,
-  buildOverlay, renderInfo, covered, toast, kick,
+  buildOverlay, renderInfo, covered, toast, kick, loadPublicChunk,
   getT: () => T, getINDEX: () => INDEX, getMesh: () => mesh,
   getMode: () => mode, getVex: () => vex, getTruck: () => truck, getHeli: () => heli,
   getSITES: () => SITES, getLoading: () => loading,
-  getINSTR: () => INSTR, getPHOTOS: () => PHOTOS,
+  getINSTR: () => INSTR, getPHOTOS: () => PHOTOS, getWORK_EPSG: () => WORK_EPSG,
 });
 
 // ======================================================================
