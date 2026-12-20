@@ -101,8 +101,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   const hiGroup = L.layerGroup().addTo(map);
   let idArmed = false;
 
-  const group3D = new THREE.Group();
-  scene.add(group3D);
+  const pipes3D = new THREE.Group(), water3D = new THREE.Group();
+  scene.add(pipes3D);
+  scene.add(water3D);
   // Identify highlight in the 3D scene (drawn over terrain so it is never hidden in a gully)
   const hi3D = new THREE.Group();
   hi3D.renderOrder = 10;
@@ -129,7 +130,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     if (!r) { r = poly.rings.map(ring => ring.map(([lo, la]) => utm(la, lo))); ringCache.set(poly, r); }
     return r;
   };
-  const snapCache = new WeakMap();
+  let snapCache = new WeakMap();
   let terrainGen = 0;   // bumped on every terrain change, so snapped creeks are redone on new heights
   const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -174,7 +175,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         import('https://cdn.jsdelivr.net/npm/pmtiles@4.3.0/+esm'),
         import('https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@2.0.3/+esm'),
         import('https://cdn.jsdelivr.net/npm/pbf@4.0.1/+esm'),
-      ]).then(([pm, vt, pbf]) => ({ PMTiles: pm.PMTiles, VectorTile: vt.VectorTile, Pbf: pbf.default || pbf }));
+      ]).then(([pm, vt, pbf]) => ({ PMTiles: pm.PMTiles, VectorTile: vt.VectorTile, Pbf: pbf.default || pbf })).catch(err => { depsPromise = null; throw err; });
     }
     return depsPromise;
   }
@@ -182,8 +183,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   async function getPMTiles() {
     if (!pmPromise) {
       pmPromise = (async () => {
-        const { PMTiles } = await loadDeps();
-        const src = await ChunkedSource.open(PIPELINES_MANIFEST);
+        const [{ PMTiles }, src] = await Promise.all([loadDeps(), ChunkedSource.open(PIPELINES_MANIFEST)]);
         const pm = new PMTiles(src);
         pmHeader = await pm.getHeader();
         try {
@@ -212,7 +212,10 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     };
     const x0 = tx(w), x1 = tx(e), y0 = ty(n), y1 = ty(s);
     const out = [];
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out.push([z, x, y]);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      out.push([z, x, y]);
+      if (out.length > 24) return out;
+    }
     return out;
   }
 
@@ -539,14 +542,44 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     return `<div style="min-width:170px;line-height:1.4"><b>${hdr}</b><br>${rows.join('<br>')}</div>`;
   }
 
+  // Retain Leaflet paths shared by adjacent views. A filter change only
+  // attaches or detaches affected features, leaving unrelated paths alone.
+  const pipePaths = new Map(), hydroPaths = new Map();
+  function prune(group, paths, keep) {
+    for (const [feature, layer] of paths) if (!keep.has(feature)) {
+      group.removeLayer(layer);
+      paths.delete(feature);
+    }
+  }
+  let previousFill, paintedLines, paintedPolys, paintedHydro, paintedPipes;
   function paint2D() {
-    hydroGroup.clearLayers();
-    pipeGroup.clearLayers();
+    if (paintedHydro !== state.hydro || previousFill !== state.fillWater ||
+        paintedLines !== lastHydroLines || paintedPolys !== lastHydroPolys) {
+      drawWater();
+      paintedHydro = state.hydro;
+      paintedLines = lastHydroLines;
+      paintedPolys = lastHydroPolys;
+    }
+    if (!paintedPipes || paintedPipes.data !== lastPipes || paintedPipes.on !== state.pipes ||
+        paintedStatus !== state.st || paintedPipes.sub !== state.sub || paintedPipes.co !== state.co) {
+      drawPipes();
+      paintedStatus = state.st;
+      paintedPipes = {data: lastPipes, on: state.pipes, sub: state.sub, co: state.co};
+    }
+  }
+
+  function drawWater() {
+    const fillChanged = previousFill !== state.fillWater;
+    previousFill = state.fillWater;
+    const keep = new Set(state.hydro ? lastHydroLines : []);
+    if (state.hydro && state.fillWater) for (const p of lastHydroPolys) keep.add(p);
+    prune(hydroGroup, hydroPaths, keep);
 
     if (state.hydro && (lastHydroLines.length || lastHydroPolys.length)) {
       if (!map.hasLayer(hydroGroup)) hydroGroup.addTo(map);
       if (state.fillWater) {
         for (const p of lastHydroPolys) {
+          if (hydroPaths.has(p)) continue;
           const latlngs = p.rings.map(r => r.map(([lo, la]) => [la, lo]));
           const poly = L.polygon(latlngs, {
             renderer: hydroRenderer,
@@ -558,10 +591,16 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
             fillOpacity: 0.45,
           });
           if (p.name || p.ftype) poly.bindTooltip(esc(p.name || p.ftype), { className: 'sw', sticky: true });
+          hydroPaths.set(p, poly);
           hydroGroup.addLayer(poly);
         }
       }
       for (const s of lastHydroLines) {
+        const existing = hydroPaths.get(s);
+        if (existing) {
+          if (fillChanged && !s.inter) existing.setStyle({ weight: state.fillWater ? 3 : 2 });
+          continue;
+        }
         const lls = s.coords.map(([lo, la]) => [la, lo]);
         const line = L.polyline(lls, {
           renderer: hydroRenderer,
@@ -572,17 +611,23 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
           dashArray: s.inter ? '4 4' : null,
         });
         if (s.name || s.ftype) line.bindTooltip(esc(s.name || s.ftype), { className: 'sw', sticky: true });
+        hydroPaths.set(s, line);
         hydroGroup.addLayer(line);
       }
     } else if (map.hasLayer(hydroGroup)) {
       map.removeLayer(hydroGroup);
     }
 
+  }
+
+  function drawPipes() {
     const visPipes = state.pipes ? lastPipes.filter(p => matchesFilter(p.props)) : [];
+    prune(pipeGroup, pipePaths, new Set(visPipes));
     state.pipeCount = visPipes.length;
     if (state.pipes && visPipes.length) {
       if (!map.hasLayer(pipeGroup)) pipeGroup.addTo(map);
       for (const p of visPipes) {
+        if (pipePaths.has(p)) continue;
         const pr = p.props || {};
         const live = !pr.st || /operat/i.test(pr.st);
         const col = pipeColorHex(pr);
@@ -597,6 +642,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         });
         line.bindPopup(() => formatPipePopup(pr));
         line.bindTooltip(`<b>${pipeTitle(pr)}</b> · ${esc(pr.sub || 'Pipeline')}${pr.co ? `<br><span style="opacity:.75">${esc(pr.co)}</span>` : ''}`, { className: 'sw', sticky: true });
+        pipePaths.set(p, line);
         pipeGroup.addLayer(line);
       }
     } else if (map.hasLayer(pipeGroup)) {
@@ -604,7 +650,17 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     }
   }
 
+  // Keep draped vertices for changes to filters on the same terrain.
+  let draped = new WeakMap();
+  let rendered = null;
   function clear3D() {
+    rendered = null;
+    draped = new WeakMap();
+    snapCache = new WeakMap();
+    disposeGroup(pipes3D);
+    disposeGroup(water3D);
+  }
+  function disposeGroup(group3D) {
     for (const o of [...group3D.children]) {
       group3D.remove(o);
       o.geometry?.dispose?.();
@@ -640,11 +696,23 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   }
 
   function rebuild3D() {
-    clear3D();
     const T = getT();
-    if (!T || (!state.pipes && !state.hydro)) return;
+    if (!T || (!state.pipes && !state.hydro)) { clear3D(); return; }
     const vex = getVex ? getVex() : 1;
-    const visPipes = state.pipes ? lastPipes.filter(p => matchesFilter(p.props)) : [];
+    const r = rendered;
+    const terrainChanged = !r || r.T !== T || r.gen !== terrainGen || r.vex !== vex;
+    if (terrainChanged) {
+      draped = new WeakMap();
+      if (!r || r.T !== T || r.gen !== terrainGen) snapCache = new WeakMap();
+    }
+    const redoPipes = terrainChanged || r.pipes !== state.pipes || r.features !== lastPipes ||
+      r.st !== state.st || r.sub !== state.sub || r.co !== state.co;
+    const redoWater = terrainChanged || r.hydro !== state.hydro || r.fill !== state.fillWater ||
+      r.lines !== lastHydroLines || r.polys !== lastHydroPolys;
+    if (!redoPipes && !redoWater) return;
+    if (redoPipes) disposeGroup(pipes3D);
+    if (redoWater) disposeGroup(water3D);
+    const visPipes = redoPipes && state.pipes ? lastPipes.filter(p => matchesFilter(p.props)) : [];
 
     // 1) Drape pipelines on 3D ground (0.45 m above terrain)
     if (visPipes.length) {
@@ -656,32 +724,43 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         const live = !p.props?.st || /operat/i.test(p.props.st);
         cTmp.setHex(pipeColorInt(p.props));
         if (!live) cTmp.lerp(new THREE.Color(0xffffff), 0.5);
-        const en = enOf(p);
-        for (let i = 0; i < en.length - 1; i++) {
-          const [e0, n0] = en[i];
-          const [e1, n1] = en[i + 1];
-          if (Math.max(e0, e1) < T.x0 || Math.min(e0, e1) > T.x1 || Math.max(n0, n1) < T.y0 || Math.min(n0, n1) > T.y1) continue;
-          const steps = Math.max(1, Math.min(80, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 4)));
-          for (let k = 0; k < steps; k++) {
-            const ae = e0 + (e1 - e0) * k / steps, an = n0 + (n1 - n0) * k / steps;
-            const be = e0 + (e1 - e0) * (k + 1) / steps, bn = n0 + (n1 - n0) * (k + 1) / steps;
-            const za = heightAt(ae, an), zb = heightAt(be, bn);
-            if (!isFinite(za) || !isFinite(zb)) continue;
-            pos.push(ae - T.cx, (za - T.z0) * vex + 0.45, T.cy - an, be - T.cx, (zb - T.z0) * vex + 0.45, T.cy - bn);
-            col.push(cTmp.r, cTmp.g, cTmp.b, cTmp.r, cTmp.g, cTmp.b);
+        let coords = draped.get(p);
+        if (!coords) {
+          const positions = [];
+          const en = enOf(p);
+          for (let i = 0; i < en.length - 1; i++) {
+            const [e0, n0] = en[i];
+            const [e1, n1] = en[i + 1];
+            if (Math.max(e0, e1) < T.x0 || Math.min(e0, e1) > T.x1 || Math.max(n0, n1) < T.y0 || Math.min(n0, n1) > T.y1) continue;
+            const steps = Math.max(1, Math.min(80, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 4)));
+            let prevZ = heightAt(e0, n0);
+            for (let k = 0; k < steps; k++) {
+              const ae = e0 + (e1 - e0) * k / steps, an = n0 + (n1 - n0) * k / steps;
+              const be = e0 + (e1 - e0) * (k + 1) / steps, bn = n0 + (n1 - n0) * (k + 1) / steps;
+              const za = prevZ, zb = heightAt(be, bn);
+              prevZ = zb;
+              if (!isFinite(za) || !isFinite(zb)) continue;
+              positions.push(ae - T.cx, (za - T.z0) * vex + 0.45, T.cy - an, be - T.cx, (zb - T.z0) * vex + 0.45, T.cy - bn);
+            }
           }
+          coords = new Float32Array(positions);
+          draped.set(p, coords);
+        }
+        for (let i = 0; i < coords.length; i += 3) {
+          pos.push(coords[i], coords[i + 1], coords[i + 2]);
+          col.push(cTmp.r, cTmp.g, cTmp.b);
         }
       }
       if (pos.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-        group3D.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true })));
+        pipes3D.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true })));
       }
     }
 
     // 2) Filled 3D river/lake water polygons (matched to Terraform water look)
-    if (state.hydro && state.fillWater && lastHydroPolys.length) {
+    if (redoWater && state.hydro && state.fillWater && lastHydroPolys.length) {
       const waterMat = new THREE.MeshLambertMaterial({ color: 0x5c94b8, transparent: true, opacity: 0.76, side: THREE.DoubleSide, depthWrite: false });
       const triPos = [];
       for (const poly of lastHydroPolys) {
@@ -706,11 +785,10 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         }).filter(h => h.length >= 3);
         const faces = THREE.ShapeUtils.triangulateShape(pts2, holes);
         const all = pts2.concat(...holes);
+        const heights = all.map(v => heightAt(v.x + T.cx, T.cy - v.y));
         for (const [ia, ib, ic] of faces) {
           const a = all[ia], b = all[ib], c = all[ic];
-          const za = heightAt(a.x + T.cx, T.cy - a.y);
-          const zb = heightAt(b.x + T.cx, T.cy - b.y);
-          const zc = heightAt(c.x + T.cx, T.cy - c.y);
+          const za = heights[ia], zb = heights[ib], zc = heights[ic];
           if (!isFinite(za) || !isFinite(zb) || !isFinite(zc)) continue;
           triPos.push(
             a.x, (za - T.z0) * vex + 0.35, a.y,
@@ -725,12 +803,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         wg.computeVertexNormals();
         const wm = new THREE.Mesh(wg, waterMat);
         wm.renderOrder = 2;
-        group3D.add(wm);
+        water3D.add(wm);
       }
     }
 
     // 3) Creek centerlines / filled channel ribbons — snapped to LiDAR thalweg so creeks sit inside the gully!
-    if (state.hydro && lastHydroLines.length) {
+    if (redoWater && state.hydro && lastHydroLines.length) {
       const linePos = [];
       const ribPos = [];
       for (const s of lastHydroLines) {
@@ -754,9 +832,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         if (!sc.snapped) continue;
         const snapped = sc.snapped;
         const halfW = s.inter ? 1.2 : 2.6;
+        let prevZ = heightAt(...snapped[0]);
         for (let i = 0; i < snapped.length - 1; i++) {
           const [ae, an] = snapped[i], [be, bn] = snapped[i + 1];
-          const za = heightAt(ae, an), zb = heightAt(be, bn);
+          const za = prevZ, zb = heightAt(be, bn);
+          prevZ = zb;
           if (!isFinite(za) || !isFinite(zb)) continue;
           if (state.fillWater) {
             const dx = be - ae, dy = bn - an, len = Math.hypot(dx, dy);
@@ -779,14 +859,17 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         rg.computeVertexNormals();
         const rm = new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ color: 0x5c94b8, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false }));
         rm.renderOrder = 2;
-        group3D.add(rm);
+        water3D.add(rm);
       }
       if (linePos.length) {
         const lg = new THREE.BufferGeometry();
         lg.setAttribute('position', new THREE.Float32BufferAttribute(linePos, 3));
-        group3D.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x3a8fd6 })));
+        water3D.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: 0x3a8fd6 })));
       }
     }
+    rendered = { T, gen: terrainGen, vex, pipes: state.pipes, hydro: state.hydro,
+      st: state.st, sub: state.sub, co: state.co, fill: state.fillWater,
+      features: lastPipes, lines: lastHydroLines, polys: lastHydroPolys };
     if (kick) kick();
   }
 
@@ -796,10 +879,65 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     rebuild3D();
   }
 
+  // Compute geographic bounds once per cached feature. Keep a margin for
+  // smooth panning and Identify, but avoid projecting entire off-screen cells.
+  const geoBounds = new WeakMap();
+  function intersects(f, w, s, e, n) {
+    let b = geoBounds.get(f);
+    if (!b) {
+      b = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of f.coords || f.rings?.[0] || []) {
+        if (p[0] < b[0]) b[0] = p[0];
+        if (p[1] < b[1]) b[1] = p[1];
+        if (p[0] > b[2]) b[2] = p[0];
+        if (p[1] > b[3]) b[3] = p[1];
+      }
+      geoBounds.set(f, b);
+    }
+    return b[0] <= e && b[2] >= w && b[1] <= n && b[3] >= s;
+  }
+
+  // Sources finish independently. Keep the previous visible subset for
+  // pending requests so one slow service cannot blank out its neighbours.
+  let sources = new Map();
+  function applySources(next, notes) {
+    const pipes = [], lines = [], polys = [];
+    for (const part of next.values()) {
+      for (const f of part.pipes) pipes.push(f);
+      for (const f of part.lines) lines.push(f);
+      for (const f of part.polys) polys.push(f);
+    }
+    state.note = notes.join(' · ');
+    const pipeChange = !sameList(lastPipes, pipes);
+    const lineChange = !sameList(lastHydroLines, lines);
+    const polyChange = !sameList(lastHydroPolys, polys);
+    if (pipeChange) {
+      lastPipes = pipes;
+      const statuses = new Set(state.statuses), substances = new Set(state.substances), ops = new Set();
+      for (const {props} of pipes) {
+        if (props?.st) statuses.add(props.st);
+        if (props?.sub) substances.add(props.sub);
+        if (props?.co) ops.add(props.co);
+      }
+      state.statuses = [...statuses].sort();
+      state.substances = [...substances].sort();
+      state.operators = [...ops].sort();
+    }
+    if (lineChange) lastHydroLines = lines;
+    if (polyChange) lastHydroPolys = polys;
+    state.hydroCount = lines.length + polys.length;
+    if (pipeChange || lineChange || polyChange || paintedStatus !== state.st) {
+      paint2D();
+      sync3D();
+    } else if (dirty3D) sync3D();
+  }
+  let paintedStatus;
   async function refresh() {
+    clearTimeout(updateTimer);
     const gen = ++runGen;
     state.busy = false;
     if (!state.pipes && !state.hydro) {
+      sources.clear(); state.operators = [];
       lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
       state.pipeCount = state.hydroCount = 0; state.note = '';
       paint2D(); clear3D(); clearIdentify3D();
@@ -829,6 +967,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     // Do not hide unknown statuses behind the AB default. Respect manual selections.
     if (!statusChosen) state.st = sk || mb ? '' : 'Operating';
     if (!inAB && !inBC && !sk && !mb) {
+      sources.clear(); state.operators = [];
       lastPipes = []; lastHydroLines = []; lastHydroPolys = [];
       state.pipeCount = state.hydroCount = 0;
       state.note = 'Pan over AB, BC, SK or MB to load public data';
@@ -839,70 +978,82 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     state.note = '';
     const notes = [];
     try {
-      const pipeBuckets = [], hydroLineBuckets = [], hydroPolyBuckets = [];
-      const tasks = [];
-      if (state.pipes) {
-        if (z < 8) {
-          notes.push('Zoom in (z ≥ 8) for pipelines');
-        } else {
-          if (inAB) {
-            tasks.push((async () => {
-              const pm = await getPMTiles();
-              const maxZ = pmHeader?.maxZoom || 14;
-              const tz = Math.min(maxZ, Math.max(8, Math.floor(z)));
-              const coords = tileCoordsFor(w, s, e, n, tz).slice(0, 24);
-              const tiles = await Promise.all(coords.map(([zz, x, y]) => fetchPipeTile(pm, zz, x, y)));
-              if (gen !== runGen) return;
-              pipeBuckets.push(...tiles.flat());
-            })().catch(err => { notes.push('AB AER tiles unavailable'); console.warn('AB pipes:', err); }));
-          }
-          if (inBC) {
-            if (z < 9) notes.push('Zoom in (z ≥ 9) for BCER pipelines');
-            else {
-              tasks.push((async () => {
-                const bp = await fetchBcPipes(w, s, e, n, z);
-                if (gen !== runGen) return;
-                pipeBuckets.push(...bp.feats);
-                if (bp.trunc) notes.push('BCER: too many pipelines here, zoom in for all');
-                if (bp.failed) notes.push('BCER: some areas failed, pan to retry');
-              })().catch(err => { notes.push('BCER pipes unavailable'); console.warn('BC pipes:', err); }));
-            }
-          }
-        }
+      const tasks = [], next = new Map();
+      const dx = (e - w) * 0.25, dy = (n - s) * 0.25;
+      const near = f => intersects(f, w - dx, s - dy, e + dx, n + dy);
+      const crop = ({pipes = [], lines = [], polys = []}) =>
+        ({pipes: pipes.filter(near), lines: lines.filter(near), polys: polys.filter(near)});
+      // One paint per frame, in stable source order even if the network reorders responses.
+      let queued = false, finished = false;
+      function queuePaint() {
+        if (queued || finished || gen !== runGen) return;
+        queued = true;
+        requestAnimationFrame(() => {
+          queued = false;
+          if (!finished && gen === runGen) applySources(next, notes);
+        });
       }
-
-      if (state.hydro) {
-        if (z < 10) {
-          notes.push('Zoom in (z ≥ 10) for watercourses');
-        } else {
-          if (inAB) {
-            tasks.push((async () => {
-              const h = await fetchHydro(w, s, e, n, z);
-              if (gen !== runGen) return;
-              hydroLineBuckets.push(...h.lines);
-              hydroPolyBuckets.push(...h.polys);
-              if (h.trunc) notes.push('AB hydro: partial, zoom in');
-              if (h.failed) notes.push('AB hydro: some areas failed, pan to retry');
-            })().catch(err => { notes.push('AB hydro unavailable'); console.warn('AB hydro:', err); }));
-          }
-          if (inBC) {
-            tasks.push((async () => {
-              const h = await fetchBcHydro(w, s, e, n, z);
-              if (gen !== runGen) return;
-              hydroLineBuckets.push(...h.lines);
-              hydroPolyBuckets.push(...h.polys);
-              if (h.trunc) notes.push('BC FWA: partial, zoom in');
-              if (h.failed) notes.push('BC FWA: some areas failed, pan to retry');
-            })().catch(err => { notes.push('BC FWA unavailable'); console.warn('BC hydro:', err); }));
-          }
-        }
+      function load(key, name, request) {
+        next.set(key, crop(sources.get(key) || {}));
+        tasks.push(request().then(data => {
+          if (gen === runGen) next.set(key, crop(data));
+        }).catch(err => {
+          next.set(key, crop({}));
+          notes.push(name + ' unavailable');
+          console.warn(name, err);
+        }).then(queuePaint));
       }
-
+      function prairie(key, url, label, pipes, bounds) {
+        load(key, label, async () => {
+          const bucket = [];
+          await prairieLayer(url, label, pipes, bounds, bucket, notes, gen);
+          return pipes ? {pipes: bucket} : {lines: bucket};
+        });
+      }
+      if (state.pipes && z < 8) notes.push('Zoom in (z ≥ 8) for pipelines');
+      if (state.pipes && z >= 8 && inAB) {
+        load('aer', 'AB AER tiles', async () => {
+          const pm = await getPMTiles();
+          if (gen !== runGen) return {};
+          let tz = Math.min(pmHeader?.maxZoom || 14, Math.floor(z));
+          let coords = tileCoordsFor(w, s, e, n, tz);
+          // Use a coarser complete tile set rather than dropping the far edge.
+          while (coords.length > 24 && tz > 8) coords = tileCoordsFor(w, s, e, n, --tz);
+          if (coords.length > 24) notes.push('AB pipelines partial, zoom in');
+          const tiles = await Promise.allSettled(coords.slice(0, 24).map(c => fetchPipeTile(pm, ...c)));
+          if (tiles.some(t => t.status === 'rejected')) notes.push('Some AB pipeline tiles unavailable');
+          return {pipes: tiles.flatMap(t => t.value || [])};
+        });
+      }
+      if (state.pipes && inBC && z >= 8) {
+        if (z < 9) notes.push('Zoom in (z ≥ 9) for BCER pipelines');
+        else load('bcer', 'BCER pipes', async () => {
+          const bp = await fetchBcPipes(w, s, e, n, z);
+          if (bp.trunc) notes.push('BCER: too many pipelines here, zoom in for all');
+          if (bp.failed) notes.push('BCER: some areas failed, pan to retry');
+          return {pipes: bp.feats};
+        });
+      }
+      if (state.hydro && z < 10) notes.push('Zoom in (z ≥ 10) for watercourses');
+      if (state.hydro && z >= 10) {
+        function water(key, name, fetchLayer) {
+          load(key, name, async () => {
+            const h = await fetchLayer(w, s, e, n, z);
+            if (h.trunc) notes.push(name + ': partial, zoom in');
+            if (h.failed) notes.push(name + ': some areas failed, pan to retry');
+            return h;
+          });
+        }
+        if (inAB) water('abWater', 'AB hydro', fetchHydro);
+        if (inBC) water('bcWater', 'BC FWA', fetchBcHydro);
+        if (sk) prairie('skWater', skRoot + 'Hydrography/MapServer/123', 'SK', false, sk);
+        if (mb) prairie('mbWater', mbHydro, 'MB', false, mb);
+      }
       if (sk && state.pipes) {
         if (z < 10) notes.push('Zoom in (z ≥ 10) for SK pipelines');
         else {
-          tasks.push(prairieLayer(skPipe + '0', 'SK', true, sk, pipeBuckets, notes, gen));
-          tasks.push(prairieLayer(skPipe + '1', 'SKFL', true, sk, pipeBuckets, notes, gen));
+          prairie('skPipes', skPipe + '0', 'SK', true, sk);
+          prairie('skFlows', skPipe + '1', 'SKFL', true, sk);
         }
       }
       if (mb && state.pipes) {
@@ -913,51 +1064,29 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
           if (state.mbSource !== 'osm') {
             if (inRef) {
               notes.push('MB Reference (2021) · status unknown');
-              tasks.push(cached(prairieCache, 'mbref:' + box, 180, () => referencePipes(box))
-                .then(r => {
-                  pipeBuckets.push(...r.feats);
-                  if (r.trunc) notes.push('MB Reference partial, zoom in');
-                  if (!r.feats.length) notes.push('No reference lines here');
-                })
-                .catch(() => { notes.push('MB Reference unavailable'); }));
+              load('mbRef', 'MB Reference', async () => {
+                const r = await cached(prairieCache, 'mbref:' + box, 180, () => referencePipes(box));
+                if (r.trunc) notes.push('MB Reference partial, zoom in');
+                if (!r.feats.length) notes.push('No reference lines here');
+                return {pipes: r.feats};
+              });
             } else if (state.mbSource === 'ref') notes.push('Outside southern MB reference coverage. Select OpenStreetMap.');
           }
           if (state.mbSource !== 'ref') {
-            tasks.push(cached(prairieCache, 'osm:' + box, 180, () => mbPipelines(box))
-              .then(feats => { pipeBuckets.push(...feats); })
-              .catch(() => { notes.push('MB OpenStreetMap unavailable'); }));
+            load('osm', 'MB OpenStreetMap', async () => ({
+              pipes: await cached(prairieCache, 'osm:' + box, 180, () => mbPipelines(box))
+            }));
             notes.push('© OpenStreetMap contributors · partial coverage');
             if (inRef && state.mbSource === 'both') notes.push('Sources may overlap');
           }
 
         }
       }
-      if (state.hydro && z >= 10) {
-        if (sk) tasks.push(prairieLayer(skRoot + 'Hydrography/MapServer/123', 'SK', false, sk, hydroLineBuckets, notes, gen));
-        if (mb) tasks.push(prairieLayer(mbHydro, 'MB', false, mb, hydroLineBuckets, notes, gen));
-      }
+      sources = next;
+      if (tasks.length) queuePaint();
       await Promise.all(tasks);
-      if (gen !== runGen) return;
-      // cached cells return the same feature objects: if nothing changed, skip the costly repaint
-      const unchanged = sameList(lastPipes, pipeBuckets) && sameList(lastHydroLines, hydroLineBuckets) && sameList(lastHydroPolys, hydroPolyBuckets);
-      if (unchanged) { state.note = notes.join(' · '); if (dirty3D) sync3D(); return; }
-      lastPipes = pipeBuckets;
-      lastHydroLines = hydroLineBuckets;
-      lastHydroPolys = hydroPolyBuckets;
-      state.hydroCount = lastHydroLines.length + lastHydroPolys.length;
-      const statuses = new Set(state.statuses), substances = new Set(state.substances);
-      for (const {props} of lastPipes) {
-        if (props?.st) statuses.add(props.st);
-        if (props?.sub) substances.add(props.sub);
-      }
-      state.statuses = [...statuses].sort();
-      state.substances = [...substances].sort();
-      const ops = new Set();
-      for (const p of lastPipes) if (p.props?.co) ops.add(p.props.co);
-      state.operators = [...ops].sort();
-      state.note = notes.join(' · ');
-      paint2D();
-      sync3D();
+      finished = true;
+      if (gen === runGen) applySources(next, notes);
     } finally {
       if (gen === runGen) state.busy = false;
     }
@@ -969,7 +1098,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     updateTimer = setTimeout(refresh, ms);
   }
 
-  map.on('moveend zoomend', () => schedule(240));
+  map.on('moveend zoomend', event => {
+    // Following the camera moves the mini-map but leaves the terrain query fixed.
+    if (event.type === 'moveend' && ll && getT() && !document.body.classList.contains('bigmap')) return;
+    schedule(90);
+  });
 
   // Point-to-segment distance in screen pixels for generous 14 px Identify hit-testing
   function distToPolylinePx(pt, coords) {
