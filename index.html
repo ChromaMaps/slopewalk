@@ -7803,7 +7803,20 @@ const LAYOUT = (() => {
   vb.onclick = e => { e.currentTarget.blur(); if (!vm.classList.contains('hidden')) return vClose(); const r = vb.getBoundingClientRect(); vm.classList.remove('hidden'); vm.style.left = Math.max(8, Math.min(r.left, innerWidth - vm.offsetWidth - 8)) + 'px'; vm.style.top = (r.bottom + 6) + 'px'; };
   vehs.forEach(b => b.addEventListener('click', () => setTimeout(vClose, 0)));
   addEventListener('pointerdown', e => { if (!vm.classList.contains('hidden') && !e.target.closest('#vmenu,.vbtn')) vClose(); });
-  const vUpd = () => { const on = mode === 'drive' || mode === 'heli'; vb.classList.toggle('on', on); vb.style.background = ''; vb.style.color = ''; vb.textContent = (on ? (mode === 'heli' ? 'Heli' : driveKind === 'argo' ? 'Argo' : 'Truck') : 'Vehicle') + ' ▾'; vehs.forEach(b => b.classList.toggle('on', b.dataset.mode === mode && (!b.dataset.veh || b.dataset.veh === driveKind))); };
+  const vUpd = () => {
+    const on = mode === 'drive' || mode === 'heli';
+    const kind = mode === 'heli' ? 'heli' : mode === 'drive' && driveKind === 'argo' ? 'argo' : 'truck';
+    const name = on ? ({heli:'Heli',argo:'Argo',truck:'Truck'})[kind] : 'Vehicle';
+    if (vb.dataset.current !== name) {
+      vb.dataset.current = name;
+      vb.classList.toggle('on',on);
+      vb.style.background = ''; vb.style.color = '';
+      vb.setAttribute('aria-label',name+' menu');
+      if (PHONE) vb.innerHTML = SVGI[kind] + '<span aria-hidden="true" style="font-size:10px">▾</span>';
+      else vb.textContent = name+' ▾';
+    }
+    vehs.forEach(b => b.classList.toggle('on', b.dataset.mode === mode && (!b.dataset.veh || b.dataset.veh === driveKind)));
+  };
   setTimeout(vUpd, 0); setInterval(() => { if (!document.hidden) vUpd(); }, 500);
   const bV = btn('tView', 'view', 'View');
   const bW = btn('tWx', 'rain', 'Weather', 'Water, rain and time of day');
@@ -11288,7 +11301,7 @@ const ID3D = (() => {
     },true);
     surface.addEventListener('pointercancel', cancelPick,true);
     surface.addEventListener('pointerup', e => {
-      if (!down || !down.touch || down.id!==e.pointerId) return;
+      if (!down || down.id!==e.pointerId || (!down.touch && surface!==touchLayer)) return;
       const start = down;
       cancelPick();
       if (!armed || inMap() || performance.now()-start.time > 420 ||

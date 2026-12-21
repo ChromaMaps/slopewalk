@@ -913,7 +913,11 @@ html.phone #p_lidar :is(input[type=text],input[type=search]) {font-size:16px}
 html.phone #id3d {max-height:calc(100dvh - 96px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain}
 html.phone #id3d .x {width:38px;height:38px;font-size:16px}
 html.phone #id3d .idWrap {padding-right:36px}
-html.phone #top {overscroll-behavior-x:contain}
+html.phone #top {overscroll-behavior-x:contain;gap:4px;padding-left:5px;scroll-padding-right:44px}
+html.phone #top .gb {padding:0 8px}
+html.phone #top .seg button {padding:0 6px}
+html.phone #top .seg .vbtn {display:inline-flex;align-items:center;justify-content:center;gap:2px}
+html.phone #top #barFold {box-shadow:-4px 0 8px #1118}
 html.phone #top .gb,html.phone #top .seg button {min-height:40px;min-width:40px}
 html.phone #top #barFold {position:sticky;right:0;background:#21313a;z-index:1;min-width:34px}
 html.phone #top #tIdentify3 {display:inline-flex}
