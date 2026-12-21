@@ -3,7 +3,7 @@
 //  Instant base: Mapterhorn CDN Terrarium WebP tiles decoded & shaded in a 2-worker pool (60 fps pan/zoom)
 //  High-res overlay (z >= 11, maxNativeZoom 15, Hillshade mode): NRCan CanElevation HRDEM 1-2 m bare-earth WMS
 // ======================================================================
-export function createPublicLidar2D({ map, L, $, getSun }) {
+export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   const MAPTERHORN = 'https://tiles.mapterhorn.com';
   const NRCAN_WMS = 'https://datacube.services.geo.ca/ows/elevation';
   const ESRI_REF = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
@@ -15,7 +15,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
 
   // LRU cache of decoded 256x256 elevation Float32Arrays (160 tiles ~ 40 MB max)
   const demCache = new Map();
-  const DEM_MAX = 160;
+  const DEM_MAX = phone ? 64 : 160;
   const activeTiles = new Map();
   // Keep recent shaded pixels separately from the elevation grid (at most 10 MiB).
   const shaded = new Map();
@@ -26,13 +26,21 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
   function remember(key, style, image) {
     shaded.delete(key);
     shaded.set(key, { style, image });
-    if (shaded.size > 40) shaded.delete(shaded.keys().next().value);
+    if (shaded.size > (phone ? 16 : 40)) shaded.delete(shaded.keys().next().value);
   }
 
   function putDem(k, v) {
     demCache.delete(k);
     demCache.set(k, v);
-    while (demCache.size > DEM_MAX) demCache.delete(demCache.keys().next().value);
+    trimDem();
+  }
+  // Keep visible samples available for cursor queries and sun changes.
+  function trimDem() {
+    if (demCache.size <= DEM_MAX) return;
+    for (const key of demCache.keys()) {
+      if (!activeTiles.has(key)) demCache.delete(key);
+      if (demCache.size <= DEM_MAX) break;
+    }
   }
 
   const tileResM = (z, y) => {
@@ -50,7 +58,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     if (!canWorker) return null;
     if (!workers) {
       try {
-        const nW = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
+        const nW = Math.min(phone ? 2 : 4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
         workers = Array.from({ length: nW }, () => {
           const w = new Worker(new URL('./pub-lidar-worker.js?v=2', import.meta.url));
           w.onmessage = e => {
@@ -210,7 +218,9 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
         .then(r => (r.ok ? r.blob() : null))
         .then(b => (b ? createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }) : null))
         .then(bmp => {
-          if (!bmp || ctrl.signal.aborted) { done(null, cv); return; }
+          if (!bmp || ctrl.signal.aborted || activeTiles.get(key)?.cv !== cv) {
+            bmp?.close?.(); done(null,cv); return;
+          }
           const srcW = bmp.width, srcH = bmp.height;
           if (!tmpCv || tmpCv.width !== srcW) { tmpCv = document.createElement('canvas'); tmpCv.width = srcW; tmpCv.height = srcH; tmpCtx = tmpCv.getContext('2d', { willReadFrequently: true }); }
           tmpCtx.drawImage(bmp, 0, 0);
@@ -251,7 +261,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     minZoom: 2,
     updateWhenZooming: false,
     updateWhenIdle: false,
-    keepBuffer: 4,
+    keepBuffer: phone ? 1 : 4,
     updateInterval: 100,
     zIndex: 1,
   });
@@ -261,6 +271,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     if (e.coords) {
       const key = `${e.coords.z}/${e.coords.x}/${e.coords.y}`;
       if (activeTiles.get(key)?.cv === e.tile) activeTiles.delete(key);
+      trimDem();
     }
   });
 
@@ -278,7 +289,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     tileSize: 512,
     updateWhenZooming: false,
     updateWhenIdle: false,
-    keepBuffer: 2,
+    keepBuffer: phone ? 1 : 2,
     updateInterval: 120,
     zIndex: 2,
     attribution: 'NRCan HRDEM · Mapterhorn',
@@ -295,7 +306,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     pane: REF_PANE,
     maxZoom: 19,
     maxNativeZoom: 19,
-    keepBuffer: 3,
+    keepBuffer: phone ? 1 : 3,
     updateWhenZooming: false,
     opacity: 0.92,
   });
@@ -341,7 +352,7 @@ export function createPublicLidar2D({ map, L, $, getSun }) {
     function paint() {
       paintFrame = 0;
       if (!on) return;
-      const end = performance.now() + 5;
+      const end = performance.now() + (phone ? 3 : 5);
       while (queue.length) {
         const [key, entry] = queue.shift();
         const rec = demCache.get(key);

@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css">
+<link rel="stylesheet" href="./src/styles.css?mobile=5">
 <style>
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 #tIdentify3 svg { color:#76d9ff }
@@ -515,7 +515,7 @@ import { CREW } from './src/crew.js';
 import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
-import { createPublicLidar2D } from './src/public-lidar2d.js';
+import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=5';
 import { createAlbertaInfra } from './src/ab-infra.js';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
@@ -566,6 +566,7 @@ const Q = new URLSearchParams(location.search);
 const COARSE = matchMedia('(pointer: coarse)').matches;
 const PHONE = Q.get('mobile') === '1' || (Q.get('mobile') !== '0' && (COARSE || 'ontouchstart' in window) && Math.min(innerWidth, innerHeight, screen.width, screen.height) <= 600);
 const TOUCH = PHONE || COARSE;
+const TILE_CONCURRENCY = Math.min(PHONE ? 2 : 6, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
 const PERF = PHONE
   ? { autoVerts: 3.0e5, maxGrid: 1600, imgMax: 2048, pixelRatio: 1.5, antialias: false, spot: false, rain: 0.4, flowSeg: 60000, pondMax: 120000, cacheMB: 128 }
   : { autoVerts: 1.0e6, maxGrid: 2500, imgMax: 4096, pixelRatio: 2,   antialias: true,  spot: true,  rain: 1,   flowSeg: 150000, pondMax: 300000, cacheMB: 512 };
@@ -706,12 +707,22 @@ const plc = new PointerLockControls(camera, document.body);
 
 function vw() { return view.clientWidth; } function vh() { return view.clientHeight; }
 function resize() {
-  camera.aspect = vw() / vh(); camera.updateProjectionMatrix();
+  const width = vw(), height = vh();
+  if (!width || !height) return;
+  const ratio = Math.min(devicePixelRatio || 1,PERF.pixelRatio);
+  if (PHONE && resize.width === width && resize.height === height && resize.ratio === ratio) return;
+  resize.width = width; resize.height = height; resize.ratio = ratio;
+  camera.aspect = width / height; camera.updateProjectionMatrix();
   try { RENDER_BUDGET.onResize(); } catch (e) {}
-  renderer.setSize(vw(), vh()); labels.setSize(vw(), vh()); kick();
+  renderer.setSize(width, height); labels.setSize(width, height); kick();
   try { map.invalidateSize(); } catch (e) {}
 }
-addEventListener('resize', resize);
+// Coalesce mobile browser chrome and rotation events into one resize per frame.
+let resizeFrame = 0;
+function queueResize() {
+  if (!resizeFrame) resizeFrame = requestAnimationFrame(() => { resizeFrame = 0; resize(); });
+}
+addEventListener('resize', queueResize);
 
 // ---------- render on demand ----------
 // Cursor coordinates update independently. Hovering a stationary view should
@@ -755,7 +766,7 @@ function getTiffPool() {
   if (!_tiffPool) {
     try {
       _tiffPool = typeof GeoTIFF !== 'undefined' && typeof GeoTIFF.Pool === 'function'
-        ? new GeoTIFF.Pool(Math.min(6, Math.max(2, (navigator.hardwareConcurrency || 4) - 2)))
+        ? new GeoTIFF.Pool(TILE_CONCURRENCY)
         : false;
     } catch (e) { _tiffPool = false; }
   }
@@ -818,7 +829,7 @@ async function verifiedHeaders(entries, label) {
   const saved = [], headers = new Array(entries.length);
   const codes = await prjCodes(entries);
   let count = 0;
-  await runPool(entries, 12, async (entry,i) => {
+  await runPool(entries, PHONE ? 5 : 12, async (entry,i) => {
     const name = entry.path || entry.webkitRelativePath || entry.name;
     try {
       const file = entry.getFile ? await entry.getFile() : entry;
@@ -1279,7 +1290,7 @@ async function loadArea(E, N, R, focus, keep, customWin, opts) {
     TILECACHE.resetStats();
     let done = 0;
     busy(`Loading LiDAR (0/${tiles.length})…`); await tick();
-    const tileConc = Math.min(6, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
+    const tileConc = TILE_CONCURRENCY;
     await runPool(tiles, tileConc, async tile => {
       try {
         const p = await readTileWindow(await tile.getFile(), tile.name, win, wantCell, tile.path);
@@ -1517,7 +1528,7 @@ async function loadFiles(files) {
     const wantCell = isFinite(hb[0]) ? Math.max(0.5, Math.max(hb[2] - hb[0], hb[3] - hb[1]) / MAX_GRID) : 0.5;
     let done = 0;
     busy(`Reading LiDAR (0/${files.length})…`); await tick();
-    const tileConc = Math.min(6, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
+    const tileConc = TILE_CONCURRENCY;
     await runPool(files, tileConc, async f => {
       const p = await readTileWindow(f, f.name, null, wantCell);
       if (p) parts.push(p);
@@ -4135,7 +4146,8 @@ addEventListener('pointerup', () => { if (dragLook) setTimeout(() => { dragLook 
 addEventListener('pointercancel', () => { dragLook = null; });
 renderer.domElement.addEventListener('click', () => { if (!TOUCH && (mode === 'walk' || mode === 'fly') && !plc.isLocked && !(dragLook && dragLook.moved)) plc.lock(); });
 renderer.domElement.addEventListener('dblclick', e => {
-  if (mode !== 'orbit' || !T) return;
+  if (mode !== 'orbit' || !T || e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents ||
+      document.body.classList.contains('id3dOn') || document.body.classList.contains('map2d') || TAPE.on) return;
   const r = renderer.domElement.getBoundingClientRect();
   const hit = pick(e.clientX - r.left, e.clientY - r.top);
   if (hit) setMode('walk', new THREE.Vector3(hit.x, 0, hit.z));
@@ -5510,9 +5522,7 @@ const TOUCHUI = (() => {
   }
   function applyMode(m) {                       // (not setMode: that name is the app's mode switch)
     if (!TOUCH) return;
-    TP.hold.clear(); TP.queued.clear(); TP.lx = TP.ly = TP.rx = TP.ry = 0; TP.active = false;
-    for (const k of ['L', 'R']) { sticks[k].id = null; sticks[k].el.classList.remove('on'); }
-    looks.clear();
+    resetInput();
     layer.classList.toggle('live', m !== 'orbit' && !!T);
     build(T ? m : '');
   }
@@ -5576,18 +5586,46 @@ const TOUCHUI = (() => {
   for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) layer.addEventListener(ev, end);
   layer.addEventListener('contextmenu', e => e.preventDefault());
 
-  // Orbit: double-tap terrain → walk there (touch has no reliable dblclick)
-  let lastTap = null;
-  renderer.domElement.addEventListener('pointerup', e => {
-    if (e.pointerType !== 'touch' || mode !== 'orbit' || !T) return;
-    const t = performance.now();
-    if (lastTap && t - lastTap.t < 400 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) {
-      lastTap = null;
-      const r = renderer.domElement.getBoundingClientRect(), hit = pick(e.clientX - r.left, e.clientY - r.top);
-      if (hit) setMode('walk', new THREE.Vector3(hit.x, 0, hit.z));
-    } else lastTap = { t, x: e.clientX, y: e.clientY };
+  // A real double tap must consist of two short, stationary, single touches.
+  const canvas = renderer.domElement;
+  let lastTap = null, tap = null;
+  function resetInput() {
+    lastTap = tap = null; pinch0 = 0;
+    looks.clear();
+    for (const s of Object.values(sticks)) {
+      s.id = null; s.el.classList.remove('on');
+    }
+    TP.hold.clear(); TP.queued.clear(); TP.active = false;
+    TP.lx = TP.ly = TP.rx = TP.ry = TP.lt = TP.rt = 0;
+    box.querySelectorAll('.down').forEach(b => b.classList.remove('down'));
+  }
+  function cancelTap() { lastTap = tap = null; }
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    if (!e.isPrimary || mode !== 'orbit' || !T || document.body.classList.contains('id3dOn') ||
+        document.body.classList.contains('map2d') || TAPE.on) return cancelTap();
+    tap = {id:e.pointerId, x:e.clientX, y:e.clientY, t:performance.now()};
   });
-  addEventListener('blur', () => { TP.hold.clear(); });
+  const moved = e => Math.hypot(e.clientX-tap.x,e.clientY-tap.y) > 10;
+  canvas.addEventListener('pointermove', e => {
+    if (tap && tap.id === e.pointerId && moved(e)) cancelTap();
+  });
+  canvas.addEventListener('pointercancel',cancelTap);
+  canvas.addEventListener('pointerup', e => {
+    if (!tap || tap.id !== e.pointerId) return;
+    const t = performance.now();
+    if (mode !== 'orbit' || !T || moved(e) || t-tap.t > 320) return cancelTap();
+    tap = null;
+    if (lastTap && t-lastTap.t < 380 && Math.hypot(e.clientX-lastTap.x,e.clientY-lastTap.y) < 28) {
+      lastTap = null;
+      const r = canvas.getBoundingClientRect(), hit = pick(e.clientX-r.left,e.clientY-r.top);
+      if (hit) setMode('walk',new THREE.Vector3(hit.x,0,hit.z));
+    } else lastTap = {t,x:e.clientX,y:e.clientY};
+  });
+  addEventListener('blur',resetInput);
+  addEventListener('pagehide',resetInput);
+  addEventListener('orientationchange',resetInput);
+  document.addEventListener('visibilitychange',() => { if (document.hidden) resetInput(); });
   return { applyMode };
 })();
 
@@ -5612,7 +5650,11 @@ const PHONEUI = (() => {
   const fsOk = !!document.documentElement.requestFullscreen;
   $('fsBtn').classList.toggle('hidden', !fsOk);
   $('fsBtn').onclick = e => { e.currentTarget.blur(); if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {}); };
-  addEventListener('resize', () => setTimeout(resize, 120));   // rotation: let the browser bars settle first
+  let settleTimer = 0;
+  addEventListener('resize', () => {
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(queueResize, 150);
+  });
   // tap a site / load an area from the drawer → close it so you see the result
   $('siteList').addEventListener('click', () => drawer(false));
   map.on('click', () => { if (INDEX) setTimeout(() => drawer(false), 50); });
@@ -8173,8 +8215,9 @@ const LAYOUT = (() => {
   $('siteList').addEventListener('click', () => setTimeout(close, 50));
   // ---------- full-screen map ----------
   const ov = h('div', { id: 'mapOv' }); const head = h('div', { id: 'mapHead' });
-  const sBox = h('div', { class: 'box' }); sBox.appendChild($('goRow')); head.appendChild(sBox); head.appendChild($('goRes'));
-  const aBox = h('div', { class: 'box' }, '<label class="k">Area</label>');
+  const sBox = h('div', { class: 'box searchBox' }); if (PHONE) { $('go').placeholder = 'Go to…'; $('go').setAttribute('aria-label','Go to coordinates, site or place'); }
+  sBox.appendChild($('goRow')); head.appendChild(sBox); head.appendChild($('goRes'));
+  const aBox = h('div', { class: 'box areaBox' }, '<label class="k">Area</label>');
   aBox.appendChild($('radius')); aBox.appendChild($('loadHere')); head.appendChild(aBox);
   const x = h('button', { class: 'gb', type: 'button', title: 'Close map (M / Esc)', style: 'margin-left:auto' }, '✕'); x.onclick = () => { x.blur(); if (MAP2D.on) MAP2D.exit(); else toggleBig(false); }; head.appendChild(x);
   // the LiDAR map (2D) uses the same header as the satellite map: switch, search, area size, close
@@ -11155,7 +11198,7 @@ CHG2D = createChg2D({
 });
 
 // Hybrid Public LiDAR 2D layer (Mapterhorn instant shaded base + NRCan HRDEM 1-2 m WMS overlay)
-const PUB_LIDAR = createPublicLidar2D({ map, L, $, getSun: () => SUN });
+const PUB_LIDAR = createPublicLidar2D({ map, L, $, phone: PHONE, getSun: () => SUN });
 
 // Alberta Public Infrastructure (AER Pipelines + AB Base Hydrography)
 let infraFrame, infraExtent;
@@ -11198,14 +11241,14 @@ const ID3D = (() => {
   function closeCard() { card.classList.add('hidden'); try { AB_INFRA.clearIdentify3D(); } catch (e) {} }
   card.querySelector('.x').onclick = e => { e.stopPropagation(); closeCard(); };
   function set(v) {
-    armed = !!v;
+    armed = !!v; down = null;
     $('tIdentify3').setAttribute('aria-pressed', String(armed));
     cv.style.cursor = armed ? 'help' : '';
     document.body.classList.toggle('id3dOn', armed);
     if (!armed) closeCard();
     else {
       const s = AB_INFRA.state;
-      toast(!s.pipes && !s.hydro ? 'Identify on: turn on Pipelines or Watercourses in Layers first' : (plc.isLocked ? 'Identify on: aim the crosshair and click (I or Esc to exit)' : 'Identify on: click a pipeline or watercourse (I or Esc to exit)'), 2600);
+      toast(!s.pipes && !s.hydro ? 'Turn on Pipelines or Watercourses in Layers first' : (PHONE ? 'Tap a pipeline or watercourse. Tap Identify again to exit.' : plc.isLocked ? 'Identify on: aim the crosshair and click (I or Esc to exit)' : 'Identify on: click a pipeline or watercourse (I or Esc to exit)'), 2600);
     }
   }
   function at(sx, sy, cx, cy) {
@@ -11226,11 +11269,35 @@ const ID3D = (() => {
     const r = AB_INFRA.identifyAtEN(E, N, tolM, { lat, lng }, { z, slope });
     body.innerHTML = r.html;
     card.classList.remove('hidden');
+    card.scrollTop = 0;
     const w = card.offsetWidth, h = card.offsetHeight;
     const x = Math.max(8, Math.min(innerWidth - w - 8, cx + 16)), y = Math.max(8, Math.min(innerHeight - h - 8, cy - h / 2));
     card.style.left = x + 'px'; card.style.top = y + 'px';
   }
-  cv.addEventListener('pointerdown', e => { down = armed && e.button === 0 ? [e.clientX, e.clientY] : null; }, true);
+  // In walk and vehicle modes the touch layer owns pointer capture.
+  // Accept a tap on either surface, never a stick drag, pinch or action button.
+  const touchLayer = $('touch');
+  const cancelPick = () => { down = null; };
+  for (const surface of [cv,touchLayer]) {
+    surface.addEventListener('pointerdown', e => {
+      down = armed && !inMap() && e.button === 0 && e.isPrimary && e.target === surface
+        ? {id:e.pointerId,x:e.clientX,y:e.clientY,time:performance.now(),touch:e.pointerType==='touch'} : null;
+    },true);
+    surface.addEventListener('pointermove', e => {
+      if (down && e.pointerId===down.id && Math.hypot(e.clientX-down.x,e.clientY-down.y) > (down.touch ? 10 : 5)) cancelPick();
+    },true);
+    surface.addEventListener('pointercancel', cancelPick,true);
+    surface.addEventListener('pointerup', e => {
+      if (!down || !down.touch || down.id!==e.pointerId) return;
+      const start = down;
+      cancelPick();
+      if (!armed || inMap() || performance.now()-start.time > 420 ||
+          Math.hypot(e.clientX-start.x,e.clientY-start.y) > 10) return;
+      const r = cv.getBoundingClientRect();
+      at(e.clientX-r.left,e.clientY-r.top,e.clientX,e.clientY);
+    },true);
+  }
+  addEventListener('blur',cancelPick);
   // capture on document so photo bubbles, pins and pointer-lock don't take the click first
   document.addEventListener('click', e => {
     if (!armed || inMap()) return;
@@ -11239,7 +11306,10 @@ const ID3D = (() => {
       at(null, null, innerWidth / 2, innerHeight / 2);
       return;
     }
-    if (e.target !== cv || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+    if (e.target !== cv) return;
+    if (e.pointerType==='touch') { e.stopImmediatePropagation(); return; }
+    if (!down || Math.hypot(e.clientX-down.x,e.clientY-down.y)>5) return;
+    cancelPick();
     e.stopImmediatePropagation();
     const r = cv.getBoundingClientRect();
     at(e.clientX - r.left, e.clientY - r.top, e.clientX, e.clientY);
