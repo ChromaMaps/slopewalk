@@ -53,7 +53,7 @@ export function createStream(ctx) {
   function ensureWorker() {
     if (worker) return worker;
     workerKeys.clear();
-    worker = new Worker(new URL('./stream-worker.js', import.meta.url));
+    worker = new Worker(new URL('./stream-worker.js?geometry=4', import.meta.url));
     worker.postMessage({ op: 'budget', mb: workerMB(Math.round(TILECACHE.budget / 2 ** 20)) });
     const owner = worker;
     worker.onmessage = e => { if (worker === owner) onWorkerMsg(e.data); };
@@ -144,6 +144,7 @@ export function createStream(ctx) {
     ahead = null;
     inflight = null;
     clearTimeout(covTimer);
+    clearTimeout(statsTimer); statsTimer = 0;
     for (const ch of chunks.values()) disposeChunk(ch);
     chunks.clear();
     readyCount = 0;
@@ -269,6 +270,17 @@ export function createStream(ctx) {
     ch.mesh.material.needsUpdate = true;
   }
 
+  // Chunk arrivals may outpace the display. Refresh panel statistics at
+  // most ten times per second while still drawing each newly ready mesh.
+  let statsTimer = 0;
+  function scheduleStats() {
+    if (statsTimer) return;
+    statsTimer = setTimeout(() => {
+      statsTimer = 0;
+      if (streaming()) renderInfo();
+    }, 100);
+  }
+
   function onWorkerMsg(d) {
     if (!inflight || inflight.id !== d.id) return;
     const job = inflight; inflight = null;
@@ -288,7 +300,10 @@ export function createStream(ctx) {
     g.setAttribute('normal', new THREE.BufferAttribute(d.norm, 3).onUpload(dropCPU));
     g.setAttribute('uv', new THREE.BufferAttribute(d.uv, 2).onUpload(dropCPU));
     g.setIndex(new THREE.BufferAttribute(d.idx, 1).onUpload(dropCPU));
-    g.computeBoundingSphere(); g.computeBoundingBox();
+    // Bounds come from the worker's vertex pass, including the LOD skirt.
+    const half = d.size/2;
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(-half,d.minY,-half), new THREE.Vector3(half,d.maxY,half));
+    g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
 
     if (ch.state === 'ready' && ch.mesh) {
       ch.mesh.geometry.dispose();
@@ -297,7 +312,7 @@ export function createStream(ctx) {
       if (ch.imgMeta) g.setAttribute('uv1', new THREE.BufferAttribute(chunkImageryUVs(ch, ch.imgMeta), 2).onUpload(dropCPU));
       rev++;
       coverageChanged();
-      renderInfo();
+      scheduleStats();
       kick();
       pump();
       return;
@@ -329,6 +344,7 @@ export function createStream(ctx) {
       H: d.H, GX: d.GX, GY: d.GY, C: d.C || null, curvScale: d.C ? +$('curvScale').value : 0,
       rgba: d.rgba, tex, mesh: m, opacity: 1, settle: settleStart, imgTex: null, imgMeta: null, imgLoading: false,
     });
+    ch.windowPromise = null; // Future LODs reuse H/GX/GY.
     readyCount++;
     coverageChanged();
     rev++;
@@ -337,7 +353,7 @@ export function createStream(ctx) {
     if (d.czmax > gZmax) gZmax = d.czmax;
     if ($('colour').value === 'img') loadChunkImagery(ch);
     scheduleOverlaySync();
-    renderInfo();
+    scheduleStats();
     kick();
     pump();
   }
@@ -384,6 +400,10 @@ export function createStream(ctx) {
       if (!wantLoad && !wantUp) continue;
       const cx = (ch.ix + 0.5) * S, cy = (ch.iy + 0.5) * S;
       const cheb = Math.max(Math.abs(ch.ix - curIx), Math.abs(ch.iy - curIy));
+      if (wantUp && ch.lod <= (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2)) {
+        ch.lodPending = false;
+        continue;
+      }
       const isCur = cheb === 0;
       const ringPen = cheb <= 1 ? 0 : cheb === 2 ? 1200 : 2800;
       const sc = isCur && wantLoad ? -1e9
@@ -402,19 +422,27 @@ export function createStream(ctx) {
     const padWin = [x0 - cell * 2, y0 - cell * 2, x0 + S + cell * 2, y0 + S + cell * 2];
     const T0 = getT();
     const isPub = !!(T0 && T0.isPublic && !getINDEX());
-    const hitTiles = isPub ? [] : tilesIn(...padWin);
-    if (!isPub && !hitTiles.length) { if (!isUpgrade) best.state = 'empty'; else best.lodPending = false; pump(); return; }
+    const hitTiles = isPub || isUpgrade ? [] : tilesIn(...padWin);
+    if (!isPub && !isUpgrade && !hitTiles.length) { best.state = 'empty'; pump(); return; }
 
     const jobEpoch = epoch, jobId = ++jobSeq;
     inflight = { id: jobId, key: best.key, chunk: best, isPub, epoch: jobEpoch };
     try {
+      if (isUpgrade) {
+        // Clone, never transfer, the live grids. Walking and picking need them during the build.
+        ensureWorker().postMessage({
+          op:'chunk', id:jobId, key:best.key, x0,y0, size:S, cell, step:jobStep, lod:jobLod,
+          z0:T0.z0, reuse:{H:best.H,GX:best.GX,GY:best.GY}
+        });
+        return;
+      }
       const tileSpecs = [];
       if (isPub) {
         const current = publicWindow(best);
         // Overlap one likely next window with the current read. Keep mesh jobs
         // serialized, and recheck the camera priority on every pump.
         if (ahead === current) ahead = null;
-        if (!ahead && next && !next.windowPromise) {
+        if (!ahead && next?.state === 'queued' && !next.windowPromise) {
           const p = ahead = publicWindow(next);
           const release = () => { if (ahead === p) ahead = null; };
           p.then(release, release);

@@ -99,6 +99,71 @@ function smoothGrid(H, nx, ny, rad) {
   return out;
 }
 
+// Full loads and detail-only upgrades must produce identical triangles.
+function chunkGeometry(m,H,GX,GY) {
+  const {size,step,cell,x0,y0,z0} = m;
+  const N = Math.round(size/cell), nx = N+3, y1 = y0+size;
+  // Build chunk mesh buffers (local coords centred at chunk centre so Float32 precision stays sub-mm anywhere)
+  let minY = Infinity, maxY = -Infinity;
+  const lod = m.lod || 0;
+  const vx = Math.floor(N / step) + 1, vy = Math.floor(N / step) + 1;
+  const cx = x0 + size * 0.5, cy = y0 + size * 0.5;
+  const baseV = vx * vy, perim = lod > 0 ? (2 * vx + 2 * vy) : 0;
+  const pos = new Float32Array((baseV + perim) * 3), norm = new Float32Array((baseV + perim) * 3), uv = new Float32Array((baseV + perim) * 2), ok = new Uint8Array(baseV);
+  const texW = N + 1, texH = N + 1;
+  for (let j = 0; j < vy; j++) {
+    const v = Math.min(N, j * step), r = v + 1;
+    for (let i = 0; i < vx; i++) {
+      const u = Math.min(N, i * step), c = u + 1, k = j * vx + i, gi = r * nx + c;
+      const z = H[gi];
+      pos[k * 3] = (x0 + u * cell) - cx;
+      pos[k * 3 + 1] = z === z ? z - z0 : 0;
+      pos[k * 3 + 2] = -((y1 - v * cell) - cy);
+      const localY = pos[k * 3 + 1];
+      if (localY < minY) minY = localY;
+      if (localY > maxY) maxY = localY;
+      const gx = GX[gi], gy = GY[gi];
+      if (gx === gx && gy === gy) {
+        const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+        norm[k * 3] = -gx * inv; norm[k * 3 + 1] = inv; norm[k * 3 + 2] = gy * inv;
+      } else { norm[k * 3] = 0; norm[k * 3 + 1] = 1; norm[k * 3 + 2] = 0; }
+      uv[k * 2] = (u + 0.5) / texW; uv[k * 2 + 1] = (v + 0.5) / texH;
+      ok[k] = z === z ? 1 : 0;
+    }
+  }
+  const maxTris = (vx - 1) * (vy - 1) + (lod > 0 ? 2 * (vx - 1) + 2 * (vy - 1) : 0);
+  const idx = new Uint32Array(maxTris * 6); let ni = 0;
+  for (let j = 0; j < vy - 1; j++) for (let i = 0; i < vx - 1; i++) {
+    const a = j * vx + i, b = a + 1, c = a + vx, d = c + 1;
+    if (ok[a] && ok[b] && ok[c] && ok[d]) { idx[ni++] = a; idx[ni++] = c; idx[ni++] = b; idx[ni++] = b; idx[ni++] = c; idx[ni++] = d; }
+  }
+  // Outer-ring coarse LOD chunks add a subtle downward perimeter skirt so T-junctions against inner full-detail chunks never crack
+  if (lod > 0) {
+    const drop = Math.max(1.5, cell * step * 0.8);
+    minY = Math.fround(minY - drop);
+    let sv = baseV;
+    const addEdge = indices => {
+      const start = sv;
+      for (let t = 0; t < indices.length; t++) {
+        const src = indices[t], dst = sv++;
+        pos[dst * 3] = pos[src * 3]; pos[dst * 3 + 1] = pos[src * 3 + 1] - drop; pos[dst * 3 + 2] = pos[src * 3 + 2];
+        norm[dst * 3] = norm[src * 3]; norm[dst * 3 + 1] = norm[src * 3 + 1]; norm[dst * 3 + 2] = norm[src * 3 + 2];
+        uv[dst * 2] = uv[src * 2]; uv[dst * 2 + 1] = uv[src * 2 + 1];
+      }
+      for (let t = 0; t < indices.length - 1; t++) {
+        const a = indices[t], b = indices[t + 1], sa = start + t, sb = start + t + 1;
+        if (ok[a] && ok[b]) { idx[ni++] = a; idx[ni++] = sa; idx[ni++] = b; idx[ni++] = b; idx[ni++] = sa; idx[ni++] = sb; }
+      }
+    };
+    const top = [], bot = [], lft = [], rgt = [];
+    for (let i = 0; i < vx; i++) { top.push(i); bot.push((vy - 1) * vx + i); }
+    for (let j = 0; j < vy; j++) { lft.push(j * vx); rgt.push(j * vx + (vx - 1)); }
+    addEdge(top); addEdge(bot); addEdge(lft); addEdge(rgt);
+  }
+  return {vx, vy, step, lod, cx, cy, pos, norm, uv, idx: idx.subarray(0,ni), minY, maxY};
+}
+const buffers = g => [g.pos.buffer,g.norm.buffer,g.uv.buffer,g.idx.buffer];
+
 self.onmessage = async e => {
   const m = e.data;
   if (m.op === 'clear') { wCache.clear(); wBytes = 0; return; }
@@ -108,6 +173,13 @@ self.onmessage = async e => {
   try {
     const N = Math.round(size / cell), nx = N + 3, ny = N + 3;
     const y1 = y0 + size;
+    if (m.reuse) {
+      const {H,GX,GY} = m.reuse;
+      if ([H,GX,GY].some(a => a?.length !== nx*ny)) throw Error('Incorrect chunk dimensions');
+      const geometry = chunkGeometry(m,H,GX,GY);
+      self.postMessage({id,key,size,...geometry},buffers(geometry));
+      return;
+    }
     const padWin = [x0 - cell * 1.5, y0 - cell * 1.5, x0 + size + cell * 1.5, y1 + cell * 1.5];
     const parts = [];
     for (const ts of tiles) {
@@ -172,59 +244,8 @@ self.onmessage = async e => {
       }
     }
 
-    // Build chunk mesh buffers (local coords centred at chunk centre so Float32 precision stays sub-mm anywhere)
-    const lod = m.lod || 0;
-    const vx = Math.floor(N / step) + 1, vy = Math.floor(N / step) + 1;
-    const cx = x0 + size * 0.5, cy = y0 + size * 0.5;
-    const baseV = vx * vy, perim = lod > 0 ? (2 * vx + 2 * vy) : 0;
-    const pos = new Float32Array((baseV + perim) * 3), norm = new Float32Array((baseV + perim) * 3), uv = new Float32Array((baseV + perim) * 2), ok = new Uint8Array(baseV);
+    const geometry = chunkGeometry(m,H,GX,GY);
     const texW = N + 1, texH = N + 1;
-    for (let j = 0; j < vy; j++) {
-      const v = Math.min(N, j * step), r = v + 1;
-      for (let i = 0; i < vx; i++) {
-        const u = Math.min(N, i * step), c = u + 1, k = j * vx + i, gi = r * nx + c;
-        const z = H[gi];
-        pos[k * 3] = (x0 + u * cell) - cx;
-        pos[k * 3 + 1] = z === z ? z - z0 : 0;
-        pos[k * 3 + 2] = -((y1 - v * cell) - cy);
-        const gx = GX[gi], gy = GY[gi];
-        if (gx === gx && gy === gy) {
-          const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
-          norm[k * 3] = -gx * inv; norm[k * 3 + 1] = inv; norm[k * 3 + 2] = gy * inv;
-        } else { norm[k * 3] = 0; norm[k * 3 + 1] = 1; norm[k * 3 + 2] = 0; }
-        uv[k * 2] = (u + 0.5) / texW; uv[k * 2 + 1] = (v + 0.5) / texH;
-        ok[k] = z === z ? 1 : 0;
-      }
-    }
-    const maxTris = (vx - 1) * (vy - 1) + (lod > 0 ? 2 * (vx - 1) + 2 * (vy - 1) : 0);
-    const idx = new Uint32Array(maxTris * 6); let ni = 0;
-    for (let j = 0; j < vy - 1; j++) for (let i = 0; i < vx - 1; i++) {
-      const a = j * vx + i, b = a + 1, c = a + vx, d = c + 1;
-      if (ok[a] && ok[b] && ok[c] && ok[d]) { idx[ni++] = a; idx[ni++] = c; idx[ni++] = b; idx[ni++] = b; idx[ni++] = c; idx[ni++] = d; }
-    }
-    // Outer-ring coarse LOD chunks add a subtle downward perimeter skirt so T-junctions against inner full-detail chunks never crack
-    if (lod > 0) {
-      const drop = Math.max(1.5, cell * step * 0.8);
-      let sv = baseV;
-      const addEdge = indices => {
-        const start = sv;
-        for (let t = 0; t < indices.length; t++) {
-          const src = indices[t], dst = sv++;
-          pos[dst * 3] = pos[src * 3]; pos[dst * 3 + 1] = pos[src * 3 + 1] - drop; pos[dst * 3 + 2] = pos[src * 3 + 2];
-          norm[dst * 3] = norm[src * 3]; norm[dst * 3 + 1] = norm[src * 3 + 1]; norm[dst * 3 + 2] = norm[src * 3 + 2];
-          uv[dst * 2] = uv[src * 2]; uv[dst * 2 + 1] = uv[src * 2 + 1];
-        }
-        for (let t = 0; t < indices.length - 1; t++) {
-          const a = indices[t], b = indices[t + 1], sa = start + t, sb = start + t + 1;
-          if (ok[a] && ok[b]) { idx[ni++] = a; idx[ni++] = sa; idx[ni++] = b; idx[ni++] = b; idx[ni++] = sa; idx[ni++] = sb; }
-        }
-      };
-      const top = [], bot = [], lft = [], rgt = [];
-      for (let i = 0; i < vx; i++) { top.push(i); bot.push((vy - 1) * vx + i); }
-      for (let j = 0; j < vy; j++) { lft.push(j * vx); rgt.push(j * vx + (vx - 1)); }
-      addEdge(top); addEdge(bot); addEdge(lft); addEdge(rgt);
-    }
-    const idxOut = idx.slice(0, ni);
 
     // Optional curvature on padded grid
     let C = null, cLim = 5;
@@ -283,9 +304,9 @@ self.onmessage = async e => {
       }
     }
 
-    const xfer = [H.buffer, GX.buffer, GY.buffer, pos.buffer, norm.buffer, uv.buffer, idxOut.buffer, rgba.buffer];
+    const xfer = [H.buffer, GX.buffer, GY.buffer, ...buffers(geometry), rgba.buffer];
     if (C) xfer.push(C.buffer);
-    self.postMessage({ id, key, ix, iy, x0, y0, size, cell, N, nx, ny, vx, vy, step, lod, cx, cy, valid, czmin, czmax, kind: kEff, H, GX, GY, C, pos, norm, uv, idx: idxOut, rgba }, xfer);
+    self.postMessage({ id, key, ix, iy, x0, y0, size, cell, N, nx, ny, ...geometry, valid, czmin, czmax, kind: kEff, H, GX, GY, C, rgba }, xfer);
   } catch (err) {
     self.postMessage({ id, key, error: String(err.message || err) });
   }

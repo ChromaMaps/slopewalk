@@ -510,6 +510,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CREW } from './src/crew.js';
 import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js';
@@ -519,7 +520,7 @@ import { createAlbertaInfra } from './src/ab-infra.js';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
-import { createStream } from './src/stream.js';
+import { createStream } from './src/stream.js?geometry=4';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
 var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRORS, SLING, RADIO;   // hoisted module bindings (no TDZ when referenced by earlier callbacks or startup hooks)
 // ======================================================================
@@ -713,12 +714,13 @@ function resize() {
 addEventListener('resize', resize);
 
 // ---------- render on demand ----------
-// Redraw only while something changes: camera moves, input in the last 1.5 s, animations (water / rain / time-lapse /
-// drive / walk / fly), or kick() from async work (imagery, drainage, textures). A 1 s heartbeat catches anything missed.
-let dirty = 2, lastInput = 0, lastDraw = 0;
+// Cursor coordinates update independently. Hovering a stationary view should
+// not keep the GPU busy. Orbit controls emit change during damping as well.
+let dirty = 2, lastDraw = 0;
 const kick = () => { dirty = 2; };
-for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'resize', 'change', 'input'])
-  addEventListener(ev, () => { lastInput = performance.now(); }, { passive: true, capture: true });
+orbit.addEventListener('change',kick);
+for (const ev of ['pointerdown','pointerup','wheel','keydown','resize','change','input','click'])
+  addEventListener(ev,kick,{passive:true,capture:true});
 let T = null;        // loaded terrain
 let mesh = null;
 let mode = 'orbit';
@@ -3286,6 +3288,7 @@ async function goSite(s) {
 function clearOverlay() {
   for (const o of [...overlay.children]) {
     overlay.remove(o);
+    if (o.isInstancedMesh) o.dispose();
     o.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); if (x.isCSS2DObject) x.element.remove(); });
   }
 }
@@ -3315,44 +3318,89 @@ function makeLabel(s) {
   const o = new CSS2DObject(el); o.userData.site = s;
   return o;
 }
+// One instanced mesh for the pin bodies. Labels remain separate click targets.
+function updatePinColors(pins) {
+  const color = new THREE.Color();
+  pins.userData.pinSites.forEach((s,i) => {
+    pins.setColorAt(i, color.set(s === selected ? 0xe0a43a : (s.color || 0x3aa0e0)));
+  });
+  pins.instanceColor.needsUpdate = true;
+}
+function addSitePins(points, pinH) {
+  if (!points.length) return;
+  const pole = new THREE.CylinderGeometry(pinH/60,pinH/60,pinH,6).translate(0,pinH/2,0);
+  const head = new THREE.SphereGeometry(pinH/10,12,8).translate(0,pinH,0);
+  const geometry = mergeGeometries([pole,head]);
+  pole.dispose(); head.dispose();
+  const pins = new THREE.InstancedMesh(geometry,new THREE.MeshBasicMaterial(),points.length);
+  const transform = new THREE.Matrix4();
+  pins.userData.pinSites = points.map(({base,site},i) => {
+    pins.setMatrixAt(i,transform.makeTranslation(base.x,base.y,base.z));
+    return site;
+  });
+  pins.instanceMatrix.needsUpdate = true;
+  updatePinColors(pins);
+  overlay.add(pins);
+}
 function buildOverlay() {
   clearOverlay();
-  if (!T || !SITES.length || document.body.classList.contains('mp-guest')) return;   // guests: no sites
+  kick();
+  if (!T || !SITES.length || document.body.classList.contains('mp-guest')) return;
   const span = Math.max(T.x1 - T.x0, T.y1 - T.y0), pinH = Math.max(6, span / 60);
+  const pins = [], lineRuns = [];
+  let vertexCount = 0;
   for (const s of SITES) {
     for (const g of s.geoms) {
       if (g.type === 'point') {
-        const [E, N] = g.pts[0], z = heightAt(E, N);
+        const [E,N] = g.pts[0], z = heightAt(E,N);
         if (!isFinite(z)) continue;
-        const base = toWorld(E, N, z);
-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(pinH / 60, pinH / 60, pinH, 6),
-          new THREE.MeshBasicMaterial({ color: selected === s ? 0xe0a43a : (s.color || 0x3aa0e0) }));
-        pole.position.copy(base).add(new THREE.Vector3(0, pinH / 2, 0)); pole.userData.site = s;
-        const head = new THREE.Mesh(new THREE.SphereGeometry(pinH / 10, 12, 8), pole.material);
-        head.position.copy(base).add(new THREE.Vector3(0, pinH, 0));
-        const lbl = makeLabel(s); lbl.position.copy(head.position);
-        overlay.add(pole, head, lbl);
+        const base = toWorld(E,N,z);
+        pins.push({base,site:s});
+        const lbl = makeLabel(s);
+        lbl.position.copy(base); lbl.position.y += pinH;
+        overlay.add(lbl);
       } else {
-        for (const run of drapedPoints(g.pts, g.type === 'poly')) {
-          const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(run),
-            new THREE.LineBasicMaterial({ color: s.color || (g.type === 'line' ? 0xe8603c : 0x4fd1c5) }));
-          line.userData.site = s;
-          overlay.add(line);
+        const color = new THREE.Color(s.color || (g.type === 'line' ? 0xe8603c : 0x4fd1c5));
+        for (const run of drapedPoints(g.pts,g.type === 'poly')) {
+          lineRuns.push({run,color});
+          vertexCount += run.length;
         }
       }
     }
     if (s.kind !== 'point') {
-      const z = heightAt(s.E, s.N);
-      if (isFinite(z)) { const lbl = makeLabel(s); lbl.position.copy(toWorld(s.E, s.N, z + pinH * 0.4)); overlay.add(lbl); }
+      const z = heightAt(s.E,s.N);
+      if (isFinite(z)) {
+        const lbl = makeLabel(s); lbl.position.copy(toWorld(s.E,s.N,z+pinH*.4)); overlay.add(lbl);
+      }
     }
+  }
+  addSitePins(pins,pinH);
+  if (vertexCount) {
+    const pos = new Float32Array(vertexCount*3), colors = new Float32Array(pos.length);
+    const Index = vertexCount < 65535 ? Uint16Array : Uint32Array;
+    const indices = new Index((vertexCount-lineRuns.length)*2);
+    let v = 0, j = 0;
+    for (const {run,color} of lineRuns) {
+      for (let i=0; i<run.length; i++,v++) {
+        run[i].toArray(pos,3*v); color.toArray(colors,3*v);
+        if (i) { indices[j++] = v-1; indices[j++] = v; }
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position',new THREE.BufferAttribute(pos,3).onUpload(dropCPU));
+    geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).onUpload(dropCPU));
+    geometry.setIndex(new THREE.BufferAttribute(indices,1).onUpload(dropCPU));
+    geometry.computeBoundingSphere();
+    overlay.add(new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true})));
   }
   overlay.scale.y = vex;
 }
 function updateLabelSel() {
   overlay.traverse(o => {
     if (o.isCSS2DObject) o.element.classList.toggle('sel', o.userData.site === selected);
-    if (o.isMesh && o.userData.site) o.material.color.set(o.userData.site === selected ? 0xe0a43a : (o.userData.site.color || 0x3aa0e0));
+    if (o.isInstancedMesh && o.userData.pinSites) updatePinColors(o);
   });
+  kick();
   drawMini();
 }
 
@@ -3671,10 +3719,11 @@ function updateCamMarker(now, force) {
   lastCam = now || performance.now();
   const veh = mode === 'drive' && truck ? truck : mode === 'heli' && heli ? heli : null;
   const p = veh ? veh.pos : mode === 'orbit' ? orbit.target : camera.position;
-  camMarker.setLatLng(ll(p.x + T.cx, T.cy - p.z));
+
   camera.getWorldDirection(fwd);
   // grid convergence: rotate from grid north to true north so the arrow matches the map
   const E = p.x + T.cx, N = T.cy - p.z, a = ll(E, N), b = ll(E, N + 100);
+  camMarker.setLatLng(a);
   const conv = Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]);
   const bearing = ((veh ? veh.yaw : Math.atan2(fwd.x, -fwd.z)) + conv) * 180 / Math.PI;
   const el = camMarker.getElement()?.querySelector('#camRot');
@@ -7466,13 +7515,13 @@ const SNOW = (() => {
 // ---------- adaptive motion budget & 2-tier motion index (Performance Pack 1) ----------
 const RENDER_BUDGET = (() => {
   let still = Math.min(devicePixelRatio || 1, PERF.pixelRatio);
+  let level = 0, recover = 0, lastSwitch = -Infinity;
   let cur = still, slow = 0, verySlow = 0, moveUntil = 0, lastAt = 0, motionIdxOn = false;
   const p0 = new THREE.Vector3(), q0 = new THREE.Quaternion();
   const setRatio = r => {
     if (Math.abs(r - cur) < 0.03) return;
     cur = r;
-    renderer.setPixelRatio(cur);
-    renderer.setSize(vw(), vh(), false);
+    renderer.setPixelRatio(cur); // Three also resizes its drawing buffer.
   };
   const setMotionIdx = on => {
     if (!mesh || !mesh.userData.motionIdx || !mesh.userData.fullIdx) { motionIdxOn = false; return; }
@@ -7481,7 +7530,11 @@ const RENDER_BUDGET = (() => {
     mesh.geometry.setIndex(on ? mesh.userData.motionIdx : mesh.userData.fullIdx);
   };
   return {
-    onResize() { still = Math.min(devicePixelRatio || 1, PERF.pixelRatio); cur = still; renderer.setPixelRatio(cur); },
+    onResize() {
+      still = Math.min(devicePixelRatio || 1, PERF.pixelRatio);
+      level = recover = slow = verySlow = 0;
+      if (cur !== still) { cur = still; renderer.setPixelRatio(cur); }
+    },
     onMeshChanged() { motionIdxOn = false; },
     beforeFrame(now) {
       const moved = camera.position.distanceToSquared(p0) > 1e-4 || Math.abs(camera.quaternion.dot(q0)) < 0.999998;
@@ -7489,18 +7542,27 @@ const RENDER_BUDGET = (() => {
       const isMoving = now < moveUntil;
       const dtMs = lastAt ? now - lastAt : 16;
       if (isMoving) {
-        if (dtMs < 250) {
-          if (dtMs > 50) slow = Math.min(6, slow + 1); else if (dtMs < 36) slow = Math.max(0, slow - 1);
-          if (dtMs > 95) verySlow = Math.min(6, verySlow + 1); else if (dtMs < 60) verySlow = Math.max(0, verySlow - 1);
+        // Wait for sustained pressure. Require more good frames to raise
+        // resolution than bad frames to lower it, so short spikes don't resize.
+        if (dtMs > 0 && dtMs < 250) {
+          slow = Math.min(8,Math.max(0,slow + (dtMs > 36 ? 1 : -1)));
+          verySlow = Math.min(6,Math.max(0,verySlow + (dtMs > 65 ? 1 : -1)));
+          recover = dtMs < 25 ? recover+1 : 0;
+          let next = level;
+          if (verySlow >= 3) next = 2;
+          else if (slow >= 4) next = Math.max(level,1);
+          else if (recover >= 24) next = Math.max(0,level-1);
+          if (next !== level && now-lastSwitch >= (next > level ? 350 : 1200)) {
+            level = next; recover = 0; lastSwitch = now;
+            const target = still * (level === 2 ? .625 : level === 1 ? .8 : 1);
+            setRatio(Math.min(still,Math.max(.6,target)));
+          }
         }
-        let target = still;
-        if (verySlow >= 2) target = Math.max(0.6, Math.min(cur, still * 0.625));
-        else if (slow >= 2) target = Math.max(0.65, Math.min(cur, still * 0.75));
-        setRatio(target);
         const farWide = T && (mode === 'orbit' || mode === 'heli') && camera.position.y > 380;
-        setMotionIdx(slow >= 1 || !!farWide);
+        setMotionIdx(level > 0 || slow >= 3 || !!farWide);
       } else {
-        slow = 0; verySlow = 0;
+        slow = verySlow = recover = level = 0;
+        lastSwitch = -Infinity;
         if (Math.abs(cur - still) >= 0.03) { setRatio(still); kick(); }
         if (motionIdxOn) { setMotionIdx(false); kick(); }
       }
@@ -7594,7 +7656,7 @@ function loop(now) {
   if (HEADTRACK) HEADTRACK.frame(dt);
   const t = now || 0;
   const animating = SIM.on || mode !== 'orbit' || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.active || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
-  if (!(animating || dirty > 0 || t - lastInput < 1500 || t - lastDraw > 1000)) return;
+  if (!(animating || dirty > 0 || t - lastDraw > 1000)) return;
   if (dirty > 0) dirty--;
   lastDraw = t;
   const tp3 = MYCREW.tpBefore();
@@ -7602,7 +7664,13 @@ function loop(now) {
   RENDER_BUDGET.beforeFrame(t);
   if (MIRRORS) MIRRORS.render();
   renderer.render(scene, camera);
-  if (has3DLabels()) labels.render(scene, camera);
+  if (has3DLabels()) {
+    // WebGL just updated all world matrices. Reuse them for this label pass.
+    const auto = scene.matrixWorldAutoUpdate;
+    scene.matrixWorldAutoUpdate = false;
+    try { labels.render(scene,camera); }
+    finally { scene.matrixWorldAutoUpdate = auto; }
+  }
   if (ht3) HEADTRACK.afterRender();
   if (tp3) MYCREW.tpAfter();
 }
@@ -8341,6 +8409,7 @@ const LAYOUT = (() => {
   const mini = h('div', { id: 'mini', title: 'Open the map' }, '<canvas width="336" height="336"></canvas><span class="n">N</span>');
   document.body.appendChild(mini); mini.onclick = () => openMap();
   const cv = mini.querySelector('canvas'), cx = cv.getContext('2d'), nEl = mini.querySelector('.n');
+  let lastProbe = -Infinity;
   let img = null, imgFor = null, last = 0, lastSig = ''; const extra = [];
   function bake() {                                     // hillshade of the loaded area, once per terrain
     const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), d = g.createImageData(S, S);
@@ -8356,7 +8425,8 @@ const LAYOUT = (() => {
   const R_M = () => Math.min(400, Math.max(120, (T.x1 - T.x0) * 0.35));   // metres from centre to rim
   function draw(now) {
     body.classList.toggle('hasT', !!T);
-    if (!T || body.classList.contains('bigmap') || now - last < 90) return;
+    if (!T || body.classList.contains('bigmap') || (imgFor === T && now-lastProbe < 90)) return;
+    lastProbe = now;
     let fresh = false; if (imgFor !== T) { img = bake(); imgFor = T; fresh = true; }
     const W = cv.width, k = W / 2 / R_M();
     const veh = mode === 'drive' && truck ? truck : mode === 'heli' && heli ? heli : null;
