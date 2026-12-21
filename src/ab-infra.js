@@ -85,7 +85,7 @@ class ChunkedSource {
   }
 }
 
-export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, kick, getT, getVex, ll }) {
+export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getVex, ll }) {
   const ensurePane = (name, z) => {
     let p = map.getPane(name);
     if (!p) { p = map.createPane(name); p.style.zIndex = String(z); }
@@ -623,6 +623,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
   let rendered = null;
   function clear3D() {
     rendered = null;
+    wetCells.clear(); lakes.length = 0;
     draped = new WeakMap();
     snapCache = new WeakMap();
     disposeGroup(pipes3D);
@@ -665,6 +666,36 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     });
   }
 
+  // Check only the walker's local 32 m bin against draped channel segments.
+  const wetCells = new Map(), lakes = [];
+  function addWet(ax, ay, bx, by, width, za, zb) {
+    const dx = bx-ax, dy = by-ay, len2 = dx*dx+dy*dy;
+    if (len2 < .01) return;
+    const seg = {ax,ay,dx,dy,len2,width,za,zb};
+    for (let x = Math.floor((Math.min(ax,bx)-width)/32); x <= Math.floor((Math.max(ax,bx)+width)/32); x++)
+      for (let y = Math.floor((Math.min(ay,by)-width)/32); y <= Math.floor((Math.max(ay,by)+width)/32); y++) {
+        const key = x+','+y;
+        if (!wetCells.has(key)) wetCells.set(key, []);
+        wetCells.get(key).push(seg);
+      }
+  }
+  function waterHeight(E,N) {
+    if (!state.hydro || !rendered) return NaN;
+    const floor = heightAt(E,N);
+    if (!Number.isFinite(floor)) return NaN;
+    const bucket = wetCells.get(Math.floor(E/32)+','+Math.floor(N/32));
+    if (bucket) for (const s of bucket) {
+      const x = E-s.ax, y = N-s.ay;
+      const t = Math.max(0,Math.min(1,(x*s.dx+y*s.dy)/s.len2));
+      if ((x-t*s.dx)**2+(y-t*s.dy)**2 <= s.width**2)
+        return Math.max(floor,s.za+t*(s.zb-s.za));
+    }
+    for (const lake of lakes) {
+      if (E < lake.minE || E > lake.maxE || N < lake.minN || N > lake.maxN) continue;
+      if (pointInRing(E,N,lake.rings[0]) && !lake.rings.some((r,i) => i && pointInRing(E,N,r))) return floor;
+    }
+    return NaN;
+  }
   function rebuild3D() {
     const T = getT();
     if (!T || (!state.pipes && !state.hydro)) { clear3D(); return; }
@@ -682,8 +713,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     const redoPolys = waterChanged || r.polys !== lastHydroPolys;
     if (!redoPipes && !redoChannels && !redoPolys) return;
     if (redoPipes) disposeGroup(pipes3D);
-    if (redoChannels) disposeGroup(channels3D);
-    if (redoPolys) disposeGroup(water3D);
+    if (redoChannels) { disposeGroup(channels3D); wetCells.clear(); }
+    if (redoPolys) { disposeGroup(water3D); lakes.length = 0; }
     const visPipes = redoPipes && state.pipes ? lastPipes.filter(p => matchesFilter(p.props)) : [];
 
     // 1) Drape pipelines on 3D ground (0.45 m above terrain)
@@ -705,12 +736,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
             const [e0, n0] = en[i];
             const [e1, n1] = en[i + 1];
             if (Math.max(e0, e1) < T.x0 || Math.min(e0, e1) > T.x1 || Math.max(n0, n1) < T.y0 || Math.min(n0, n1) > T.y1) continue;
-            const steps = Math.max(1, Math.min(80, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 4)));
-            let prevZ = heightAt(e0, n0);
+            const steps = Math.max(1, Math.min(8192, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / Math.min(3, Math.max(1, T.cell)))));
+            let prevZ = pipeHeight(e0, n0);
             for (let k = 0; k < steps; k++) {
               const ae = e0 + (e1 - e0) * k / steps, an = n0 + (n1 - n0) * k / steps;
               const be = e0 + (e1 - e0) * (k + 1) / steps, bn = n0 + (n1 - n0) * (k + 1) / steps;
-              const za = prevZ, zb = heightAt(be, bn);
+              const za = prevZ, zb = pipeHeight(be, bn);
               prevZ = zb;
               if (!isFinite(za) || !isFinite(zb)) continue;
               positions.push(ae - T.cx, (za - T.z0) * vex + 0.45, T.cy - an, be - T.cx, (zb - T.z0) * vex + 0.45, T.cy - bn);
@@ -759,6 +790,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
           pts2.push(new THREE.Vector2(E - T.cx, T.cy - N));
         }
         if (maxE < T.x0 || minE > T.x1 || maxN < T.y0 || minN > T.y1) continue;
+        lakes.push({minE,maxE,minN,maxN,rings:ringsEN(poly)});
         if (pts2.length > 2 && pts2[0].distanceTo(pts2[pts2.length - 1]) < 0.01) pts2.pop();
         if (pts2.length < 3) continue;
         const holes = ringsEN(poly).slice(1).map(r => {
@@ -801,26 +833,34 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         // thalweg snap is ~25 height samples per vertex: keep it per creek until the terrain changes
         let sc = snapCache.get(s);
         if (!sc || sc.T !== T || sc.gen !== terrainGen) {
-          const en = enOf(s), dense = [];
+          const en = enOf(s), runs = [];
+          let dense = null;
           for (let i = 0; i < en.length - 1; i++) {
             const [e0, n0] = en[i];
             const [e1, n1] = en[i + 1];
-            if (Math.max(e0, e1) < T.x0 - 30 || Math.min(e0, e1) > T.x1 + 30 || Math.max(n0, n1) < T.y0 - 30 || Math.min(n0, n1) > T.y1 + 30) continue;
+            if (Math.max(e0, e1) < T.x0 - 30 || Math.min(e0, e1) > T.x1 + 30 || Math.max(n0, n1) < T.y0 - 30 || Math.min(n0, n1) > T.y1 + 30) { dense = null; continue; }
+            if (!dense) { dense = [[e0,n0]]; runs.push(dense); }
             const steps = Math.max(1, Math.min(40, Math.ceil(Math.hypot(e1 - e0, n1 - n0) / 8)));
-            for (let k = 0; k < steps; k++) dense.push([e0 + (e1 - e0) * k / steps, n0 + (n1 - n0) * k / steps]);
-            if (i === en.length - 2) dense.push([e1, n1]);
+            for (let k = 1; k < steps; k++) dense.push([e0 + (e1 - e0) * k / steps, n0 + (n1 - n0) * k / steps]);
+            dense.push([e1, n1]);
           }
-          sc = { T, gen: terrainGen, snapped: dense.length < 2 ? null : snapCreekToThalweg(dense, T) };
+          const snapped = [];
+          for (const run of runs) {
+            if (snapped.length) snapped.push([NaN,NaN]);
+            for (const p of snapCreekToThalweg(run,T)) snapped.push(p);
+          }
+          sc = { T, gen: terrainGen, snapped: snapped.length ? snapped : null };
           snapCache.set(s, sc);
         }
         if (!sc.snapped) continue;
         const snapped = sc.snapped;
         const halfW = s.inter ? 1.2 : 2.6;
-        const heights = sc.heights ??= snapped.map(([e, n]) => heightAt(e, n));
+        const heights = sc.heights ??= snapped.map(([e, n]) => Number.isFinite(e) ? heightAt(e,n) : NaN);
         for (let i = 0; i < snapped.length - 1; i++) {
           const [ae, an] = snapped[i], [be, bn] = snapped[i + 1];
           const za = heights[i], zb = heights[i + 1];
           if (!isFinite(za) || !isFinite(zb)) continue;
+          addWet(ae,an,be,bn,halfW,za,zb);
           if (state.fillWater) {
             const dx = be - ae, dy = bn - an, len = Math.hypot(dx, dy);
             if (len < 0.1) continue;
@@ -915,6 +955,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     } else if (dirty3D) sync3D();
   }
   let paintedStatus;
+  let queryArea;
   async function refresh() {
     clearTimeout(updateTimer);
     const gen = ++runGen;
@@ -930,11 +971,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     const T3 = getT();
     if (T3 && ll && !document.body.classList.contains('bigmap')) {
       // 3D game view: load only the terrain square (+500 m), whatever the mini-map zoom is
+      queryArea = [T3.x0,T3.y0,T3.x1,T3.y1].join('/');
       const pad = 500;
       const c = [ll(T3.x0 - pad, T3.y0 - pad), ll(T3.x1 + pad, T3.y0 - pad), ll(T3.x0 - pad, T3.y1 + pad), ll(T3.x1 + pad, T3.y1 + pad)];
       s = Math.min(...c.map(p => p[0])); n = Math.max(...c.map(p => p[0]));
       w = Math.min(...c.map(p => p[1])); e = Math.max(...c.map(p => p[1]));
-      z = Math.max(12, map.getZoom());
+      z = 14; // Independent of mini-map zoom.
     } else {
       const b = map.getBounds();
       w = b.getWest(); s = b.getSouth(); e = b.getEast(); n = b.getNorth();
@@ -992,7 +1034,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         tasks.push(request(preview).then(data => {
           if (gen === runGen) next.set(key, cropped ? {pipes: [], lines: [], polys: [], ...data} : crop(data));
         }).catch(err => {
-          next.set(key, crop({}));
+          // Preserve overlapping features on transient network failures.
           notes.push(name + ' unavailable');
           console.warn(name, err);
         }).then(queuePaint));
@@ -1043,7 +1085,14 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
           while (coords.length > 24 && tz > 8) coords = tileCoordsFor(w, s, e, n, --tz);
           if (coords.length > 24) notes.push('AB pipelines partial, zoom in');
           const tiles = await Promise.allSettled(coords.slice(0, 24).map(async c => {
-            const pipes = await fetchPipeTile(pm, ...c);
+            let pipes;
+            try { pipes = await fetchPipeTile(pm, ...c); }
+            catch (err) {
+              if (gen !== runGen) return [];
+              await new Promise(resolve => setTimeout(resolve, 350));
+              if (gen !== runGen) return [];
+              pipes = await fetchPipeTile(pm, ...c);
+            }
             if (coords.length > 1) preview({pipes});
             return pipes;
           }));
@@ -1258,14 +1307,14 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
       // creeks are snapped up to 24 m into the LiDAR gully in 3D, so allow a little extra reach
       const tolW = tolM + (state.fillWater ? 12 : 0);
       for (const s of lastHydroLines) {
-        const d = distToPolylineM(E, N, enOf(s));
+        const d = distToPolylineM(E, N, snapCache.get(s)?.snapped || enOf(s));
         if (d <= tolW) {
           const k = `L|${s.name || ''}|${s.ftype || ''}`;
           if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d, kind: 'line', s }); }
         }
       }
       if (latlng) for (const poly of lastHydroPolys) {
-        if (poly.rings[0] && pointInRing(latlng.lng, latlng.lat, poly.rings[0])) {
+        if (poly.rings[0] && pointInRing(latlng.lng, latlng.lat, poly.rings[0]) && !poly.rings.some((r,i) => i && pointInRing(latlng.lng, latlng.lat, r))) {
           const k = `P|${poly.name || ''}|${poly.ftype || ''}`;
           if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d: 0, kind: 'poly', poly }); }
         }
@@ -1275,7 +1324,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
 
     for (const h of pipeHits.slice(0, 6)) drapeHi(enOf(h.p), 0xffd24a, 0.9);
     for (const h of waterHits.slice(0, 4)) {
-      if (h.kind === 'line') drapeHi(enOf(h.s), 0x7ce8ff, 0.8);
+      if (h.kind === 'line') drapeHi(snapCache.get(h.s)?.snapped || enOf(h.s), 0x7ce8ff, 0.8);
       else for (const r of ringsEN(h.poly)) drapeHi(r, 0x7ce8ff, 0.8);
     }
     kick?.();
@@ -1316,7 +1365,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
         }
       }
       for (const poly of lastHydroPolys) {
-        if (poly.rings[0] && pointInRing(latlng.lng, latlng.lat, poly.rings[0])) {
+        if (poly.rings[0] && pointInRing(latlng.lng, latlng.lat, poly.rings[0]) && !poly.rings.some((r,i) => i && pointInRing(latlng.lng, latlng.lat, r))) {
           const k = `P|${poly.name || ''}|${poly.ftype || ''}`;
           if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d: 0, kind: 'poly', poly }); }
         }
@@ -1365,6 +1414,17 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, esc, k
     toggleIdentify(force) { setIdentify(force !== undefined ? force : !idArmed); },
     identifyAt,
     identifyAtEN,
+    waterHeight,
+    onCoverage() {
+      if ((!state.pipes && !state.hydro) || document.body.classList.contains('bigmap')) return;
+      terrainGen++;
+      dirty3D = true;
+      const t = getT();
+      const area = t && [t.x0,t.y0,t.x1,t.y1].join('/');
+      if (area !== queryArea) schedule(30);
+      else sync3D();
+    },
+    redraw() { sync3D(); },
     clearIdentify,
     clearIdentify3D,
     // new terrain square: reload for its area (cells already cached come back instantly)

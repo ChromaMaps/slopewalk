@@ -11,6 +11,12 @@
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
 <link rel="stylesheet" href="./src/styles.css">
+<style>
+body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
+#tIdentify3 svg { color:#76d9ff }
+#top #tIdentify3[aria-pressed="true"] { background:#125470; color:white; box-shadow:inset 0 0 0 1px #76d9ff }
+@media (max-width:1320px) { #top .gb .t { display:none } }
+</style>
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
@@ -505,6 +511,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { CREW } from './src/crew.js';
+import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js';
@@ -569,6 +576,7 @@ const MAX_GRID = PERF.maxGrid; // max height-grid cells per side
 const AUTO_VERTS = PERF.autoVerts;   // target vertex count for Auto detail
 const EYE = 1.7;               // walker eye height (m)
 const JUMP_V = 4.4;            // take-off speed (m/s) ≈ 1 m jump
+let swimming = false;
 const JUMP = { vy: 0, air: false };
 // Working CRS: read from the tiles' GeoTIFF header (falls back to NAD83(CSRS) / UTM 12N until a folder is opened).
 // KMZ lat/long, the map, and Go-to all project through this.
@@ -3968,12 +3976,13 @@ $('sunAz').oninput = e => { SUN.az = +e.target.value; sunChanged(); };
 $('sunAlt').oninput = e => { SUN.alt = +e.target.value; sunChanged(); };
 $('multi').onclick = () => { SUN.multi = !SUN.multi; sunChanged(); };
 syncSunLight();
-$('detail').onchange = async () => { if (!T) return; busy('Rebuilding mesh…'); try { await buildMeshAsync(); if (!T) return; buildContours(); WATER.refresh(); if (typeof STREAM !== 'undefined') STREAM.onDetail(); renderInfo(); } finally { busy(null); } };
+$('detail').onchange = async () => { if (!T) return; busy('Rebuilding mesh…'); try { await buildMeshAsync(); if (!T) return; buildContours(); WATER.refresh(); if (typeof STREAM !== 'undefined') STREAM.onDetail(); AB_INFRA.onCoverage(); renderInfo(); } finally { busy(null); } };
 $('vex').oninput = e => {
   if ((mode === 'drive' || mode === 'heli') && !e.internal) { e.target.value = 1; toast('Vertical exaggeration stays 1× in the truck or helicopter', 1500); return; }
   const old = vex; vex = parseFloat(e.target.value); $('vexv').textContent = vex.toFixed(1);
   if (!mesh) return;
   mesh.scale.y = vex; overlay.scale.y = vex; contourGroup.scale.y = vex; WATER.group.scale.y = vex; if (typeof STREAM !== 'undefined') STREAM.onVex();
+  AB_INFRA.redraw();
   readoutStale = true; kick();
   if (truck && truck.T === T && mode !== 'drive') poseTruck(truck);   // parked vehicles follow the exaggerated ground
   if (heli && heli.T === T && mode !== 'heli') poseHeli(heli);
@@ -4001,6 +4010,7 @@ function setMode(m, at, reset) {
   if ((m === 'drive' || m === 'heli') && !T) return;
   const was = mode, prev = reset ? 'orbit' : mode; mode = m;
   onModeUI(m);
+  swimming = false;
   JUMP.vy = 0; JUMP.air = false;
   markModes(m);
   const helpKey = m === 'drive' && driveKind === 'argo' && PAD.idx == null ? 'argo' : m;
@@ -4046,7 +4056,15 @@ function markModes(m = mode) { document.querySelectorAll('[data-mode]').forEach(
 function groundWalker(force, extra = 0) {
   const E = camera.position.x + T.cx, N = T.cy - camera.position.z;
   let z = heightAt(E, N); if (!isFinite(z)) z = T.zmin;
-  const gy = (z - T.z0) * vex + EYE;
+  swimming = false;
+  let waterY = NaN;
+  if (mode === 'walk' && !SIM.on) {
+    const channel = AB_INFRA.waterHeight(E,N), pond = WATER.pondAt(E,N);
+    if (Number.isFinite(channel)) waterY = (channel-T.z0)*vex + .35;
+    if (Number.isFinite(pond)) waterY = Math.max(Number.isFinite(waterY) ? waterY : -Infinity, (pond-T.z0+.02)*vex);
+    swimming = Number.isFinite(waterY) && (!JUMP.air || force);
+  }
+  const gy = swimming ? waterY + EYE - .80 : (z - T.z0) * vex + EYE;
   if (mode === 'walk' && JUMP.air && !force) {
     if (camera.position.y <= gy) { camera.position.y = gy; JUMP.air = false; JUMP.vy = 0; }   // landed
   } else if (mode === 'walk' && !force) {                     // follow the ground smoothly: 0.5 m LiDAR roughness shouldn't shake the view
@@ -4112,7 +4130,7 @@ addEventListener('keydown', e => {
     } else if (mode === 'heli' && e.code === 'KeyP') {
       apUI.toggle();
     } else if (mode === 'walk' && e.code === 'Space') {
-      if (!JUMP.air) { JUMP.air = true; JUMP.vy = JUMP_V; }
+      if (!swimming && !JUMP.air) { JUMP.air = true; JUMP.vy = JUMP_V; }
     } else if (mode === 'walk' && e.code === 'KeyE') {
       if (nearHeli() && !(nearTruck() && Math.hypot(camera.position.x - truck.pos.x, camera.position.z - truck.pos.z) < Math.hypot(camera.position.x - heli.pos.x, camera.position.z - heli.pos.z))) setMode('heli');
       else if (nearTruck()) setMode('drive');
@@ -5260,6 +5278,7 @@ STREAM = createStream({
   getT: () => T, getINDEX: () => INDEX, getMesh: () => mesh,
   getMode: () => mode, getVex: () => vex, getTruck: () => truck, getHeli: () => heli,
   getSITES: () => SITES, getLoading: () => loading,
+  onCoverage: () => AB_INFRA.onCoverage(),
   getINSTR: () => INSTR, getPHOTOS: () => PHOTOS, getWORK_EPSG: () => WORK_EPSG,
 });
 
@@ -5320,7 +5339,7 @@ function padButtons(p) {
   const snap = () => { const t = $('rSlope').textContent, r = $('rRest').innerText.split('\n')[0]; toast(`Reading: ${t} · ${r}`, 5000); };
   if (p.pressed(0)) {
     if (mode === 'orbit') setMode('walk');
-    else if (mode === 'walk') { if (!JUMP.air) { JUMP.air = true; JUMP.vy = JUMP_V; } }
+    else if (mode === 'walk') { if (!swimming && !JUMP.air) { JUMP.air = true; JUMP.vy = JUMP_V; } }
     else snap();
   }
   if (p.pressed(2) && (mode === 'walk' || mode === 'fly') && !document.body.classList.contains('mp')) PINS.dropMine();          // X: drop a pin
@@ -6980,6 +6999,7 @@ const WATER = (() => {
               uMinLog: { value: LOG_CH }, uFill: { value: 1 } };
   const DX = D8X, DY = D8Y;
   const MAX_SEG = PERF.flowSeg, MAX_RAIN_SEG = PERF.flowSeg, MAX_POND = PERF.pondMax;
+  let pondMax = null;
   let on = false, builtFor = null, builtMG = null, req = 0, speed = 4, rain = 0;
   const pull = bias => `#include <project_vertex>
     { float L_ = length(mvPosition.xyz); mvPosition.xyz *= max(0.5, 1.0 - (${bias} + 0.003 * L_) / max(L_, 1e-3)); gl_Position = projectionMatrix * mvPosition; }`;
@@ -7022,7 +7042,7 @@ const WATER = (() => {
 
   function clear() {
     for (const o of [...group.children]) { group.remove(o); o.geometry.dispose(); }
-    builtFor = null; builtMG = null;
+    builtFor = null; builtMG = null; pondMax = null;
   }
   // height (m above z0) of whatever is drawn at fractional cell (fc, fr): max of true DEM and the decimated mesh surface
   function surfY(t, fc, fr) {
@@ -7126,6 +7146,7 @@ const WATER = (() => {
       }
       for (const i of comp) Pm[i] = mx;
     }
+    pondMax = Pm;
     const b = cnt > MAX_POND ? Math.ceil(Math.sqrt(cnt / MAX_POND)) : 1;   // merge b×b cells when there are very many
     const est = Math.min(cnt, Math.ceil(nx / b) * Math.ceil(ny / b));
     const pos = new Float32Array(est * 12), dep = new Float32Array(est * 4), pmx = new Float32Array(est * 4), idx = new Uint32Array(est * 6);
@@ -7181,6 +7202,13 @@ const WATER = (() => {
   $('waterBtn').onclick = e => { e.currentTarget.blur(); setOn(!on); };
   return {
     group, clear, surfY,
+    pondAt(E,N) {
+      if (!on || !pondMax || !T || builtFor !== T || !T.DR) return NaN;
+      const c = Math.floor((E-T.x0)/T.cell), r = Math.floor((T.y1-N)/T.cell);
+      if (c < 0 || r < 0 || c >= T.nx || r >= T.ny) return NaN;
+      const i = r*T.nx+c, depth = T.DR.D[i] - (1-U.uFill.value)*pondMax[i];
+      return depth >= .35 ? T.H[i] + depth : NaN;
+    },
     get on() { return on; },
     get fill() { return U.uFill.value; },
     ensureOn() { if (!on) setOn(true); },
@@ -7358,7 +7386,7 @@ const SNOW = (() => {
   const snowy = (x, z) => { if (!T || shown < .25) return false; const E = x + T.cx, N = T.cy - z, gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N); return isFinite(gx) && Math.hypot(gx, gy) < .65; };
   function kick_(dt) {
     let rate = 0, src = null;
-    if (mode === 'walk' && T) { const sp = Math.hypot(wVel.x, wVel.z); if (sp > .6 && !JUMP.air) { rate = 14 * sp; src = 'walk'; } }
+    if (mode === 'walk' && T) { const sp = Math.hypot(wVel.x, wVel.z); if (sp > .6 && !JUMP.air && !swimming) { rate = 14 * sp; src = 'walk'; } }
     else if (mode === 'drive' && truck && !truck.airborne) { const sp = Math.abs(truck.v); if (sp > 1) { rate = Math.min(260, 26 * sp); src = 'drive'; } }
     if (src) {
       kAcc += rate * dt;
@@ -7502,7 +7530,7 @@ function loop(now) {
   else if (T && mode !== 'orbit') {
     const fast = keys.ShiftLeft || keys.ShiftRight, slow = mode === 'fly' && (keys.ControlLeft || keys.ControlRight);
     const boost = Math.max(fast ? 1 : 0, p ? p.lt : 0);                            // Shift / LT (analog) = sprint
-    const speed = mode === 'walk' ? 5 + 7 * boost                                   // run 5 m/s, sprint 12
+    const speed = mode === 'walk' ? (swimming ? 1.45 + 1.15 * boost : 5 + 7 * boost)                                   // run 5 m/s, sprint 12
                                   : (slow ? 8 : 38 + 112 * boost);
     if (p && (p.rx || p.ry)) {                                                     // right stick look
       euler.setFromQuaternion(camera.quaternion);
@@ -7635,6 +7663,7 @@ const BUSYCV = (() => {
 const LAYOUT = (() => {
   const body = document.body, h = (tag, attrs = {}, html = '') => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.innerHTML = html; return e; };
   const ICO = {
+    identify: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6.4"/><path d="M13 13l5 5M8.5 8v4M8.5 5v1.5"/></svg>',
     folder: '<svg viewBox="0 0 20 20"><path d="M2 5h6l2 2h8v9H2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
     map: '<svg viewBox="0 0 20 20"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12 M13 5v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
     view: '<svg viewBox="0 0 20 20"><path d="M2 15l5-7 4 5 3-4 4 6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="14" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
@@ -7651,6 +7680,9 @@ const LAYOUT = (() => {
   const btn = (id, ico, text, title) => { const b = h('button', { id, class: 'gb', type: 'button', title: title || text, 'aria-label': text }, ICO[ico] + `<span class="t">${text}</span>`); top.appendChild(b); return b; };
   const bL = btn('tLidar', 'folder', 'Layers');
   const bM = btn('tMap', 'map', 'Map', 'Map (M)');
+  const identify3 = btn('tIdentify3', 'identify', 'Identify', 'Identify pipelines and watercourses in 3D (I)');
+  identify3.setAttribute('aria-pressed', 'false');
+  identify3.onclick = e => { e.currentTarget.blur(); ID3D.toggle(); };
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Mode' });
   document.querySelectorAll('#bar [data-mode]').forEach(b => { seg.appendChild(b); b.addEventListener('click', () => b.blur()); });
   top.appendChild(seg);
@@ -8522,6 +8554,7 @@ const TOW = (() => {
 // ======================================================================
 const MYCREW = (() => {
   let ch = null, sig = '', inV = null, board = 1, mud = 0, envT = 0;
+  let swimFirst = false;
   let tp = false; try { tp = localStorage.getItem('sw.tp') === '1'; } catch (e) {}
   const eye0 = new THREE.Vector3(), tpQ = new THREE.Quaternion(), tpP = new THREE.Vector3(), fw = new THREE.Vector3(), rt = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), cam3 = new THREE.Vector3();
   let tpSpd = 0, tpHz = 0, tpOn = false, tpLook = false, tpWarm = false;
@@ -8554,7 +8587,12 @@ const MYCREW = (() => {
       ch.root.removeFromParent(); inV = v; tpOn = false;
       if (v) { v.root.add(ch.root); board = (v === heliModel && heli && !heli.landed) || (v === truckModel && truck && Math.abs(truck.v) > 1) ? 1 : 0; }   // already moving (the start flight): no climbing in
     }
-    if (!v) return onFoot(dt);
+    if (!v) {
+      onFoot(dt);
+      swimPose(swimming && tpOn && mode === 'walk' ? ch : null, dt, tpHz);
+      return;
+    }
+    swimPose(null);
     ch.root.scale.setScalar(1);
     const argoRun = v === truckModel && driveKind === 'argo' && truck ? Math.min(1, Math.abs(truck.v) / 3) : 0;
     mud = Math.max(0, Math.min(1, mud + (argoRun * 0.06 - 0.004) * dt)); ch.setMud(mud);
@@ -8565,7 +8603,8 @@ const MYCREW = (() => {
   }
   // ---- third person on foot (walk / fly): the camera logic stays first-person; only the render steps back behind me ----
   function onFoot(dt) {
-    const want = tp && (mode === 'walk' || mode === 'fly') && !!T && !SIM.on;
+    if (!swimming) swimFirst = false;
+    const want = (tp || (swimming && !swimFirst)) && (mode === 'walk' || mode === 'fly') && !!T && !SIM.on;
     if (!want) { if (ch.root.parent) ch.root.removeFromParent(); tpOn = false; tpWarm = false; eye0.copy(camera.position); return; }
     if (ch.root.parent !== scene) { scene.add(ch.root); eye0.copy(camera.position); tpSpd = tpHz = 0; }
     ch.root.visible = true; tpOn = true;
@@ -8574,7 +8613,7 @@ const MYCREW = (() => {
     camera.getWorldDirection(fw); const yaw = Math.atan2(fw.x, -fw.z);
     const ahead = mode === 'fly' ? Math.min(1.4, tpHz * 0.14) : 0;               // flying forward leans ahead; vertical hover stays centered
     ch.root.position.set(camera.position.x + Math.sin(yaw) * ahead, camera.position.y - EYE, camera.position.z - Math.cos(yaw) * ahead); ch.root.rotation.set(0, Math.PI - yaw, 0);
-    ch.update(dt, { speed: mode === 'fly' ? tpHz : JUMP.air ? 0 : tpHz, action: mode === 'fly' ? 'fly' : PHOTOS.viewing ? 'photo' : TAPE.on && mode === 'walk' ? 'tape' : 'idle' });
+    ch.update(dt, { speed: mode === 'fly' ? tpHz : JUMP.air ? 0 : tpHz, action: mode === 'fly' ? 'fly' : swimming ? 'swim' : PHOTOS.viewing ? 'photo' : TAPE.on && mode === 'walk' ? 'tape' : 'idle' });
     // camera: behind and over the shoulder; right-drag swings it round me, and it eases back behind once I move
     if (performance.now() - tpInput > 1500 && tpHz > 0.5) { tpYaw *= Math.exp(-dt * 1.6); tpPitch *= Math.exp(-dt * 1.6); }
     const fly = mode === 'fly', back = tpDist * (fly ? 1.8 : 1), lift = (fly ? 0.9 : 0.35) * Math.min(1.6, tpDist / 4.2);
@@ -8596,8 +8635,8 @@ const MYCREW = (() => {
   }
   function tpBefore() { if (!tpOn) return false; tpP.copy(camera.position); tpQ.copy(camera.quaternion); camera.position.copy(cam3); if (tpLook) camera.lookAt(look3); camera.updateMatrixWorld(); return true; }
   function tpAfter() { camera.position.copy(tpP); camera.quaternion.copy(tpQ); camera.updateMatrixWorld(); }
-  function setTP(v, quiet) { tp = v; try { localStorage.setItem('sw.tp', v ? '1' : '0'); } catch (e) {} document.querySelectorAll('#tpSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === '1') === tp)); if (!quiet) toast(tp ? 'Third person' : 'First person', 1200); kick(); }
-  addEventListener('keydown', e => { if (e.code !== 'KeyV' || e.repeat || e.target.closest?.('input,textarea,select') || !(mode === 'walk' || mode === 'fly')) return; setTP(!tp); });
+  function setTP(v, quiet) { if (swimming) swimFirst = !v; tp = v; try { localStorage.setItem('sw.tp', v ? '1' : '0'); } catch (e) {} document.querySelectorAll('#tpSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === '1') === tp)); if (!quiet) toast(tp ? 'Third person' : 'First person', 1200); kick(); }
+  addEventListener('keydown', e => { if (e.code !== 'KeyV' || e.repeat || e.target.closest?.('input,textarea,select') || !(mode === 'walk' || mode === 'fly')) return; setTP(!tpOn); });
   // ---- the Crew panel: character, gear, camera on foot, vehicles and paint ----
   const PAL = { truck: ['#f1f2ee', '#b9c0c4', '#24292d', '#c8332b', '#2f6fb3', '#3f6b3a'], argo: ['#5c625f', '#4f5b3a', '#c8332b', '#f2c300', '#2f6fb3', '#24292d'], heli: ['#d8453c', '#f1f2ee', '#f2c300', '#2f6fb3', '#ff7a1a', '#2b3136'] };
   const grid = (id, opts, cur, cols) => `<div class="cgrid" id="${id}" role="group" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
@@ -8636,8 +8675,8 @@ const MYCREW = (() => {
   }
   // ---- third person: wheel zoom, right-drag to orbit around me (eases back behind when I move) ----
   let tpDist = 4.2, tpYaw = 0, tpPitch = 0, tpDrag = null, tpInput = 0;
-  window.TPCAM = { on: () => tp, toggle: () => setTP(!tp), zoom: k => { tpDist = Math.min(30, Math.max(1.6, tpDist * k)); tpInput = performance.now(); kick(); } };   // touch: View button and pinch
-  const cv = renderer.domElement, onFootTP = () => tp && (mode === 'walk' || mode === 'fly') && !!T;
+  window.TPCAM = { on: () => tpOn, toggle: () => setTP(!tpOn), zoom: k => { tpDist = Math.min(30, Math.max(1.6, tpDist * k)); tpInput = performance.now(); kick(); } };   // touch: View button and pinch
+  const cv = renderer.domElement, onFootTP = () => tpOn && (mode === 'walk' || mode === 'fly') && !!T;
   cv.addEventListener('wheel', e => { if (!onFootTP()) return; e.preventDefault(); tpDist = Math.min(30, Math.max(1.6, tpDist * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); tpInput = performance.now(); kick(); }, { passive: false });
   cv.addEventListener('contextmenu', e => { if (onFootTP()) e.preventDefault(); });
   cv.addEventListener('pointerdown', e => { if (e.button === 2 && onFootTP()) { tpDrag = [e.clientX, e.clientY]; e.preventDefault(); } });
@@ -11049,9 +11088,31 @@ CHG2D = createChg2D({
 const PUB_LIDAR = createPublicLidar2D({ map, L, $, getSun: () => SUN });
 
 // Alberta Public Infrastructure (AER Pipelines + AB Base Hydrography)
+let infraFrame, infraExtent;
+function infraTerrain() {
+  if (!T || +T.epsg !== WORK_EPSG) return null;
+  const bounds = STREAM?.extent;
+  if (!bounds) { infraFrame = infraExtent = null; return T; }
+  if (T.cx !== infraFrame?.cx || T.cy !== infraFrame?.cy || T.z0 !== infraFrame?.z0 || bounds !== infraExtent) {
+    infraExtent = bounds;
+    infraFrame = { ...bounds, cx: T.cx, cy: T.cy, z0: T.z0, cell: T.cell };
+  }
+  return infraFrame;
+}
 const AB_INFRA = createAlbertaInfra({
   map, L, THREE, scene, utm, heightAt, esc, kick,
-  getT: () => T && +T.epsg === WORK_EPSG ? T : null, getVex: () => vex, ll: (E, N) => ll(E, N),
+  pipeHeight(E,N) {
+    if (STREAM.active) {
+      const surface = STREAM.surfaceAt(E,N);
+      if (Number.isFinite(surface)) return surface;
+      if (!mesh?.visible) return NaN;
+    }
+    const z = heightAt(E,N);
+    if (!Number.isFinite(z) || !(T.meshGrid?.step > 1)) return z;
+    const y = WATER.surfY(T, (E-T.x0)/T.cell-.5, (T.y1-N)/T.cell-.5) + T.z0;
+    return Number.isFinite(y) ? Math.max(z,y) : z;
+  },
+  getT: infraTerrain, getVex: () => vex, ll: (E, N) => ll(E, N),
 });
 
 // 3D game-view Identify (I): click terrain (or aim the crosshair in mouse-look) to inspect pipelines & watercourses
@@ -11068,6 +11129,7 @@ const ID3D = (() => {
   card.querySelector('.x').onclick = e => { e.stopPropagation(); closeCard(); };
   function set(v) {
     armed = !!v;
+    $('tIdentify3').setAttribute('aria-pressed', String(armed));
     cv.style.cursor = armed ? 'help' : '';
     document.body.classList.toggle('id3dOn', armed);
     if (!armed) closeCard();
@@ -11078,12 +11140,16 @@ const ID3D = (() => {
   }
   function at(sx, sy, cx, cy) {
     if (!T) return;
-    const hit = pick(sx, sy);
+    const shifted = MYCREW.tpBefore();
+    let hit, d;
+    try {
+      hit = pick(sx, sy);
+      if (hit) d = camera.position.distanceTo(hit);
+    } finally { if (shifted) MYCREW.tpAfter(); }
     if (!hit) { toast('Click on the terrain', 1400); return; }
     const E = hit.x + T.cx, N = T.cy - hit.z, z = heightAt(E, N);
     const gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N), slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
     // 14 px on screen at the hit distance, never below 4 m
-    const d = camera.position.distanceTo(hit);
     const mpp = 2 * d * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, vh());
     const tolM = Math.max(4, Math.min(250, 14 * mpp));
     const [lat, lng] = ll(E, N);
