@@ -207,3 +207,124 @@ test('Manitoba retries one transient outage, never a rate limit or obsolete view
   await assert.rejects(osmForView([-101,49,-100,50],1),/429/);
   assert.equal(calls,1);
 });
+
+function roomFixture() {
+  const nil = () => {}, timers = new Map(), sockets = [], stats = { samples:0, identify:true };
+  const el = { value:'', classList:{ add:nil, remove:nil, toggle:nil, contains:()=>false },
+    querySelectorAll:()=>[], querySelector:()=>null, replaceChildren:nil, addEventListener:nil };
+  class Socket {
+    bufferedAmount = 0;
+    readyState = 0;
+    sent = [];
+    constructor() { sockets.push(this); }
+    close() { this.readyState = 3; }
+    send(data) { this.sent.push(typeof data === 'string' ? JSON.parse(data) : data); }
+    welcome() {
+      this.readyState = 1;
+      this.onopen();
+      this.onmessage({ data:JSON.stringify({ t:'welcome', players:[], hasArea:true }) });
+    }
+  }
+  const area = {}, T = { cx:0, cy:0, z0:0 };
+  const source = section(html,'const MP = (() => {','// ---------- day & night')
+    .replace('get active() {','st, connect, leave, shareArea, receiveArea, snap, avatars, get active() {');
+  const { MP } = fixture(source,'MP',{
+    localStorage:{getItem:nil}, sessionStorage:{getItem:nil,setItem:nil,removeItem:nil},
+    WebSocket:Socket, RELAY:'wss://example.invalid', Q:new URLSearchParams(),
+    setTimeout:(fn,ms)=>{ timers.set(fn,ms); return fn; }, clearTimeout:fn=>timers.delete(fn),
+    document:{body:el,addEventListener:nil}, $:()=>({...el}), renderer:{domElement:el},
+    addEventListener:nil, dispatchEvent:nil, kick:nil, toast:nil, esc:String, busy:nil,
+    THREE:new Proxy({}, {get:()=>class { scale={}; }}), scene:{add:nil}, SVGI:{},
+    TOUCHUI:{applyMode:nil}, ID3D:{set:v=>stats.identify=v}, AB_INFRA:{},
+    mode:'walk', T, AREA:area, loading:false, vex:1, EYE:1, tf:{x:0,y:0,z:-1},
+    camera:{position:{x:1,y:1,z:1},getWorldDirection:nil},
+    MYCREW:{profile:()=>{stats.samples++; return {}; }}, wrapPI:x=>x
+  });
+  return { MP, timers, sockets, stats, area, T };
+}
+
+test('room timeout retries, ignores stale sockets and clears timers on exit',()=>{
+  const {MP,timers,sockets,stats} = roomFixture();
+  MP.connect('TEST','guest');
+  assert.equal(stats.identify,false);
+  const late = sockets[0].onmessage;
+  const [deadline,ms] = [...timers][0];
+  assert.equal(ms,15000);
+  deadline();
+  assert.equal(MP.active,true);
+  timers.delete(MP.st.retryT);
+  MP.st.retryT();
+  sockets[1].welcome();
+  late({data:'{"t":"kicked"}'});
+  assert.equal(MP.st.ready,true);
+  MP.leave(true);
+  assert.equal(MP.active,false);
+  assert.equal(timers.size,0);
+  assert.equal(sockets[1].onmessage,null);
+});
+
+test('stationary sampling stays bounded and slow sockets skip obsolete movement',()=>{
+  const {MP,sockets,stats} = roomFixture();
+  MP.connect('TEST','guest');
+  const ws = sockets[0]; ws.welcome(); MP.st.placed = true;
+  for (let i=0;i<600;i++) MP.frame(1000+i*1000/60);
+  assert.ok(stats.samples > 0 && stats.samples <= 67);
+  assert.ok(ws.sent.filter(p=>p.t==='s').length <= 6);
+  const count = stats.samples;
+  ws.bufferedAmount = 100000; MP.force(); MP.frame(12000);
+  assert.equal(stats.samples,count);
+  ws.bufferedAmount = 0; MP.frame(12016);
+  assert.equal(stats.samples,count+1);
+  ws.bufferedAmount = 100000; MP.frame(13000); MP.frame(44000);
+  assert.equal(ws.readyState,3);
+  MP.leave(true);
+});
+
+test('leaving during terrain transfer releases grids and prevents cross-room uploads',async()=>{
+  const { MP, area, sockets, T } = roomFixture();
+  let finish, packs = 0;
+  area.pack = () => { packs++; return new Promise(resolve=>finish=resolve); };
+  MP.connect('TEST','host');
+  const ws = sockets[0]; ws.readyState = 1; MP.st.ready = true;
+  const pending = MP.shareArea(true);
+  await MP.shareArea(true);
+  assert.equal(packs,1);
+  Object.assign(MP.st,{areaT:T,sentFor:T,queue:{buf:new ArrayBuffer(1024)}});
+  MP.leave(true);
+  for (const key of ['areaT','sentFor','queue','packing']) assert.equal(MP.st[key],null);
+  MP.connect('NEXT','guest'); sockets[1].welcome();
+  finish({name:'old',bytes:new Uint8Array(10)});
+  await pending;
+  assert.deepEqual(sockets[1].sent.map(p=>p.t),['hello']);
+  let valid;
+  area.openBuffer = async (buf,label,remember,current)=>{ valid=current; return true; };
+  const opening = MP.receiveArea(new ArrayBuffer(10),'old');
+  MP.leave(true); await opening;
+  assert.equal(valid(),false);
+  assert.equal(MP.st.areaT,null);
+});
+
+test('remote movement resumes smoothly after idle and resets on teleport',()=>{
+  const { MP } = roomFixture();
+  const a = { snaps:[{t:-5000,E:0,N:0,z:0,m:'walk'}] };
+  MP.st.players.set('a',{}); MP.avatars.set('a',a);
+  MP.snap('a',{E:2,N:0,z:0});
+  assert.ok(Math.abs(a.snaps[1].t-a.snaps[0].t-150)<0.001);
+  MP.snap('a',{E:500,N:0,z:0});
+  assert.equal(a.snaps.length,1);
+  for(let i=0;i<100;i++) MP.snap('a',{E:501+i,N:0,z:0});
+  assert.equal(a.snaps.length,8);
+});
+
+test('a missing binary terrain frame times out without freezing the room',()=>{
+  const {MP,sockets,timers} = roomFixture();
+  MP.connect('TEST','guest');
+  const ws = sockets[0]; ws.welcome();
+  ws.onmessage({data:JSON.stringify({t:'area',name:'new',size:500,from:'host'})});
+  assert.equal(timers.get(MP.st.areaDeadline),60000);
+  MP.st.areaDeadline();
+  assert.equal(MP.st.expect,null);
+  assert.equal(ws.readyState,3);
+  MP.leave(true);
+  assert.equal(timers.size,0);
+});

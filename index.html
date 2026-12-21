@@ -12,6 +12,7 @@
 <link rel="preconnect" href="https://datacube.services.geo.ca">
 <link rel="stylesheet" href="./src/styles.css?mobile=5">
 <style>
+body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 #tIdentify3 svg { color:#76d9ff }
 #top #tIdentify3[aria-pressed="true"] { background:#125470; color:white; box-shadow:inset 0 0 0 1px #76d9ff }
@@ -5812,17 +5813,20 @@ const AREA = (() => {
     return { h, H };
   }
 
-  async function openBuffer(buf, label, remember = true) {
+  async function openBuffer(buf, label, remember = true, current = () => true) {
     if (loading) return toast('Still loading — one moment.', 1500);
     loading = true; const t0 = performance.now();
     try {
       busy('Opening area…'); await tick();
       const { h, H } = await unpack(buf);
+      if (!current()) return false;
       if (!defineEPSG(h.epsg)) throw new Error(`Unknown CRS EPSG:${h.epsg}`);
-      setWorkCRS(h.epsg, true);
       busy('Building terrain…'); await tick();
+      if (!current()) return false;
+      setWorkCRS(h.epsg, true);
       finishGrid(H, h.nx, h.ny, h.cell, h.box, { tiles: [h.name], epsg: h.epsg, native: h.cell, srcRes: h.cell });
       await buildMeshAsync();
+      if (!current()) return false;
       T.loadMs = performance.now() - t0; T.auto = false; T.pkg = h.name;
       T.center = [(h.box[0] + h.box[2]) / 2, (h.box[1] + h.box[3]) / 2]; T.radius = Math.max(h.box[2] - h.box[0], h.box[3] - h.box[1]) / 2;
       const isGuest = document.body.classList.contains('mp-guest');
@@ -5926,12 +5930,13 @@ const MP = (() => {
   let myId = null; try { myId = sessionStorage.getItem('sw.mpid'); } catch (e) {}
   if (!myId) { myId = rid(10); try { sessionStorage.setItem('sw.mpid', myId); } catch (e) {} }
   const st = { ws: null, code: '', role: null, want: false, tries: 0, color: '#e0a43a', hostId: null, hostOnline: false,
-               players: new Map(), expect: null, sentFor: null, lastSend: 0, last: null, lastHb: 0, pingArmed: false,
+               players: new Map(), expect: null, sentFor: null, lastCheck: 0, ready: false, last: null, lastHb: 0, pingArmed: false,
                queue: null, placed: false, lastPing: null, env: null, envSent: '', envT: 0, following: false, followAt: null, areaSig: '', locked: false, kickArm: null, presenter: false };
   const avatars = new Map();             // id → { g, lbl, snaps: [{t, E, N, z, y, m}], mk }
   const pingGroup = new THREE.Group(); scene.add(pingGroup);
   const pings = [];
-  const active = () => !!st.ws && st.want;
+  const active = () => st.want; // Keep room controls consistent through reconnects.
+  const writable = () => st.ready && st.ws?.readyState === 1 && st.ws.bufferedAmount < 65536;
   const nameIn = $('mpName');
   try { nameIn.value = localStorage.getItem('sw.mpname') || ''; } catch (e) {}
   nameIn.onchange = () => { try { localStorage.setItem('sw.mpname', nameIn.value.trim()); } catch (e) {} };
@@ -5941,6 +5946,11 @@ const MP = (() => {
 
   // ---------- connection ----------
   function connect(code, role) {
+    if (st.want) return;
+    ID3D.set(false);
+    if (AB_INFRA.identifyArmed) { AB_INFRA.setIdentify(false); map.closePopup(); }
+    $('mapId')?.classList.remove('on');
+    st.session = {};
     st.code = code; st.role = role; st.want = true; st.placed = false;
     try { sessionStorage.setItem('sw.mproom', JSON.stringify({ code, role })); } catch (e) {}
     document.body.classList.add('mp'); document.body.classList.toggle('mp-host', role === 'host'); document.body.classList.toggle('mp-guest', role === 'guest');
@@ -5950,26 +5960,43 @@ const MP = (() => {
     if (typeof STREAM !== 'undefined') STREAM.onMPChange();
   }
   function open() {
+    clearTimeout(st.retryT);
+    st.ready = false;
     status('Connecting…');
     let ws;
     try { ws = new WebSocket(`${RELAY}/room/${st.code}`); } catch (e) { status('Could not reach the relay'); return retry(); }
     ws.binaryType = 'arraybuffer';
     st.ws = ws;
-    ws.onopen = () => { st.tries = 0; send({ t: 'hello', id: myId, name: myName(), role: st.role, ver: 1, have: T && T === st.areaT ? st.areaSig : '' }); net(true); };
-    ws.onmessage = e => { try { onMsg(e.data); } catch (err) { console.error('mp', err); } };
-    ws.onclose = e => { if (st.ws === ws) { st.ws = null;
+    // Bound both TCP setup and the wait for a welcome after the upgrade.
+    st.deadline = setTimeout(() => {
+      if (st.ws !== ws || st.ready) return;
+      disconnect(); net(false); status('Relay timed out — reconnecting…'); retry();
+    }, 15000);
+    ws.onopen = () => { if (st.ws !== ws || !st.want) return; send({ t: 'hello', id: myId, name: myName(), role: st.role, ver: 1, have: T && T === st.areaT ? st.areaSig : '' }); };
+    ws.onmessage = e => { if (st.ws !== ws || !st.want) return; try { onMsg(e.data); } catch (err) { console.error('mp', err); } };
+    ws.onclose = e => { if (st.ws === ws) { disconnect();
       if (st.want && e.code === 4000) { leave(true); toast('You joined this room from another tab or device, so this one left', 5000); return; }   // the relay handed my seat to a newer connection with my id
       if (st.want) { status(st.tries >= 2 ? 'Cannot reach relay — try <b>Test relay</b> below' : 'Connection lost — reconnecting…'); net(false); retry(); } } };
     ws.onerror = () => {};
   }
+  function disconnect() {
+    clearTimeout(st.deadline);
+    const ws = st.ws;
+    st.ws = null; st.ready = false; st.packing = null; st.stall = null;
+    clearTimeout(st.areaDeadline);
+    st.expect = null;
+    if (!ws) return;
+    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+    if (ws.readyState < 2) try { ws.close(1000); } catch (_) {}
+  }
   function retry() {
     if (!st.want) return;
-    const d = Math.min(15000, 1000 * 2 ** st.tries++);
+    const d = Math.min(15000, (900 + Math.random() * 200) * 2 ** st.tries++);
     clearTimeout(st.retryT); st.retryT = setTimeout(() => { if (st.want && !st.ws) open(); }, d);
   }
   function net(ok) { $('mpNet').classList.toggle('hidden', ok || !st.want); }
   // phones sleep and switch networks: try again straight away when the page comes back or the network returns
-  const nudge = () => { if (st.want && (!st.ws || st.ws.readyState > 1)) { st.ws = null; st.tries = 0; clearTimeout(st.retryT); open(); } };
+  const nudge = () => { if (st.want && (!st.ws || st.ws.readyState > 1)) { disconnect(); st.tries = 0; open(); } };
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') nudge(); });
   addEventListener('online', nudge);
   addEventListener('pageshow', e => { if (e.persisted) nudge(); });
@@ -5978,7 +6005,14 @@ const MP = (() => {
     st.want = false; clearTimeout(st.retryT); net(true);
     try { sessionStorage.removeItem('sw.mproom'); } catch (e) {}
     presenter(false); st.locked = false; $('mpLock').classList.remove('on'); $('mpLock').innerHTML = SVGI.lock + '<span>Lock room</span>'; $('sayPop').classList.add('hidden');
-    if (st.ws) { try { st.ws.close(1000); } catch (e) {} st.ws = null; }
+    disconnect();
+    clearTimeout(shareT); clearTimeout(st.kickT); clearTimeout(lp); down = null;
+    Object.assign(st, { session:null, areaT:null, sentFor:null, areaSig:'', queue:null, last:null,
+      lastPing:null, hostId:null, hostOnline:false, followLast:null, kickArm:null, tries:0,
+      lastCheck:0, lastV:0, placed:false, listDirty:false });
+    $('mpPlayers').replaceChildren(); $('feed').replaceChildren(); $('mpQR').replaceChildren();
+    $('sayIn').value = ''; kick();
+    if (st.emptyNodes) { $('empty').querySelector('.card')?.replaceChildren(...st.emptyNodes); st.emptyNodes = null; }
     for (const id of [...avatars.keys()]) dropAvatar(id);
     for (const p of pings) {
       pingGroup.remove(p.g); p.el.remove(); map.removeLayer(p.mk);
@@ -5997,7 +6031,10 @@ const MP = (() => {
     if (!quiet) toast('Left the room', 1500);
     if (typeof STREAM !== 'undefined') STREAM.onMPChange();
   }
-  function status(t) { $('mpStat').innerHTML = t; }
+  function status(t) {
+    $('mpStat').innerHTML = t;
+    const wait = $('mpWait'); if (wait) wait.textContent = $('mpStat').textContent;
+  }
 
   // ---------- messages ----------
   function onMsg(data) {
@@ -6005,12 +6042,13 @@ const MP = (() => {
     const m = JSON.parse(data);
     switch (m.t) {
       case 'welcome':
-        st.force = true; setLocked(!!m.locked);
+        clearTimeout(st.deadline); st.ready = true; st.tries = 0; net(true);
+        st.force = true; setLocked(!!m.locked, false);
         st.color = m.color; st.hostId = m.host; st.hostOnline = m.hostOnline;
         roster(m.players);
         for (const [id, s] of Object.entries(m.states || {})) if (id !== myId) snap(id, s);
         if (st.role === 'host') st.envSent = '';                          // re-send my sky/rain to the room
-        else { if (m.env) gotEnv(m.env); if (m.follow?.on) st.followAt = true; }
+        else { if (m.env) gotEnv(m.env); if (m.follow?.on) st.followAt = true; else stopFollow(); }
         if (st.role === 'host') { if (!m.hasArea || st.sentFor !== T) shareArea(!m.hasArea); }
         else if (!m.hasArea) status(st.hostOnline ? 'Waiting for the host to share an area…' : 'Waiting for the host…');
         break;
@@ -6022,7 +6060,15 @@ const MP = (() => {
         break;
       case 'area':
         st.expect = { name: m.name, size: m.size };
-        if (m.from !== myId) busy('Loading terrain…');
+        // Keep controls and heartbeats alive until the binary frame actually arrives.
+        clearTimeout(st.areaDeadline);
+        if (m.from !== myId) {
+          status('Receiving terrain…');
+          st.areaDeadline = setTimeout(() => {
+            if (!st.expect) return;
+            disconnect(); net(false); status('Terrain transfer timed out — reconnecting…'); retry();
+          }, 60000);
+        }
         break;
       case 'area-ok': toast('Room ready', 1400); break;
       case 'S': for (const [id, s] of Object.entries(m.p)) if (id !== myId) snap(id, s); break;
@@ -6046,7 +6092,8 @@ const MP = (() => {
     renderPlayers();
   }
   function renderPlayers() {
-    const n = st.players.size, me = st.players.get(myId);
+    st.listDirty = false;
+    const n = st.players.size;
     const badge = $('mpBadge');
     if (badge) { badge.textContent = String(n); badge.classList.toggle('hidden', !active() || n < 1); }
     const roomTxt = `<span class="code">${esc(st.code)}</span> ${n} ${n === 1 ? 'person' : 'people'}`;
@@ -6069,33 +6116,42 @@ const MP = (() => {
 
   // ---------- area sharing ----------
   let shareT = 0;
-  function onTerrain() { if (st.role === 'host' && active()) { clearTimeout(shareT); shareT = setTimeout(shareArea, 300); } }
+  function onTerrain() {
+    if (st.areaT !== T) { st.areaT = st.sentFor = null; st.areaSig = ''; }
+    if (st.role === 'host' && active()) { clearTimeout(shareT); shareT = setTimeout(shareArea, 300); }
+  }
   async function shareArea(force) {
-    if (st.role !== 'host' || !T || !st.ws || st.ws.readyState !== 1) return;
+    if (st.role !== 'host' || !T || !st.ready || st.ws?.readyState !== 1 || st.packing === T) return;
+    if (!writable()) { clearTimeout(shareT); shareT = setTimeout(() => shareArea(force), 500); return; }
     if (!force && st.sentFor === T) return;                     // the room already has this exact area
-    const forT = T;
+    const forT = T, ws = st.ws;
+    st.packing = T;
     try {
       const p = await AREA.pack('phone');
-      if (forT !== T) return;
+      if (forT !== T || ws !== st.ws || ws.readyState !== 1) return;
       send({ t: 'area', name: p.name, size: p.bytes.byteLength });
       send(p.bytes);
       st.sentFor = forT; st.areaT = forT; st.areaSig = `${p.name.slice(0, 80)}:${p.bytes.byteLength}`;
-    } catch (err) { console.error(err); toast('Could not share the area: ' + err.message, 4000); }
+    } catch (err) { if (ws === st.ws) toast('Could not share the area: ' + err.message, 4000); }
+    finally { if (ws === st.ws && st.packing === forT) st.packing = null; }
   }
   async function receiveArea(buf, qsig) {
+    if (!st.want) return;
+    const session = st.session, current = () => session === st.session;
+    const openShared = async () => (await AREA.openBuffer(buf, 'Shared area', false, current)) && current();
     let sig = qsig;
-    if (sig === undefined) { sig = st.expect ? `${st.expect.name}:${st.expect.size}` : ''; st.expect = null; }
+    if (sig === undefined) { clearTimeout(st.areaDeadline); sig = st.expect ? `${st.expect.name}:${st.expect.size}` : ''; st.expect = null; }
     if (st.role === 'host') {                                  // I reloaded the page: take my area back from the room
       if (T) return;
-      const ok = await AREA.openBuffer(buf, 'Shared area', false);
+      if (loading) { st.queue = { buf, sig }; return; }
+      const ok = await openShared();
       if (ok) { st.sentFor = T; st.areaT = T; st.areaSig = sig; st.placed = true; }
       return;
     }
     if (loading) { st.queue = { buf, sig }; return; }                                  // newest one wins
     const prev = selfAbs();
-    busy(null);
-    const ok = await AREA.openBuffer(buf, 'Shared area', false);   // not kept on guests' devices after they leave
-    if (!ok) return;
+    const ok = await openShared();   // not kept on guests' devices after they leave
+    if (!ok) { if (current()) status('Terrain failed to load. Ask the host to share again.'); return; }
     st.areaT = T; st.areaSig = sig;
     if (PHONE) PHONEUI.drawer(false);
     // stay where you were if it's inside the new area, else start next to the host
@@ -6153,8 +6209,9 @@ const MP = (() => {
   }
   function sendState(now) {
     if (gpsOn) return;
-    if (!active() || !T || (!st.placed && st.role === 'guest')) return;
-    if (!st.force && now - st.lastSend < 150) return;                 // avoid 60 Hz serialization/GC overhead on mobile
+    if (!writable() || !T || (!st.placed && st.role === 'guest')) return;
+    if (!st.force && now - st.lastCheck < 150) return;
+    st.lastCheck = now; // Also pace stationary clients, even when no packet is sent.
     if (now - st.lastHb > 2000) { st.force = true; st.lastHb = now; }
     let s = selfAbs(); if (!s) return;
     if (st.following) s = { ...(st.last && st.last.m !== 'orbit' ? st.last : s), m: 'watch' };   // watching the host: my walker steps out of the way
@@ -6167,7 +6224,7 @@ const MP = (() => {
       const withV = st.force || profSig !== st.lastProf || now - (st.lastV || 0) > 3000;   // profile rides along only when it changed (or every 3 s for late joiners)
       send({ t: 's', m: s.m, E: r(s.E), N: r(s.N), z: r(s.z), y: Math.round(s.y * 1000) / 1000, p: s.p != null ? Math.round(s.p * 1000) / 1000 : undefined, r: s.r != null ? Math.round(s.r * 1000) / 1000 : undefined, v: withV ? s.v : undefined });
       if (withV) st.lastV = now;
-      st.last = s; st.lastProf = profSig; st.lastSend = now; st.lastHb = now; st.force = false;
+      st.last = s; st.lastProf = profSig; st.lastHb = now; st.force = false;
     }
   }
 
@@ -6228,7 +6285,7 @@ const MP = (() => {
     if (a.chatObj) { a.g.remove(a.chatObj); a.chatEl?.remove(); clearTimeout(a.chatT); a.chatObj = null; }
     if (a.edgeEl) { a.edgeEl.remove(); a.edgeEl = null; }
     dropVeh(a); scene.remove(a.g); a.el.remove(); a.ring.material.dispose(); if (a.ch) a.ch.dispose();
-    map.removeLayer(a.mk); avatars.delete(id);
+    map.removeLayer(a.mk); avatars.delete(id); kick();
   }
   // ---------- live field GPS (local blue dot on map anytime + shares to host LiDAR when in a room) ----------
   let gpsOn = false, gpsWatch = null, gpsLastE = NaN, gpsLastN = NaN, gpsLastTx = 0, gpsWake = null, gpsHeading = 0;
@@ -6242,9 +6299,11 @@ const MP = (() => {
   async function keepAwake(want) {
     try {
       if (want && 'wakeLock' in navigator && !gpsWake) {
-        gpsWake = await navigator.wakeLock.request('screen');
-        gpsWake.addEventListener('release', () => { gpsWake = null; });
-      } else if (!want && gpsWake) { await gpsWake.release(); gpsWake = null; }
+        const lock = await navigator.wakeLock.request('screen');
+        if (!gpsOn || gpsWake) { await lock.release(); return; }
+        gpsWake = lock;
+        lock.addEventListener('release', () => { if (gpsWake === lock) gpsWake = null; });
+      } else if (!want && gpsWake) { const lock = gpsWake; gpsWake = null; await lock.release(); }
     } catch (_) {}
   }
   function clearGpsMap() {
@@ -6288,7 +6347,7 @@ const MP = (() => {
         if (map && !map.getBounds().contains(llPos)) map.setView(llPos, Math.max(map.getZoom(), 14));
       }
       // If connected to a multiplayer room, broadcast to everyone (draped onto host's LiDAR)
-      if (!active()) return;
+      if (!writable()) return;
       const [E, N] = toWork.forward([longitude, latitude]);
       if (!Number.isFinite(E) || !Number.isFinite(N)) return;
       const now = performance.now();
@@ -6325,13 +6384,27 @@ const MP = (() => {
       const gz = heightAt(E, N);
       if (isFinite(gz)) z = gz;
     }
-    a.snaps.push({ t: performance.now(), E, N, z, y: s.y || 0, p: s.p || 0, r: s.r || 0, m: isGps ? 'walk' : (s.m || 'walk'), gps: isGps ? 1 : 0, acc: isGps ? (s.acc || 0) : 0, lat: hasLL ? s.lat : undefined, lon: hasLL ? s.lon : undefined });
+    if (!Number.isFinite(E) || !Number.isFinite(N) || !Number.isFinite(z)) return;
+    const t = performance.now(), prev = a.snaps.at(-1);
+    const nextMode = isGps ? 'walk' : (s.m || 'walk');
+    if (prev?.m !== nextMode) st.listDirty = true;
+    // After a pause, blend from the held pose for one tick instead of jumping
+    // across the entire idle interval. Snap directly on teleports.
+    if (prev && (t - prev.t > 350 || Math.abs(E-prev.E) > 80 || Math.abs(N-prev.N) > 80)) {
+      a.snaps.length = 0;
+      if (prev.m === nextMode && Math.hypot(E-prev.E,N-prev.N,z-prev.z) < 40)
+        a.snaps.push({ ...prev, t:t-150 });
+      else { a.lp = null; a.spd = 0; }
+    }
+    a.snaps.push({ t, E, N, z, y: s.y || 0, p: s.p || 0, r: s.r || 0, m: nextMode, gps: isGps ? 1 : 0, acc: isGps ? (s.acc || 0) : 0, lat: hasLL ? s.lat : undefined, lon: hasLL ? s.lon : undefined });
     if (a.snaps.length > 8) a.snaps.shift();
     if (s.v && typeof s.v === 'object') {
       a.prof = s.v;
       const pin = s.v.pin;                                 // [seq, E, N, z]: the pin they dropped last
       if (Array.isArray(pin) && pin.length === 4 && pin.every(Number.isFinite) && !a.pinSeen.has(pin[0])) {
-        a.pinSeen.add(pin[0]); const p = st.players.get(id);
+        a.pinSeen.add(pin[0]);
+        if (a.pinSeen.size > 256) a.pinSeen.delete(a.pinSeen.values().next().value);
+        const p = st.players.get(id);
         PINS.addRemote(id + ':' + pin[0], p ? p.name : 'Guest', a.color, pin[1], pin[2], pin[3]);
         if (a.ch && a.g.visible) a.ch.dropPin(() => {});
       }
@@ -6369,7 +6442,7 @@ const MP = (() => {
       // For live GPS users, ALWAYS keep their 2D map dot visible anywhere (even with no 3D LiDAR or outside T bounds)
       if (s1.gps && now - lastMap > 300) {
         const latlng = Number.isFinite(s1.lat) && Number.isFinite(s1.lon) ? [s1.lat, s1.lon] : ll(E, N);
-        a.mk.setLatLng(latlng);
+        a.mapE = a.mapN = null; a.mk.setLatLng(latlng);
         const ageS = Math.round((now - s1.t) / 1000);
         const tip = `${p ? p.name : 'Crew'} · GPS${s1.acc > 0 ? ' ±' + s1.acc + 'm' : ''}${ageS >= 10 ? ' · ' + ageS + 's ago' : ''}`;
         if (!a.mk.getTooltip()) a.mk.bindTooltip(tip, { direction: 'top', offset: [0, -8] });
@@ -6378,11 +6451,12 @@ const MP = (() => {
       }
       const ok = !!T && s1.m !== 'watch' && E > T.x0 && E < T.x1 && N > T.y0 && N < T.y1;
       a.g.visible = ok;
-      if (!ok) { if (!s1.gps && map.hasLayer(a.mk)) map.removeLayer(a.mk); if (a.exit) dropVeh(a); continue; }
+      if (!ok) { if (!s1.gps && map.hasLayer(a.mk)) map.removeLayer(a.mk); if (a.veh || a.trl) dropVeh(a); continue; }
       a.g.position.set(E - T.cx, (z - T.z0) * vex, -(N - T.cy));
       a.body.rotation.y = -y;
       if (a.lp && dt > 0) { const sp = Math.hypot(E - a.lp[0], N - a.lp[1]) / dt; a.spd += (Math.min(8, sp) - a.spd) * Math.min(1, dt * 5); }
-      a.lp = [E, N];
+      if (!a.lp) a.lp = [E, N];
+      else { a.lp[0] = E; a.lp[1] = N; }
       const m = s1.m, inVeh = m === 'drive' || m === 'heli';
       const d = camera.position.distanceTo(a.g.position), far = d > (PHONE ? 45 : 90);
       const ch = crewOf(a);
@@ -6391,6 +6465,7 @@ const MP = (() => {
       const muck = inVeh ? (a.veh && a.veh.k === 'argo' ? 0.06 * Math.min(1, a.spd / 3) : 0) : (m === 'walk' && CREWENV.rain ? 0.02 * Math.min(1, a.spd) : 0);
       a.mud = Math.max(0, Math.min(1, a.mud + (muck - 0.004) * dt)); ch.setMud(a.mud);
       if (inVeh) {
+        a.poseDt = 0; a.poseMode = m;
         if (a.exit) dropVeh(a);
         const v = vehicleFor(a, m);
         if (a.prof.pk && v.v.paint !== String(a.prof.pk).toLowerCase()) v.v.setPaint(a.prof.pk);
@@ -6412,7 +6487,14 @@ const MP = (() => {
           ch.root.position.set(P.x, P.y, P.z); ch.root.rotation.set(0, P.yaw, 0);
           ch.update(dt, { action: 'sit', sit: P.sit, speed: P.speed, ride: a.veh.k, role: 'drive', far });
           if (a.exit.u <= 0) dropVeh(a);
-        } else ch.update(dt, { speed: m === 'walk' || m === 'fly' ? a.spd : 0, action: m === 'fly' ? 'fly' : a.prof.ph ? 'photo' : 'idle', far });
+        } else {
+          // Keep root motion smooth while sampling distant skeletons less often.
+          a.poseDt = (a.poseDt || 0) + dt;
+          if (!far || a.poseDt >= 0.05 || a.poseMode !== m) {
+            ch.update(a.poseDt, { speed: m === 'walk' || m === 'fly' ? a.spd : 0, action: m === 'fly' ? 'fly' : a.prof.ph ? 'photo' : 'idle', far });
+            a.poseDt = 0; a.poseMode = m;
+          }
+        }
         // stay readable from far away (orbit): grow with distance, ≥ 1:1 up close
         a.g.scale.setScalar(Math.max(1, d / 90));
         a.lbl.position.y = 2.05;
@@ -6434,10 +6516,12 @@ const MP = (() => {
         a.el.innerHTML = `<i style="background:${esc(a.color)}"></i><span>${esc(nm)}</span>${gpsTxt ? `<span class="dist">· ${gpsTxt}</span>` : ''}${distTxt ? `<span class="dist">· ${distTxt}</span>` : ''}`;
       }
       a.body.visible = (m === 'walk' || m === 'fly' || m === 'orbit') && !a.exit;
-      if (now - lastMap > 300) { a.mk.setLatLng(ll(E, N)); if (!map.hasLayer(a.mk)) a.mk.addTo(map); }
+      if (!s1.gps && now - lastMap > 300 && (!map.hasLayer(a.mk) || a.mapE !== E || a.mapN !== N)) {
+        a.mapE = E; a.mapN = N; if (a.mk.getTooltip()) a.mk.unbindTooltip();
+        a.mk.setLatLng(ll(E, N)); if (!map.hasLayer(a.mk)) a.mk.addTo(map); }
     }
     if (now - lastMap > 300) lastMap = now;
-    if (now - lastList > 2000 && avatars.size) { lastList = now; renderPlayers(); }
+    if (st.ready && st.listDirty && now - lastList > 250) { lastList = now; renderPlayers(); }
   }
 
   // ---------- off-screen teammate edge indicators (~15 Hz) ----------
@@ -6509,7 +6593,7 @@ const MP = (() => {
   // ---------- shared sky & rain (host decides) ----------
   function envNow() { return { tod: TOD.env(), rain: WEATHER.env(), snow: SNOW.env() }; }
   function frameEnv(now) {
-    if (st.role !== 'host' || now - st.envT < 1000) return;
+    if (!writable() || st.role !== 'host' || now - st.envT < 1000) return;
     st.envT = now;
     const e = envNow(), j = JSON.stringify(e);
     if (j !== st.envSent) { send({ t: 'env', env: e }); st.envSent = j; }
@@ -6566,10 +6650,10 @@ const MP = (() => {
   };
 
   // ---------- lock, messages, reactions, presenter ----------
-  function setLocked(v) {
+  function setLocked(v, refresh = true) {
     st.locked = !!v;
     $('mpLock').classList.toggle('on', st.locked); $('mpLock').innerHTML = (st.locked ? SVGI.unlock : SVGI.lock) + `<span>${st.locked ? 'Unlock room' : 'Lock room'}</span>`;
-    renderPlayers();
+    if (refresh) renderPlayers();
   }
   function feedLine(html) {
     const f = $('feed'), el = document.createElement('div'); el.className = 'ln'; el.innerHTML = html;
@@ -6674,7 +6758,7 @@ const MP = (() => {
       if (age > PING_LIFE) {
         pingGroup.remove(p.g); p.el.remove(); map.removeLayer(p.mk);
         p.g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-        pings.splice(i, 1); continue;
+        pings.splice(i, 1); kick(); continue;
       }
       const d = camera.position.distanceTo(p.g.position);
       p.g.scale.set(Math.max(1, d / 60), Math.max(1, d / 300), Math.max(1, d / 60));
@@ -6860,7 +6944,10 @@ const MP = (() => {
   // Clean minimal waiting card for phone/web guests (replaces desktop LiDAR instructions)
   function showGuestWait(msg) {
     const c = $('empty')?.querySelector('.card');
-    if (c) c.innerHTML = `<h1>Slope <span style="color:var(--acc)">Walk</span></h1><p id="mpWait" style="color:var(--acc);margin-top:8px">${esc(msg)}</p>`;
+    if (c && !T && !st.emptyNodes) {
+      st.emptyNodes = Array.from(c.childNodes);
+      c.innerHTML = `<h1>Slope <span style="color:var(--acc)">Walk</span></h1><p id="mpWait" style="color:var(--acc);margin-top:8px">${esc(msg)}</p>`;
+    }
   }
   // name prompt (join by code / QR link)
   function askName(code) {
@@ -6897,14 +6984,27 @@ const MP = (() => {
   addEventListener('beforeunload', () => { st.want = false; });
 
   return {
-    get active() { return active(); }, get role() { return st.role; }, get color() { return st.color; }, force() { st.force = true; },
+    get active() { return active(); },
+    get animating() { return avatars.size > 0 || pings.length > 0; },
+    get role() { return st.role; }, get color() { return st.color; }, force() { st.force = true; },
     _say: (t) => send({ t: 'chat', text: t }), _emo: (e) => send({ t: 'emo', e }), get _locked() { return st.locked; }, get _feed() { return [...$('feed').children].map(x => x.textContent); },
-    _drop() { const w = st.ws; if (!w) return; st.ws = null; try { w.close(4999); } catch (e) {} status('Connection lost — reconnecting…'); retry(); }, get _code() { return st.code; }, get _players() { return [...st.players.values()].map(p => p.name); }, get _avatars() { return [...avatars.entries()].map(([id, a]) => ({ id, vis: a.g.visible, x: a.g.position.x, z: a.g.position.z, n: a.snaps.length })); }, get _pings() { return pings.length; }, get _follow() { return st.following; }, _env: () => envNow(), get _veh() { return [...avatars.values()].map(a => a.veh ? a.veh.m + ':' + a.veh.g.visible + ':' + (a.veh.g.position.y).toFixed(2) : 'none'); }, get _crew() { return [...avatars.values()].map(a => a.ch ? { kind: a.ch.kind, gear: a.ch.gear, outfit: a.ch.outfit, k: a.veh ? a.veh.k : null, seated: !!(a.veh && a.ch.root.parent === a.veh.g), busy: a.ch.busy, mud: +a.mud.toFixed(2), trl: !!(a.trl && a.trl.tr.root.visible) } : null); },
+    _drop() { if (!st.ws) return; disconnect(); net(false); status('Connection lost — reconnecting…'); retry(); }, get _code() { return st.code; }, get _players() { return [...st.players.values()].map(p => p.name); }, get _avatars() { return [...avatars.entries()].map(([id, a]) => ({ id, vis: a.g.visible, x: a.g.position.x, z: a.g.position.z, n: a.snaps.length })); }, get _pings() { return pings.length; }, get _follow() { return st.following; }, _env: () => envNow(), get _veh() { return [...avatars.values()].map(a => a.veh ? a.veh.m + ':' + a.veh.g.visible + ':' + (a.veh.g.position.y).toFixed(2) : 'none'); }, get _crew() { return [...avatars.values()].map(a => a.ch ? { kind: a.ch.kind, gear: a.ch.gear, outfit: a.ch.outfit, k: a.veh ? a.veh.k : null, seated: !!(a.veh && a.ch.root.parent === a.veh.g), busy: a.ch.busy, mud: +a.mud.toFixed(2), trl: !!(a.trl && a.trl.tr.root.visible) } : null); },
     onTerrain, pingHere, _pingAt: (E, N) => pingAt(E, N),
     frame(now) { if (st.queue && !loading) { const q = st.queue; st.queue = null; receiveArea(q.buf, q.sig); }   // an area that arrived while something else was loading
       if (!active() && !avatars.size) return;
-      if (active() && now - (st.lastTx || 0) > 20000) send({ t: 'hb' });   // quiet (no area yet, area failed): the relay drops sockets idle for 60 s
-      sendState(now); frameEnv(now); frameFollow(); frameAvatars(now); frameEdges(now); framePings(now); },
+      // Large terrain transfers can take seconds. Reconnect only if the send queue stops draining.
+      if (st.ready && st.ws?.bufferedAmount >= 65536) {
+        const bytes = st.ws.bufferedAmount;
+        if (!st.stall || bytes < st.stall.bytes) st.stall = { bytes, since:now };
+        else if (now - st.stall.since > 30000) { disconnect(); net(false); retry(); }
+      } else st.stall = null;
+      if (writable() && now - (st.lastTx || 0) > 20000) send({ t: 'hb' });   // quiet (no area yet, area failed): the relay drops sockets idle for 60 s
+      sendState(now); frameEnv(now);
+      if (document.body.classList.contains('bigmap')) {
+        if (now - lastMap > 300) { frameAvatars(now); framePings(now); }
+        frameEdges(now); return;
+      }
+      frameAvatars(now); frameFollow(); frameEdges(now); framePings(now); },
     hostCanShare() { $('mpHost').disabled = !T; },
   };
 })();
@@ -7615,7 +7715,7 @@ const RENDER_BUDGET = (() => {
     get state() { return { still, cur, slow, verySlow, motionIdxOn }; },
   };
 })();
-const has3DLabels = () => labels.domElement.childElementCount > 0 || overlay.children.length > 0 || MP.active || TAPE.on || (typeof INSTR !== 'undefined' && INSTR.stations.length > 0);
+const has3DLabels = () => labels.domElement.childElementCount > 0 || overlay.children.length > 0 || MP.animating || TAPE.on || (typeof INSTR !== 'undefined' && INSTR.stations.length > 0);
 
 const clock = new THREE.Clock();
 const fwd = new THREE.Vector3(), right = new THREE.Vector3(), mv = new THREE.Vector3(), wVel = new THREE.Vector3();
@@ -7698,7 +7798,7 @@ function loop(now) {
   if (STREAM) STREAM.frame(dt);
   if (HEADTRACK) HEADTRACK.frame(dt);
   const t = now || 0;
-  const animating = SIM.on || mode !== 'orbit' || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.active || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
+  const animating = SIM.on || mode !== 'orbit' || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.animating || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
   if (!(animating || dirty > 0 || t - lastDraw > 1000)) return;
   if (dirty > 0) dirty--;
   lastDraw = t;
@@ -8294,7 +8394,7 @@ const LAYOUT = (() => {
     const b = e.target.closest('button'); if (!b || b.disabled) return; b.blur();
     if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { try { AB_INFRA.setIdentify(false); } catch (er) {} ZBOX.toggle(); sw(); }
     else if (b.id === 'lidLbl') { try { PUB_LIDAR.setLabels(!PUB_LIDAR.labels); } catch (er) {} sw(); }
-    else if (b.id === 'mapId') {
+    else if (b.id === 'mapId' && !MP.active) {
       try {
         const next = !AB_INFRA.identifyArmed;
         if (next) {
@@ -8429,7 +8529,7 @@ const LAYOUT = (() => {
   addEventListener('keydown', e => {
     if (body.classList.contains('bigmap') && !e.target.closest('input,textarea,select,[contenteditable]')) {
       if ((e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey && !e.altKey) && typeof ZBOX !== 'undefined') { e.preventDefault(); ZBOX.toggle(); sw(); return; }
-      if (e.code === 'KeyI' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); mapNav.querySelector('#mapId')?.click(); return; }
+      if (!MP.active && e.code === 'KeyI' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); mapNav.querySelector('#mapId')?.click(); return; }
       if (e.key === 'Home') { e.preventDefault(); if (INDEX || SITES.length) { if (typeof ZBOX !== 'undefined') ZBOX.pushView(true); miniFit(false); sw(); } return; }
       if ((e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) && typeof ZBOX !== 'undefined' && ZBOX.canBack) { e.preventDefault(); ZBOX.back(); sw(); return; }
     }
@@ -11255,7 +11355,7 @@ const ID3D = (() => {
   function closeCard() { card.classList.add('hidden'); try { AB_INFRA.clearIdentify3D(); } catch (e) {} }
   card.querySelector('.x').onclick = e => { e.stopPropagation(); closeCard(); };
   function set(v) {
-    armed = !!v; down = null;
+    armed = !!v && !MP.active; down = null;
     $('tIdentify3').setAttribute('aria-pressed', String(armed));
     cv.style.cursor = armed ? 'help' : '';
     document.body.classList.toggle('id3dOn', armed);
@@ -11331,7 +11431,7 @@ const ID3D = (() => {
   addEventListener('keydown', e => {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || inMap()) return;
     if (e.target && e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
-    if (e.code === 'KeyI' && !e.repeat) { e.preventDefault(); set(!armed); }
+    if (!MP.active && e.code === 'KeyI' && !e.repeat) { e.preventDefault(); set(!armed); }
     else if (e.key === 'Escape' && armed) { set(false); }
   });
   // leaving the 3D view for the 2D map drops the 3D identify
