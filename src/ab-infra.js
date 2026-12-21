@@ -459,11 +459,25 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     return { feats, trunc: arcTrunc(j) };
   }
 
-  // One bounded Overpass query per view. No operator or status inferred.
-  async function mbPipelines(box) {
+  // Share in-flight requests across map refreshes. Retry just once for a
+  // transient gateway/network failure, and only while this view is current.
+  async function osmForView(box, gen) {
+    const key = 'osm:' + box;
+    const request = seconds => cached(prairieCache,key,180,()=>mbPipelines(box,seconds));
+    try { return await request(12); }
+    catch (err) {
+      if (gen !== runGen || !(err?.name === 'TimeoutError' || err?.name === 'TypeError' ||
+          /^HTTP (500|502|503|504)$/.test(err?.message))) throw err;
+      await new Promise(resolve => setTimeout(resolve,1000));
+      if (gen !== runGen) return [];
+      return request(6);
+    }
+  }
+
+  async function mbPipelines(box, seconds) {
     const [w,s,e,n] = box;
-    const query = '[out:json][timeout:18];way["man_made"="pipeline"](' + [s,w,n,e].join(',') + ');out geom;';
-    const j = await getJSON('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query), 22000);
+    const query = '[out:json][timeout:' + seconds + '];way["man_made"="pipeline"](' + [s,w,n,e].join(',') + ');out geom;';
+    const j = await getJSON('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query), (seconds+2)*1000);
     if (j.remark || !Array.isArray(j.elements)) throw Error(j.remark || 'Invalid Overpass response');
     const feats = [];
     for (const way of j.elements) {
@@ -1034,8 +1048,9 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
         tasks.push(request(preview).then(data => {
           if (gen === runGen) next.set(key, cropped ? {pipes: [], lines: [], polys: [], ...data} : crop(data));
         }).catch(err => {
+          if (gen !== runGen) return;
           // Preserve overlapping features on transient network failures.
-          notes.push(name + ' unavailable');
+          notes.push(key === 'osm' ? 'MB OpenStreetMap unavailable. Pipeline coverage may be incomplete.' : name + ' unavailable');
           console.warn(name, err);
         }).then(queuePaint));
       }
@@ -1142,9 +1157,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
             } else if (state.mbSource === 'ref') notes.push('Outside southern MB reference coverage. Select OpenStreetMap.');
           }
           if (state.mbSource !== 'ref') {
-            load('osm', 'MB OpenStreetMap', async () => ({
-              pipes: await cached(prairieCache, 'osm:' + box, 180, () => mbPipelines(box))
-            }));
+            load('osm', 'MB OpenStreetMap', async () => {
+              const pipes = await osmForView(box, gen);
+              if (!pipes.length) notes.push('No OpenStreetMap pipeline lines returned here');
+              return {pipes};
+            });
             notes.push('© OpenStreetMap contributors · partial coverage');
             if (inRef && state.mbSource === 'both') notes.push('Sources may overlap');
           }

@@ -516,7 +516,7 @@ import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=5';
-import { createAlbertaInfra } from './src/ab-infra.js';
+import { createAlbertaInfra } from './src/ab-infra.js?qa=6';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
@@ -5709,7 +5709,8 @@ const AREA = (() => {
     const t = T;
     if (!t || +t.epsg !== WORK_EPSG) throw Error('Reload terrain in the current coordinate system before sharing.');
     // phone: ≥ 1 m cells and ≤ 1000 cells a side (block average of valid cells)
-    const k = res === 'phone' ? Math.max(1, Math.round(Math.max(1 / t.cell, Math.max(t.nx, t.ny) / 1000))) : 1;
+    // Round up so a fractional block never exceeds the receiver's grid budget.
+    const k = res === 'phone' ? Math.ceil(Math.max(1, 1/t.cell, t.nx/1000, t.ny/1000)) : 1;
     const nx = Math.floor(t.nx / k), ny = Math.floor(t.ny / k), cell = t.cell * k;
     if (nx < 2 || ny < 2 || nx > 2500 || ny > 2500) throw Error('Choose an area with at least two rows and columns and at most 2500 per side.');
     const H = k === 1 ? t.H : new Float32Array(nx * ny);
