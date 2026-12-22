@@ -382,22 +382,30 @@ export function createLidar2D(ctx) {
       const wantSlope = col === 'slope' && typeof MAP2D.ovSlope === 'function';
       const wantChg = col === 'chg' && CHG && CHG.files && CHG.files.length > 0 && !!CHG2D;
       for (const [tile, s] of srcs.entries()) {
+        // Skip tiles outside the canvas first: choosing a slope canvas can shade the whole tile.
+        const q = screenQuad(s, cwCss, chCss, dpr);
+        if (!q) continue;
         const cCv = wantChg ? CHG2D.getCanvas(tile) : null;
         const hiCv = !cCv && HI2D ? HI2D.getCanvas(tile, wantChg ? false : wantSlope) : null;
         const tileCv = cCv || hiCv || (wantSlope ? MAP2D.ovSlope(s.r) : s.r.cv);
-        blit(s, tileCv, cwCss, chCss, dpr);
+        blit(q, tileCv);
       }
       const T0 = getT();
       const skipCoarseLoaded = (wantChg && T0 && T0.cell > 1.8) || (!wantChg && HI2D && HI2D.tierForMpp(currentMpp()) > 0 && T0 && T0.cell > 2.2);
-      if (loaded && !skipCoarseLoaded) blit(loaded, loaded.cv, cwCss, chCss, dpr);
+      if (loaded && !skipCoarseLoaded) blit(screenQuad(loaded, cwCss, chCss, dpr), loaded.cv);
       gctx.setTransform(1, 0, 0, 1, 0, 0);
     }
-    function blit(s, tileCv, cwCss, chCss, dpr) {
-      if (!tileCv || !tileCv.width || !tileCv.height) return;
+    // Canvas positions of a tile's corners, or null when the tile is outside the canvas.
+    function screenQuad(s, cwCss, chCss, dpr) {
       const pt = latlng => { const q = map.latLngToContainerPoint(latlng); return { x: (q.x + PAD) * dpr, y: (q.y + PAD) * dpr }; };
       const a = pt(s.nw), b = pt(s.ne), c = pt(s.sw), d = pt(s.se);
       const W = cwCss * dpr, H = chCss * dpr;
-      if (Math.max(a.x, b.x, c.x, d.x) < 0 || Math.min(a.x, b.x, c.x, d.x) > W || Math.max(a.y, b.y, c.y, d.y) < 0 || Math.min(a.y, b.y, c.y, d.y) > H) return;
+      if (Math.max(a.x, b.x, c.x, d.x) < 0 || Math.min(a.x, b.x, c.x, d.x) > W || Math.max(a.y, b.y, c.y, d.y) < 0 || Math.min(a.y, b.y, c.y, d.y) > H) return null;
+      return { a, b, c };
+    }
+    function blit(q, tileCv) {
+      if (!q || !tileCv || !tileCv.width || !tileCv.height) return;
+      const { a, b, c } = q;
       const w = tileCv.width, h = tileCv.height;
       // 0.6 px overlap bleed eliminates hairline subpixel seams between adjacent tiles
       const dx1 = b.x - a.x, dy1 = b.y - a.y, l1 = Math.hypot(dx1, dy1) || 1;
