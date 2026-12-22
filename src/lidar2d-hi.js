@@ -291,7 +291,7 @@ export function createLidar2DHi(ctx) {
   function capForTier(tier) { return TIERS[tier] ? TIERS[tier].cap : 0; }
   function labelForTier(tier) { return TIERS[tier] ? TIERS[tier].label : 'Detail'; }
 
-  addEventListener('pagehide', clear);
+  addEventListener('pagehide', e => { if (!e.persisted) clear(); });
 
   return { tierForMpp, tierForZoom, capForTier, labelForTier, ensureTile, needsWork, getCanvas, sampleAt, clear, syncIndex };
 }

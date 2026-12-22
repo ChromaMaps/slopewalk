@@ -716,7 +716,8 @@ export function createStream(ctx) {
   }
 
   if (sel) sel.onchange = e => setEnabled(e.target.value === '1');
-  addEventListener('pagehide', killWorker);
+  // A page kept for the Back button resumes as it was, so its worker and current job must survive.
+  addEventListener('pagehide', e => { if (!e.persisted) killWorker(); });
   updateNote();
 
   function bakeChunkMini(ch) {

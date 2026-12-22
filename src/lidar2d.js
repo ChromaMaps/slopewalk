@@ -457,7 +457,7 @@ export function createLidar2D(ctx) {
       }
       if (instant) requestAnimationFrame(() => { if (cv) cv.style.transition = 'opacity .25s'; });
     }
-    addEventListener('pagehide', () => { clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); if (cv) { cv.width = 0; cv.height = 0; } });
+    addEventListener('pagehide', e => { if (e.persisted) return; clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); if (cv) { cv.width = 0; cv.height = 0; } });
     return {
       setOn, setAlpha, sampleAt, updateScale, photos,
       get alpha() { return alpha; }, get on() { return on; }, get n() { return srcs.size; }, get busy() { return building; },

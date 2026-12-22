@@ -781,7 +781,8 @@ async function readRastersFast(img, opts) {
   }
   return img.readRasters(opts);
 }
-addEventListener('pagehide', () => { try { _tiffPool && _tiffPool.destroy && _tiffPool.destroy(); } catch (e) {} });
+// Pages kept for the Back button (persisted) resume as they were, so keep their workers.
+addEventListener('pagehide', e => { if (e.persisted) return; try { _tiffPool && _tiffPool.destroy && _tiffPool.destroy(); } catch (e) {} });
 
 async function readHeader(e) {
   const file = await e.getFile();
@@ -2546,7 +2547,7 @@ const CHG = (() => {
     }
     return chgW || null;
   }
-  addEventListener('pagehide', () => { try { chgW && chgW.terminate && chgW.terminate(); } catch (e) {} chgW = null; });
+  addEventListener('pagehide', e => { if (e.persisted) return; try { chgW && chgW.terminate && chgW.terminate(); } catch (e) {} chgW = null; });
   async function coregAsync(A, B, D0, nx, ny, cell, transferAB = false) {
     const w = getChgWorker();
     if (!w) return coreg(A, B, D0, nx, ny, cell);
@@ -10345,7 +10346,7 @@ const MAP2D = (() => {
     }
     return ovWorker || null;
   }
-  addEventListener('pagehide', () => { try { ovWorker && ovWorker.terminate && ovWorker.terminate(); } catch (e) {} ovWorker = null; });
+  addEventListener('pagehide', e => { if (e.persisted) return; try { ovWorker && ovWorker.terminate && ovWorker.terminate(); } catch (e) {} ovWorker = null; });
   function shadeInWorker(payload, transfer = false) {
     const w = getOvWorker();
     if (!w) return Promise.resolve(null);
