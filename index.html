@@ -521,7 +521,7 @@ import { createAlbertaInfra } from './src/ab-infra.js?qa=6';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
-import { createStream } from './src/stream.js?geometry=6';
+import { createStream } from './src/stream.js?geometry=7';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
 var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRORS, SLING, RADIO;   // hoisted module bindings (no TDZ when referenced by earlier callbacks or startup hooks)
 // ======================================================================
@@ -2050,9 +2050,10 @@ function renderLegend(kind) {
       SLOPE_CLASSES.map(c => `<div class="lr"><i style="background:rgb(${c[2]})"></i>${c[3]}</div>`).join('');
     L.style.display = 'block';
   } else if (kind === 'elev') {
+    const [lo, hi] = typeof STREAM !== 'undefined' && STREAM && STREAM.active ? STREAM.elevationRange : [T.zmin, T.zmax];
     L.innerHTML = `<div class="k" style="margin-bottom:4px">Elevation (m)</div>
       <div style="width:150px;height:10px;border-radius:3px;background:linear-gradient(90deg,${ELEV_RAMP.map(r => `rgb(${r[1]})`).join(',')})"></div>
-      <div style="display:flex;justify-content:space-between;font-size:11px" class="k"><span>${T.zmin.toFixed(1)}</span><span>${T.zmax.toFixed(1)}</span></div>`;
+      <div style="display:flex;justify-content:space-between;font-size:11px" class="k"><span>${lo.toFixed(1)}</span><span>${hi.toFixed(1)}</span></div>`;
     L.style.display = 'block';
   } else if (kind === 'curv') {
     const c = T.curv[+$('curvScale').value];
@@ -5344,6 +5345,7 @@ STREAM = createStream({
   getMode: () => mode, getVex: () => vex, getTruck: () => truck, getHeli: () => heli,
   getSITES: () => SITES, getLoading: () => loading,
   onCoverage: () => AB_INFRA.onCoverage(),
+  onElevationRange: () => renderLegend('elev'),
   getINSTR: () => INSTR, getPHOTOS: () => PHOTOS, getWORK_EPSG: () => WORK_EPSG,
 });
 
@@ -10456,8 +10458,6 @@ const MAP2D = (() => {
     return null;
   }
   // Decode compact overview heights (shared by primary ovRaster & comparison ovHeightsCmp, with IndexedDB + non-COG fast paths)
-  async function decodeOvHeights(t, keyPref) {
-    const w = t.x1 - t.x0, h = t.y1 - t.y0;
   // Stored overviews only save decoding time. Browser storage can stall, so after 1.5 s without
   // an answer read the LiDAR files instead, and stop asking storage until the page is reloaded.
   let ovStoreStalled = false;
@@ -10467,6 +10467,8 @@ const MAP2D = (() => {
     const late = new Promise(res => { timer = setTimeout(() => { ovStoreStalled = true; res(null); }, 1500); });
     return Promise.race([kv.get(key), late]).finally(() => clearTimeout(timer));
   }
+  async function decodeOvHeights(t, keyPref) {
+    const w = t.x1 - t.x0, h = t.y1 - t.y0;
     const file = await t.getFile();
     const idbKey = keyPref + JSON.stringify([t.path || t.name, file.size, file.lastModified, t.x0, t.y0, w, h]);
     const cached = file.lastModified ? await storedOverview(idbKey) : null;

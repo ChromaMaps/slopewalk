@@ -53,7 +53,7 @@ export function createStream(ctx) {
   function ensureWorker() {
     if (worker) return worker;
     workerKeys.clear();
-    worker = new Worker(new URL('./stream-worker.js?geometry=4', import.meta.url));
+    worker = new Worker(new URL('./stream-worker.js?geometry=5', import.meta.url));
     worker.postMessage({ op: 'budget', mb: workerMB(Math.round(TILECACHE.budget / 2 ** 20)) });
     const owner = worker;
     worker.onmessage = e => { if (worker === owner) onWorkerMsg(e.data); };
@@ -145,6 +145,7 @@ export function createStream(ctx) {
     inflight = null;
     clearTimeout(covTimer);
     clearTimeout(statsTimer); statsTimer = 0;
+    clearTimeout(elevTimer); elevTimer = 0;
     for (const ch of chunks.values()) disposeChunk(ch);
     chunks.clear();
     readyCount = 0;
@@ -294,6 +295,7 @@ export function createStream(ctx) {
         rgba[o] = rr > 255 ? 255 : rr; rgba[o + 1] = gg > 255 ? 255 : gg; rgba[o + 2] = bb > 255 ? 255 : bb; rgba[o + 3] = 255;
       }
     }
+    if (kEff === 'elev') ch.elevKey = elevKey();
     ch.tex.needsUpdate = true;
     ch.mesh.material.map = ch.tex;
     ch.mesh.material.needsUpdate = true;
@@ -308,6 +310,26 @@ export function createStream(ctx) {
       statsTimer = 0;
       if (streaming()) renderInfo();
     }, 100);
+  }
+
+  // Elevation colours depend on the range of all chunks seen so far. When a new chunk widens it,
+  // repaint the older chunks one at a time, so neighbours match without a long pause.
+  let elevTimer = 0;
+  const elevKey = () => gZmin + '/' + gZmax;
+  function scheduleElevation(delay = 600) {
+    if (!elevTimer) elevTimer = setTimeout(repaintElevation, delay);
+  }
+  function repaintElevation() {
+    elevTimer = 0;
+    if (!streaming() || $('colour').value !== 'elev') return;
+    const key = elevKey();
+    for (const ch of chunks.values()) {
+      if (ch.state !== 'ready' || ch.elevKey === key) continue;
+      paintChunk(ch, 'elev'); kick();
+      scheduleElevation(16);
+      return;
+    }
+    ctx.onElevationRange?.();
   }
 
   // Colour settings that a chunk texture is painted with. The worker paints imagery as hillshade.
@@ -380,14 +402,16 @@ export function createStream(ctx) {
       rgba: d.rgba, tex, mesh: m, opacity: 1, settle: settleStart, imgTex: null, imgMeta: null, imgLoading: false,
     });
     ch.windowPromise = null; // Future LODs reuse H/GX/GY.
+    if (d.czmin < gZmin) gZmin = d.czmin;
+    if (d.czmax > gZmax) gZmax = d.czmax;
+    ch.elevKey = job.elevKey;
     // The colour or sun changed while the worker was painting this chunk.
     if (job.style !== paintStyle()) paintChunk(ch, $('colour').value);
     readyCount++;
     coverageChanged();
     rev++;
     if (settleStart) fading = true;
-    if (d.czmin < gZmin) gZmin = d.czmin;
-    if (d.czmax > gZmax) gZmax = d.czmax;
+    if ($('colour').value === 'elev') scheduleElevation();
     if ($('colour').value === 'img') loadChunkImagery(ch);
     scheduleOverlaySync();
     scheduleStats();
@@ -515,7 +539,7 @@ export function createStream(ctx) {
       const w = ensureWorker();
       const kind = $('colour').value;
       const curvLim = (T && T.curv && T.curv[+$('curvScale').value]?.lim) || 5;
-      inflight.style = paintStyle(); inflight.curvScale = +$('curvScale').value;
+      inflight.style = paintStyle(); inflight.elevKey = elevKey(); inflight.curvScale = +$('curvScale').value;
       w.postMessage({
         op: 'chunk', id: jobId, key: best.key, ix: best.ix, iy: best.iy, x0, y0, size: S, cell, step: jobStep, lod: jobLod,
         z0: T.z0, zmin: gZmin, zmax: gZmax, kind, sun: { az: SUN.az, alt: SUN.alt, multi: SUN.multi },
@@ -762,6 +786,7 @@ export function createStream(ctx) {
     get fading() { return fading; },
     get extent() { return extent; },
     get rev() { return rev; },
+    get elevationRange() { return [gZmin, gZmax]; },
     drawMiniChunks,
     get stats() {
       let hi = 0, lo = 0, tot = 0;
