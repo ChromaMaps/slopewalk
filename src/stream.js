@@ -70,7 +70,7 @@ export function createStream(ctx) {
 
   function pickCellAndStep() {
     const T = getT();
-    const isPub = !!(T && T.isPublic && !getINDEX());
+    const isPub = !!(T && T.isPublic);
     const nat = T ? Math.max(isPub ? 2 : 0.5, T.cell) : 1;
     S = (isPub || nat >= 1.5) ? 500 : 250;
     gridR = PHONE ? 1 : (S >= 500 ? 2 : 3);
@@ -188,28 +188,57 @@ export function createStream(ctx) {
     return uv;
   }
 
-  async function loadChunkImagery(ch) {
-    if (ch.imgLoading || ch.imgTex || ch.epoch !== epoch) return;
+  // Imagery for a full grid is hundreds of tiles. Load two chunks at a time, nearest first,
+  // and use coarser imagery on the outer rings.
+  const IMG_ZOOM = [19, 17, 16], imgQueue = new Set();
+  let imgActive = 0;
+  function loadChunkImagery(ch) {
+    if (ch.imgLoading || ch.epoch !== epoch || (ch.imgTex && ch.imgLod <= ch.lod)) return;
+    imgQueue.add(ch);
+    pumpImagery();
+  }
+  function pumpImagery() {
+    while (imgActive < 2 && imgQueue.size) {
+      const f = focusEN() || [0, 0];
+      let best = null, bestD = Infinity;
+      for (const ch of imgQueue) {
+        if (ch.epoch !== epoch || !ch.mesh || $('colour').value !== 'img') { imgQueue.delete(ch); continue; }
+        const d = Math.hypot(ch.x0 + ch.size / 2 - f[0], ch.y0 + ch.size / 2 - f[1]);
+        if (d < bestD) { best = ch; bestD = d; }
+      }
+      if (!best) return;
+      imgQueue.delete(best);
+      imgActive++;
+      fetchChunkImagery(best).finally(() => { imgActive--; pumpImagery(); });
+    }
+  }
+  async function fetchChunkImagery(ch) {
     ch.imgLoading = true;
+    const lod = ch.lod, stale = () => ch.epoch !== epoch || !ch.mesh;
     try {
-      const img = await fetchImagery({ x0: ch.x0, y0: ch.y0, x1: ch.x0 + ch.size, y1: ch.y0 + ch.size, cell: ch.cell });
-      if (ch.epoch !== epoch || !ch.mesh) return;
+      const img = await fetchImagery({ x0: ch.x0, y0: ch.y0, x1: ch.x0 + ch.size, y1: ch.y0 + ch.size, cell: ch.cell }, null, stale, IMG_ZOOM[lod] || 16);
+      if (!img || stale()) return;
       const tx = dropImage(new THREE.CanvasTexture(img.canvas));
       tx.colorSpace = THREE.SRGBColorSpace; tx.flipY = false; tx.channel = 1;
       tx.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      ch.imgTex = tx;
+      const old = ch.imgTex;
+      ch.imgTex = tx; ch.imgLod = lod;
       ch.imgMeta = { z: img.z, ox: img.ox, oy: img.oy, canvas: { width: img.canvas.width, height: img.canvas.height } };
       ch.mesh.geometry.setAttribute('uv1', new THREE.BufferAttribute(chunkImageryUVs(ch, img), 2).onUpload(dropCPU));
-      if ($('colour').value === 'img') { ch.mesh.material.map = tx; ch.mesh.material.needsUpdate = true; kick(); }
-    } catch (e) { /* keep hillshade fallback */ }
-    finally { ch.imgLoading = false; }
+      if ($('colour').value === 'img' || ch.mesh.material.map === old) { ch.mesh.material.map = tx; ch.mesh.material.needsUpdate = true; kick(); }
+      if (old) old.dispose();
+    } catch (e) { console.warn('chunk imagery', ch.key, e); /* keep hillshade fallback */ }
+    finally {
+      ch.imgLoading = false;
+      if (ch.imgTex && !stale() && ch.lod < ch.imgLod && $('colour').value === 'img') loadChunkImagery(ch);
+    }
   }
 
   function paintChunk(ch, kind) {
     if (!ch || ch.state !== 'ready' || !ch.mesh) return;
     if (kind === 'img') {
-      if (ch.imgTex) { ch.mesh.material.map = ch.imgTex; ch.mesh.material.needsUpdate = true; return; }
       loadChunkImagery(ch);
+      if (ch.imgTex) { ch.mesh.material.map = ch.imgTex; ch.mesh.material.needsUpdate = true; return; }
     }
     const T = getT();
     const kEff = kind === 'img' ? 'hill' : kind;
@@ -310,6 +339,7 @@ export function createStream(ctx) {
       ch.mesh.geometry = g;
       ch.vx = d.vx; ch.vy = d.vy; ch.step = d.step; ch.lod = d.lod || 0; ch.lodPending = false;
       if (ch.imgMeta) g.setAttribute('uv1', new THREE.BufferAttribute(chunkImageryUVs(ch, ch.imgMeta), 2).onUpload(dropCPU));
+      if ($('colour').value === 'img') loadChunkImagery(ch);
       rev++;
       coverageChanged();
       scheduleStats();
@@ -421,7 +451,7 @@ export function createStream(ctx) {
     const x0 = best.ix * S, y0 = best.iy * S;
     const padWin = [x0 - cell * 2, y0 - cell * 2, x0 + S + cell * 2, y0 + S + cell * 2];
     const T0 = getT();
-    const isPub = !!(T0 && T0.isPublic && !getINDEX());
+    const isPub = !!best.pub;
     const hitTiles = isPub || isUpgrade ? [] : tilesIn(...padWin);
     if (!isPub && !isUpgrade && !hitTiles.length) { best.state = 'empty'; pump(); return; }
 
@@ -442,7 +472,7 @@ export function createStream(ctx) {
         // Overlap one likely next window with the current read. Keep mesh jobs
         // serialized, and recheck the camera priority on every pump.
         if (ahead === current) ahead = null;
-        if (!ahead && next?.state === 'queued' && !next.windowPromise) {
+        if (!ahead && next?.pub && next.state === 'queued' && !next.windowPromise) {
           const p = ahead = publicWindow(next);
           const release = () => { if (ahead === p) ahead = null; };
           p.then(release, release);
@@ -518,9 +548,10 @@ export function createStream(ctx) {
             continue;
           }
           const x0 = ix * S, y0 = iy * S;
-          const T0 = getT();
-          const hasCov = (T0 && T0.isPublic && !getINDEX()) ? true : tilesIn(x0, y0, x0 + S, y0 + S).length > 0;
-          chunks.set(k, { ix, iy, key: k, epoch, state: hasCov ? 'queued' : 'empty', lod: wantLod });
+          // Local LiDAR wins. Public HRDEM fills chunks the open folder doesn't cover.
+          const local = tilesIn(x0, y0, x0 + S, y0 + S).length > 0, pub = !local && !!loadPublicChunk;
+          const hasCov = local || pub;
+          chunks.set(k, { ix, iy, key: k, epoch, pub, state: hasCov ? 'queued' : 'empty', lod: wantLod });
           if (hasCov) { rev++; changed = true; }
         }
       }
@@ -667,7 +698,7 @@ export function createStream(ctx) {
       return;
     }
     const T = getT();
-    if (T && T.auto && getINDEX()) {
+    if (streaming()) {
       onTerrainLoaded();
       toast(`Streaming terrain on (${S} m chunks)`, 1800);
     } else {

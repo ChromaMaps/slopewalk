@@ -38,9 +38,23 @@ export function createLidar2D(ctx) {
       }
       return entry;
     }
+    // Public HRDEM fills whatever the open folder doesn't cover. Skip it when local tiles fill the view.
+    function wantPublic() {
+      if (!getINDEX()) return true;
+      const sz = map.getSize(), G = 8;
+      for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) {
+        const q = map.containerPointToLatLng([sz.x * i / G, sz.y * j / G]), [E, N] = utm(q.lat, q.lng);
+        if (!tilesIn(E, N, E + 0.01, N + 0.01).length) return true;
+      }
+      return false;
+    }
+    function syncPublic() {
+      if (!PUB_LIDAR) return;
+      const want = on && wantPublic();
+      if (PUB_LIDAR.on !== want) PUB_LIDAR.setOn(want);
+    }
     function syncAlpha() {
-      const pub = on && !getINDEX() && !!PUB_LIDAR;
-      if (cv) cv.style.opacity = on && !pub ? String(alpha) : '0';
+      if (cv) cv.style.opacity = on && getINDEX() ? String(alpha) : '0';
       if (PUB_LIDAR) PUB_LIDAR.setAlpha(alpha);
       document.body.classList.toggle('lidarBlend', on && alpha < 0.99);
     }
@@ -62,13 +76,12 @@ export function createLidar2D(ctx) {
           return { z, slope, aspect, hiRes: true, cell: T.cell };
         }
       }
-      if (!getINDEX()) {
-        if (PUB_LIDAR && PUB_LIDAR.on) {
-          const [lat, lon] = ll(E, N);
-          return PUB_LIDAR.sampleLatLng(lat, lon);
-        }
-        return null;
-      }
+      const pubSample = () => {
+        if (!PUB_LIDAR || !PUB_LIDAR.on) return null;
+        const [lat, lon] = ll(E, N);
+        return PUB_LIDAR.sampleLatLng(lat, lon);
+      };
+      if (!getINDEX()) return pubSample();
       const cand = tilesIn(E, N, E, N);
       if (HI2D) {
         for (const t of cand) {
@@ -76,6 +89,7 @@ export function createLidar2D(ctx) {
           if (hi) return hi;
         }
       }
+      if (!cand.length) return pubSample();
       if (!srcs.size) return null;
       for (const t of cand) {
         const hit = srcs.get(t);
@@ -181,7 +195,7 @@ export function createLidar2D(ctx) {
     });
     function mount() {
       if (pane) return;
-      pane = map.createPane('lidarPane'); pane.style.zIndex = 250; pane.style.pointerEvents = 'none';
+      pane = map.createPane('lidarPane'); pane.style.zIndex = 251; pane.style.pointerEvents = 'none';
       cv = document.createElement('canvas'); cv.id = 'lmapCv'; cv.className = 'leaflet-zoom-animated'; cv.style.cssText = 'position:absolute;opacity:0;transition:opacity .25s'; pane.appendChild(cv); gctx = cv.getContext('2d');
       map.on('zoomanim', e => {
         if (!on) return;
@@ -201,6 +215,7 @@ export function createLidar2D(ctx) {
       map.on('resize viewreset', () => { if (!zooming) redraw(); });
       map.on('moveend', () => {
         if (!on) return;
+        syncPublic();
         redraw();
         gatherGen++;
         scheduleGather(160);
@@ -238,7 +253,11 @@ export function createLidar2D(ctx) {
         else if (!loaded || loaded.key !== key) {
           freeLoaded();
           let tx; try { tx = makeTexture(kind); } catch (e) { console.warn('lidar map colour', kind, e); tx = makeTexture('hill'); }
-          loaded = { key, cv: tx.image, ...cornersOf(T.x0, T.y0, T.x1, T.y1) };
+          // makeTexture returns raw pixels ({data,width,height}); drawImage needs a canvas
+          const im = tx.image, lcv = document.createElement('canvas');
+          lcv.width = im.width; lcv.height = im.height;
+          lcv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.data.buffer, im.data.byteOffset, im.data.length), im.width, im.height), 0, 0);
+          loaded = { key, cv: lcv, ...cornersOf(T.x0, T.y0, T.x1, T.y1) };
           tx.dispose();
         }
         const wantSlope = kind === 'slope' && typeof MAP2D.ovPreShadeSlope === 'function';
@@ -404,7 +423,7 @@ export function createLidar2D(ctx) {
       mount(); clearTimeout(shrinkT);
       on = v; cv.style.transition = instant ? 'none' : 'opacity .25s'; document.body.classList.toggle('lidarMap', v);
       const pub = v && !getINDEX();
-      if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(v); PUB_LIDAR.setOn(pub); }
+      if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(v); PUB_LIDAR.setOn(v && wantPublic()); }
       syncAlpha();
       covVis();
       if (map.boxZoom) { if (v) map.boxZoom.disable(); else map.boxZoom.enable(); }
@@ -423,7 +442,7 @@ export function createLidar2D(ctx) {
       if (v) {
         updateScale();
         if (!pub) { draw(); gather().catch(e => console.warn('lidar map', e)); setTimeout(redraw, 300); }
-        else if (PUB_LIDAR) PUB_LIDAR.refresh();
+        if (PUB_LIDAR && PUB_LIDAR.on) PUB_LIDAR.refresh();
       }
       if (instant) requestAnimationFrame(() => { if (cv) cv.style.transition = 'opacity .25s'; });
     }
@@ -435,9 +454,9 @@ export function createLidar2D(ctx) {
         freeLoaded();
         if (!on) return;
         const pub = !getINDEX();
-        if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(on); PUB_LIDAR.setOn(pub); }
+        if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(on); PUB_LIDAR.setOn(wantPublic()); PUB_LIDAR.refresh(); }
         syncAlpha();
-        if (pub) { if (PUB_LIDAR) PUB_LIDAR.refresh(); return; }
+        if (pub) return;
         gatherGen++; scheduleGather(0);
       },
     };

@@ -514,14 +514,14 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CREW } from './src/crew.js';
 import { swimPose } from './src/swim.js';
-import { createLidar2D } from './src/lidar2d.js';
+import { createLidar2D } from './src/lidar2d.js?public=2';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=5';
 import { createAlbertaInfra } from './src/ab-infra.js?qa=6';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
-import { createStream } from './src/stream.js?geometry=4';
+import { createStream } from './src/stream.js?geometry=5';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
 var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRORS, SLING, RADIO;   // hoisted module bindings (no TDZ when referenced by earlier callbacks or startup hooks)
 // ======================================================================
@@ -3885,12 +3885,14 @@ async function fetchImageryAtZoom(latN, latS, lonW, lonE, z, baseCv, baseMeta) {
   return { canvas: cv, z, ox: tx0 * 256, oy: ty0 * 256, failed, n: coords.length };
 }
 
-async function fetchImagery(t, onPreview) {
+// `stale` says when the caller no longer wants the result. Streamed chunks pass their own test:
+// their box is never the active terrain T, so the default would always discard their imagery.
+async function fetchImagery(t, onPreview, stale = () => T !== t, maxZ = 19) {
   const corners = [ll(t.x0, t.y0), ll(t.x1, t.y0), ll(t.x1, t.y1), ll(t.x0, t.y1)];
   const lats = corners.map(c => c[0]), lons = corners.map(c => c[1]);
   const latN = Math.max(...lats), latS = Math.min(...lats), lonW = Math.min(...lons), lonE = Math.max(...lons);
   // finest zoom (≤19) that keeps the mosaic under IMG_MAX_PX and close to the DEM grid resolution
-  let z = 19;
+  let z = maxZ;
   for (; z > 10; z--) {
     const [x0, y0] = mercPx(latN, lonW, z), [x1, y1] = mercPx(latS, lonE, z);
     const mpp = (t.x1 - t.x0) / (x1 - x0);
@@ -3904,11 +3906,11 @@ async function fetchImagery(t, onPreview) {
     const zPrev = Math.max(12, z - 2);
     try {
       prev = await fetchImageryAtZoom(latN, latS, lonW, lonE, zPrev);
-      if (T !== t) return prev;
+      if (stale()) return prev;
       onPreview(prev);
     } catch (e) { prev = null; }
   }
-  if (T !== t) return prev;
+  if (stale()) return prev;
   return fetchImageryAtZoom(latN, latS, lonW, lonE, z, prev && prev.canvas, prev);
 }
 

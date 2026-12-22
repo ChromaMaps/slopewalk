@@ -328,3 +328,29 @@ test('a missing binary terrain frame times out without freezing the room',()=>{
   MP.leave(true);
   assert.equal(timers.size,0);
 });
+
+test('imagery for a streamed chunk is returned even though its box is not the active terrain', async () => {
+  const zooms = [];
+  const api = fixture(section(html,'async function fetchImagery(t','// per-vertex UVs into the mercator mosaic'),
+    'fetchImagery',{
+      T:{}, IMG_MAX_PX:4096, ll:(e,n)=>[n/111000,e/111000],
+      mercPx:(lat,lon,z)=>[(lon+180)/360*256*2**z,(90-lat)/180*256*2**z],
+      fetchImageryAtZoom:async (a,b,c,d,z) => { zooms.push(z); return {z}; }
+    });
+  const chunk = {x0:0,y0:0,x1:250,y1:250,cell:1};
+  assert.ok(await api.fetchImagery(chunk,null,()=>false,16));
+  assert.ok(zooms.every(z => z <= 16));
+  assert.equal(await api.fetchImagery(chunk,null,()=>true),null);
+});
+
+test('2D LiDAR draws loaded terrain from a canvas and keeps public HRDEM where local tiles are missing', () => {
+  const lidar = read('src/lidar2d.js');
+  assert.doesNotMatch(lidar,/cv: tx\.image/);
+  const view = (index,hit) => fixture(section(lidar,'    function wantPublic() {','    function syncPublic() {'),'wantPublic',{
+    getINDEX:()=>index, utm:(a,b)=>[b,a], tilesIn:e=>hit(e) ? [1] : [],
+    map:{getSize:()=>({x:80,y:80}),containerPointToLatLng:([x,y])=>({lat:y,lng:x})}
+  }).wantPublic();
+  assert.equal(view(null,()=>true),true);
+  assert.equal(view({},()=>true),false);
+  assert.equal(view({},e=>e<40),true);
+});
