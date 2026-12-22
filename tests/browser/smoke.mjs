@@ -122,7 +122,7 @@ await check('Turning the 2D LiDAR map off and on during loading still loads ever
   assert.ok(before < n, 'Every tile was already loaded, so this check proves nothing');
   await page.waitForFunction(() => window.__reads > 0);
   await page.evaluate(() => { const L = window.__slopeWalk.LMAP; L.setOn(false); L.setOn(true, true); window.__release(); });
-  await page.waitForTimeout(3000);
+  await page.waitForFunction(k => window.__slopeWalk.LMAP.n === k, n, { timeout: 15000 }).catch(() => {});
   assert.equal(await page.evaluate(() => window.__slopeWalk.LMAP.n), n, 'Tiles are missing until the map is moved');
 });
 
@@ -152,6 +152,84 @@ await check('A sun change in 2D slope view does not shade tiles outside the scre
     }, 1500));
   }, [AREA.x0, AREA.y0, AREA.tile]);
   assert.equal(outside, 0, outside + ' tiles outside the screen were shaded');
+});
+
+// Playwright turns off the browser's real Back cache, so send the same events the browser sends.
+const leaveAndReturn = () => {
+  dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+};
+
+await check('Streaming continues after returning with the Back button', { stream: true }, async ({ page }) => {
+  await app.openFiles(page);
+  await page.evaluate(`(() => {
+    const post = Worker.prototype.postMessage, leave = ${leaveAndReturn};
+    Worker.prototype.postMessage = function (m, ...rest) {
+      post.call(this, m, ...rest);
+      if (window.__left || m?.op !== 'chunk') return;
+      window.__left = true; leave();
+    };
+  })()`);
+  await app.loadArea(page);
+  await page.waitForFunction(() => window.__left && window.__slopeWalk.STREAM.stats.ready >= 9, null, { timeout: 25000 });
+});
+
+await check('The 2D LiDAR map is still drawn after returning with the Back button', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.lidarMap(page);
+  await page.waitForTimeout(600);
+  const before = await page.evaluate(() => window.__slopeWalk.LMAP.n);
+  await page.evaluate(leaveAndReturn);
+  await page.waitForTimeout(600);
+  const s = await page.evaluate(() => ({ n: window.__slopeWalk.LMAP.n, width: document.getElementById('lmapCv').width }));
+  assert.equal(s.n, before); assert.ok(s.width > 0, 'The LiDAR canvas is empty');
+});
+
+await check('A wide 2D view loads more than 160 tiles without moving the map', {}, async ({ page }) => {
+  await app.openFiles(page);
+  // Index the same synthetic file as 196 small tiles. The file picker itself accepts only 16.
+  await page.evaluate(([x, y]) => {
+    const { INDEX } = window.__slopeWalk, src = INDEX.tiles[0], tiles = [];
+    for (let j = 0; j < 14; j++) for (let i = 0; i < 14; i++) {
+      const x0 = x + i * 70, y0 = y + j * 70;
+      tiles.push({ name: src.name, path: `small_${i}_${j}.asc`, getFile: src.getFile, x0, y0, x1: x0 + 70, y1: y0 + 70 });
+    }
+    INDEX.tiles = tiles; INDEX.grid.clear(); INDEX.grid.set(x / 1000 + ',' + y / 1000, tiles);
+    document.getElementById('bigBtn').click();
+  }, [AREA.x0, AREA.y0]);
+  await wholeFolder(page);
+  await app.lidarMap(page);
+  await page.waitForFunction(() => !window.__slopeWalk.LMAP.busy, null, { timeout: 60000 });
+  await page.waitForTimeout(1500);
+  await page.waitForFunction(() => !window.__slopeWalk.LMAP.busy, null, { timeout: 60000 });
+  assert.equal(await page.evaluate(() => window.__slopeWalk.LMAP.n), 196);
+});
+
+await check('Streamed elevation colours match between neighbouring chunks, and the legend agrees', { stream: true }, async ({ page }) => {
+  await app.openFiles(page);
+  await app.colour(page, 'elev');
+  await app.loadArea(page, 60);   // a small area has a narrow height range, which the chunks then widen
+  await page.waitForFunction(() => window.__slopeWalk.STREAM.stats.ready >= 14, null, { timeout: 60000 });
+  await page.waitForTimeout(3000);
+  const s = await page.evaluate(([x, y, size]) => {
+    const { STREAM, T } = window.__slopeWalk, at = new Map(), S = STREAM.stats.size;
+    for (const m of STREAM.group.children) {
+      const e = m.position.x + T.cx, n = T.cy - m.position.z;
+      if (e > x && e < x + size && n > y && n < y + size) at.set(Math.round(e) + ',' + Math.round(n), m.material.map.image);
+    }
+    let worst = 0, pairs = 0;
+    for (const [k, a] of at) {
+      const [e, n] = k.split(',').map(Number), b = at.get(e + S + ',' + n);
+      if (!b) continue;
+      pairs++;
+      for (let r = 5; r < a.height - 5; r += 10) for (let c = 0; c < 3; c++)
+        worst = Math.max(worst, Math.abs(a.data[(r * a.width + a.width - 1) * 4 + c] - b.data[r * b.width * 4 + c]));
+    }
+    return { worst, pairs, legend: document.getElementById('legend').textContent, range: STREAM.elevationRange };
+  }, [AREA.x0, AREA.y0, AREA.size]);
+  assert.ok(s.pairs > 3);
+  assert.ok(s.worst <= 4, `Colours differ by up to ${s.worst} of 255 along a shared edge`);
+  for (const z of s.range) assert.ok(s.legend.includes(z.toFixed(1)), 'The legend shows another range: ' + s.legend);
 });
 
 await app.stop();

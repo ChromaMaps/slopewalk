@@ -354,3 +354,18 @@ test('2D LiDAR draws loaded terrain from a canvas and keeps public HRDEM where l
   assert.equal(view({},()=>true),false);
   assert.equal(view({},e=>e<40),true);
 });
+
+test('streamed chunks use the same slope and elevation colours as the app legend', () => {
+  const table = (source, name) => new Function('return '+new RegExp('const '+name+' = (\\[[\\s\\S]*?\\]);').exec(source)[1])();
+  assert.deepEqual(table(worker,'ELEV_RAMP'), table(html,'ELEV_RAMP'));
+  assert.deepEqual(table(worker,'SLOPE_RGB'), table(html,'SLOPE_CLASSES').map(c => c[2]));
+});
+
+test('the 2D map falls back to the LiDAR file when browser storage never answers', async () => {
+  let asked = 0;
+  const {storedOverview} = fixture(section(html,'let ovStoreStalled', 'async function decodeOvHeights('), 'storedOverview',
+    {kv:{get:() => { asked++; return new Promise(() => {}); }}});
+  assert.equal(await storedOverview('a'), null);
+  assert.equal(await storedOverview('b'), null);
+  assert.equal(asked, 1);
+});

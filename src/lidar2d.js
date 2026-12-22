@@ -271,12 +271,16 @@ export function createLidar2D(ctx) {
         const xs = cs.map(q => q[0]), ys = cs.map(q => q[1]);
         const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
         const visAll = tilesIn(x0, y0, x1, y1).sort((a, b) => Math.hypot((a.x0 + a.x1) / 2 - E, (a.y0 + a.y1) / 2 - N) - Math.hypot((b.x0 + b.x1) / 2 - E, (b.y0 + b.y1) / 2 - N));
-        const list = visAll.filter(t => {
+        // Load every tile in view, nearest first, up to what the tile cache can hold.
+        const list = visAll.slice(0, SRCS_MAX).filter(t => {
           const s = srcs.get(t);
-          if (!s) return true;
+          if (!s || !s.r.cv.width) return true;   // never loaded, or freed by the overview cache
+          // Mark it as recently used in both caches, so loading the rest cannot push it out.
+          srcs.delete(t); srcs.set(t, s);
+          MAP2D.ovRaster(t).catch(() => {});
           if (wantSlope) return !(s.r && s.r.slopeCv && s.r.slopeCv.width > 0 && s.r.slopeSunKey === curSun);
           return !!(curSun && s.r && s.r.sunKey !== curSun);
-        }).slice(0, PHONE ? 60 : 160);
+        });
         // 6-way concurrent tile overview + off-thread Sun/Slope re-shading with viewport-aware cancellation
         let next = 0, lastPaint = 0;
         const conc = Math.min(PHONE ? 4 : 6, list.length);
@@ -285,7 +289,7 @@ export function createLidar2D(ctx) {
             const tile = list[next++];
             try {
               let s = srcs.get(tile);
-              if (!s) {
+              if (!s || !s.r.cv.width) {
                 const r = await MAP2D.ovRaster(tile);
                 if (getINDEX() !== INDEX) continue;
                 s = putSrc(tile, r);
@@ -457,7 +461,7 @@ export function createLidar2D(ctx) {
       }
       if (instant) requestAnimationFrame(() => { if (cv) cv.style.transition = 'opacity .25s'; });
     }
-    addEventListener('pagehide', () => { clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); if (cv) { cv.width = 0; cv.height = 0; } });
+    addEventListener('pagehide', e => { if (e.persisted) return; clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); if (cv) { cv.width = 0; cv.height = 0; } });
     return {
       setOn, setAlpha, sampleAt, updateScale, photos,
       get alpha() { return alpha; }, get on() { return on; }, get n() { return srcs.size; }, get busy() { return building; },

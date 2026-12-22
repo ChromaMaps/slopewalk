@@ -8,8 +8,9 @@ try {
   geoReady = typeof GeoTIFF !== 'undefined';
 } catch (err) { geoErr = String(err.message || err); }
 
-const SLOPE_RGB = [[102, 168, 92], [176, 198, 86], [234, 198, 72], [232, 134, 62], [204, 64, 58]];
-const ELEV_RAMP = [[0, [56, 114, 152]], [0.25, [92, 154, 118]], [0.5, [196, 188, 122]], [0.75, [174, 128, 92]], [1, [238, 236, 234]]];
+// Keep these colours equal to SLOPE_CLASSES and ELEV_RAMP in index.html, which repaints chunks and draws the legend.
+const SLOPE_RGB = [[86, 160, 90], [214, 206, 90], [232, 150, 60], [208, 64, 52], [128, 50, 140]];
+const ELEV_RAMP = [[0, [38, 94, 64]], [0.25, [94, 140, 72]], [0.5, [196, 184, 112]], [0.75, [160, 110, 70]], [1, [240, 236, 230]]];
 const ELEV_LUT = Array.from({ length: 256 }, (_, k) => {
   const t = k / 255; let a = ELEV_RAMP[0], b = ELEV_RAMP[ELEV_RAMP.length - 1];
   for (let j = 0; j < ELEV_RAMP.length - 1; j++) if (t >= ELEV_RAMP[j][0] && t <= ELEV_RAMP[j + 1][0]) { a = ELEV_RAMP[j]; b = ELEV_RAMP[j + 1]; break; }

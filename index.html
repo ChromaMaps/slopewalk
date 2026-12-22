@@ -514,14 +514,14 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CREW } from './src/crew.js';
 import { swimPose } from './src/swim.js';
-import { createLidar2D } from './src/lidar2d.js?public=3';
+import { createLidar2D } from './src/lidar2d.js?public=4';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=5';
 import { createAlbertaInfra } from './src/ab-infra.js?qa=6';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
-import { createStream } from './src/stream.js?geometry=6';
+import { createStream } from './src/stream.js?geometry=7';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
 var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRORS, SLING, RADIO;   // hoisted module bindings (no TDZ when referenced by earlier callbacks or startup hooks)
 // ======================================================================
@@ -781,7 +781,8 @@ async function readRastersFast(img, opts) {
   }
   return img.readRasters(opts);
 }
-addEventListener('pagehide', () => { try { _tiffPool && _tiffPool.destroy && _tiffPool.destroy(); } catch (e) {} });
+// Pages kept for the Back button (persisted) resume as they were, so keep their workers.
+addEventListener('pagehide', e => { if (e.persisted) return; try { _tiffPool && _tiffPool.destroy && _tiffPool.destroy(); } catch (e) {} });
 
 async function readHeader(e) {
   const file = await e.getFile();
@@ -2049,9 +2050,10 @@ function renderLegend(kind) {
       SLOPE_CLASSES.map(c => `<div class="lr"><i style="background:rgb(${c[2]})"></i>${c[3]}</div>`).join('');
     L.style.display = 'block';
   } else if (kind === 'elev') {
+    const [lo, hi] = typeof STREAM !== 'undefined' && STREAM && STREAM.active ? STREAM.elevationRange : [T.zmin, T.zmax];
     L.innerHTML = `<div class="k" style="margin-bottom:4px">Elevation (m)</div>
       <div style="width:150px;height:10px;border-radius:3px;background:linear-gradient(90deg,${ELEV_RAMP.map(r => `rgb(${r[1]})`).join(',')})"></div>
-      <div style="display:flex;justify-content:space-between;font-size:11px" class="k"><span>${T.zmin.toFixed(1)}</span><span>${T.zmax.toFixed(1)}</span></div>`;
+      <div style="display:flex;justify-content:space-between;font-size:11px" class="k"><span>${lo.toFixed(1)}</span><span>${hi.toFixed(1)}</span></div>`;
     L.style.display = 'block';
   } else if (kind === 'curv') {
     const c = T.curv[+$('curvScale').value];
@@ -2546,7 +2548,7 @@ const CHG = (() => {
     }
     return chgW || null;
   }
-  addEventListener('pagehide', () => { try { chgW && chgW.terminate && chgW.terminate(); } catch (e) {} chgW = null; });
+  addEventListener('pagehide', e => { if (e.persisted) return; try { chgW && chgW.terminate && chgW.terminate(); } catch (e) {} chgW = null; });
   async function coregAsync(A, B, D0, nx, ny, cell, transferAB = false) {
     const w = getChgWorker();
     if (!w) return coreg(A, B, D0, nx, ny, cell);
@@ -5343,6 +5345,7 @@ STREAM = createStream({
   getMode: () => mode, getVex: () => vex, getTruck: () => truck, getHeli: () => heli,
   getSITES: () => SITES, getLoading: () => loading,
   onCoverage: () => AB_INFRA.onCoverage(),
+  onElevationRange: () => renderLegend('elev'),
   getINSTR: () => INSTR, getPHOTOS: () => PHOTOS, getWORK_EPSG: () => WORK_EPSG,
 });
 
@@ -10345,7 +10348,7 @@ const MAP2D = (() => {
     }
     return ovWorker || null;
   }
-  addEventListener('pagehide', () => { try { ovWorker && ovWorker.terminate && ovWorker.terminate(); } catch (e) {} ovWorker = null; });
+  addEventListener('pagehide', e => { if (e.persisted) return; try { ovWorker && ovWorker.terminate && ovWorker.terminate(); } catch (e) {} ovWorker = null; });
   function shadeInWorker(payload, transfer = false) {
     const w = getOvWorker();
     if (!w) return Promise.resolve(null);
@@ -10455,11 +10458,20 @@ const MAP2D = (() => {
     return null;
   }
   // Decode compact overview heights (shared by primary ovRaster & comparison ovHeightsCmp, with IndexedDB + non-COG fast paths)
+  // Stored overviews only save decoding time. Browser storage can stall, so after 1.5 s without
+  // an answer read the LiDAR files instead, and stop asking storage until the page is reloaded.
+  let ovStoreStalled = false;
+  function storedOverview(key) {
+    if (ovStoreStalled) return null;
+    let timer;
+    const late = new Promise(res => { timer = setTimeout(() => { ovStoreStalled = true; res(null); }, 1500); });
+    return Promise.race([kv.get(key), late]).finally(() => clearTimeout(timer));
+  }
   async function decodeOvHeights(t, keyPref) {
     const w = t.x1 - t.x0, h = t.y1 - t.y0;
     const file = await t.getFile();
     const idbKey = keyPref + JSON.stringify([t.path || t.name, file.size, file.lastModified, t.x0, t.y0, w, h]);
-    const cached = file.lastModified ? await kv.get(idbKey) : null;
+    const cached = file.lastModified ? await storedOverview(idbKey) : null;
     if (cached && (cached.q || cached.d) && cached.sw && cached.sh) {
       const d = unpackOvData(cached);
       if (d) {

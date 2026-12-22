@@ -501,7 +501,7 @@ export function createChg2D(ctx) {
     return null;
   }
 
-  addEventListener('pagehide', clear);
+  addEventListener('pagehide', e => { if (!e.persisted) clear(); });
 
   return {
     ensureTile, getCanvas, needsWork, clear, sampleAt, sampleAtXY, syncSig,
