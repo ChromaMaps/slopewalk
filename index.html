@@ -10458,9 +10458,18 @@ const MAP2D = (() => {
   // Decode compact overview heights (shared by primary ovRaster & comparison ovHeightsCmp, with IndexedDB + non-COG fast paths)
   async function decodeOvHeights(t, keyPref) {
     const w = t.x1 - t.x0, h = t.y1 - t.y0;
+  // Stored overviews only save decoding time. Browser storage can stall, so after 1.5 s without
+  // an answer read the LiDAR files instead, and stop asking storage until the page is reloaded.
+  let ovStoreStalled = false;
+  function storedOverview(key) {
+    if (ovStoreStalled) return null;
+    let timer;
+    const late = new Promise(res => { timer = setTimeout(() => { ovStoreStalled = true; res(null); }, 1500); });
+    return Promise.race([kv.get(key), late]).finally(() => clearTimeout(timer));
+  }
     const file = await t.getFile();
     const idbKey = keyPref + JSON.stringify([t.path || t.name, file.size, file.lastModified, t.x0, t.y0, w, h]);
-    const cached = file.lastModified ? await kv.get(idbKey) : null;
+    const cached = file.lastModified ? await storedOverview(idbKey) : null;
     if (cached && (cached.q || cached.d) && cached.sw && cached.sh) {
       const d = unpackOvData(cached);
       if (d) {
