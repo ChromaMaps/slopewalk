@@ -243,7 +243,10 @@ export function createLidar2D(ctx) {
 
     async function gather() {
       const INDEX = getINDEX(), T = getT();
-      if (!INDEX || building) return; building = true;
+      if (!INDEX) return;
+      // A cancelled run may still be finishing. Ask it to start again when it ends.
+      if (building) { dirty = true; return; }
+      building = true;
       const myGen = ++gatherGen;
       if (idxFor !== INDEX) { srcs.clear(); if (CHG2D) CHG2D.clear(); if (HI2D) HI2D.clear(); idxFor = INDEX; }
       try {
