@@ -310,6 +310,11 @@ export function createStream(ctx) {
     }, 100);
   }
 
+  // Colour settings that a chunk texture is painted with. The worker paints imagery as hillshade.
+  function paintStyle() {
+    const k = $('colour').value;
+    return [k === 'img' ? 'hill' : k, SUN.az, SUN.alt, SUN.multi, k === 'curv' ? $('curvScale').value : ''].join('/');
+  }
   function onWorkerMsg(d) {
     if (!inflight || inflight.id !== d.id) return;
     const job = inflight; inflight = null;
@@ -371,10 +376,12 @@ export function createStream(ctx) {
     Object.assign(ch, {
       state: 'ready', x0: d.x0, y0: d.y0, size: d.size, cell: d.cell, N: d.N, nx: d.nx, ny: d.ny,
       vx: d.vx, vy: d.vy, step: d.step, lod: d.lod || 0, lodPending: false, cx: d.cx, cy: d.cy,
-      H: d.H, GX: d.GX, GY: d.GY, C: d.C || null, curvScale: d.C ? +$('curvScale').value : 0,
+      H: d.H, GX: d.GX, GY: d.GY, C: d.C || null, curvScale: d.C ? job.curvScale : 0,
       rgba: d.rgba, tex, mesh: m, opacity: 1, settle: settleStart, imgTex: null, imgMeta: null, imgLoading: false,
     });
     ch.windowPromise = null; // Future LODs reuse H/GX/GY.
+    // The colour or sun changed while the worker was painting this chunk.
+    if (job.style !== paintStyle()) paintChunk(ch, $('colour').value);
     readyCount++;
     coverageChanged();
     rev++;
@@ -508,6 +515,7 @@ export function createStream(ctx) {
       const w = ensureWorker();
       const kind = $('colour').value;
       const curvLim = (T && T.curv && T.curv[+$('curvScale').value]?.lim) || 5;
+      inflight.style = paintStyle(); inflight.curvScale = +$('curvScale').value;
       w.postMessage({
         op: 'chunk', id: jobId, key: best.key, ix: best.ix, iy: best.iy, x0, y0, size: S, cell, step: jobStep, lod: jobLod,
         z0: T.z0, zmin: gZmin, zmax: gZmax, kind, sun: { az: SUN.az, alt: SUN.alt, multi: SUN.multi },
