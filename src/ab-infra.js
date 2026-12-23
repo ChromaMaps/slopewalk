@@ -5,8 +5,7 @@
 //  + LiDAR Thalweg Snap (slides 3D creeks into the true LiDAR gully bottom)
 //  Substance colors & water styling matched directly to Terraform.
 // ======================================================================
-import { readRange } from './read-range.js';
-import { SiteLine, siteLayers } from './site-geom.js?v=1';
+import { SiteLine, lineBatch } from './site-geom.js?v=2';
 
 const PIPELINES_MANIFEST = 'https://chromamaps.github.io/terraform/data/pipelines.json';
 const AB_HYDRO = 'https://geospatial.alberta.ca/titan/rest/services/environment/base_water_feature/MapServer';
@@ -51,39 +50,29 @@ function pipeColorInt(p) {
   return 0xe8793a;
 }
 
-class ChunkedSource {
-  constructor(key, parts) {
-    this.key = key;
-    this.parts = [];
-    let start = 0;
-    for (const p of parts) {
-      this.parts.push({ url: p.url, start, end: start + p.size });
-      start += p.size;
-    }
-    this.total = start;
-  }
-  static async open(manifestUrl) {
-    const r = await fetch(manifestUrl, { signal: AbortSignal.timeout(12000) });
-    if (!r.ok) throw new Error(`AER pipelines manifest HTTP ${r.status}`);
-    const m = await r.json();
-    const base = new URL(manifestUrl);
-    return new ChunkedSource(manifestUrl, m.parts.map(p => ({ url: new URL(p.url, base).href, size: p.size })));
-  }
-  getKey() { return this.key; }
-  async getBytes(offset, length, signal) {
-    if (!length || offset >= this.total) return { data: new ArrayBuffer(0) };
-    const end = Math.min(offset + length, this.total);
-    const out = new Uint8Array(Math.max(0, end - offset));
-    await Promise.all(this.parts.filter(p => p.end > offset && p.start < end).map(async p => {
-      const a = Math.max(offset, p.start) - p.start;
-      const b = Math.min(end, p.end) - p.start;
-      const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000);
-      const r = await fetch(p.url, { headers: { Range: `bytes=${a}-${b - 1}` }, signal: sig });
-      const buf = await readRange(r, a, b - a);
-      out.set(new Uint8Array(buf), p.start + a - offset);
-    }));
-    return { data: out.buffer };
-  }
+// The pipeline archive is read in a worker. The page reads it itself only where module workers are missing.
+function pipeReader() {
+  let worker = null, here = null, n = 0;
+  const jobs = new Map();
+  const local = () => here ||= import('./pipe-tiles.js?v=1').then(m => m.pipeTiles(PIPELINES_MANIFEST));
+  try {
+    worker = new Worker(new URL('./pipe-worker.js?v=1', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j.fail(Error(data.error)) : j.done(data.out); };
+    worker.onerror = () => {
+      worker = null;
+      for (const j of jobs.values()) local().then(t => t[j.call](...j.args)).then(j.done, j.fail);
+      jobs.clear();
+    };
+  } catch (err) { worker = null; }
+  return (call, ...args) => {
+    if (!worker) return local().then(t => t[call](...args));
+    return new Promise((done, fail) => { jobs.set(++n, { done, fail, call, args }); worker.postMessage({ id: n, manifest: PIPELINES_MANIFEST, call, args }); });
+  };
+}
+// A line from a pipeline tile. Most are only drawn, so its coordinate pairs are made when something asks for them.
+class TileLine {
+  constructor(geom, props) { this.geom = geom; this.props = props; }
+  get coords() { return this.geom.lonlat; }
 }
 
 export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getVex, ll }) {
@@ -99,6 +88,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   const pipeRenderer = L.canvas({ pane: 'abPipePane', padding: 0.3 });
   const hydroGroup = L.layerGroup();
   const pipeGroup = L.layerGroup();
+  const batch = lineBatch(L), lineGeoms = new WeakMap();
   const hiGroup = L.layerGroup().addTo(map);
   let idArmed = false;
 
@@ -154,9 +144,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     note: '',
   };
 
-  let depsPromise = null;
-  let pmPromise = null;
-  let pmHeader = null;
+  let ask = null, archive = null;
   const tileCache = new Map();
   const hydroCache = new Map();
   const bcPipeCache = new Map();
@@ -171,35 +159,16 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     while (m.size > max) m.delete(m.keys().next().value);
   }
 
-  async function loadDeps() {
-    if (!depsPromise) {
-      depsPromise = Promise.all([
-        import('https://cdn.jsdelivr.net/npm/pmtiles@4.3.0/+esm'),
-        import('https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@2.0.3/+esm'),
-        import('https://cdn.jsdelivr.net/npm/pbf@4.0.1/+esm'),
-      ]).then(([pm, vt, pbf]) => ({ PMTiles: pm.PMTiles, VectorTile: vt.VectorTile, Pbf: pbf.default || pbf })).catch(err => { depsPromise = null; throw err; });
-    }
-    return depsPromise;
-  }
-
-  async function getPMTiles() {
-    if (!pmPromise) {
-      pmPromise = (async () => {
-        const [{ PMTiles }, src] = await Promise.all([loadDeps(), ChunkedSource.open(PIPELINES_MANIFEST)]);
-        const pm = new PMTiles(src);
-        pmHeader = await pm.getHeader();
-        // Metadata only populates filter choices. Start tile reads immediately.
-        pm.getMetadata().then(meta => {
-          const attrs = meta?.tilestats?.layers?.[0]?.attributes || [];
-          const sts = (attrs.find(a => a.attribute === 'st')?.values || []).filter(Boolean).sort();
-          const subs = attrs.find(a => a.attribute === 'sub')?.values || [];
-          state.statuses = [...new Set([...state.statuses, ...sts])].sort();
-          state.substances = [...new Set([...state.substances, ...subs.filter(Boolean)])].sort();
-        }).catch(() => {});
-        return pm;
-      })().catch(err => { pmPromise = null; throw err; });
-    }
-    return pmPromise;
+  async function openPipes() {
+    ask ||= pipeReader();
+    return archive ||= ask('info').then(info => {
+      // Start tile reads at once. These only fill the filter choices.
+      ask('filters').then(f => {
+        state.statuses = [...new Set([...state.statuses, ...f.statuses])].sort();
+        state.substances = [...new Set([...state.substances, ...f.substances])].sort();
+      }).catch(() => {});
+      return info;
+    }).catch(err => { archive = null; throw err; });
   }
 
   function tileCoordsFor(w, s, e, n, z) {
@@ -218,31 +187,17 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     return out;
   }
 
-  async function fetchPipeTile(pm, z, x, y) {
+  async function fetchPipeTile(z, x, y) {
     const key = `${z}/${x}/${y}`;
     if (tileCache.has(key)) return tileCache.get(key);
-    const p = (async () => {
-      const { VectorTile, Pbf } = await loadDeps();
-      const r = await pm.getZxy(z, x, y);   // network errors throw and are not cached (see below)
-      if (!r || !r.data) return [];
-      const vt = new VectorTile(new Pbf(new Uint8Array(r.data)));
-      const feats = [];
-      for (const layer of Object.values(vt.layers)) {
-        for (let k = 0; k < layer.length; k++) {
-          const f = layer.feature(k);
-          if (f.type !== 2) continue;
-          const gj = f.toGeoJSON(x, y, z);
-          const g = gj.geometry;
-          if (!g) continue;
-          const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-          for (const coords of lines) {
-            if (coords.length < 2) continue;
-            feats.push({ coords, props: gj.properties || {} });
-          }
-        }
-      }
-      return feats;
-    })();
+    const p = ask('tile', z, x, y).then(({ flat, merc, rank, ends, props }) => {   // failures are not cached (see below)
+      let a = 0;
+      return ends.map((b, i) => {
+        const g = new SiteLine('line', flat.subarray(a, b), rank.subarray(a / 2, b / 2), merc.subarray(a, b));
+        a = b;
+        return new TileLine(g, props[i]);
+      });
+    });
     p.catch(() => { if (tileCache.get(key) === p) tileCache.delete(key); });
     lruPut(tileCache, key, p, 96);
     return p;
@@ -514,25 +469,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     return `<div style="min-width:170px;line-height:1.4"><b>${hdr}</b><br>${rows.join('<br>')}</div>`;
   }
 
-  // Retain Leaflet paths shared by adjacent views. A filter change only
-  // attaches or detaches affected features, leaving unrelated paths alone.
-  const pipePaths = new Map(), hydroPaths = new Map();
-  // Paths that project only the vertices visible at this zoom, near the view. Positions are worked out once per feature.
-  const makePath = siteLayers(L), geoms = new WeakMap();
-  function pathOf(f, options) {
-    let g = geoms.get(f);
-    if (!g) {
-      const flat = new Float64Array(f.coords.length * 2);
-      f.coords.forEach((c, i) => { flat[2 * i] = c[0]; flat[2 * i + 1] = c[1]; });
-      geoms.set(f, g = new SiteLine('line', flat));
-    }
-    return makePath(g, options);
-  }
-  function prune(group, paths, keep) {
-    for (const [feature, layer] of paths) if (!keep.has(feature)) {
-      group.removeLayer(layer);
-      paths.delete(feature);
-    }
+  // Coordinates ready for drawing, worked out once per feature
+  const flatten = pairs => { const flat = new Float64Array(pairs.length * 2); pairs.forEach((c, i) => { flat[2 * i] = c[0]; flat[2 * i + 1] = c[1]; }); return flat; };
+  function itemOf(f) {
+    let item = lineGeoms.get(f);
+    if (!item) lineGeoms.set(f, item = { f, parts: f.geom ? [f.geom] : f.rings ? f.rings.map(r => new SiteLine('poly', flatten(r))) : [new SiteLine('line', flatten(f.coords))] });
+    return item;
   }
   let previousFill, paintedLines, paintedPolys, paintedHydro, paintedPipes;
   function paint2D() {
@@ -551,95 +493,47 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     }
   }
 
+  // One batch per look. Water: shapes below, then streams, then intermittent streams.
+  const waterTip = f => esc(f.name || f.ftype || 'Water');
+  const water = [
+    batch({ renderer: hydroRenderer, pane: 'abHydroPane', color: '#3a8fd6', weight: 1.2, opacity: 0.75, fill: true, fillColor: '#4a8eb8', fillOpacity: 0.45 }, waterTip),
+    batch({ renderer: hydroRenderer, pane: 'abHydroPane', color: '#3a8fd6', weight: 3, opacity: 0.9 }, waterTip),
+    batch({ renderer: hydroRenderer, pane: 'abHydroPane', color: '#68b5e8', weight: 1.4, opacity: 0.7, dashArray: '4 4' }, waterTip),
+  ];
+  for (const b of water) hydroGroup.addLayer(b);
   function drawWater() {
-    const fillChanged = previousFill !== state.fillWater;
+    if (previousFill !== state.fillWater) water[1].setStyle({ weight: state.fillWater ? 3 : 2 });
     previousFill = state.fillWater;
-    const keep = new Set(state.hydro ? lastHydroLines : []);
-    if (state.hydro && state.fillWater) for (const p of lastHydroPolys) keep.add(p);
-    prune(hydroGroup, hydroPaths, keep);
-
-    if (state.hydro && (lastHydroLines.length || lastHydroPolys.length)) {
-      if (!map.hasLayer(hydroGroup)) hydroGroup.addTo(map);
-      if (state.fillWater) {
-        for (const p of lastHydroPolys) {
-          if (hydroPaths.has(p)) continue;
-          const latlngs = p.rings.map(r => r.map(([lo, la]) => [la, lo]));
-          const poly = L.polygon(latlngs, {
-            renderer: hydroRenderer,
-            pane: 'abHydroPane',
-            color: '#3a8fd6',
-            weight: 1.2,
-            opacity: 0.75,
-            fillColor: '#4a8eb8',
-            fillOpacity: 0.45,
-          });
-          if (p.name || p.ftype) poly.bindTooltip(esc(p.name || p.ftype), { className: 'sw', sticky: true });
-          hydroPaths.set(p, poly);
-          hydroGroup.addLayer(poly);
-        }
-      }
-      for (const s of lastHydroLines) {
-        const existing = hydroPaths.get(s);
-        if (existing) {
-          if (fillChanged && !s.inter) existing.setStyle({ weight: state.fillWater ? 3 : 2 });
-          continue;
-        }
-        const line = pathOf(s, {
-          renderer: hydroRenderer,
-          pane: 'abHydroPane',
-          color: s.inter ? '#68b5e8' : '#3a8fd6',
-          weight: s.inter ? 1.4 : (state.fillWater ? 3.0 : 2.0),
-          opacity: s.inter ? 0.7 : 0.9,
-          dashArray: s.inter ? '4 4' : null,
-        });
-        if (s.name || s.ftype) line.bindTooltip(esc(s.name || s.ftype), { className: 'sw', sticky: true });
-        hydroPaths.set(s, line);
-        hydroGroup.addLayer(line);
-      }
-    } else if (map.hasLayer(hydroGroup)) {
-      map.removeLayer(hydroGroup);
-    }
-
+    const lines = state.hydro ? lastHydroLines : [];
+    water[0].setItems(state.hydro && state.fillWater ? lastHydroPolys.map(itemOf) : []);
+    water[1].setItems(lines.filter(s => !s.inter).map(itemOf));
+    water[2].setItems(lines.filter(s => s.inter).map(itemOf));
+    const any = state.hydro && (lastHydroLines.length || lastHydroPolys.length);
+    if (any && !map.hasLayer(hydroGroup)) hydroGroup.addTo(map);
+    else if (!any && map.hasLayer(hydroGroup)) map.removeLayer(hydroGroup);
   }
 
-  // Reuse hidden paths while filtering the current view. Drop the spare
-  // paths on a dataset change so off-screen cells don't retain Leaflet state.
-  let sparePaths = new WeakMap();
+  const pipeBatches = new Map();
+  const pipeTip = ({ props: pr = {} }) => `<b>${pipeTitle(pr)}</b> · ${esc(pr.sub || 'Pipeline')}${pr.co ? `<br><span style="opacity:.75">${esc(pr.co)}</span>` : ''}`;
   function drawPipes() {
-    if (paintedPipes?.data !== lastPipes) sparePaths = new WeakMap();
-    else for (const [p, path] of pipePaths) sparePaths.set(p, path);
-    const visPipes = state.pipes ? lastPipes.filter(p => matchesFilter(p.props)) : [];
-    prune(pipeGroup, pipePaths, new Set(visPipes));
-    state.pipeCount = visPipes.length;
-    if (state.pipes && visPipes.length) {
-      if (!map.hasLayer(pipeGroup)) pipeGroup.addTo(map);
-      for (const p of visPipes) {
-        if (pipePaths.has(p)) continue;
-        const spare = sparePaths.get(p);
-        if (spare) {
-          pipePaths.set(p, spare);
-          pipeGroup.addLayer(spare);
-          continue;
-        }
-        const pr = p.props || {};
-        const live = !pr.st || /operat/i.test(pr.st);
-        const col = pipeColorHex(pr);
-        const line = pathOf(p, {
-          renderer: pipeRenderer,
-          pane: 'abPipePane',
-          color: col,
-          weight: live ? 2.6 : 1.7,
-          opacity: live ? 0.92 : 0.52,
-          dashArray: live ? null : '5 4',
-        });
-        line.bindPopup(() => formatPipePopup(pr));
-        line.bindTooltip(`<b>${pipeTitle(pr)}</b> · ${esc(pr.sub || 'Pipeline')}${pr.co ? `<br><span style="opacity:.75">${esc(pr.co)}</span>` : ''}`, { className: 'sw', sticky: true });
-        pipePaths.set(p, line);
-        pipeGroup.addLayer(line);
-      }
-    } else if (map.hasLayer(pipeGroup)) {
-      map.removeLayer(pipeGroup);
+    const looks = new Map();
+    state.pipeCount = 0;
+    if (state.pipes) for (const p of lastPipes) {
+      if (!matchesFilter(p.props)) continue;
+      state.pipeCount++;
+      const live = !p.props?.st || /operat/i.test(p.props.st), key = pipeColorHex(p.props) + (live ? '' : ' off');
+      (looks.get(key) || looks.set(key, []).get(key)).push(itemOf(p));
     }
+    for (const key of looks.keys()) if (!pipeBatches.has(key)) {
+      const live = !key.endsWith(' off');
+      const b = batch({ renderer: pipeRenderer, pane: 'abPipePane', color: key.slice(0, 7), weight: live ? 2.6 : 1.7, opacity: live ? 0.92 : 0.52, dashArray: live ? null : '5 4' }, pipeTip);
+      b.bindPopup(() => b.hit ? formatPipePopup(b.hit.f.props || {}) : '');
+      pipeBatches.set(key, b); pipeGroup.addLayer(b);
+    }
+    for (const [key, b] of pipeBatches) b.setItems(looks.get(key) || []);
+    if (looks.size && !map.hasLayer(pipeGroup)) pipeGroup.addTo(map);
+    else if (!looks.size && map.hasLayer(pipeGroup)) map.removeLayer(pipeGroup);
+    if (looks.size) for (const [key, b] of pipeBatches) if (!key.endsWith(' off')) b.bringToFront();
   }
 
   // Keep draped vertices for changes to filters on the same terrain.
@@ -930,7 +824,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   // smooth panning and Identify, but avoid projecting entire off-screen cells.
   const geoBounds = new WeakMap();
   function intersects(f, w, s, e, n) {
-    let b = geoBounds.get(f);
+    let b = f.geom ? f.geom.box : geoBounds.get(f);
     if (!b) {
       b = [Infinity, Infinity, -Infinity, -Infinity];
       for (const p of f.coords || f.rings?.[0] || []) {
@@ -1037,10 +931,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       function queuePaint() {
         if (queued || finished || gen !== runGen) return;
         queued = true;
-        requestAnimationFrame(() => {
+        // Parts arrive in a burst: show them together, a few times a second
+        setTimeout(() => requestAnimationFrame(() => {
           queued = false;
           if (!finished && gen === runGen) applySources(next, notes);
-        });
+        }), 160);
       }
       function load(key, name, request, cropped = false) {
         next.set(key, crop(sources.get(key) || {}));
@@ -1102,21 +997,21 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       if (state.pipes && z < 8) notes.push('Zoom in (z ≥ 8) for pipelines');
       if (state.pipes && z >= 8 && inAB) {
         load('aer', 'AB AER tiles', async preview => {
-          const pm = await getPMTiles();
+          const { maxZoom } = await openPipes();
           if (gen !== runGen) return {};
-          let tz = Math.min(pmHeader?.maxZoom || 14, Math.floor(z));
+          let tz = Math.min(maxZoom, Math.floor(z));
           let coords = tileCoordsFor(w, s, e, n, tz);
           // Use a coarser complete tile set rather than dropping the far edge.
           while (coords.length > 24 && tz > 8) coords = tileCoordsFor(w, s, e, n, --tz);
           if (coords.length > 24) notes.push('AB pipelines partial, zoom in');
           const tiles = await Promise.allSettled(coords.slice(0, 24).map(async c => {
             let pipes;
-            try { pipes = await fetchPipeTile(pm, ...c); }
+            try { pipes = await fetchPipeTile(...c); }
             catch (err) {
               if (gen !== runGen) return [];
               await new Promise(resolve => setTimeout(resolve, 350));
               if (gen !== runGen) return [];
-              pipes = await fetchPipeTile(pm, ...c);
+              pipes = await fetchPipeTile(...c);
             }
             if (coords.length > 1) preview({pipes});
             return pipes;

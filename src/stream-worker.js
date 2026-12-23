@@ -4,7 +4,7 @@
 try { importScripts('./dem-ascii.js'); } catch (e) {}
 let geoReady = false, geoErr = null;
 try {
-  importScripts('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js');
+  importScripts('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js', './tiff-raster.js?v=1');
   geoReady = typeof GeoTIFF !== 'undefined';
 } catch (err) { geoErr = String(err.message || err); }
 
@@ -64,12 +64,12 @@ async function readWorkerTile(spec, win, wantCell) {
   const hit2 = cacheGet(fullKey);
   if (hit2) return { ...hit2, fromCache: true };
   if (wBudget > 0 && W * H * bpp <= wBudget / 3) {
-    const [data] = await img.readRasters({ interleave: false });
+    const data = await rasterOf(img, spec.file);
     const rec = { data, w: W, h: H, x0: ox, x1: ox + W * res, y1: oy, y0: oy - H * res, rx: res, ry: res, nd, bytes: data.byteLength, fullKey };
     cachePut(fullKey, rec);
     return { ...rec, fromCache: false };
   }
-  const [data] = await img.readRasters({ window: [c0, r0, c1, r1], interleave: false });
+  const data = await rasterOf(img, spec.file, [c0, r0, c1, r1]);
   return { data, w: c1 - c0, h: r1 - r0, x0: ox + c0 * res, x1: ox + c1 * res, y1: oy - r0 * res, y0: oy - r1 * res, rx: res, ry: res, nd, fromCache: false };
 }
 

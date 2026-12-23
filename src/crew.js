@@ -1150,7 +1150,7 @@ function boardPose(veh, i, u) {
 const INSTR_TYPES = ['SAA', 'SI', 'Water level', 'Survey Pin'];
 function cyl(r, h, x, y, z, hex, seg = 14, r2 = r) { return paintGeo(new THREE.CylinderGeometry(r, r2, h, seg).translate(x, y, z), hex); }
 const tube = (A, B, r, hex) => { const L = A.distanceTo(B), g = new THREE.CylinderGeometry(r, r, L, 6).rotateX(Math.PI / 2); g.applyMatrix4(new THREE.Matrix4().lookAt(A, B, new THREE.Vector3(0, 1, 0))).translate((A.x + B.x) / 2, (A.y + B.y) / 2, (A.z + B.z) / 2); return paintGeo(g, hex); };
-const CONC = '#9d9b94', RED = '#c62828', ALU = '#c9ced2', GALV = '#a7adb1', DARK = '#2a2f33';
+const RED = '#c62828', ALU = '#c9ced2', GALV = '#a7adb1', DARK = '#2a2f33';
 const stat = (root, type) => ({ root, type, update() { return false; }, toggle() {}, setOpen() {}, get open() { return false; } });
 function canvasTex(w, h, draw) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
 const decal = (key, w, h, tw, th, draw) => new THREE.Mesh(cached(key + 'G', () => new THREE.PlaneGeometry(w, h)), cached(key + 'M', () => new THREE.MeshLambertMaterial({ map: canvasTex(tw, th, draw) })));

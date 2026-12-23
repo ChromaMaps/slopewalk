@@ -588,6 +588,47 @@ await check('LiDAR headers and overview heights read in the worker match the pag
   assert.equal(r.bad ?? 0, 0);
 });
 
+await check('Pipeline tiles read in a worker and drawn in batches keep their hover text and filters', {}, async ({ page, context }) => {
+  // Stand-ins for the tile libraries: a tile is JSON, with one row of pipelines per substance
+  const lines = [['Natural Gas', 'Operating'], ['Crude Oil', 'Operating'], ['Crude Oil', 'Abandoned']].flatMap(([sub, st], r) => Array.from({ length: 400 }, (_, i) =>
+    ({ sub, st, lic: `${r}${i}`, line: '1', co: 'Test Co', c: [[-115.2 + i * 0.0008, 53.2 + r * 0.02], [-115.2 + i * 0.0008 + 0.0008, 53.2 + r * 0.02]] })));
+  const js = body => r => r.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body });
+  await context.route(/npm\/pmtiles@/, js(`let sent = false; export class PMTiles { constructor(s) {} async getHeader() { return { maxZoom: 14 }; } async getMetadata() { return {}; } async getZxy() { if (sent) return null; sent = true; return { data: new TextEncoder().encode(${JSON.stringify(JSON.stringify(lines))}) }; } }`));
+  await context.route(/npm\/pbf@/, js('export default class { constructor(b) { this.b = b; } }'));
+  await context.route(/npm\/@mapbox\/vector-tile@/, js('export class VectorTile { constructor(p) { const a = JSON.parse(new TextDecoder().decode(p.b)); this.layers = { x: { length: a.length, feature: i => ({ type: 2, toGeoJSON: () => { const { c, ...properties } = a[i]; return { properties, geometry: { type: "LineString", coordinates: c } }; } }) } }; } }'));
+  await context.route(/terraform\/data\/pipelines\.json/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"parts":[{"url":"a","size":9}]}' }));
+  await page.evaluate(() => { document.getElementById('bigBtn').click(); __testMap.setView([53.22, -115.04], 12, { animate: false }); window.__slopeWalk.AB_INFRA.setPipes(true); });
+  const count = n => page.waitForFunction(v => window.__slopeWalk.AB_INFRA.state.pipeCount === v, n, { timeout: 15000 });
+  await count(800);                                                       // operating lines only, the default
+  const at = (lat, lng) => page.evaluate(([a, b]) => { const p = __testMap.latLngToContainerPoint([a, b]); return [p.x, p.y]; }, [lat, lng]);
+  const tip = async (lat, lng) => { const [x, y] = await at(lat, lng); await page.mouse.move(x - 30, y); await page.waitForTimeout(80); await page.mouse.move(x, y); await page.waitForTimeout(120); return page.evaluate(() => document.querySelector('.leaflet-tooltip.sw')?.textContent || ''); };
+  assert.match(await tip(53.2, -115.0402), /AER Licence 0\d+-1.*Natural Gas.*Test Co/);
+  const first = await tip(53.22, -115.0402), second = await tip(53.22, -115.02);
+  assert.match(first, /Crude Oil/);
+  assert.notEqual(first, second, 'The text must follow the cursor from one line to the next');
+  assert.equal(await tip(53.24, -115.0402), '', 'Abandoned lines are filtered out');
+  await page.evaluate(() => window.__slopeWalk.AB_INFRA.setFilter('', 'Crude Oil'));
+  await count(800);
+  assert.match(await tip(53.24, -115.0402), /Crude Oil/);
+  await page.evaluate(() => window.__slopeWalk.AB_INFRA.setPipes(false));
+  await count(0);
+});
+
+await check('Exported zips open in another reader with the same contents', {}, async ({ page }) => {
+  const r = await page.evaluate(async () => {
+    const { Zip } = await import('./src/zip.js'), z = new Zip(JSZip), text = 'pipeline é '.repeat(50000), bytes = Uint8Array.from({ length: 70001 }, (_, i) => i * 7 & 255);
+    z.file('doc.kml', text); z.file('ünit/a.bin', bytes); z.file('empty.txt', '');
+    const out = [];
+    for (const compress of [true, false]) {
+      const back = await JSZip.loadAsync(await z.blob('application/zip', compress), { checkCRC32: true });
+      const b = await back.file('ünit/a.bin').async('uint8array');
+      out.push(await back.file('doc.kml').async('string') === text, b.length === bytes.length && b.every((v, i) => v === bytes[i]), await back.file('empty.txt').async('string') === '');
+    }
+    return out;
+  });
+  assert.deepEqual(r, Array(6).fill(true));
+});
+
 await check('Terrain exports as a GeoTIFF that reads back with the same heights', {}, async ({ page }) => {
   await app.openFiles(page);
   await app.loadArea(page, 200);

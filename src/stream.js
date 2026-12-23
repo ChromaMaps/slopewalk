@@ -53,7 +53,7 @@ export function createStream(ctx) {
   function ensureWorker() {
     if (worker) return worker;
     workerKeys.clear();
-    worker = new Worker(new URL('./stream-worker.js?geometry=6', import.meta.url));
+    worker = new Worker(new URL('./stream-worker.js?geometry=7', import.meta.url));
     worker.postMessage({ op: 'budget', mb: workerMB(Math.round(TILECACHE.budget / 2 ** 20)) });
     const owner = worker;
     worker.onmessage = e => { if (worker === owner) onWorkerMsg(e.data); };

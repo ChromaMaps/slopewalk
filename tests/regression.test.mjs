@@ -30,7 +30,7 @@ const crsSource = section(html,'function elevationCrs(', 'function withPrj(');
 test('CRS scan reuses identical headers, checks replacements and rejects mixed or geographic data', async () => {
   const cache = new Map();
   let reads = 0;
-  const api = fixture(section(html,'async function runPool(', 'let _tiffPool')+
+  const api = fixture(section(html,'async function runPool(', '// A few workers that take')+
     section(html,'function elevationCrs(', 'async function indexEntries('),
     'verifiedHeaders,elevationCrs', {
       ...crs, PHONE:false, kv:{get:k=>cache.get(k),set:(k,v)=>cache.set(k,v)},
@@ -128,7 +128,7 @@ test('site save confirms the last edit, tolerates late restore, retries failed w
 });
 
 test('overlapping pipeline cells merge once, failed requests can retry',async () => {
-  const {mergeCells,cached} = fixture(section(infra,'  function lruPut(', '  async function loadDeps(')+
+  const {mergeCells,cached} = fixture(section(infra,'  function lruPut(', '  async function openPipes(')+
     section(infra,'  function cached(', '  async function fetchHydroCell('),'mergeCells,cached');
   const a = {_id:'SK:12.0'}, b = {_id:'SK:12.1'}, c = {_id:'SKFL:12.0'};
   assert.deepEqual(mergeCells([[a,b],[{...a},c]],x=>x,()=>true),[a,b,c]);
@@ -184,7 +184,7 @@ test('streamed detail upgrades match a fresh build at every terrain detail level
 
 test('Manitoba retries one transient outage, never a rate limit or obsolete view',async () => {
   let calls=0, failure='HTTP 502', recover=true;
-  const {osmForView} = fixture(section(infra,'  function lruPut(', '  async function loadDeps(')+
+  const {osmForView} = fixture(section(infra,'  function lruPut(', '  async function openPipes(')+
     section(infra,'  function cached(', '  async function getJSON(')+
     section(infra,'  async function osmForView(', '  async function mbPipelines('),
     'osmForView',{runGen:1,prairieCache:new Map(),setTimeout:fn=>fn(),

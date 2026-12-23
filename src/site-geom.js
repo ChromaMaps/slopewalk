@@ -74,6 +74,13 @@ export class SiteLine {
   get lonlat() { return this._ll ||= Array.from({ length: this.count }, (_, i) => this.at(i)); }
   get pts() { return this._pts ||= Array.from({ length: this.count }, (_, i) => this._fwd(this.at(i))); }
   at(i) { return [this.flat[2 * i], this.flat[2 * i + 1]]; }
+  // The same box in Web Mercator, y down
+  get mercBox() {
+    if (this._mbox) return this._mbox;
+    const m = this.merc; let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (let i = 0; i < m.length; i += 2) { const x = m[i], y = m[i + 1]; if (x < a) a = x; if (x > c) c = x; if (y < b) b = y; if (y > d) d = y; }
+    return this._mbox = [a, b, c, d];
+  }
   // [minLon, minLat, maxLon, maxLat]
   get box() {
     if (this._box) return this._box;
@@ -168,7 +175,7 @@ async function load(file, JSZip) {
   const kmz = /\.kmz$/i.test(file.name);
   try {
     const r = await new Promise((done, fail) => {
-      const w = new Worker(new URL('./kml-worker.js?v=1', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./kml-worker.js?v=2', import.meta.url), { type: 'module' });
       w.onmessage = e => { w.terminate(); done(e.data); };
       w.onerror = e => { w.terminate(); fail(e); };
       w.postMessage({ file, kmz });
@@ -224,4 +231,89 @@ export function siteLayers(L) {
   };
   const Line = L.Polyline.extend({ ...base, _windowed: true }), Poly = L.Polygon.extend(base);
   return (g, options) => g.type === 'line' ? new Line(g, options) : new Poly(g, options);
+}
+
+// Thousands of short lines or shapes with one look, drawn as one Leaflet layer. A layer per line costs far more than
+// the drawing itself. Items are { f, parts: [SiteLine, …] }; `hit` is the item last found under the cursor.
+export function lineBatch(L) {
+  const Batch = L.Path.extend({
+    // Square ends and corners look the same on lines this thin, and draw faster
+    options: { lineCap: 'butt', lineJoin: 'bevel' },
+    initialize(options) { L.setOptions(this, options); this._items = []; this._rings = []; this._parts = []; this.hit = null; },
+    setItems(items) {
+      if (items.length === this._items.length && items.every((x, i) => x === this._items[i])) return this;
+      this._items = items; this.hit = null;
+      if (!items.length && this._tooltip) this.closeTooltip();
+      return this.redraw();
+    },
+    _reset() { this._project(); this._update(); },
+    _project() {
+      const map = this._map, s = 256 * 2 ** map.getZoom(), o = map.getPixelOrigin(), eps = 0.5 / s, closed = this.options.fill;
+      const v = map.getPixelBounds(), w = v.getSize();
+      const x0 = (v.min.x - w.x) / s, y0 = (v.min.y - w.y) / s, x1 = (v.max.x + w.x) / s, y1 = (v.max.y + w.y) / s;
+      this._window = L.bounds(v.min.subtract(o).subtract(w), v.max.subtract(o).add(w));
+      this._rings = [];
+      for (const item of this._items) {
+        const b = item.parts[0].mercBox;
+        if (b[0] > x1 || b[2] < x0 || b[1] > y1 || b[3] < y0) continue;
+        const rings = item.parts.map(g => {
+          const { merc, rank } = g, pts = [];
+          for (let i = 0; i < rank.length; i++) if (rank[i] > eps) pts.push(merc[2 * i] * s - o.x, merc[2 * i + 1] * s - o.y);
+          return pts;
+        });
+        this._rings.push({ item, rings, closed, box: [b[0] * s - o.x, b[1] * s - o.y, b[2] * s - o.x, b[3] * s - o.y] });
+      }
+    },
+    _update() {
+      if (!this._map) return;
+      const b = this._renderer._bounds;
+      if (!this._window || !this._window.contains(b)) this._project();
+      this._pxBounds = b;
+      this._parts = this._rings.filter(({ box }) => box[0] <= b.max.x && box[2] >= b.min.x && box[1] <= b.max.y && box[3] >= b.min.y);
+    },
+    _updatePath() {
+      const r = this._renderer, ctx = r._ctx;
+      if (!r._drawing || !this._parts.length) return;
+      const flush = () => { r._fillStroke(ctx, this); ctx.beginPath(); };
+      let n = 0;
+      ctx.beginPath();
+      for (const { rings, closed } of this._parts) {
+        for (const p of rings) {
+          ctx.moveTo(p[0], p[1]);
+          for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+          if (closed) ctx.closePath();
+          n += p.length;
+        }
+        if (closed || n > 6000) { flush(); n = 0; }              // shapes keep their own fill
+      }
+      if (n) flush();
+    },
+    _containsPoint(p) {
+      const w = this._clickTolerance(), w2 = w * w;
+      for (let k = this._parts.length - 1; k >= 0; k--) {
+        const { item, rings, closed, box } = this._parts[k];
+        if (p.x < box[0] - w || p.x > box[2] + w || p.y < box[1] - w || p.y > box[3] + w) continue;
+        let inside = false;
+        for (const q of rings) for (let i = 2; i < q.length; i += 2) {
+          const ax = q[i - 2], ay = q[i - 1], dx = q[i] - ax, dy = q[i + 1] - ay, L2 = dx * dx + dy * dy;
+          let t = L2 ? ((p.x - ax) * dx + (p.y - ay) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const ex = p.x - ax - t * dx, ey = p.y - ay - t * dy;
+          if (ex * ex + ey * ey <= w2) { this.hit = item; return true; }
+          if (closed && (ay > p.y) !== (q[i + 1] > p.y) && p.x < dx * (p.y - ay) / dy + ax) inside = !inside;
+        }
+        if (inside) { this.hit = item; return true; }
+      }
+      return false;
+    },
+  });
+  return (options, tip) => {
+    const layer = new Batch(options);
+    if (tip) {
+      let shown = null;
+      layer.bindTooltip(() => (shown = layer.hit) ? tip(layer.hit.f) : '', { className: 'sw', sticky: true });
+      // Moving straight from one line to the next stays inside the same layer
+      layer.on('mousemove', () => { if (layer.hit !== shown && layer.isTooltipOpen()) layer.getTooltip().update(); });
+    }
+    return layer;
+  };
 }

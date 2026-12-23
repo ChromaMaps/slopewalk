@@ -2,7 +2,8 @@
 //  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
 import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
-import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=1';
+import { Zip } from './zip.js';
+import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=2';
 
 export function createSitesTool(ctx) {
   const {
@@ -837,9 +838,9 @@ export function createSitesTool(ctx) {
 
     const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>${xmlEsc(sourceName || 'SlopeWalk Sites')}</name>\n${stylesXml}\n${bodyXml}\n</Document>\n</kml>\n`;
     if (!zipped) return [new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }), `${baseSlug()}_${stamp()}.kml`];
-    const zip = new JSZip();
+    const zip = new Zip(JSZip);
     zip.file('doc.kml', kml);
-    return [await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.google-earth.kmz' }), `${baseSlug()}_${stamp()}.kmz`];
+    return [await zip.blob('application/vnd.google-earth.kmz'), `${baseSlug()}_${stamp()}.kmz`];
   }
   async function exportKmz() {
     const list = getSITES();

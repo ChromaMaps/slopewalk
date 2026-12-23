@@ -4,6 +4,7 @@
 //    Sites:         Excel, CSV, KMZ, KML, GeoJSON, Shapefile, DXF
 //  Everything is written in the browser. Nothing is uploaded.
 // ======================================================================
+import { Zip } from './zip.js';
 const ND = -9999;
 
 // ---- coordinate systems ----
@@ -170,14 +171,14 @@ export async function xlsx(rows, JSZip, sheet = 'Sites', numeric = new Set()) {
   const col = i => { let s = ''; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
   const body = rows.map((r, j) => `<row r="${j + 1}">${r.map((v, i) => v === '' || v == null ? '' : j && numeric.has(i) && Number.isFinite(+v) ? `<c r="${col(i)}${j + 1}"><v>${+v}</v></c>` : `<c r="${col(i)}${j + 1}"${j ? '' : ' s="1"'} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`).join('')}</row>`).join('');
   const widths = rows[0].map((_, i) => Math.min(44, Math.max(9, ...rows.slice(0, 200).map(r => String(r[i] ?? '').length + 2))));
-  const z = new JSZip(), H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', P = 'http://schemas.openxmlformats.org/package/2006';
+  const z = new Zip(JSZip), H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', P = 'http://schemas.openxmlformats.org/package/2006';
   z.file('[Content_Types].xml', `${H}<Types xmlns="${P}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
   z.file('_rels/.rels', `${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   z.file('xl/workbook.xml', `${H}<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="${x(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`);
   z.file('xl/_rels/workbook.xml.rels', `${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`);
   z.file('xl/styles.xml', `${H}<styleSheet xmlns="${M}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
   z.file('xl/worksheets/sheet1.xml', `${H}<worksheet xmlns="${M}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${body}</sheetData></worksheet>`);
-  return z.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  return z.blob('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
 // ---- dialog ----
@@ -269,13 +270,13 @@ export function createConverter(ctx) {
       const s = hillshade(g, getSun(), true), cv = document.createElement('canvas'); cv.width = g.nx; cv.height = g.ny;
       const im = new ImageData(g.nx, g.ny); for (let i = 0; i < s.length; i++) { im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = s[i]; im.data[i * 4 + 3] = s[i] ? 255 : 0; }
       cv.getContext('2d').putImageData(im, 0, 0);
-      const z = new JSZip(), f = v => v.toFixed(8);
+      const z = new Zip(JSZip), f = v => v.toFixed(8);
       z.file('doc.kml', `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><GroundOverlay><name>${esc(name)}</name><Icon><href>hillshade.png</href></Icon><LatLonBox><north>${f(g.y1)}</north><south>${f(g.y1 - g.ny * g.cy)}</south><east>${f(g.x0 + g.nx * g.cx)}</east><west>${f(g.x0)}</west></LatLonBox></GroundOverlay></kml>`);
       z.file('hillshade.png', await new Promise(r => cv.toBlob(r, 'image/png')));
-      out(await z.generateAsync({ type: 'blob', mimeType: 'application/vnd.google-earth.kmz' }), name + '_hillshade.kmz');
+      out(await z.blob('application/vnd.google-earth.kmz', false), name + '_hillshade.kmz');
     } else {                                                          // text grids carry their projection beside them
-      const z = new JSZip(); z.file(`${tag}.${o.fmt}`, o.fmt === 'asc' ? ascGrid(g) : xyzText(g)); z.file(tag + '.prj', prj);
-      out(await z.generateAsync({ type: 'blob', compression: 'DEFLATE' }), `${tag}_${o.fmt}.zip`);
+      const z = new Zip(JSZip); z.file(`${tag}.${o.fmt}`, o.fmt === 'asc' ? ascGrid(g) : xyzText(g)); z.file(tag + '.prj', prj);
+      out(await z.blob('application/zip'), `${tag}_${o.fmt}.zip`);
     }
   }
   // Average blocks first when the new cells are much bigger, so no ground is skipped
@@ -302,13 +303,13 @@ export function createConverter(ctx) {
     }
     const feats = list.flatMap(s => s.geoms.filter(g => g.lonlat.length).map(g => ({ name: s.name, folder: s.folder, desc: s.desc, color: s.color, data: s.data || {}, type: g.type === 'point' ? 'point' : g.type === 'line' ? 'line' : 'poly', z: sites.elevation(s), pts: g.lonlat.map(([x, y]) => to(x, y)) })));
     if (o.fmt === 'dxf') { out(dxf(feats, o.epsg === 4326), name); return; }
-    const z = new JSZip(), base = name.replace(/\.zip$/, ''), keys = [...new Set(feats.flatMap(f => Object.keys(f.data)))], fields = [{ name: 'Name', get: f => f.name }, { name: 'Folder', get: f => f.folder }, { name: 'Notes', get: f => f.desc }, { name: 'Elev_m', get: f => Number.isFinite(f.z) ? f.z.toFixed(2) : '' }, ...keys.map(k => ({ name: k, get: f => f.data[k] }))];
+    const z = new Zip(JSZip), base = name.replace(/\.zip$/, ''), keys = [...new Set(feats.flatMap(f => Object.keys(f.data)))], fields = [{ name: 'Name', get: f => f.name }, { name: 'Folder', get: f => f.folder }, { name: 'Notes', get: f => f.desc }, { name: 'Elev_m', get: f => Number.isFinite(f.z) ? f.z.toFixed(2) : '' }, ...keys.map(k => ({ name: k, get: f => f.data[k] }))];
     for (const [t, suffix] of [['point', 'points'], ['line', 'lines'], ['poly', 'polygons']]) {
       const f = feats.filter(x => x.type === t); if (!f.length) continue;
       const s = shapefile(t, f, fields), n = `${base}_${suffix}`;
       z.file(n + '.shp', s.shp); z.file(n + '.shx', s.shx); z.file(n + '.dbf', s.dbf); z.file(n + '.cpg', 'UTF-8'); defineEPSG(o.epsg); z.file(n + '.prj', wktOf(proj4.defs('EPSG:' + o.epsg), o.epsg));
     }
-    out(await z.generateAsync({ type: 'blob', compression: 'DEFLATE' }), name);
+    out(await z.blob('application/zip'), name);
   }
   return { open, run: (o, f) => { if (f) files = f; return run(o); }, get isOpen() { return !!dlg; } };
 }

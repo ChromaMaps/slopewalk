@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=7">
+<link rel="stylesheet" href="./src/styles.css?mobile=8">
 <style>
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
@@ -541,15 +541,15 @@ import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js?public=7';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=7';
-import { createAlbertaInfra } from './src/ab-infra.js?qa=8';
+import { createAlbertaInfra } from './src/ab-infra.js?qa=9';
 import { createChg2D } from './src/chg2d.js';
-import { createSitesTool } from './src/sites.js?table=2';
-import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=1';
+import { createSitesTool } from './src/sites.js?table=3';
+import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=2';
 import { smoothMap } from './src/map-smooth.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from './src/table.js';
-import { createConverter } from './src/convert.js';
+import { createConverter } from './src/convert.js?zip=1';
 import { createPOV } from './src/pov.js';
-import { createStream } from './src/stream.js?geometry=8';
+import { createStream } from './src/stream.js?geometry=9';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
 var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRORS, SLING, RADIO;   // hoisted module bindings (no TDZ when referenced by earlier callbacks or startup hooks)
 // ======================================================================
@@ -789,48 +789,38 @@ async function runPool(items, concurrency, fn) {
     while (next < items.length) { const idx = next++; await fn(items[idx], idx); }
   }));
 }
-let _tiffPool = null;
-function getTiffPool() {
-  if (_tiffPool === false) return undefined;
-  if (!_tiffPool) {
-    try {
-      _tiffPool = typeof GeoTIFF !== 'undefined' && typeof GeoTIFF.Pool === 'function'
-        ? new GeoTIFF.Pool(TILE_CONCURRENCY)
-        : false;
-    } catch (e) { _tiffPool = false; }
-  }
-  return _tiffPool || undefined;
-}
-async function readRastersFast(img, opts) {
-  const pool = getTiffPool();
-  if (pool) {
-    try { return await img.readRasters({ ...opts, pool }); }
-    catch (err) { console.warn('GeoTIFF.Pool fallback:', err); try { _tiffPool && _tiffPool.destroy && _tiffPool.destroy(); } catch (e) {} _tiffPool = false; }
-  }
-  return img.readRasters(opts);
-}
-// Pages kept for the Back button (persisted) resume as they were, so keep their workers.
-addEventListener('pagehide', e => { if (e.persisted) return; try { _tiffPool && _tiffPool.destroy && _tiffPool.destroy(); } catch (e) {} });
-
-// Reads LiDAR files in two workers, so that a large folder does not hold up the page.
-const LIDAR_FILES = (() => {
-  const jobs = new Map(), pool = [];
+// A few workers that take { id, ... } and answer { id, out } or { id, error }
+function workerPool(url, size) {
+  const jobs = new Map(), pool = [], load = [];
   let n = 0, ok = typeof Worker !== 'undefined';
-  const fail = () => { ok = false; for (const j of jobs.values()) j[1](Error('LiDAR reader unavailable')); jobs.clear(); };
-  function ask(file, what) {
-    if (!ok) return Promise.reject(Error('LiDAR reader unavailable'));
-    const id = ++n, k = id % 2;
+  const fail = () => { ok = false; for (const j of jobs.values()) j.rej(Error('Worker unavailable')); jobs.clear(); for (const w of pool) w?.terminate(); };
+  function ask(message) {
+    if (!ok) return Promise.reject(Error('Worker unavailable'));
+    let k = 0;
+    for (let i = 0; i < size; i++) if ((load[i] || 0) < (load[k] || 0)) k = i;
     try {
       if (!pool[k]) {
-        pool[k] = new Worker(new URL('./src/overview-worker.js?v=1', location.href));
-        pool[k].onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j[1](Error(data.error)) : j[0](data.out); };
+        pool[k] = new Worker(new URL(url, location.href));
+        pool[k].onmessage = ({ data }) => { const j = jobs.get(data.id); if (!j) return; jobs.delete(data.id); load[j.k]--; if (data.error) j.rej(Error(data.error)); else j.res(data.out); };
         pool[k].onerror = fail;
       }
-      return new Promise((res, rej) => { jobs.set(id, [res, rej]); pool[k].postMessage({ id, file, ...what }); });
+      return new Promise((res, rej) => { const id = ++n; jobs.set(id, { res, rej, k }); load[k] = (load[k] || 0) + 1; pool[k].postMessage({ id, ...message }); });
     } catch (e) { fail(); return Promise.reject(e); }
   }
   return { ask, get ok() { return ok; } };
-})();
+}
+// Decodes one image of a GeoTIFF in a worker, or here if that fails
+const TIFF_POOL = workerPool('./src/tiff-worker.js?v=1', TILE_CONCURRENCY);
+async function readRastersFast(file, level, img, opts) {
+  if (TIFF_POOL.ok) {
+    try { return [await TIFF_POOL.ask({ file, level, opts })]; }
+    catch (err) { console.warn('LiDAR worker, reading on the page instead:', err); }
+  }
+  return img.readRasters(opts);
+}
+
+// Tile headers and overview heights
+const LIDAR_FILES = workerPool('./src/overview-worker.js?v=1', 2);
 async function readHeader(e) {
   const file = await e.getFile();
   const nm = e.name || file.name || '';
@@ -839,7 +829,7 @@ async function readHeader(e) {
     if (h.scattered) toast(`Gridded scattered XYZ “${nm}” at ${h.cell} m cells`, 3200);
     return h;
   }
-  if (LIDAR_FILES.ok) try { const h = await LIDAR_FILES.ask(file, { head: true }); if (h) return h; } catch (err) { /* use the full reader */ }
+  if (LIDAR_FILES.ok) try { const h = await LIDAR_FILES.ask({ file, head: true }); if (h) return h; } catch (err) { /* use the full reader */ }
   const tiff = await GeoTIFF.fromBlob(file);
   const img = await tiff.getImage();
   const [x0, y0, x1, y1] = img.getBoundingBox(), geo = img.getGeoKeys() || {};
@@ -1224,11 +1214,11 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
   // Only decode + cache the full tile when allowed and covering >=35% (or small <=8 MB overview);
   // 2D streaming passes noCache:true so it reads only the needed window without evicting active 3D tiles from TILECACHE.
   if (!skipCache && TILECACHE.fits(fullBytes) && (!win || winFrac >= 0.35 || fullBytes <= 8 * 2 ** 20)) {
-    const [data] = await readRastersFast(img, { interleave: false });
+    const [data] = await readRastersFast(file, lvl, img, { interleave: false });
     TILECACHE.put(key, { data, bytes: data.byteLength, w: W, h: H, x0: ox, x1: ox + W * res, y1: oy, y0: oy - H * res, rx: res, ry: res, nd, epsg, native: baseRes });
     return whole(data, false);
   }
-  const [data] = await readRastersFast(img, { window: [c0, r0, c1, r1], interleave: false });
+  const [data] = await readRastersFast(file, lvl, img, { window: [c0, r0, c1, r1], interleave: false });
   return { ...meta, w: c1 - c0, h: r1 - r0, data, cached: false,
            x0: ox + c0 * res, x1: ox + c1 * res, y1: oy - r0 * res, y0: oy - r1 * res };
 }
@@ -1351,12 +1341,9 @@ async function loadArea(E, N, R, focus, keep, customWin, opts) {
     });
     if (!parts.length) throw new Error(bad.length ? `Could not read ${bad.join(', ')}` : 'Tiles were found by name but do not overlap this location.');
     if (bad.length) toast(`Skipped ${bad.length} unreadable tile${bad.length > 1 ? 's' : ''}: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? '…' : ''}`, 7000);
-    const tRead = performance.now();
     busy('Building terrain…'); await tick();
-    buildGrid(parts, win);
-    const tGrid = performance.now();
+    await buildGrid(parts, win);
     if (!fast2D) await buildMeshAsync();
-    const tMesh = performance.now();
     const cs = TILECACHE.stats; T_cacheLast = { hits: cs.hits, n: cs.hits + cs.misses };
     T.loadMs = performance.now() - t0;
     T.center = [E, N]; T.radius = R; T.auto = true;      // from the folder index: neighbours can be auto-loaded
@@ -1614,7 +1601,7 @@ async function loadFiles(files) {
     $('idxStat').innerHTML = `<b>${idxTiles.length.toLocaleString()}</b> tile${idxTiles.length === 1 ? '' : 's'} · ${esc(lbl)} · EPSG:${WORK_EPSG}`;
     markCoverage(); drawCoverage();
     busy('Building terrain…'); await tick();
-    buildGrid(parts, box);
+    await buildGrid(parts, box);
     await buildMeshAsync();
     T.loadMs = performance.now() - t0;
     T.center = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]; T.radius = Math.max(box[2] - box[0], box[3] - box[1]) / 2;
@@ -1636,7 +1623,10 @@ function showTerrainUI() {
 }
 
 // Mosaic parts into one regular grid over box [x0,y0,x1,y1] with exact-centre bilinear resampling (eliminates nearest-neighbour banding on slopes)
-function buildGrid(parts, box) {
+async function buildGrid(parts, box) {
+  let rested = performance.now();
+  // Tiles finish reading in any order. Where they overlap the last one wins, so use a fixed order.
+  parts.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   elevationCrs([WORK_EPSG, ...parts.map(p => p.epsg)]);
   const [x0, y0, x1, y1] = box;
   const native = Math.min(...parts.map(t => t.rx));
@@ -1645,47 +1635,46 @@ function buildGrid(parts, box) {
   const H = new Float32Array(nx * ny).fill(NaN);
   for (const t of parts) {
     const ndv = t.nd == null ? null : Number(t.nd), data = t.data, tw = t.w, th = t.h;
-    const rx = t.rx, ry = t.ry, tx0 = t.x0, ty1 = t.y1;
-    const val = (tc, tr) => {
-      if (tc < 0 || tr < 0 || tc >= tw || tr >= th) return NaN;
-      const v = data[tr * tw + tc];
-      return v === ndv || !(v > -1000) ? NaN : v;
-    };
-    const bil = (E, N) => {
-      const fc = (E - tx0) / rx - 0.5, fr = (ty1 - N) / ry - 0.5;
-      if (fc < -0.5 || fr < -0.5 || fc > tw - 0.5 || fr > th - 0.5) return NaN;
-      const c0 = Math.max(0, Math.min(tw - 2, Math.floor(fc)));
-      const r0 = Math.max(0, Math.min(th - 2, Math.floor(fr)));
-      const u = fc - c0, w = fr - r0;
-      if (u >= 0 && u <= 1 && w >= 0 && w <= 1) {
-        const i0 = r0 * tw + c0;
-        const a = data[i0], b = data[i0 + 1], c = data[i0 + tw], d = data[i0 + tw + 1];
-        if (a !== ndv && b !== ndv && c !== ndv && d !== ndv && a > -1000 && b > -1000 && c > -1000 && d > -1000) {
-          return (a * (1 - u) + b * u) * (1 - w) + (c * (1 - u) + d * u) * w;
-        }
-      }
-      return val(Math.max(0, Math.min(tw - 1, Math.round(fc))), Math.max(0, Math.min(th - 1, Math.round(fr))));
-    };
     const c0 = Math.max(0, Math.floor((t.x0 - x0) / cell)), c1 = Math.min(nx, Math.ceil((t.x1 - x0) / cell));
     const r0 = Math.max(0, Math.floor((y1 - t.y1) / cell)), r1 = Math.min(ny, Math.ceil((y1 - t.y0) / cell));
-    const super2 = cell >= rx * 1.8;
-    const q = cell * 0.25;
+    if (c1 <= c0 || r1 <= r0) { t.data = null; continue; }
+    // Coarse grids average four points per cell. Work out each column's and row's place in the tile once.
+    const super2 = cell >= t.rx * 1.8, q = cell * 0.25;
+    const place = (n, from, at, size) => {
+      const first = new Int32Array(n), frac = new Float64Array(n), near = new Int32Array(n);
+      for (let i = 0; i < n; i++) {
+        const f = at(from + i);
+        first[i] = f < -0.5 || f > size - 0.5 ? -1 : Math.max(0, Math.min(size - 2, Math.floor(f)));
+        frac[i] = f - first[i];
+        near[i] = Math.max(0, Math.min(size - 1, Math.round(f)));
+      }
+      return { first, frac, near };
+    };
+    const shifts = super2 ? [-q, q] : [0];
+    const cols = shifts.map(d => place(c1 - c0, c0, c => (x0 + (c + 0.5) * cell + d - t.x0) / t.rx - 0.5, tw));
+    const rows = shifts.map(d => place(r1 - r0, r0, r => (t.y1 - (y1 - (r + 0.5) * cell + d)) / t.ry - 0.5, th));
     for (let r = r0; r < r1; r++) {
-      const N = y1 - (r + 0.5) * cell;
+      if ((r & 127) === 127 && performance.now() - rested > 40) { await tick(); rested = performance.now(); }
       for (let c = c0; c < c1; c++) {
-        const E = x0 + (c + 0.5) * cell;
-        let v;
-        if (super2) {
-          let s = 0, k = 0;
-          const v1 = bil(E - q, N - q); if (v1 === v1) { s += v1; k++; }
-          const v2 = bil(E + q, N - q); if (v2 === v2) { s += v2; k++; }
-          const v3 = bil(E - q, N + q); if (v3 === v3) { s += v3; k++; }
-          const v4 = bil(E + q, N + q); if (v4 === v4) { s += v4; k++; }
-          v = k ? s / k : NaN;
-        } else {
-          v = bil(E, N);
+        let sum = 0, k = 0;
+        for (const R of rows) {
+          const j = r - r0, fr = R.first[j]; if (fr < 0) continue;
+          const w = R.frac[j], wOk = w >= 0 && w <= 1;
+          for (const C of cols) {
+            const i = c - c0, fc = C.first[i]; if (fc < 0) continue;
+            const u = C.frac[i];
+            if (wOk && u >= 0 && u <= 1) {
+              const at = fr * tw + fc, a = data[at], b = data[at + 1], d = data[at + tw], e = data[at + tw + 1];
+              if (a !== ndv && b !== ndv && d !== ndv && e !== ndv && a > -1000 && b > -1000 && d > -1000 && e > -1000) {
+                sum += (a * (1 - u) + b * u) * (1 - w) + (d * (1 - u) + e * u) * w; k++;
+                continue;
+              }
+            }
+            const v = data[R.near[j] * tw + C.near[i]];
+            if (v !== ndv && v > -1000) { sum += v; k++; }
+          }
         }
-        if (v === v) H[r * nx + c] = v;
+        if (k) H[r * nx + c] = k === 1 ? sum : sum / k;
       }
     }
     t.data = null;
@@ -10636,7 +10625,7 @@ const MAP2D = (() => {
     const at = isTiled ? fd.TileOffsets : fd.StripOffsets;
     if (at && LIDAR_FILES.ok) {
       try {
-        return await LIDAR_FILES.ask(file, { p: { iw, ih, sw, sh, bpp, sf, le, offsets: Float64Array.from(at, Number), rps: fd.RowsPerStrip || ih, tw: isTiled ? fd.TileWidth : 0, th: isTiled ? fd.TileLength : 0 } });
+        return await LIDAR_FILES.ask({ file, p: { iw, ih, sw, sh, bpp, sf, le, offsets: Float64Array.from(at, Number), rps: fd.RowsPerStrip || ih, tw: isTiled ? fd.TileWidth : 0, th: isTiled ? fd.TileLength : 0 } });
       } catch (e) { console.warn('overview worker', e); }
     }
     const readVal = (dv, off) => {
@@ -10745,7 +10734,7 @@ const MAP2D = (() => {
         const rows = Array.from({ length: sh }, (_, r) => r);
         await runPool(rows, 2, async r => {
           const srcRow = Math.min(ih - 1, Math.floor((r + 0.5) * ih / sh));
-          const [row] = await readRastersFast(img, { window: [0, srcRow, iw, srcRow + 1], width: sw, height: 1, resampleMethod: 'nearest', interleave: false });
+          const [row] = await readRastersFast(file, n - 1, img, { window: [0, srcRow, iw, srcRow + 1], width: sw, height: 1, resampleMethod: 'nearest', interleave: false });
           if (!row || row.length !== sw) throw new Error('row width mismatch');
           out.set(row, r * sw);
         });
@@ -10767,7 +10756,7 @@ const MAP2D = (() => {
         for (let j = 0; j < ys.length; j++) for (let i = 0; i < xs.length; i++) jobs.push([i, j, xs[i], ys[j]]);
         await runPool(jobs, 2, async ([i, j, ti, tj]) => {
           const wx0 = ti * tw, wy0 = tj * th, wx1 = Math.min(iw, wx0 + tw), wy1 = Math.min(ih, wy0 + th);
-          const [blk] = await readRastersFast(img, { window: [wx0, wy0, wx1, wy1], width: 2, height: 2, resampleMethod: 'nearest', interleave: false });
+          const [blk] = await readRastersFast(file, n - 1, img, { window: [wx0, wy0, wx1, wy1], width: 2, height: 2, resampleMethod: 'nearest', interleave: false });
           if (!blk || blk.length < 4) throw new Error('tile blk mismatch');
           out[(j * 2) * gw + i * 2] = blk[0]; out[(j * 2) * gw + i * 2 + 1] = blk[1];
           out[(j * 2 + 1) * gw + i * 2] = blk[2]; out[(j * 2 + 1) * gw + i * 2 + 1] = blk[3];
@@ -10776,7 +10765,7 @@ const MAP2D = (() => {
       } catch (e) { d = null; }
     }
     if (!d) {
-      const [raw] = await readRastersFast(img, { width: sw, height: sh, resampleMethod: 'nearest', interleave: false });
+      const [raw] = await readRastersFast(file, n - 1, img, { width: sw, height: sh, resampleMethod: 'nearest', interleave: false });
       d = raw instanceof Float32Array ? raw : Float32Array.from(raw);
     }
     const ok = v => v !== nd && v > -1000 && v === v, cx = w / sw, cy = h / sh;
@@ -11226,13 +11215,6 @@ const SIM = (() => {
     const mid = a.clone().add(b).multiplyScalar(.5); mid.y = Math.min(a.y, b.y) - dip * Math.min(1, a.distanceTo(b) / 1.5);
     const c = new THREE.QuadraticBezierCurve3(a.clone(), mid, b.clone());
     if (m.geometry !== UNIT) m.geometry.dispose(); m.geometry = new THREE.TubeGeometry(c, 18, m.userData.r, 5, false);
-    m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
-  }
-  // a cord hanging off something held up: it drops first, then eases across into the reel (cubic, gravity-ish)
-  function hang(m, a, b) {
-    const drop = Math.max(.05, a.y - b.y), hx = b.x - a.x, hz = b.z - a.z;
-    const c = new THREE.CubicBezierCurve3(a.clone(), new THREE.Vector3(a.x + hx * .12, a.y - drop * .55, a.z + hz * .12), new THREE.Vector3(b.x - hx * .38, b.y + drop * .04, b.z - hz * .38), b.clone());
-    if (m.geometry !== UNIT) m.geometry.dispose(); m.geometry = new THREE.TubeGeometry(c, 24, m.userData.r, 5, false);
     m.position.set(0, 0, 0); m.quaternion.identity(); m.scale.set(1, 1, 1);
   }
   // smooth multi-point curved cable (natural arch over probe/pulley and straight down into the casing)
