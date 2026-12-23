@@ -5,12 +5,10 @@
   "compatibility_date": "2026-11-01",
   "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
-  // Joins per minute from one network address, to stop room code guessing. Cloudflare counts per location, approximately.
-  // A full room is 40 people, often on one Wi-Fi: keep both limits above that. JOINS_SHORT is for codes under 8 characters.
-  "ratelimits": [
-    { "name": "JOINS", "namespace_id": "4101", "simple": { "limit": 300, "period": 60 } },
-    { "name": "JOINS_SHORT", "namespace_id": "4102", "simple": { "limit": 60, "period": 60 } }
-  ],
+  // Joins per minute from one network address, to slow down room code guessing. Cloudflare counts per location, approximately.
+  // Room codes have only 4 characters, so do not raise this much. A full room is 40 people, often on one Wi-Fi:
+  // 120 lets all of them join and then reconnect twice.
+  "ratelimits": [{ "name": "JOINS", "namespace_id": "4101", "simple": { "limit": 120, "period": 60 } }],
   "workers_dev": true,
   "preview_urls": false,
   "vars": {

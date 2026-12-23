@@ -20,7 +20,6 @@ const MAX_TEXT = 4096;
 const MAX_AREA = 8 * 1024 * 1024;
 const FLUSH_MS = 100;
 const IDLE_MS = 60000;
-const LONG_CODE = 8;                 // the app makes 8-character codes; shorter ones come from older pages and links
 const COLORS = ['#e0a43a', '#3aa0e0', '#e8603c', '#4fd1c5', '#b07cf0', '#8ad04a', '#f06ba8', '#f2d14b', '#5b8def', '#ff9f43', '#2ecc9a', '#d9534f'];
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
@@ -36,11 +35,10 @@ export function clientKey(req) {
 }
 
 // Slows down guessing room codes. Every join counts, good or bad, so a guesser learns nothing from being stopped.
-// A whole audience can share one address (office or venue Wi-Fi), so the limits in wrangler.jsonc leave room for a full room.
-async function tooManyJoins(req, env, code) {
-  const limiter = code.length < LONG_CODE ? env.JOINS_SHORT : env.JOINS;
-  if (!limiter) return false;
-  try { return !(await limiter.limit({ key: clientKey(req) })).success; }
+// A whole audience can share one address (office or venue Wi-Fi), so the limit in wrangler.jsonc leaves room for a full room.
+async function tooManyJoins(req, env) {
+  if (!env.JOINS) return false;
+  try { return !(await env.JOINS.limit({ key: clientKey(req) })).success; }
   catch (e) { console.error('join limit unavailable', e); return false; }     // never lock everyone out over the limiter itself
 }
 
@@ -62,7 +60,7 @@ export default {
     const allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
     const origin = req.headers.get('Origin') || '';
     if (allowed.length && !allowed.includes(origin)) return json({ error: 'origin not allowed' }, 403);
-    if (await tooManyJoins(req, env, m[1])) return refuse(4029, 'too many joins');
+    if (await tooManyJoins(req, env)) return refuse(4029, 'too many joins');
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
   },
 };

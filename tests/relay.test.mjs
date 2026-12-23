@@ -16,7 +16,7 @@ globalThis.Response = class { constructor(body, init = {}) { this.body = body; t
 function setup(over = {}) {
   const counts = {}, opened = [];
   const limiter = name => ({ async limit({ key }) { const k = `${name}|${key}`; counts[k] = (counts[k] || 0) + 1; return { success: counts[k] <= limitOf(name) }; } });
-  const env = { ALLOWED_ORIGINS: ORIGIN, JOINS: limiter('JOINS'), JOINS_SHORT: limiter('JOINS_SHORT'),
+  const env = { ALLOWED_ORIGINS: ORIGIN, JOINS: limiter('JOINS'),
     ROOMS: { idFromName: n => n, get: n => ({ fetch: async () => { opened.push(n); return { status: 101, room: n }; } }) }, ...over };
   const join = (code, ip = '203.0.113.7', origin = ORIGIN) => relay.fetch(
     { url: `https://relay.example/room/${code}`, headers: new Headers({ Upgrade: 'websocket', Origin: origin, 'CF-Connecting-IP': ip }) }, env);
@@ -24,35 +24,31 @@ function setup(over = {}) {
   return { join, opened, counts };
 }
 
-test('a full room on one Wi-Fi can join, for long and short codes', async () => {
-  for (const code of ['ABCDEFGH', 'ABCD']) {
-    const { join, opened } = setup();
-    for (let i = 0; i < 40; i++) assert.equal((await join(code)).room, code);
-    assert.equal(opened.length, 40);
-    assert.equal(closed.length, 0);
-  }
+test('a full room on one Wi-Fi can join and reconnect twice within a minute', async () => {
+  const { join, opened } = setup();
+  for (let i = 0; i < 120; i++) assert.equal((await join('ABCD')).room, 'ABCD');
+  assert.equal(opened.length, 120);
+  assert.equal(closed.length, 0);
 });
 
 test('guessing is stopped before it reaches a room, and other networks still join', async () => {
-  for (const [code, name] of [['ABCDEFGH', 'JOINS'], ['ABCD', 'JOINS_SHORT']]) {
-    const { join, opened } = setup(), max = limitOf(name);
-    for (let i = 0; i < max + 5; i++) await join(code);
-    assert.equal(opened.length, max);
-    assert.deepEqual(closed, Array(5).fill({ code: 4029, reason: 'too many joins' }));
-    assert.equal((await join(code, '198.51.100.9')).room, code);
-  }
+  const { join, opened } = setup(), max = limitOf('JOINS');
+  for (let i = 0; i < max + 5; i++) await join('A' + String(100 + i));
+  assert.equal(opened.length, max);
+  assert.deepEqual(closed, Array(5).fill({ code: 4029, reason: 'too many joins' }));
+  assert.equal((await join('ABCD', '198.51.100.9')).room, 'ABCD');
 });
 
 test('blocked sites do not use up the limit', async () => {
   const { join, counts } = setup();
-  assert.equal((await join('ABCDEFGH', '203.0.113.7', 'https://elsewhere.example')).status, 403);
+  assert.equal((await join('ABCD', '203.0.113.7', 'https://elsewhere.example')).status, 403);
   assert.deepEqual(counts, {});
 });
 
 test('a missing or failing limiter lets people in', async () => {
   const error = console.error; console.error = () => {};
   try {
-    for (const JOINS of [undefined, { limit: async () => { throw new Error('down'); } }]) assert.equal((await setup({ JOINS }).join('ABCDEFGH')).room, 'ABCDEFGH');
+    for (const JOINS of [undefined, { limit: async () => { throw new Error('down'); } }]) assert.equal((await setup({ JOINS }).join('ABCD')).room, 'ABCD');
   } finally { console.error = error; }
 });
 
