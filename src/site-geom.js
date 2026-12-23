@@ -115,8 +115,13 @@ export class SiteLine {
 }
 
 // Saved form. Records written before long lines had their own format still load.
-export const packGeom = g => g.flat ? { type: g.type, flat: g.flat, rank: g.rank } : { type: g.type, lonlat: g.lonlat };
+export const packGeom = g => ({ type: g.type, ...(g.flat ? { flat: g.flat, rank: g.rank } : { lonlat: g.lonlat }), ...(g.holes?.length && { holes: g.holes }) });
 export function unpackGeom(g) {
+  const out = unpack(g);
+  if (out !== g && g.holes?.length) out.holes = g.holes;
+  return out;
+}
+function unpack(g) {
   if (g?.flat instanceof Float64Array) return new SiteLine(g.type, g.flat, g.rank instanceof Float32Array && g.rank.length * 2 === g.flat.length ? g.rank : null);
   if (g && g.type !== 'point' && Array.isArray(g.lonlat) && g.lonlat.length > BIG_COUNT && g.lonlat.every(p => Array.isArray(p))) {
     const flat = new Float64Array(g.lonlat.length * 2);
@@ -175,7 +180,7 @@ async function load(file, JSZip) {
   const kmz = /\.kmz$/i.test(file.name);
   try {
     const r = await new Promise((done, fail) => {
-      const w = new Worker(new URL('./kml-worker.js?v=2', import.meta.url), { type: 'module' });
+      const w = new Worker(new URL('./kml-worker.js?v=3', import.meta.url), { type: 'module' });
       w.onmessage = e => { w.terminate(); done(e.data); };
       w.onerror = e => { w.terminate(); fail(e); };
       w.postMessage({ file, kmz });

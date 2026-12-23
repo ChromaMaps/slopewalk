@@ -1,4 +1,4 @@
-import { pipeTiles } from './pipe-tiles.js?v=1';
+import { pipeTiles } from './pipe-tiles.js?v=2';
 
 let tiles = null;
 onmessage = async ({ data: { id, manifest, call, args } }) => {

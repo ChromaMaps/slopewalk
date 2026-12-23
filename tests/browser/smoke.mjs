@@ -1,5 +1,6 @@
 // Browser smoke test in headless Chrome. Setup and use: tests/browser/README.md
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { start, AREA, syntheticFiles } from './harness.mjs';
 
 const app = await start(), results = [];
@@ -627,6 +628,52 @@ await check('Exported zips open in another reader with the same contents', {}, a
     return out;
   });
   assert.deepEqual(r, Array(6).fill(true));
+});
+
+await check('Several LiDAR files convert into a chosen folder, without overwriting, and a bad file is skipped', {}, async ({ page }) => {
+  const files = syntheticFiles().slice(0, 4), bad = { name: 'broken.tif', mimeType: 'image/tiff', buffer: Buffer.from('not a tiff') };
+  await page.evaluate(() => { window.showDirectoryPicker = () => navigator.storage.getDirectory(); });
+  const convert = async () => {
+    await page.evaluate(() => window.__slopeWalk.CONVERT.open('file'));
+    await page.setInputFiles('#cvIn', [...files, bad]);
+    await page.click('#convDlg [data-a=go]');
+    await page.waitForFunction(() => !document.getElementById('convDlg'), null, { timeout: 30000 });
+    return page.evaluate(() => document.getElementById('toast').textContent);
+  };
+  assert.match(await convert(), /Skipped 1: broken\.tif/);
+  await convert();
+  const made = await page.evaluate(async () => { const out = []; for await (const [n, h] of (await navigator.storage.getDirectory()).entries()) out.push([n, (await h.getFile()).size]); return out.sort(); });
+  assert.deepEqual(made.map(m => m[0]), ['synthetic_0_0_26912 (2).tif', 'synthetic_0_0_26912.tif', 'synthetic_1_0_26912 (2).tif', 'synthetic_1_0_26912.tif']);
+  assert.ok(made.every(m => m[1] > 1000));
+});
+
+await check('A large site export leaves the page responsive, and polygon holes survive export, import and reload', {}, async ({ page }) => {
+  const ring = (a, b) => [[a, a], [b, a], [b, b], [a, b], [a, a]].map(([x, y]) => `${-111 + x},${50 + y}`).join(' ');
+  const long = Array.from({ length: 150000 }, (_, i) => `${(-112 + i * 1e-5).toFixed(6)},50.${100000 + i % 1000}`).join(' ');
+  const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Hole</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${ring(0, 0.1)}</coordinates></LinearRing></outerBoundaryIs><innerBoundaryIs><LinearRing><coordinates>${ring(0.03, 0.05)}</coordinates></LinearRing></innerBoundaryIs></Polygon></Placemark><Placemark><name>Long</name><LineString><coordinates>${long}</coordinates></LineString></Placemark></Document></kml>`;
+  const holes = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => (s.geoms[0].holes || []).map(h => h.length)));
+  await page.setInputFiles('#kmzIn', { name: 'a.kml', mimeType: 'text/xml', buffer: Buffer.from(kml) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2, null, { timeout: 20000 });
+  assert.deepEqual(await holes(), [[5], []]);
+  const save = async fmt => {
+    const wait = page.waitForEvent('download');
+    const gap = await page.evaluate(async f => {
+      let last = performance.now(), worst = 0; const id = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; }, 5);
+      await window.__slopeWalk.CONVERT.run({ what: 'sites', fmt: f, epsg: 26912, cell: 0 }); clearInterval(id); return worst;
+    }, fmt);
+    assert.ok(gap < 600, `${fmt} froze the page for ${Math.round(gap)} ms`);
+    return (await wait).path();
+  };
+  for (const fmt of ['shp', 'dxf', 'geojson']) await save(fmt);
+  const back = readFileSync(await save('kmz'));
+  await page.waitForFunction(() => /Saved/.test(document.getElementById('siteSaveStatus').textContent), null, { timeout: 20000 });
+  await page.reload();
+  await page.waitForFunction(() => window.__slopeWalk?.SITES?.length === 2, null, { timeout: 30000 });
+  assert.deepEqual(await holes(), [[5], []]);
+  await page.setInputFiles('#kmzIn', { name: 'back.kmz', mimeType: 'application/zip', buffer: back });
+  await page.waitForFunction(() => document.getElementById('kmzStat').textContent.includes('back.kmz'), null, { timeout: 20000 });
+  assert.deepEqual(await holes(), [[5], []]);
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES[1].geoms[0].count), 150000);
 });
 
 await check('Terrain exports as a GeoTIFF that reads back with the same heights', {}, async ({ page }) => {

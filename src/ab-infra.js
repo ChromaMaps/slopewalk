@@ -5,7 +5,7 @@
 //  + LiDAR Thalweg Snap (slides 3D creeks into the true LiDAR gully bottom)
 //  Substance colors & water styling matched directly to Terraform.
 // ======================================================================
-import { SiteLine, lineBatch } from './site-geom.js?v=2';
+import { SiteLine, lineBatch } from './site-geom.js?v=3';
 
 const PIPELINES_MANIFEST = 'https://chromamaps.github.io/terraform/data/pipelines.json';
 const AB_HYDRO = 'https://geospatial.alberta.ca/titan/rest/services/environment/base_water_feature/MapServer';
@@ -54,9 +54,9 @@ function pipeColorInt(p) {
 function pipeReader() {
   let worker = null, here = null, n = 0;
   const jobs = new Map();
-  const local = () => here ||= import('./pipe-tiles.js?v=1').then(m => m.pipeTiles(PIPELINES_MANIFEST));
+  const local = () => here ||= import('./pipe-tiles.js?v=2').then(m => m.pipeTiles(PIPELINES_MANIFEST));
   try {
-    worker = new Worker(new URL('./pipe-worker.js?v=1', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./pipe-worker.js?v=2', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j.fail(Error(data.error)) : j.done(data.out); };
     worker.onerror = () => {
       worker = null;

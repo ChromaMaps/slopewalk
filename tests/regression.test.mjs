@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { Text, shapefile, geojson, kml } from '../src/export-core.js';
 import { packGeom, unpackGeom, validGeom, parseFlat, splitKml, SiteLine } from '../src/site-geom.js';
 
 const read = path => readFileSync(new URL('../'+path, import.meta.url), 'utf8');
@@ -397,4 +398,38 @@ test('long site lines keep every coordinate, and skip only vertices too small to
   assert.deepEqual(unpackGeom({type:'line',lonlat:pts}).lonlat,pts);
   assert.equal(validGeom(unpackGeom({type:'line',lonlat:[...pts,[-114,95]]})),false);
   assert.equal(validGeom(unpackGeom({type:'line',lonlat:[...pts,[-114,null]]})),false);
+});
+
+test('export text writes the same numbers as toFixed',async () => {
+  const t = new Text(), want = [];
+  const put = (v,dp) => { t.num(v,dp).byte(32); want.push(v.toFixed(dp)); };
+  for (const v of [0,-0,1,-1,.5,-.0004,9.9995,-111.4531237,6302500.25,999999999.9,1234567890.123,-8999999.5]) for (const dp of [0,2,3,7]) {
+    if (Math.abs(v)*10**dp%1 === .5) continue;                          // exact halves may round the other way
+    put(v,dp);
+  }
+  let seed = 1;
+  for (let i=0;i<20000;i++) { seed = seed*16807%2147483647; put((seed/2147483647-.5)*2*10**(i%8),[3,7,2][i%3]); }
+  const got = (await t.blob('text/plain').text()).trim().split(' ');
+  const off = want.findIndex((w,i) => w !== got[i] && !(+w === 0 && +got[i] === 0) && Math.abs(w-got[i]) > 1.01*10**-(w.split('.')[1]||'').length);
+  assert.equal(off,-1,`${want[off]} was written as ${got[off]}`);
+  assert.equal(await new Text().num(-111.5,7,true).byte(32).num(50,7,true).byte(32).str('é').blob().text(),'-111.5 50 é');
+});
+
+test('site exports keep parts, holes and number columns, and drop stale coordinates',async () => {
+  const sq = (a,b) => Float64Array.of(a,a,b,a,b,b,a,b,a,a);
+  const f = {name:'A\u0007 & B',folder:'',desc:'',color:'',kind:'poly',data:{KP:'1.5',Code:'007',Easting:'1'},E:5,N:6,z:NaN,geoms:[{type:'poly',flat:sq(0,10),holes:[sq(2,4)]}]};
+  const g = JSON.parse(await geojson([f]).text()).features[0];
+  assert.equal(g.geometry.coordinates.length,2);
+  assert.deepEqual(Object.keys(g.properties),['KP','Code','name']);
+  const k = await kml([f],{title:'t',epsg:26912}).text();
+  assert.match(k,/<name>A &amp; B<\/name>/);
+  assert.equal(k.match(/name="easting"/g).length,1);
+  assert.equal(k.match(/innerBoundaryIs>/g).length,2);
+  const line = new Float64Array(400000).map((_,i) => i), rec = {parts:[line,sq(0,1)],n:'12.5',c:'007'};
+  const s = shapefile('line',[rec,{parts:[sq(0,1)],n:'',c:'x'}],[{name:'Num',get:r=>r.n},{name:'Code',get:r=>r.c}]);
+  const v = new DataView(await s.shp.arrayBuffer()), d = new Uint8Array(await s.dbf.arrayBuffer());
+  assert.equal(v.byteLength,v.getInt32(24)*2);
+  assert.equal(v.getInt32(144,true),2,'Two parts in one record');
+  assert.equal(v.getInt32(148,true),200005);
+  assert.deepEqual([d[32+11],d[64+11]],[78,67],'A number column and a text column');
 });

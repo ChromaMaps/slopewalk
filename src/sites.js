@@ -2,8 +2,8 @@
 //  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
 import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
-import { Zip } from './zip.js';
-import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=2';
+import { runExport, saveBlob } from './export-run.js?v=1';
+import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=3';
 
 export function createSitesTool(ctx) {
   const {
@@ -714,18 +714,10 @@ export function createSitesTool(ctx) {
 
   // ---- Exporters: CSV & KMZ ----
   const stamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
-  const baseSlug = () => (sourceName || 'sites').replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)$/i, '').replace(/[^\w.\-]+/g, '_').slice(0, 48) || 'sites';
-  function downloadBlob(blob, fname) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = fname;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  }
-  const csvEsc = v => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const xmlEsc = t => String(t ?? '').replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
+  const baseSlug = () => {
+    const [first, ...more] = (sourceName || 'sites').split(' + ').map(n => n.replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)$/i, '').replace(/[^\w.\-]+/g, '_').replace(/^_+|_+$/g, ''));
+    return (first.slice(0, 48) || 'sites') + (more.length ? `_and_${more.length}_more` : '');
+  };
 
   function sampleElev(E, N) {
     if (!Number.isFinite(E) || !Number.isFinite(N)) return NaN;
@@ -752,10 +744,12 @@ export function createSitesTool(ctx) {
     const plane = proj4.defs('EPSG:' + epsg)?.projName !== 'longlat', to = plane && +epsg !== +getWORK_EPSG() ? proj4('EPSG:4326', 'EPSG:' + epsg) : null;
     const rows = [[...core, ...extraKeys]];
     for (const s of list) {
-      const [lat, lon] = Number.isFinite(s.E) && Number.isFinite(s.N)
+      const [lat, lon] = s.kind === 'point' && s.geoms[0]?.lonlat?.[0]
+        ? [s.geoms[0].lonlat[0][1], s.geoms[0].lonlat[0][0]]
+        : Number.isFinite(s.E) && Number.isFinite(s.N)
         ? ll(s.E, s.N)
         : (s.geoms[0] && s.geoms[0].lonlat[0] ? [s.geoms[0].lonlat[0][1], s.geoms[0].lonlat[0][0]] : [NaN, NaN]);
-      const z = sampleElev(s.E, s.N);
+      const z = elevOf(s);
       const [pE, pN] = !plane ? [NaN, NaN] : to && Number.isFinite(lat) ? to.forward([lon, lat]) : [s.E, s.N];
       rows.push([
         s.name || '', s.folder || '', s.kind || 'point', s.desc || '',
@@ -771,84 +765,35 @@ export function createSitesTool(ctx) {
     }
     return { rows, numeric: new Set([4, 5, 6, 7, 8, 9]) };
   }
-  const csvBlob = rows => new Blob(['\uFEFF' + rows.map(r => r.map(csvEsc).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
-  function exportCsv() {
-    const list = getSITES();
-    if (!list.length) return toast('No sites to export', 1600);
-    const fname = `${baseSlug()}_${stamp()}.csv`;
-    downloadBlob(csvBlob(siteTable().rows), fname);
-    toast(`Exported ${list.length} sites → ${fname}`, 2200);
+  // Elevation from the LiDAR under the site, or else the one that came with the file
+  function elevOf(s) {
+    const z = sampleElev(s.E, s.N); if (Number.isFinite(z)) return z;
+    const k = Object.keys(s.data || {}).find(n => /^elevation_m$/i.test(n)), v = k ? parseFloat(s.data[k]) : NaN;
+    return Number.isFinite(v) ? v : NaN;
   }
-
-  async function buildKml(zipped = true) {
-    const list = getSITES();
-    const kmlColor = hex => {
-      const c = (hex || '#3aa0e0').replace('#', '');
-      if (c.length !== 6) return 'ffe0a03a';
-      return 'ff' + c.slice(4, 6) + c.slice(2, 4) + c.slice(0, 2);
-    };
-    const palette = [...new Set(list.map(s => s.color || (s.kind === 'line' ? '#e8603c' : s.kind === 'poly' ? '#4fd1c5' : '#3aa0e0')))];
-    const stylesXml = palette.map((c, i) =>
-      `<Style id="s${i}">` +
-      `<IconStyle><color>${kmlColor(c)}</color><scale>1.05</scale><Icon><href>http://maps.google.com/mapfiles/kml/paddle/wht-circle.png</href></Icon></IconStyle>` +
-      `<LineStyle><color>${kmlColor(c)}</color><width>2.5</width></LineStyle>` +
-      `<PolyStyle><color>44${kmlColor(c).slice(2)}</color></PolyStyle>` +
-      `</Style>`
-    ).join('\n');
-
-    const epsg = getWORK_EPSG();
-    const pmOf = s => {
-      const col = s.color || (s.kind === 'line' ? '#e8603c' : s.kind === 'poly' ? '#4fd1c5' : '#3aa0e0');
-      const si = palette.indexOf(col);
-      const z = sampleElev(s.E, s.N);
-      const ex = [];
-      if (Number.isFinite(s.E)) ex.push(`<Data name="easting"><value>${s.E.toFixed(2)}</value></Data>`);
-      if (Number.isFinite(s.N)) ex.push(`<Data name="northing"><value>${s.N.toFixed(2)}</value></Data>`);
-      ex.push(`<Data name="epsg"><value>${epsg}</value></Data>`);
-      if (Number.isFinite(z)) ex.push(`<Data name="elevation_m"><value>${z.toFixed(2)}</value></Data>`);
-      if (s.color) ex.push(`<Data name="color"><value>${xmlEsc(s.color)}</value></Data>`);
-      if (s.data) {
-        for (const [k, v] of Object.entries(s.data)) {
-          if (v != null && v !== '') ex.push(`<Data name="${xmlEsc(k)}"><value>${xmlEsc(v)}</value></Data>`);
-        }
-      }
-      const geomXml = g => {
-        const coords = g.lonlat.map(([lo, la]) => `${lo.toFixed(7)},${la.toFixed(7)},0`).join(' ');
-        if (g.type === 'point') return `<Point><altitudeMode>clampToGround</altitudeMode><coordinates>${coords}</coordinates></Point>`;
-        if (g.type === 'line') return `<LineString><tessellate>1</tessellate><coordinates>${coords}</coordinates></LineString>`;
-        const ring = g.lonlat.length && (g.lonlat[0][0] !== g.lonlat.at(-1)[0] || g.lonlat[0][1] !== g.lonlat.at(-1)[1])
-          ? [...g.lonlat, g.lonlat[0]] : g.lonlat;
-        const rCoords = ring.map(([lo, la]) => `${lo.toFixed(7)},${la.toFixed(7)},0`).join(' ');
-        return `<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>${rCoords}</coordinates></LinearRing></outerBoundaryIs></Polygon>`;
-      };
-      const bodyG = s.geoms.length === 1 ? geomXml(s.geoms[0]) : `<MultiGeometry>${s.geoms.map(geomXml).join('')}</MultiGeometry>`;
-      return `<Placemark><name>${xmlEsc(s.name)}</name>${s.desc ? `<description>${xmlEsc(s.desc)}</description>` : ''}<styleUrl>#s${si}</styleUrl><ExtendedData>${ex.join('')}</ExtendedData>${bodyG}</Placemark>`;
-    };
-
-    // Group by folder
-    const groups = new Map();
-    for (const s of list) {
-      const f = s.folder || '';
-      if (!groups.has(f)) groups.set(f, []);
-      groups.get(f).push(s);
-    }
-    const bodyXml = [...groups.entries()].map(([f, items]) =>
-      f ? `<Folder><name>${xmlEsc(f)}</name>\n${items.map(pmOf).join('\n')}\n</Folder>` : items.map(pmOf).join('\n')
-    ).join('\n');
-
-    const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>${xmlEsc(sourceName || 'SlopeWalk Sites')}</name>\n${stylesXml}\n${bodyXml}\n</Document>\n</kml>\n`;
-    if (!zipped) return [new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }), `${baseSlug()}_${stamp()}.kml`];
-    const zip = new Zip(JSZip);
-    zip.file('doc.kml', kml);
-    return [await zip.blob('application/vnd.google-earth.kmz'), `${baseSlug()}_${stamp()}.kmz`];
+  const flat = p => Float64Array.from({ length: p.length * 2 }, (_, i) => p[i >> 1][i & 1]);
+  // Everything the export worker needs, as plain data
+  function exportJob(fmt, epsg = getWORK_EPSG()) {
+    const job = { fmt, epsg, workEpsg: getWORK_EPSG(), name: `${baseSlug()}_${stamp()}`, title: sourceName || 'SlopeWalk Sites' };
+    if (fmt === 'csv' || fmt === 'xlsx') { const { rows, numeric } = siteTable(epsg); return { ...job, rows, numeric: [...numeric] }; }
+    job.feats = getSITES().map(s => ({
+      name: s.name || '', folder: s.folder || '', desc: s.desc || '', color: s.color || '', kind: s.kind || 'point', data: s.data || {}, E: s.E, N: s.N, z: elevOf(s),
+      geoms: s.geoms.filter(g => g.flat ? g.count : g.lonlat.length).map(g => ({ type: g.type === 'point' || g.type === 'line' ? g.type : 'poly', flat: g.flat || flat(g.lonlat), holes: (g.holes || []).map(flat) })),
+    })).filter(f => f.geoms.length);
+    return job;
   }
-  async function exportKmz() {
-    const list = getSITES();
-    if (!list.length) return toast('No sites to export', 1600);
-    const [blob, fname] = await buildKml();
-    downloadBlob(blob, fname);
-    toast(`Exported ${list.length} sites → ${fname}`, 2200);
+  async function exportSites(fmt) {
+    const n = getSITES().length;
+    if (!n) return toast('No sites to export', 1600);
+    busy('Exporting…'); await tick();
+    try {
+      const [f] = await runExport(exportJob(fmt), { proj4, JSZip, defineEPSG });
+      saveBlob(f.blob, f.name);
+      toast(`Exported ${n} ${n === 1 ? 'site' : 'sites'} → ${f.name}`, 2200);
+    } catch (err) { console.error(err); toast('Could not export: ' + err.message, 6000); }
+    finally { busy(null); }
   }
+  const exportCsv = () => exportSites('csv'), exportKmz = () => exportSites('kmz');
 
   // ---- Wire up Sites panel buttons ----
   if ($('addSiteBtn')) $('addSiteBtn').onclick = e => { e.currentTarget.blur(); startNewSite(); };
@@ -870,7 +815,7 @@ export function createSitesTool(ctx) {
     closeEditor,
     exportCsv,
     exportKmz,
-    exporter: { list: getSITES, table: siteTable, csv: csvBlob, kml: buildKml, fileName: ext => `${baseSlug()}_${stamp()}.${ext}`, elevation: s => sampleElev(s.E, s.N) },
+    exporter: { list: getSITES, job: exportJob },
     restoreSaved,
     saveSites,
     syncStat,

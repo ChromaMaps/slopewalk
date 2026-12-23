@@ -541,13 +541,15 @@ import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js?public=7';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=7';
-import { createAlbertaInfra } from './src/ab-infra.js?qa=9';
+import { createAlbertaInfra } from './src/ab-infra.js?qa=10';
 import { createChg2D } from './src/chg2d.js';
-import { createSitesTool } from './src/sites.js?table=3';
-import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=2';
+import { createSitesTool } from './src/sites.js?table=4';
+import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=3';
 import { smoothMap } from './src/map-smooth.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from './src/table.js';
-import { createConverter } from './src/convert.js?zip=1';
+import { Zip } from './src/zip.js';
+import { saveBlob } from './src/export-run.js?v=1';
+import { createConverter } from './src/convert.js?v=3';
 import { createPOV } from './src/pov.js';
 import { createStream } from './src/stream.js?geometry=9';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
@@ -3244,7 +3246,11 @@ function parseKml(text, fname, big = [], hold = false) {
     const geoms = [];
     for (const g of pm.getElementsByTagNameNS('*', 'Point')) { const c = first(g, 'coordinates'); if (c) geoms.push({ type: 'point', lonlat: parseCoords(c.textContent) }); }
     for (const g of pm.getElementsByTagNameNS('*', 'LineString')) { const c = first(g, 'coordinates'); if (c) geoms.push(geomOf('line', c.textContent)); }
-    for (const g of pm.getElementsByTagNameNS('*', 'Polygon')) { const ob = first(g, 'outerBoundaryIs') || g; const c = first(ob, 'coordinates'); if (c) geoms.push(geomOf('poly', c.textContent)); }
+    for (const g of pm.getElementsByTagNameNS('*', 'Polygon')) { const ob = first(g, 'outerBoundaryIs') || g; const c = first(ob, 'coordinates'); if (c) {
+      const o = geomOf('poly', c.textContent), holes = [...g.getElementsByTagNameNS('*', 'innerBoundaryIs')].map(b => first(b, 'coordinates')).filter(Boolean).map(h => geomOf('poly', h.textContent).lonlat).filter(h => h.length > 2);
+      if (holes.length) o.holes = holes;
+      geoms.push(o);
+    } }
     const keep = geoms.filter(g => g.flat || g.lonlat.length);
     if (!keep.length) continue;
     const colRaw = data.color || data.Color || '';
@@ -3613,7 +3619,8 @@ function drawSitesOnMap() {
       const look = g.type === 'line'
         ? { color: sel ? '#e0a43a' : baseC, weight: sel ? 4 : 3 }
         : { color: sel ? '#e0a43a' : baseC, weight: 2, fillOpacity: 0.12 };
-      const lyr = g.flat ? lineLayer(g, look) : (g.type === 'line' ? L.polyline : L.polygon)(g.lonlat.map(([lon, lat]) => [lat, lon]), look);
+      const turn = p => p.map(([lon, lat]) => [lat, lon]);
+      const lyr = g.holes?.length ? L.polygon([g.lonlat, ...g.holes].map(turn), look) : g.flat ? lineLayer(g, look) : (g.type === 'line' ? L.polyline : L.polygon)(turn(g.lonlat), look);
       lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
         .on('click', ev => { L.DomEvent.stop(ev); goSite(s); })
         .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
@@ -9238,7 +9245,6 @@ const PINS = (() => {
   // ---- export: a report table (CSV) and a KMZ with each pin styled by type and its photo inside ----
   const stamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
   const local = iso => { const d = new Date(iso), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
-  function save(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
   const q = v => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const phName = p => p.photo ? `${pid(p)}_${p.photo.name.replace(/[^\w.\-]+/g, '_')}` : '';
   function csv() {
@@ -9257,28 +9263,14 @@ const PINS = (() => {
         `<ExtendedData>${D('type', p.type ? TYPES[TI(p.type)][1] : '')}${D('observer', p.by)}${D('easting', p.E.toFixed(2))}${D('northing', p.N.toFixed(2))}${D('epsg', WORK_EPSG)}${D('elevation_m', p.z.toFixed(2))}${D('photo', p.photo ? p.photo.name : '')}</ExtendedData>` +
         `<Point><altitudeMode>clampToGround</altitudeMode><coordinates>${p.lon.toFixed(7)},${p.lat.toFixed(7)},${p.z.toFixed(2)}</coordinates></Point></Placemark>`).join('\n') + '\n</Document></kml>\n';
   }
-  const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; } return t; })();
-  function zip(name, text, more = []) {                     // stored (uncompressed) entries: doc.kml first, then files/…
-    const enc = new TextEncoder(), files = [[name, enc.encode(text)], ...more.map(([n, d]) => [n, d])], parts = [], cds = [];
-    let off = 0;
-    for (const [fn, data] of files) {
-      const nm = enc.encode(fn); let crc = 0xFFFFFFFF; for (let i = 0; i < data.length; i++) crc = CRC[(crc ^ data[i]) & 255] ^ (crc >>> 8); crc = (crc ^ 0xFFFFFFFF) >>> 0;
-      const lh = new DataView(new ArrayBuffer(30)), ch = new DataView(new ArrayBuffer(46));
-      [[0, 0x04034b50, 4], [4, 20, 2], [8, 0, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, nm.length, 2]].forEach(([o, v, w]) => w === 4 ? lh.setUint32(o, v, true) : lh.setUint16(o, v, true));
-      [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, nm.length, 2], [42, off, 4]].forEach(([o, v, w]) => w === 4 ? ch.setUint32(o, v, true) : ch.setUint16(o, v, true));
-      parts.push(lh, nm, data); cds.push(ch, nm); off += 30 + nm.length + data.length;
-    }
-    const cdSize = cds.reduce((a, x) => a + x.byteLength, 0), end = new DataView(new ArrayBuffer(22));
-    [[0, 0x06054b50, 4], [8, files.length, 2], [10, files.length, 2], [12, cdSize, 4], [16, off, 4]].forEach(([o, v, w]) => w === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true));
-    return new Blob([...parts, ...cds, end], { type: 'application/vnd.google-earth.kmz' });
-  }
   async function kmz() {
     const more = [];
     for (const p of list) if (p.photo) try { more.push(['files/' + phName(p), new Uint8Array(await p.photo.file.arrayBuffer())]); } catch (e) { }
-    return zip('doc.kml', kml(), more);
+    const z = new Zip(JSZip); z.file('doc.kml', kml()); for (const f of more) z.file(...f);
+    return z.blob('application/vnd.google-earth.kmz', false);
   }
-  $('pinCsv').onclick = e => { e.currentTarget.blur(); save(new Blob([csv()], { type: 'text/csv;charset=utf-8' }), `slope-walk-inspection_${stamp()}.csv`); };
-  $('pinKmz').onclick = async e => { e.currentTarget.blur(); save(await kmz(), `slope-walk-inspection_${stamp()}.kmz`); };
+  $('pinCsv').onclick = e => { e.currentTarget.blur(); saveBlob(new Blob([csv()], { type: 'text/csv;charset=utf-8' }), `slope-walk-inspection_${stamp()}.csv`); };
+  $('pinKmz').onclick = async e => { e.currentTarget.blur(); saveBlob(await kmz(), `slope-walk-inspection_${stamp()}.kmz`); };
   $('pinBtn').onclick = e => { e.currentTarget.blur(); dropMine(); };
   addEventListener('keydown', e => { if (e.code !== 'KeyF' || e.repeat || e.target.closest?.('input,textarea,select') || !T || document.body.classList.contains('mp')) return; dropMine(); });
   // ---- hover a pin (mouse in orbit, the crosshair on foot) to see it; click (or Enter) to edit ----
@@ -9318,7 +9310,7 @@ const PINS = (() => {
       p.obj.scale.setScalar(Math.max(1, camera.position.distanceTo(p.obj.position) / 40));   // stays visible from orbit height
     }
   }
-  return { frame, dropMine, addRemote, updRemote, csv, kml, kmz, zip, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
+  return { frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
 })();
 
 // ======================================================================
@@ -10073,7 +10065,7 @@ const WALKS = (() => {
   $('wkList').addEventListener('click', e => {
     const r = e.target.closest('.pn'), b = e.target.closest('button'); if (!r || !b) return; b.blur(); const w = list[+r.dataset.i]; if (!w) return;
     if (b.dataset.a === 'play') play(w);
-    if (b.dataset.a === 'gpx') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([gpx(w)], { type: 'application/gpx+xml' })); a.download = w.name.replace(/[^\w.\- ]+/g, '_') + '.gpx'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+    if (b.dataset.a === 'gpx') saveBlob(new Blob([gpx(w)], { type: 'application/gpx+xml' }), (w.name.replace(/[^\w.\- ]+/g, '_') || 'route') + '.gpx');
     if (b.dataset.a === 'del' && confirm(`Remove ${w.name}?`)) { if (P && P.w === w) stop(); list.splice(list.indexOf(w), 1); persist(); render(); }
   });
   // ---- playback ----
