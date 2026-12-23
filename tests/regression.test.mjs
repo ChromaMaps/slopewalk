@@ -346,14 +346,25 @@ test('imagery for a streamed chunk is returned even though its box is not the ac
 test('2D LiDAR draws loaded terrain from a canvas and keeps public HRDEM where local tiles are missing', () => {
   const lidar = read('src/lidar2d.js');
   assert.doesNotMatch(lidar,/cv: tx\.image/);
-  const view = (index,hit,background='hrdem') => fixture(section(lidar,'    function wantPublic() {','    function syncPublic() {'),'wantPublic',{
+  const view = (index,hit,background='hrdem') => fixture(section(lidar,'    function wantPublic() {','    // Local tiles with cells without data'),'wantPublic',{
     getBackground:()=>background, getINDEX:()=>index, utm:(a,b)=>[b,a], tilesIn:e=>hit(e) ? [1] : [],
     map:{getSize:()=>({x:80,y:80}),containerPointToLatLng:([x,y])=>({lat:y,lng:x})}
   }).wantPublic();
   assert.equal(view(null,()=>true),true);
-  assert.equal(view({},()=>true),false);
-  assert.equal(view({},e=>e<40),true);
+  assert.equal(view({},()=>true),true);   // each public tile decides for itself whether local LiDAR hides it
   assert.equal(view({},e=>e<40,'topo'),false);
+});
+
+test('public tiles are skipped only under complete local LiDAR', () => {
+  const lidar = read('src/lidar2d.js'), tile = {x0:0,y0:0,x1:10,y1:10}, gap = {x0:10,y0:0,x1:20,y1:10};
+  const api = fixture(section(lidar,'    const holes = new WeakSet();','    if (PUB_LIDAR) PUB_LIDAR.setCoverage'),'coveredByLocal,noteHoles',{
+    PUB_LIDAR:null, setTimeout:()=>1, getINDEX:()=>({}), utm:(lat,lon)=>[lon,lat],
+    tilesIn:(x0,y0,x1,y1)=>[tile,gap].filter(t=>t.x0<x1&&t.x1>x0&&t.y0<y1&&t.y1>y0)
+  });
+  const box = (w,e) => api.coveredByLocal({w,e,s:1,n:9}), ok = v => v === v;
+  assert.equal(box(1,9),true); assert.equal(box(12,28),false); assert.equal(box(5,15),true);
+  api.noteHoles(gap,{d:[1,NaN],ok});
+  assert.equal(box(5,15),false); assert.equal(box(1,9),true);
 });
 
 test('streamed chunks use the same slope and elevation colours as the app legend', () => {

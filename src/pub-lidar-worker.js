@@ -81,8 +81,7 @@ self.onmessage = async e => {
     ctx.drawImage(bmp, 0, 0);
     bmp.close && bmp.close();
     const d = ctx.getImageData(0, 0, srcW, srcH).data;
-    // Stride-sample to 256x256 (avoids RGB interpolation spikes on Terrarium bytes while cutting work 4x!)
-    const sz = Math.min(256, srcW);
+    const sz = srcW;   // every downloaded height is used: one 512 px tile covers 512 px of map
     const step = srcW / sz;
     const h = new Float32Array(sz * sz);
     for (let j = 0; j < sz; j++) {

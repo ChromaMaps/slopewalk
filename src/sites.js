@@ -1,6 +1,8 @@
 // ======================================================================
-//  Universal CSV / KML / KMZ Site Importer, Editor & Exporter
+//  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
+import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
+
 export function createSitesTool(ctx) {
   const {
     $, map, L, proj4, defineEPSG, kv, esc, busy, tick, toast,
@@ -229,14 +231,6 @@ export function createSitesTool(ctx) {
     return rows;
   }
 
-  const numOf = v => {
-    // Decimal degrees or metres, including correctly grouped thousands.
-    const s = String(v ?? '').trim().replace(/\s*°$/, '');
-    if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) return NaN;
-    const value = Number(s.replace(/,/g, ''));
-    return Number.isFinite(value) ? value : NaN;
-  };
-
   function resolveEpsgVal(value, fallback, zoneColumn = false) {
     const s = String(value ?? '').trim().toUpperCase();
     if (!s) return fallback;
@@ -250,76 +244,6 @@ export function createSitesTool(ctx) {
     if (z < 1 || z > 60) return null;
     if (zone[1]?.startsWith('NAD')) return z <= 23 && zone[3] !== 'S' ? 26900 + z : null;
     return (zone[3] === 'S' ? 32700 : 32600) + z;
-  }
-
-  function autoDetectCsv(rows) {
-    if (rows.length < 2) return null;
-    const r0 = rows[0];
-    // Does row 0 look like headers (mostly non-numeric)?
-    const numCount0 = r0.filter(v => Number.isFinite(numOf(v))).length;
-    const hasHeader = numCount0 < Math.ceil(r0.length * 0.65);
-    const headers = hasHeader ? r0.map((h, i) => h || `Column ${i + 1}`) : r0.map((_, i) => `Column ${i + 1}`);
-    const dataRows = hasHeader ? rows.slice(1) : rows;
-    const sample = dataRows.slice(0, 30);
-
-    const norm = h => String(h || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const findCol = pats => {
-      for (const re of pats) {
-        const idx = headers.findIndex(h => re.test(norm(h)));
-        if (idx >= 0) return idx;
-      }
-      return -1;
-    };
-
-    const nameIdx = findCol([
-      /^(site\s*name|name|site|label|title)$/,
-      /^(site\s*id|id|point\s*id|station|hole|bh|borehole|instrument|well|code)$/,
-      /(name|site|label|title|station|id)/,
-    ]);
-    const latIdx = findCol([/^(lat|latitude|lat\s*dd|wgs84\s*lat|y\s*wgs84)$/, /(^|\s)lat(itude)?(\s|$)/]);
-    const lonIdx = findCol([/^(lon|lng|long|longitude|lon\s*dd|wgs84\s*lon|x\s*wgs84)$/, /(^|\s)(lon|lng|long|longitude)(\s|$)/]);
-    const eIdx = findCol([/^(easting|east|utm\s*e|e|x|x\s*utm|x\s*coord)$/, /(^|\s)(easting|utm\s*e)(\s|$)/]);
-    const nIdx = findCol([/^(northing|north|utm\s*n|n|y|y\s*utm|y\s*coord)$/, /(^|\s)(northing|utm\s*n)(\s|$)/]);
-    const epsgIdx = findCol([/^(epsg|crs|srid|utm\s*zone|zone)$/]);
-    const folderIdx = findCol([/^(folder|category|type|group|class|layer)$/]);
-    const descIdx = findCol([/^(description|desc|notes|note|comment|comments|remarks)$/]);
-    const colIdx = findCol([/^(color|colour)$/]);
-
-    const colRange = idx => {
-      if (idx < 0) return null;
-      const vals = sample.map(r => numOf(r[idx])).filter(Number.isFinite);
-      if (!vals.length) return null;
-      return { n: vals.length, min: Math.min(...vals), max: Math.max(...vals) };
-    };
-
-    let crsMode = 'll', xCol = lonIdx, yCol = latIdx, confident = false;
-    const latR = colRange(latIdx), lonR = colRange(lonIdx);
-    const eR = colRange(eIdx), nR = colRange(nIdx);
-
-    if (latR && lonR && latR.min >= -90 && latR.max <= 90 && lonR.min >= -180 && lonR.max <= 180) {
-      crsMode = 'll'; xCol = lonIdx; yCol = latIdx;
-      confident = hasHeader && nameIdx >= 0;
-    } else if (eR && nR && Math.abs(eR.max) > 180 && Math.abs(nR.max) > 90) {
-      crsMode = 'utm'; xCol = eIdx; yCol = nIdx;
-      confident = hasHeader && nameIdx >= 0;
-    } else if (eR && nR && nR.min >= -90 && nR.max <= 90 && eR.min >= -180 && eR.max <= 180) {
-      // X/Y columns actually hold Lon/Lat!
-      crsMode = 'll'; xCol = eIdx; yCol = nIdx;
-      confident = false;
-    } else if (eR && nR) {
-      crsMode = 'utm'; xCol = eIdx; yCol = nIdx;
-      confident = false;
-    }
-
-    return {
-      headers, dataRows, hasHeader, confident,
-      crsMode, xCol, yCol,
-      nameCol: nameIdx >= 0 ? nameIdx : 0,
-      epsgCol: epsgIdx,
-      folderCol: folderIdx,
-      descCol: descIdx,
-      colorCol: colIdx,
-    };
   }
 
   function buildSitesFromCsv(parsed, cfg) {
@@ -347,7 +271,10 @@ export function createSitesTool(ctx) {
 
     for (let r = 0; r < dataRows.length; r++) {
       const row = dataRows[r];
-      const xv = numOf(row[xCol]), yv = numOf(row[yCol]);
+      const read = crsMode === 'll' ? angleOf : numOf;
+      let xv = read(row[xCol]);
+      const yv = read(row[yCol]);
+      if (crsMode === 'll' && cfg.west && xv > 0) xv = -xv;
       if (!Number.isFinite(xv) || !Number.isFinite(yv)) { skipped++; continue; }
       let lon, lat;
       const rawCode = epsgCol >= 0 ? String(row[epsgCol] ?? '').trim() : '';
@@ -422,15 +349,16 @@ export function createSitesTool(ctx) {
     mapDlg = document.createElement('div');
     mapDlg.id = 'csvMapDlg';
     mapDlg.innerHTML = `<div class="card">
-      <div class="hd"><b>Import CSV · ${esc(fname)}</b><button type="button" id="cmX" title="Cancel (Esc)">✕</button></div>
+      <div class="hd"><b>Import table · ${esc(fname)}</b><button type="button" id="cmX" title="Cancel (Esc)">✕</button></div>
       <div class="stat">${dataRows.length} rows detected · match your Name and coordinate columns below.</div>
       <div class="cmGrid">
-        <label>Name column</label><select id="cmName">${opts(parsed.nameCol, false)}</select>
+        <label>Name column</label><select id="cmName">${opts(parsed.nameCol, true)}</select>
         <label>Coordinates</label><select id="cmCrs"><option value="ll"${parsed.crsMode === 'll' ? ' selected' : ''}>Latitude / Longitude (WGS84)</option><option value="utm"${parsed.crsMode === 'utm' ? ' selected' : ''}>UTM Easting / Northing</option></select>
         <label id="cmXLbl">${parsed.crsMode === 'll' ? 'Longitude (X)' : 'Easting (X)'}</label><select id="cmXCol">${opts(parsed.xCol >= 0 ? parsed.xCol : 0, false)}</select>
         <label id="cmYLbl">${parsed.crsMode === 'll' ? 'Latitude (Y)' : 'Northing (Y)'}</label><select id="cmYCol">${opts(parsed.yCol >= 0 ? parsed.yCol : Math.min(1, headers.length - 1), false)}</select>
         <label class="cmUtm">CRS column</label><select id="cmCode" class="cmUtm">${opts(parsed.epsgCol, true)}</select>
         <label class="cmUtm">CRS for missing codes</label><select id="cmEpsg" class="cmUtm">${utmZones.map(([c, l]) => `<option value="${c}"${c === workEpsg ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <label class="cmLl">Longitudes</label><label class="cmLl cmWest"><input type="checkbox" id="cmWest"${parsed.west ? ' checked' : ''}> West of Greenwich, minus sign missing</label>
         <label>Category / Folder</label><select id="cmFold">${opts(parsed.folderCol, true)}</select>
         <label>Notes / Description</label><select id="cmDesc">${opts(parsed.descCol, true)}</select>
       </div>
@@ -449,6 +377,7 @@ export function createSitesTool(ctx) {
       mapDlg.querySelector('#cmXLbl').textContent = isUtm ? 'Easting (X)' : 'Longitude (X)';
       mapDlg.querySelector('#cmYLbl').textContent = isUtm ? 'Northing (Y)' : 'Latitude (Y)';
       mapDlg.querySelectorAll('.cmUtm').forEach(el => el.classList.toggle('hidden', !isUtm));
+      mapDlg.querySelectorAll('.cmLl').forEach(el => el.classList.toggle('hidden', isUtm));
     };
     syncCrs();
     mapDlg.querySelector('#cmCrs').onchange = syncCrs;
@@ -468,6 +397,7 @@ export function createSitesTool(ctx) {
         colorCol: parsed.colorCol,
         epsgCol: mapDlg.querySelector('#cmCrs').value === 'utm' ? +mapDlg.querySelector('#cmCode').value : parsed.epsgCol,
         utmEpsg: +mapDlg.querySelector('#cmEpsg').value,
+        west: mapDlg.querySelector('#cmWest').checked,
       };
       if (cfg.xCol === cfg.yCol) return toast('Choose different columns for X and Y.', 3500);
       const append = mapDlg.querySelector('#cmAppend').checked;
@@ -476,24 +406,34 @@ export function createSitesTool(ctx) {
     };
   }
 
-  // ---- Unified file entry point (.csv, .tsv, .txt, .kml, .kmz) ----
+  // ---- Unified file entry point (.csv, .tsv, .txt, .xlsx, .kml, .kmz) ----
   async function loadFile(file, opts = {}) {
     const append = opts.append ?? appendNext;
     appendNext = false;
     try {
       busy('Reading ' + file.name + '…'); await tick();
-      if (/\.(csv|tsv|txt)$/i.test(file.name)) {
-        const text = await file.text();
+      if (/\.xls$/i.test(file.name)) throw new Error('the old .xls format is not supported. In Excel, use Save As and pick .xlsx.');
+      const excel = /\.xls[xm]$/i.test(file.name);
+      if (excel || /\.(csv|tsv|txt)$/i.test(file.name)) {
+        let rows, others = [];
+        if (excel) {
+          const best = bestSheet(await readWorkbook(await file.arrayBuffer(), JSZip));
+          rows = best.sheet?.rows || []; others = best.others;
+        } else rows = parseDelimited(await file.text());
         busy(null);
-        const rows = parseDelimited(text);
-        if (rows.length < 2) { toast('CSV needs at least a header row and 1 data row.', 3500); return; }
-        const parsed = autoDetectCsv(rows);
+        if (rows.length < 2) { toast('The table needs a header row and at least 1 row of data.', 3500); return; }
+        const parsed = detectColumns(rows);
         if (!parsed) { toast('Could not parse columns in ' + file.name, 3500); return; }
         const needsCrs = parsed.crsMode === 'utm' && (parsed.epsgCol < 0 ||
           parsed.dataRows.some(row => !String(row[parsed.epsgCol] ?? '').trim()));
         if (parsed.confident && !needsCrs && !opts.forceMap) {
           const { out, skipped } = buildSitesFromCsv(parsed, { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true });
-          if (out.length) { applyImportedSites(out, file.name, append, skipped); return; }
+          if (out.length) {
+            applyImportedSites(out, file.name, append, skipped);
+            const say = [parsed.note, others.length && `Other sheets with coordinates were not loaded: ${others.join(', ')}.`].filter(Boolean).join(' ');
+            if (say) toast(say, 6000);
+            return;
+          }
         }
         openCsvMapper(parsed, file.name, append);
         return;
@@ -783,7 +723,7 @@ export function createSitesTool(ctx) {
 
   // ---- Exporters: CSV & KMZ ----
   const stamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
-  const baseSlug = () => (sourceName || 'sites').replace(/\.(csv|tsv|txt|kml|kmz)$/i, '').replace(/[^\w.\-]+/g, '_').slice(0, 48) || 'sites';
+  const baseSlug = () => (sourceName || 'sites').replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)$/i, '').replace(/[^\w.\-]+/g, '_').slice(0, 48) || 'sites';
   function downloadBlob(blob, fname) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -805,9 +745,9 @@ export function createSitesTool(ctx) {
     return sp && Number.isFinite(sp.z) ? sp.z : NaN;
   }
 
-  function exportCsv() {
+  // Rows for CSV and Excel. Easting and northing follow the chosen coordinate system.
+  function siteTable(epsg = getWORK_EPSG()) {
     const list = getSITES();
-    if (!list.length) return toast('No sites to export', 1600);
     const core = ['Name', 'Folder', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color'];
     const coreLow = new Set(core.map(k => k.toLowerCase()));
     const extraKeys = [];
@@ -817,34 +757,40 @@ export function createSitesTool(ctx) {
         if (!coreLow.has(k.toLowerCase()) && !extraKeys.includes(k)) extraKeys.push(k);
       }
     }
-    const epsg = getWORK_EPSG();
+    defineEPSG(epsg);
+    const plane = proj4.defs('EPSG:' + epsg)?.projName !== 'longlat', to = plane && +epsg !== +getWORK_EPSG() ? proj4('EPSG:4326', 'EPSG:' + epsg) : null;
     const rows = [[...core, ...extraKeys]];
     for (const s of list) {
       const [lat, lon] = Number.isFinite(s.E) && Number.isFinite(s.N)
         ? ll(s.E, s.N)
         : (s.geoms[0] && s.geoms[0].lonlat[0] ? [s.geoms[0].lonlat[0][1], s.geoms[0].lonlat[0][0]] : [NaN, NaN]);
       const z = sampleElev(s.E, s.N);
+      const [pE, pN] = !plane ? [NaN, NaN] : to && Number.isFinite(lat) ? to.forward([lon, lat]) : [s.E, s.N];
       rows.push([
         s.name || '', s.folder || '', s.kind || 'point', s.desc || '',
         Number.isFinite(lat) ? lat.toFixed(7) : '',
         Number.isFinite(lon) ? lon.toFixed(7) : '',
-        Number.isFinite(s.E) ? s.E.toFixed(2) : '',
-        Number.isFinite(s.N) ? s.N.toFixed(2) : '',
+        Number.isFinite(pE) ? pE.toFixed(2) : '',
+        Number.isFinite(pN) ? pN.toFixed(2) : '',
         epsg,
         Number.isFinite(z) ? z.toFixed(2) : '',
         s.color || '',
         ...extraKeys.map(k => (s.data && s.data[k] != null) ? s.data[k] : ''),
       ]);
     }
-    const text = '\uFEFF' + rows.map(r => r.map(csvEsc).join(',')).join('\r\n') + '\r\n';
+    return { rows, numeric: new Set([4, 5, 6, 7, 8, 9]) };
+  }
+  const csvBlob = rows => new Blob(['\uFEFF' + rows.map(r => r.map(csvEsc).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+  function exportCsv() {
+    const list = getSITES();
+    if (!list.length) return toast('No sites to export', 1600);
     const fname = `${baseSlug()}_${stamp()}.csv`;
-    downloadBlob(new Blob([text], { type: 'text/csv;charset=utf-8' }), fname);
+    downloadBlob(csvBlob(siteTable().rows), fname);
     toast(`Exported ${list.length} sites → ${fname}`, 2200);
   }
 
-  async function exportKmz() {
+  async function buildKml(zipped = true) {
     const list = getSITES();
-    if (!list.length) return toast('No sites to export', 1600);
     const kmlColor = hex => {
       const c = (hex || '#3aa0e0').replace('#', '');
       if (c.length !== 6) return 'ffe0a03a';
@@ -900,10 +846,15 @@ export function createSitesTool(ctx) {
     ).join('\n');
 
     const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>${xmlEsc(sourceName || 'SlopeWalk Sites')}</name>\n${stylesXml}\n${bodyXml}\n</Document>\n</kml>\n`;
+    if (!zipped) return [new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }), `${baseSlug()}_${stamp()}.kml`];
     const zip = new JSZip();
     zip.file('doc.kml', kml);
-    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-    const fname = `${baseSlug()}_${stamp()}.kmz`;
+    return [await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.google-earth.kmz' }), `${baseSlug()}_${stamp()}.kmz`];
+  }
+  async function exportKmz() {
+    const list = getSITES();
+    if (!list.length) return toast('No sites to export', 1600);
+    const [blob, fname] = await buildKml();
     downloadBlob(blob, fname);
     toast(`Exported ${list.length} sites → ${fname}`, 2200);
   }
@@ -928,6 +879,7 @@ export function createSitesTool(ctx) {
     closeEditor,
     exportCsv,
     exportKmz,
+    exporter: { list: getSITES, table: siteTable, csv: csvBlob, kml: buildKml, fileName: ext => `${baseSlug()}_${stamp()}.${ext}`, elevation: s => sampleElev(s.E, s.N) },
     restoreSaved,
     saveSites,
     syncStat,

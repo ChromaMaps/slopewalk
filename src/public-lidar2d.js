@@ -1,6 +1,6 @@
 // ======================================================================
 //  Hybrid Public LiDAR 2D Map Layer (src/public-lidar2d.js)
-//  Instant base: Mapterhorn CDN Terrarium WebP tiles decoded & shaded in a 2-worker pool (60 fps pan/zoom)
+//  Instant base: Mapterhorn CDN 512 px Terrarium WebP tiles decoded & shaded in a 2-worker pool (60 fps pan/zoom)
 //  High-res overlay (z >= 11, maxNativeZoom 15, Hillshade mode): NRCan CanElevation HRDEM 1-2 m bare-earth WMS
 // ======================================================================
 export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
@@ -13,11 +13,11 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   let showLabels = true;
   try { const v = localStorage.getItem('sw.lidLabels'); if (v === '0') showLabels = false; } catch (e) {}
 
-  // LRU cache of decoded 256x256 elevation Float32Arrays (160 tiles ~ 40 MB max)
+  // LRU cache of decoded 512x512 elevation Float32Arrays (48 tiles ~ 48 MB max)
   const demCache = new Map();
-  const DEM_MAX = phone ? 64 : 160;
+  const DEM_MAX = phone ? 20 : 48;
   const activeTiles = new Map();
-  // Keep recent shaded pixels separately from the elevation grid (at most 10 MiB).
+  // Keep recent shaded pixels separately from the elevation grid (at most 12 MiB).
   const shaded = new Map();
   const styleKey = (mode, sun) => [mode, sun.az ?? 315, sun.alt ?? 45, !!sun.multi].join('/');
   function currentStyle() {
@@ -26,7 +26,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   function remember(key, style, image) {
     shaded.delete(key);
     shaded.set(key, { style, image });
-    if (shaded.size > (phone ? 16 : 40)) shaded.delete(shaded.keys().next().value);
+    if (shaded.size > (phone ? 5 : 12)) shaded.delete(shaded.keys().next().value);
   }
 
   function putDem(k, v) {
@@ -60,7 +60,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
       try {
         const nW = Math.min(phone ? 2 : 4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
         workers = Array.from({ length: nW }, () => {
-          const w = new Worker(new URL('./pub-lidar-worker.js?v=2', import.meta.url));
+          const w = new Worker(new URL('./pub-lidar-worker.js?v=3', import.meta.url));
           w.onmessage = e => {
             const { id, ok, sz, h, rgba } = e.data;
             const cb = pending.get(id);
@@ -170,13 +170,37 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     remember(key, style, img);
   }
 
+  // Tiles hidden under complete local LiDAR are not downloaded. recheck() loads them if a hole turns up later.
+  let isCovered = () => false;
+  const tileBounds = (z, x, y) => {
+    const n = 1 << z, lat = v => (Math.atan(Math.sinh(Math.PI * (1 - (2 * v) / n))) * 180) / Math.PI;
+    return { w: (x / n) * 360 - 180, e: ((x + 1) / n) * 360 - 180, n: lat(y), s: lat(y + 1) };
+  };
+  function recheck() {
+    for (const [key, entry] of activeTiles) {
+      if (!entry.skipped || isCovered(tileBounds(entry.z, entry.x, entry.y))) continue;
+      entry.skipped = false;
+      baseLayer.loadTile(entry, key, () => {});
+    }
+    for (const [img, job] of wmsSkipped) {
+      if (isCovered(job.bounds)) continue;
+      wmsSkipped.delete(img);
+      setWms(img, job.url);
+    }
+  }
+
   const MapterhornLayer = L.GridLayer.extend({
     createTile(coords, done) {
       const cv = document.createElement('canvas');
-      cv.width = 256; cv.height = 256;
-      const z = coords.z, x = coords.x, y = coords.y;
-      const key = `${z}/${x}/${y}`;
-      activeTiles.set(key, { cv, z, x, y });
+      cv.width = 512; cv.height = 512;
+      const z = coords.z - 1, x = coords.x, y = coords.y;   // a 512 px tile is one zoom level coarser
+      const key = `${z}/${x}/${y}`, entry = { cv, z, x, y, skipped: false };
+      activeTiles.set(key, entry);
+      if (z < 0) { setTimeout(() => done(null, cv), 0); return cv; }
+      if (isCovered(tileBounds(z, x, y))) { entry.skipped = true; setTimeout(() => done(null, cv), 0); return cv; }
+      return this.loadTile(entry, key, done);
+    },
+    loadTile({ cv, z, x, y }, key, done) {
       const hit = demCache.get(key);
       if (hit) {
         putDem(key, hit);
@@ -211,7 +235,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
         return cv;
       }
 
-      // Fallback path: main thread with reusable temp canvas + 256x256 stride
+      // Fallback path: main thread with reusable temp canvas
       const ctrl = new AbortController();
       cv._abort = ctrl;
       fetch(url, { signal: ctrl.signal })
@@ -226,7 +250,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
           tmpCtx.drawImage(bmp, 0, 0);
           bmp.close && bmp.close();
           const d = tmpCtx.getImageData(0, 0, srcW, srcH).data;
-          const sz = Math.min(256, srcW), step = srcW / sz;
+          const sz = srcW, step = 1;
           const h = new Float32Array(sz * sz);
           for (let j = 0; j < sz; j++) {
             const sr = Math.min(srcH - 1, Math.floor(j * step)) * srcW, dr = j * sz;
@@ -255,13 +279,13 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
 
   const baseLayer = new MapterhornLayer({
     pane: PANE,
-    tileSize: 256,
-    maxNativeZoom: 12,
+    tileSize: 512,
+    maxNativeZoom: 13,
     maxZoom: 18,
     minZoom: 2,
     updateWhenZooming: false,
     updateWhenIdle: false,
-    keepBuffer: phone ? 1 : 4,
+    keepBuffer: phone ? 1 : 2,
     updateInterval: 100,
     zIndex: 1,
   });
@@ -269,7 +293,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     if (e.tile?._abort) e.tile._abort.abort();
     if (e.tile?._cancel) e.tile._cancel();
     if (e.coords) {
-      const key = `${e.coords.z}/${e.coords.x}/${e.coords.y}`;
+      const key = `${e.coords.z - 1}/${e.coords.x}/${e.coords.y}`;
       if (activeTiles.get(key)?.cv === e.tile) activeTiles.delete(key);
       trimDem();
     }
@@ -277,7 +301,47 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
 
   // High-res NRCan HRDEM 1-2 m bare-earth hillshade WMS overlay:
   // minZoom: 11 avoids slow WMS at wide regional zoom; maxNativeZoom: 15 makes deep zooms (16-18) 0 ms instant!
-  const wmsLayer = L.tileLayer.wms(NRCAN_WMS, {
+  // The server draws each picture on request, which is slow. Keep finished ones in browser storage for the next visit.
+  const WMS_STORE = 'sw-nrcan-1', WMS_KEEP = 500;
+  let store = typeof caches === 'undefined' ? null : caches.open(WMS_STORE).catch(() => null), corsOk = true, saved = 0;
+  const wmsSkipped = new Map();
+  async function trimStore(c) {
+    const keys = await c.keys();
+    await Promise.all(keys.slice(0, Math.max(0, keys.length - WMS_KEEP)).map(k => c.delete(k)));
+  }
+  async function setWms(img, url) {
+    const direct = () => { if (!img._gone) img.src = url; };
+    try {
+      const c = corsOk && await store;
+      if (!c) return direct();
+      let r = await c.match(url);
+      if (!r) {
+        const stop = new AbortController(); img._stop = stop;
+        try { r = await fetch(url, { signal: stop.signal }); }
+        catch (e) { if (img._gone) return; corsOk = false; return direct(); }
+        if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) return direct();
+        c.put(url, r.clone()).then(() => { if (++saved % 50 === 1) return trimStore(c); }).catch(() => {});
+      }
+      const blob = URL.createObjectURL(await r.blob());
+      if (img._gone) return URL.revokeObjectURL(blob);
+      img._blob = blob;
+      img.src = blob;
+    } catch (e) { if (!img._gone) direct(); }
+  }
+  const NrcanLayer = L.TileLayer.WMS.extend({
+    createTile(coords, done) {
+      const img = document.createElement('img');
+      img.alt = '';
+      L.DomEvent.on(img, 'load', () => { if (img._blob) { URL.revokeObjectURL(img._blob); img._blob = null; } this._tileOnLoad(done, img); });
+      L.DomEvent.on(img, 'error', L.Util.bind(this._tileOnError, this, done, img));
+      const b = this._tileCoordsToBounds(coords), bounds = { w: b.getWest(), e: b.getEast(), n: b.getNorth(), s: b.getSouth() };
+      const url = this.getTileUrl(coords);
+      if (isCovered(bounds)) { wmsSkipped.set(img, { bounds, url }); setTimeout(() => done(null, img), 0); }
+      else setWms(img, url);
+      return img;
+    },
+  });
+  const wmsLayer = new NrcanLayer(NRCAN_WMS, {
     pane: PANE,
     layers: 'dtm-hillshade',
     format: 'image/png',
@@ -294,6 +358,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     zIndex: 2,
     attribution: 'NRCan HRDEM · Mapterhorn',
   });
+  wmsLayer.on('tileunload', e => { const t = e.tile; t._gone = true; t._stop?.abort(); wmsSkipped.delete(t); if (t._blob) { URL.revokeObjectURL(t._blob); t._blob = null; } });
 
   // Crisp provincial/country boundaries + city/place labels above both Public & Local 2D LiDAR (zIndex 350)
   const REF_PANE = 'refOverlayPane';
@@ -490,5 +555,5 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     }
   }
 
-  return { setOn, setLidarActive, setLabels, syncLabels, setAlpha, refresh, sampleLatLng, loadAt, setBorders, get borders() { return showBorders; }, get on() { return on; }, get labels() { return showLabels; } };
+  return { setOn, setLidarActive, setLabels, syncLabels, setAlpha, refresh, recheck, setCoverage(fn) { isCovered = fn; }, sampleLatLng, loadAt, setBorders, get borders() { return showBorders; }, get on() { return on; }, get labels() { return showLabels; } };
 }

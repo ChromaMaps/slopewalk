@@ -423,6 +423,9 @@ await check('The space around local LiDAR can show HRDEM, a basemap or nothing, 
   const layers = () => page.evaluate(() => { const u = []; window.__testMap.eachLayer(l => { if (l._url && !/Reference/.test(l._url)) u.push(/World_(\w+?)(_Map)?\//.exec(l._url)?.[1] || 'wms'); }); return { pub: window.__slopeWalk.PUB_LIDAR.on, base: u.filter(x => x !== 'wms') }; });
   assert.deepEqual(await layers(), { pub: true, base: ['Imagery'] });
   await page.locator('#lidBg').selectOption('topo');
+  // Being on the map is not enough: the tiles must also be visible.
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#mapWrap .leaflet-tile-pane')).opacity === '1');
+  assert.ok(await page.locator('.leaflet-tile-pane img.leaflet-tile-loaded').count() > 0, 'No outside tiles were drawn');
   assert.deepEqual(await layers(), { pub: false, base: ['Topo'] });
   await page.locator('#lidBg').selectOption('none');
   assert.deepEqual(await layers(), { pub: false, base: [] });
@@ -456,6 +459,38 @@ await check('The QR card stays clear of the Multiplayer panel', {}, async ({ pag
   await page.setViewportSize({ width: 420, height: 800 });
   await page.waitForTimeout(200);
   assert.equal(await overlap(), false);
+});
+
+await check('Tables load with columns in any order, from CSV and Excel', {}, async ({ page }) => {
+  const load = async (name, buffer) => {
+    await page.evaluate(() => { document.getElementById('csvMapDlg')?.remove(); });
+    await page.setInputFiles('#kmzIn', { name, mimeType: 'application/octet-stream', buffer });
+    await page.waitForFunction(n => document.getElementById('kmzStat').textContent.includes(n), name, { timeout: 20000 });
+    return page.evaluate(() => window.__slopeWalk.SITES.map(s => [s.name, ...s.geoms[0].lonlat[0].map(v => +v.toFixed(4))]));
+  };
+  assert.deepEqual(await load('a.csv', Buffer.from('Remarks,LONG,Dia,Lat,Title\nok,-117.01,24,50.5,Site A\n')), [['Site A', -117.01, 50.5]]);
+  assert.deepEqual(await load('b.csv', Buffer.from('Station;Location\nKP 1;"50 30 00 N, 117 15 00 W"\n')), [['KP 1', -117.25, 50.5]]);
+  const book = await page.evaluate(async () => {
+    const { xlsx } = await import('./src/convert.js');
+    const blob = await xlsx([['Risk', 'Longitude', 'Site', 'Latitude'], ['High', -117.5, 'Toe & <crest>', 50.25]], JSZip, 'Sites', new Set([1, 3]));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  assert.deepEqual(await load('c.xlsx', Buffer.from(book)), [['Toe & <crest>', -117.5, 50.25]]);
+});
+
+await check('Terrain exports as a GeoTIFF that reads back with the same heights', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page, 200);
+  const worst = await page.evaluate(async () => {
+    const { T, CONVERT } = window.__slopeWalk, make = URL.createObjectURL;
+    let blob; URL.createObjectURL = b => { blob = b; return make(b); };
+    await CONVERT.run({ what: 'area', fmt: 'tif', epsg: +T.epsg, cell: 0 });
+    URL.createObjectURL = make;
+    const img = await (await GeoTIFF.fromBlob(blob)).getImage(), [z] = await img.readRasters(), [x0, , , y1] = img.getBoundingBox();
+    if (img.getWidth() !== T.nx || x0 !== T.x0 || y1 !== T.y1 || img.getGeoKeys().ProjectedCSTypeGeoKey !== +T.epsg) return Infinity;
+    return z.reduce((m, v, i) => Math.max(m, Math.abs(v - T.H[i])), 0);
+  });
+  assert.ok(worst < 1e-3, 'Heights differ by ' + worst);
 });
 
 await app.stop();

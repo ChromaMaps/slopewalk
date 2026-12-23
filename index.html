@@ -12,20 +12,19 @@
   if (/^https?:$/.test(location.protocol) && location.pathname.endsWith('/') && !location.search && !location.hash && !inRoom && !skip) location.replace('landing.html');
 })();
 </script>
-<title>SlopeWalk - LiDAR Viewer</title>
+<title>SlopeWalk</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0f1418">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="icon.svg?v=2" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=6">
+<link rel="stylesheet" href="./src/styles.css?mobile=7">
 <style>
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
@@ -147,14 +146,15 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   <div class="sec" id="sitesSec">
     <h3>Sites</h3>
     <div class="row">
-      <button id="openKmz" title="Import any CSV, KMZ or KML of sites">Load CSV / KMZ</button>
+      <button id="openKmz" title="Import any CSV, Excel, KMZ or KML of sites. Columns can be in any order.">Load CSV / Excel / KMZ</button>
       <button id="addSiteBtn" title="Place a new site on the map or 3D view">+ New</button>
       <button id="clearKmz" class="hidden" title="Remove sites">Clear</button>
     </div>
     <div class="row hidden" id="sitesExpRow" style="margin-top:6px">
       <button id="expSiteCsv" title="Export all sites as CSV (with coordinates &amp; elevation)">Export CSV</button>
       <button id="expSiteKmz" title="Export all sites as KMZ (Google Earth / Global Mapper)">Export KMZ</button>
-      <button id="appendSiteBtn" title="Import another CSV or KMZ and append to current sites">+ Add</button>
+      <button id="convSites" title="Excel, Shapefile, GeoJSON, DXF, KML and other coordinate systems">More formats…</button>
+      <button id="appendSiteBtn" title="Import another CSV, Excel or KMZ and append to current sites">+ Add</button>
     </div>
     <div class="stat" id="kmzStat">No sites loaded</div>
     <div class="row" style="align-items:center;gap:6px"><span class="stat" id="siteSaveStatus" role="status" aria-live="polite"></span><button type="button" id="siteSaveRetry" class="hidden">Retry</button></div>
@@ -401,7 +401,7 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 <div id="busy"><div><canvas id="busyCv" width="440" height="300" aria-hidden="true"></canvas><div id="busyT" role="status">Loading</div></div></div>
 <input type="file" id="fileIn" multiple accept=".tif,.tiff,.asc,.xyz,.prj,image/tiff" class="hidden">
 <input type="file" id="dirIn" webkitdirectory class="hidden">
-<input type="file" id="kmzIn" accept=".kmz,.kml,.csv,.tsv,.txt" class="hidden">
+<input type="file" id="kmzIn" accept=".xlsx,.xlsm,.xls,.kmz,.kml,.csv,.tsv,.txt" class="hidden">
 
 <script type="text/plain" id="drainSrc">
 // SlopeWalk drainage worker (v12a)
@@ -538,12 +538,14 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CREW } from './src/crew.js';
 import { swimPose } from './src/swim.js';
-import { createLidar2D } from './src/lidar2d.js?public=5';
+import { createLidar2D } from './src/lidar2d.js?public=6';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
-import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=6';
+import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=7';
 import { createAlbertaInfra } from './src/ab-infra.js?qa=7';
 import { createChg2D } from './src/chg2d.js';
-import { createSitesTool } from './src/sites.js';
+import { createSitesTool } from './src/sites.js?table=1';
+import { readWorkbook, bestSheet, toCsv } from './src/table.js';
+import { createConverter } from './src/convert.js';
 import { createPOV } from './src/pov.js';
 import { createStream } from './src/stream.js?geometry=8';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
@@ -1367,11 +1369,13 @@ addEventListener('dragenter', e => { if (!hasDropFiles(e)) return; e.preventDefa
 addEventListener('dragover', e => { if (!hasDropFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.body.classList.add('dragging'); }, true);
 addEventListener('dragleave', e => { if (!hasDropFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('dragging'); }, true);
 async function handleDropSiteOrInstr(file, append) {
-  const isKmz = /\.kmz$/i.test(file.name), isKml = /\.kml$/i.test(file.name), isCsv = /\.(csv|tsv)$/i.test(file.name);
+  const isKmz = /\.kmz$/i.test(file.name), isKml = /\.kml$/i.test(file.name), isCsv = /\.(csv|tsv|xls[xm])$/i.test(file.name);
   const instrRe = /\b(saa|shape\s*accel|inclinometer|standpipe|water\s*level|piezometer|vwp|survey\s*pin|saa[-_\s]?\d|si[-_\s]?\d|wl[-_\s]?\d)\b/i;
   if (isCsv) {
     try {
-      const txt = await file.text();
+      let txt;
+      if (/\.xls[xm]$/i.test(file.name)) { const b = bestSheet(await readWorkbook(await file.arrayBuffer(), JSZip)); txt = toCsv(b.sheet?.rows || []); }
+      else txt = await file.text();
       const head = (txt.split(/\r?\n/, 1)[0] || '').toLowerCase();
       const sample = txt.split(/\r?\n/).slice(1, 35).join('\n');
       if (/(type|kind|instrument|desc)/.test(head) && instrRe.test(sample) && typeof INSTR !== 'undefined') {
@@ -1517,7 +1521,7 @@ addEventListener('drop', async e => {
   if (dirHandles.length || webkitDirs.length) return;
 
   // 2) Dropped individual/multiple files: KMZ/KML/CSV, GeoTIFFs (1st = Primary, 2nd = auto Change Detection), or JPEGs
-  const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv)$/i.test(f.name));
+  const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv|xls[xm]?)$/i.test(f.name));
   if (siteFiles.length) {
     for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], i > 0);
   }
@@ -3453,10 +3457,16 @@ const map = L.map('map', { preferCanvas: true, zoomControl: false, attributionCo
   .setView([56.5, -112.5], 6);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 const BASE_OPT = { maxZoom: 19, maxNativeZoom: 19, keepBuffer: 4, updateWhenZooming: false, updateInterval: 100 };
+// A basemap hidden behind the LiDAR map keeps the tiles it has but downloads nothing until it shows again.
+const BaseLayer = L.TileLayer.extend({
+  paused: false,
+  _update(center) { if (!this.paused) L.TileLayer.prototype._update.call(this, center); },
+  setPaused(v) { if (this.paused === v) return; this.paused = v; if (!v && this._map) this._resetView(); },
+});
 const BASE = {
-  img: [L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: ESRI_ATTR })],
-  topo: [L.tileLayer(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
-  street: [L.tileLayer(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
+  img: [new BaseLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: ESRI_ATTR })],
+  topo: [new BaseLayer(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
+  street: [new BaseLayer(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
 };
 let baseOn = null, baseShown = null;
 function showBase(k) {
@@ -3470,8 +3480,13 @@ const LIDAR_BG = {
   value: (() => { try { const v = localStorage.getItem('sw.lidBg'); return ['hrdem', 'img', 'topo', 'street', 'none'].includes(v) ? v : 'hrdem'; } catch (e) { return 'hrdem'; } })(),
   set(v) { this.value = v; try { localStorage.setItem('sw.lidBg', v); } catch (e) {} this.sync(); LMAP.refresh(); },
   sync() {
+    if (typeof LMAP === 'undefined') return;
     const local = LMAP.on && !!INDEX;
-    showBase(local && this.value !== 'hrdem' ? this.value : baseOn);
+    const own = local && this.value !== 'hrdem';
+    showBase(own ? this.value : baseOn);
+    const hidden = LMAP.on && !own && LMAP.alpha >= 0.99;
+    for (const l of BASE[baseShown] || []) l.setPaused(hidden);
+    document.body.classList.toggle('lidBase', own);
     document.body.classList.toggle('lidLocal', local);
   },
 };
@@ -7938,7 +7953,9 @@ const LAYOUT = (() => {
     gear: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M3.6 16.4l2.1-2.1M14.3 5.7l2.1-2.1" stroke="currentColor" stroke-width="1.7"/></svg>',
   };
   const top = h('header', { id: 'top' });
-  top.appendChild(h('div', { class: 'brand' }, '<svg width="20" height="20" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 24 L10 12 L15 18 L21 8 L28 24 Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>SlopeWalk'));
+  const brand = h('a', { class: 'brand', href: 'landing.html', title: 'Back to the landing page' }, '<svg width="20" height="20" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 24 L10 12 L15 18 L21 8 L28 24 Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>SlopeWalk');
+  brand.onclick = e => { if (MP.active && !confirm('Leave the room and go to the landing page?')) e.preventDefault(); };
+  top.appendChild(brand);
   const btn = (id, ico, text, title) => { const b = h('button', { id, class: 'gb', type: 'button', title: title || text, 'aria-label': text }, ICO[ico] + `<span class="t">${text}</span>`); top.appendChild(b); return b; };
   const bL = btn('tLidar', 'folder', 'Layers');
   const bM = btn('tMap', 'map', 'Map', 'Map (M)');
@@ -8005,7 +8022,9 @@ const LAYOUT = (() => {
     kick();
   }
   const pL = pnl('lidar', bL, 'Layers'); pL.appendChild($('lidarSec'));
-  pL.appendChild(h('div', { class: 'lyrHint' }, 'Drop folders, GeoTIFF, ASC, XYZ, KMZ, CSV, or photos anywhere · stays on your device'));
+  pL.appendChild(h('div', { class: 'lyrHint' }, 'Drop folders, GeoTIFF, ASC, XYZ, KMZ, CSV, Excel, or photos anywhere · stays on your device'));
+  const conv = h('div', { class: 'prow' }), convB = h('button', { type: 'button', class: 'gb', id: 'convOpen', title: 'Save terrain or sites in another format or coordinate system' }, '<span class="t">Convert &amp; export</span>');
+  convB.onclick = () => { convB.blur(); LAYOUT.close?.(); CONVERT.open(); }; conv.appendChild(convB); pL.appendChild(conv);
   const lyrSec = h('div', { class: 'sec', id: 'layersSec' }, '<h3>Loaded layers</h3><div class="lyrList" id="layerList"></div>');
   pL.appendChild(lyrSec);
   const cmp = h('div', { class: 'sec', id: 'cmpSec' });
@@ -11637,7 +11656,21 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => {
   if (T !== t) return;
   buildContours(); WATER.refresh(); AB_INFRA.onCoverage(); renderInfo(); kick();
 });
-window.__slopeWalk = { ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
+// Convert & export: LiDAR and sites to other formats and coordinate systems -> src/convert.js
+const CONVERT = createConverter({
+  getT: () => T, getEPSG: () => WORK_EPSG, getSun: () => ({ az: SUN.az, alt: SUN.alt }), sites: SITES_UI.exporter,
+  proj4, defineEPSG, JSZip, esc, toast, busy, tick,
+  readDem: async (file, all) => {
+    const t = await readTileWindow(file, file.name, null, 0.001, file.name, { noCache: true });
+    if (t.epsg) return t;
+    const base = file.name.replace(/\.[^.]+$/, '').toLowerCase(), prj = all.find(f => /\.prj$/i.test(f.name) && f.name.replace(/\.[^.]+$/, '').toLowerCase() === base);
+    const code = prj && DEM_ASCII.parsePrjEpsg(await prj.text());
+    if (!code) throw new Error(`${file.name} does not say which coordinate system it uses. Choose its .prj file together with it.`);
+    return { ...t, epsg: code };
+  },
+});
+$('convSites').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); CONVERT.open('sites'); };
+window.__slopeWalk = { CONVERT, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 </script>
 </body>
 </html>

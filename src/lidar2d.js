@@ -39,17 +39,41 @@ export function createLidar2D(ctx) {
       }
       return entry;
     }
-    // Public HRDEM fills whatever the open folder doesn't cover. Skip it when local tiles fill the view.
+    // Public HRDEM fills whatever the open folder doesn't cover, holes inside its tiles included.
     function wantPublic() {
-      if (!getINDEX()) return true;
-      if (getBackground() !== 'hrdem') return false;
-      const sz = map.getSize(), G = 8;
-      for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) {
-        const q = map.containerPointToLatLng([sz.x * i / G, sz.y * j / G]), [E, N] = utm(q.lat, q.lng);
-        if (!tilesIn(E, N, E + 0.01, N + 0.01).length) return true;
-      }
-      return false;
+      return !getINDEX() || getBackground() === 'hrdem';
     }
+    // Local tiles with cells without data, such as a corridor cut out of square tiles. Known once a tile is read.
+    const holes = new WeakSet();
+    let holeT = 0;
+    function noteHoles(t, r) {
+      if (!r || !r.d || holes.has(t)) return;
+      for (let i = 0; i < r.d.length; i++) if (!r.ok(r.d[i])) {
+        holes.add(t);
+        if (!holeT) holeT = setTimeout(() => { holeT = 0; if (PUB_LIDAR && PUB_LIDAR.on) PUB_LIDAR.recheck(); }, 60);
+        return;
+      }
+    }
+    // True when complete local tiles hide this lat/long box, so its public tile need not be downloaded.
+    function coveredByLocal({ w, e, n, s }) {
+      if (!getINDEX()) return false;
+      const c = [[n, w], [n, e], [s, w], [s, e]].map(([lat, lon]) => utm(lat, lon));
+      const xs = c.map(p => p[0]), ys = c.map(p => p[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      if (!(x1 - x0 < 60000)) return false;
+      let area = 0;
+      for (const t of tilesIn(x0, y0, x1, y1)) {
+        if (holes.has(t)) return false;
+        area += (Math.min(x1, t.x1) - Math.max(x0, t.x0)) * (Math.min(y1, t.y1) - Math.max(y0, t.y0));
+      }
+      if (area < (x1 - x0) * (y1 - y0) * 0.999) return false;
+      for (let j = 0; j <= 4; j++) for (let i = 0; i <= 4; i++) {        // overlapping tiles can hide a gap in the sum
+        const E = x0 + (x1 - x0) * i / 4, N = y0 + (y1 - y0) * j / 4;
+        if (!tilesIn(E - 0.01, N - 0.01, E + 0.01, N + 0.01).length) return false;
+      }
+      return true;
+    }
+    if (PUB_LIDAR) PUB_LIDAR.setCoverage(coveredByLocal);
     function syncPublic() {
       if (!PUB_LIDAR) return;
       syncBackground();
@@ -60,6 +84,7 @@ export function createLidar2D(ctx) {
       if (cv) cv.style.opacity = on && getINDEX() ? String(alpha) : '0';
       if (PUB_LIDAR) PUB_LIDAR.setAlpha(alpha);
       document.body.classList.toggle('lidarBlend', on && alpha < 0.99);
+      syncBackground();
     }
     function setAlpha(v) {
       alpha = Math.max(0.15, Math.min(1, +v || 1));
@@ -142,7 +167,7 @@ export function createLidar2D(ctx) {
         const queue = [...need].slice(0, PHONE ? 24 : 80);
         await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
           for (let t; (t = queue.shift());) {
-            try { const r = await MAP2D.ovRaster(t); if (getINDEX() !== INDEX) return; putSrc(t, r); got = true; } catch (e) { console.warn('profile tile', t.name, e); }
+            try { const r = await MAP2D.ovRaster(t); if (getINDEX() !== INDEX) return; putSrc(t, r); noteHoles(t, r); got = true; } catch (e) { console.warn('profile tile', t.name, e); }
           }
         }));
       }
@@ -319,7 +344,7 @@ export function createLidar2D(ctx) {
               if (!s || !s.r.cv.width) {
                 const r = await MAP2D.ovRaster(tile);
                 if (getINDEX() !== INDEX) continue;
-                s = putSrc(tile, r);
+                s = putSrc(tile, r); noteHoles(tile, r);
               }
               if (wantSlope && !(s.r.slopeCv && s.r.slopeCv.width > 0 && s.r.slopeSunKey === curSun)) {
                 await MAP2D.ovPreShadeSlope(s.r);
@@ -498,7 +523,7 @@ export function createLidar2D(ctx) {
         if (!on) return;
         const pub = !getINDEX();
         syncBackground();
-        if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(on); PUB_LIDAR.setOn(wantPublic()); PUB_LIDAR.refresh(); }
+        if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(on); PUB_LIDAR.setOn(wantPublic()); PUB_LIDAR.refresh(); PUB_LIDAR.recheck(); }
         syncAlpha();
         if (pub) return;
         gatherGen++; scheduleGather(0);
