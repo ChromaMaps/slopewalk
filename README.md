@@ -1,4 +1,4 @@
-# Slope Walk
+# SlopeWalk
 
 Single-page web app for walking, driving and flying over LiDAR DEM slopes (geohazard inspection practice).
 

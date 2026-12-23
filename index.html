@@ -2,7 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Slope Walk - LiDAR Viewer</title>
+<script>
+// Front door: the bare address opens the landing page. Links with options (?room=...), index.html itself and a
+// refresh inside a multiplayer room open the tool.
+(() => {
+  let inRoom = false;
+  try { inRoom = !!sessionStorage.getItem('sw.mproom'); } catch (e) {}
+  if (/^https?:$/.test(location.protocol) && location.pathname.endsWith('/') && !location.search && !location.hash && !inRoom) location.replace('landing.html');
+})();
+</script>
+<title>SlopeWalk - LiDAR Viewer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -38,7 +47,7 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 <body>
 <aside id="side">
   <header>
-    <div class="brand">Slope <span>Walk</span></div>
+    <div class="brand">SlopeWalk</div>
     <button id="hideSide" title="Hide panel" aria-label="Hide panel">⟨</button>
   </header>
 
@@ -149,7 +158,7 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 
 <div id="empty">
   <div class="card">
-    <h1>Slope <span style="color:var(--acc)">Walk</span></h1>
+    <h1>SlopeWalk</h1>
     <p><b>1.</b> Open your local LiDAR folder, or click anywhere on the map to stream <b>public Canadian HRDEM LiDAR</b> (1–2 m).</p>
     <p><b>2.</b> Load a CSV/KMZ of sites, or search any place / coordinate in the Go-to box.</p>
   </div>
@@ -382,7 +391,7 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 <input type="file" id="kmzIn" accept=".kmz,.kml,.csv,.tsv,.txt" class="hidden">
 
 <script type="text/plain" id="drainSrc">
-// Slope Walk drainage worker (v12a)
+// SlopeWalk drainage worker (v12a)
 // In:  { H: Float32Array (row-major, row 0 = north), nx, ny, cell, pondMin }
 // Out: { dir: Uint8Array, A: Float32Array, D: Float32Array, ponds, ms }
 //   dir: D8 receiver code 0..7 (see DX/DY), 8 = drains off the grid / into nodata, 255 = nodata
@@ -637,7 +646,7 @@ const kv = (() => {
       const request = indexedDB.open('slopewalk', 1);
       let blocked = false;
       request.onupgradeneeded = () => request.result.createObjectStore('kv');
-      request.onblocked = () => { blocked = true; reject(Error('Close other Slope Walk tabs and retry.')); };
+      request.onblocked = () => { blocked = true; reject(Error('Close other SlopeWalk tabs and retry.')); };
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const conn = request.result;
@@ -5781,7 +5790,7 @@ const AREA = (() => {
       u8 = await readBounded(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip')));
     }
     const decoder = new TextDecoder('utf-8', { fatal: true });
-    if (u8.length < 8 || decoder.decode(u8.subarray(0, 4)) !== MAGIC) throw Error('Not a Slope Walk area file.');
+    if (u8.length < 8 || decoder.decode(u8.subarray(0, 4)) !== MAGIC) throw Error('Not a SlopeWalk area file.');
     const hl = new DataView(u8.buffer, u8.byteOffset, u8.byteLength).getUint32(4, true);
     if (!hl || hl > MAX_HEADER || 8 + hl > u8.length) throw Error('Missing or truncated area header.');
     let h;
@@ -6798,7 +6807,7 @@ const MP = (() => {
     $('mpQRx').onclick = () => $('mpQR').classList.add('hidden');
     $('mpCopyLink').onclick = async e => {
       e.currentTarget.blur();
-      if (PHONE && navigator.share) { try { await navigator.share({ title: 'Slope Walk', url }); return; } catch (err) { if (err.name === 'AbortError') return; } }
+      if (PHONE && navigator.share) { try { await navigator.share({ title: 'SlopeWalk', url }); return; } catch (err) { if (err.name === 'AbortError') return; } }
       try { await navigator.clipboard.writeText(url); toast('Link copied', 1400); }
       catch (err) { toast('Room code: ' + st.code, 2000); }
     };
@@ -6883,7 +6892,7 @@ const MP = (() => {
     if (hostEl) hostEl.title = relayHost;
 
     diagReport = [
-      `Slope Walk Relay Diagnostics (${new Date().toISOString()})`,
+      `SlopeWalk Relay Diagnostics (${new Date().toISOString()})`,
       `Page origin : ${origin}`,
       `Relay URL   : ${RELAY}`,
       `Online      : ${navigator.onLine}`,
@@ -6953,7 +6962,7 @@ const MP = (() => {
     const c = $('empty')?.querySelector('.card');
     if (c && !T && !st.emptyNodes) {
       st.emptyNodes = Array.from(c.childNodes);
-      c.innerHTML = `<h1>Slope <span style="color:var(--acc)">Walk</span></h1><p id="mpWait" style="color:var(--acc);margin-top:8px">${esc(msg)}</p>`;
+      c.innerHTML = `<h1>SlopeWalk</h1><p id="mpWait" style="color:var(--acc);margin-top:8px">${esc(msg)}</p>`;
     }
   }
   // name prompt (join by code / QR link)
@@ -7895,7 +7904,7 @@ const LAYOUT = (() => {
     gear: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M3.6 16.4l2.1-2.1M14.3 5.7l2.1-2.1" stroke="currentColor" stroke-width="1.7"/></svg>',
   };
   const top = h('header', { id: 'top' });
-  top.appendChild(h('div', { class: 'brand' }, '<svg width="20" height="20" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 24 L10 12 L15 18 L21 8 L28 24 Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>Slope Walk'));
+  top.appendChild(h('div', { class: 'brand' }, '<svg width="20" height="20" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 24 L10 12 L15 18 L21 8 L28 24 Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/></svg>SlopeWalk'));
   const btn = (id, ico, text, title) => { const b = h('button', { id, class: 'gb', type: 'button', title: title || text, 'aria-label': text }, ICO[ico] + `<span class="t">${text}</span>`); top.appendChild(b); return b; };
   const bL = btn('tLidar', 'folder', 'Layers');
   const bM = btn('tMap', 'map', 'Map', 'Map (M)');
@@ -8568,7 +8577,7 @@ const LAYOUT = (() => {
   hd.onclick = () => { info.classList.toggle('min'); lsSet('sw.infoMin', info.classList.contains('min') ? '1' : '0'); };
   // ---------- start card ----------
   const card = $('empty').querySelector('.card');
-  card.innerHTML = '<h1>Slope Walk</h1><p><b>1.</b> <b>Load LiDAR</b> from the bar and pick your DEM folder. Tiles are indexed by name and read only where you look.</p>' +
+  card.innerHTML = '<h1>SlopeWalk</h1><p><b>1.</b> <b>Load LiDAR</b> from the bar and pick your DEM folder. Tiles are indexed by name and read only where you look.</p>' +
     '<p><b>2.</b> Open <b>Map</b> and click where you want to go, or load a KMZ under <b>Sites</b>.</p><p style="font-size:12px">Your tiles are read in your browser and never leave your computer.</p>';
   // ---------- round mini-map ----------
   const mini = h('div', { id: 'mini', title: 'Open the map' }, '<canvas width="336" height="336"></canvas><span class="n">N</span>');
@@ -9063,7 +9072,7 @@ const PINS = (() => {
     const kc = h => { const c = h.replace('#', ''); return 'ff' + c.slice(4, 6) + c.slice(2, 4) + c.slice(0, 2); };
     const cols = [...new Set(list.map(colorOf))];
     const D = (k, v) => `<Data name="${k}"><value>${xe(v)}</value></Data>`;
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Slope Walk inspection ${stamp()}</name>\n` +
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>SlopeWalk inspection ${stamp()}</name>\n` +
       cols.map((c, i) => `<Style id="c${i}"><IconStyle><color>${kc(c)}</color><scale>1.1</scale><Icon><href>http://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon></IconStyle></Style>`).join('\n') + '\n' +
       list.map(p => `<Placemark><name>${xe(label(p))}</name><description><![CDATA[${xe(p.note)}${p.photo ? `<br><img src="files/${phName(p)}" width="480">` : ''}]]></description><styleUrl>#c${cols.indexOf(colorOf(p))}</styleUrl><TimeStamp><when>${p.t}</when></TimeStamp>` +
         `<ExtendedData>${D('type', p.type ? TYPES[TI(p.type)][1] : '')}${D('observer', p.by)}${D('easting', p.E.toFixed(2))}${D('northing', p.N.toFixed(2))}${D('epsg', WORK_EPSG)}${D('elevation_m', p.z.toFixed(2))}${D('photo', p.photo ? p.photo.name : '')}</ExtendedData>` +
@@ -9870,7 +9879,7 @@ const WALKS = (() => {
   }
   function gpx(w) {
     const xe = t => String(t).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
-    return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Slope Walk" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xe(w.name)}</name><trkseg>\n` +
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="SlopeWalk" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${xe(w.name)}</name><trkseg>\n` +
       w.pts.map(p => `<trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${isFinite(p.ele) && p.ele != null ? `<ele>${(+p.ele).toFixed(1)}</ele>` : ''}${isFinite(p.t) && p.t > 1e11 ? `<time>${new Date(p.t).toISOString()}</time>` : ''}</trkpt>`).join('\n') + '\n</trkseg></trk></gpx>\n';
   }
   $('wkList').addEventListener('click', e => {

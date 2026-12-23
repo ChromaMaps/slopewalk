@@ -329,6 +329,27 @@ for (const stream of [false, true]) await check(`The 3D view comes back after a 
   assert.ok(s.tris > 50000, 'Only ' + s.tris + ' triangles drawn'); assert.ok(s.contours > 0);
 });
 
+await check('The main address opens the landing page, START opens the tool, and room links skip the landing page', {}, async ({ page }) => {
+  const base = new URL('./', page.url()).href, file = () => new URL(page.url()).pathname.split('/').pop();
+  const tool = () => page.waitForFunction(() => !!window.__slopeWalk, null, { timeout: 60000 });
+  await page.goto(base);
+  await page.waitForURL('**/landing.html');
+  assert.equal(await page.locator('a[href="index.html"]').count(), 2);
+  for (const link of ['.go.key', 'footer .key']) {
+    await page.goto(base + 'landing.html');
+    await page.locator(link).evaluate(a => a.click());
+    await page.waitForURL('**/index.html');
+    await tool();
+  }
+  await page.goto(base + '?room=ABCD');
+  await tool();
+  assert.equal(file(), '');
+  await page.evaluate(() => sessionStorage.setItem('sw.mproom', JSON.stringify({ code: 'ABCD', role: 'guest' })));
+  await page.goto(base);
+  await tool();
+  assert.equal(file(), '');
+});
+
 await app.stop();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);
 process.exit(results.every(Boolean) ? 0 : 1);

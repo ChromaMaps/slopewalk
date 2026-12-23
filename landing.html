@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Slope Walk · movement lab</title>
+<title>SlopeWalk</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 /* VOICE: a field instrument's spec page: calm, exact, light, a little playful where you get to drive
    IDEA: a survey notebook that comes alive: hillshade, scan lines and a lab bench for movement
    PICTURE: a landslide drawn as scan lines in the hero; a live drivable patch of the same slope in the lab
-   COLOUR and TYPE: pale paper ground, slate ink, Slope Walk amber accent, moss for "rooted"; Inter Tight light display, JetBrains Mono labels
+   COLOUR and TYPE: pale paper ground, slate ink, SlopeWalk amber accent, moss for "rooted"; Inter Tight light display, JetBrains Mono labels
    LAYOUT: thin top bar (Load LiDAR, Settings); hero; movement lab bench (modes, sticks, sliders, telemetry); terrain walk-through; multiplayer; footer */
 :root{--bg:#f4f6f5;--ink:#1d2a31;--ink2:#34444d;--haze:#56636a;--line:#dbe1e2;--card:#ffffffb3;--acc:#e0a43a;--accd:#8a5a10;--moss:#5d8a55;--sans:'Inter Tight',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
 *{box-sizing:border-box;min-width:0}
@@ -22,12 +22,11 @@ button{font:inherit;color:inherit;cursor:pointer}
 .pill:focus-visible,.modes button:focus-visible{outline:2px solid rgba(255,255,255,.55);outline-offset:2px}
 /* bar */
 .bar{position:absolute;inset:14px 14px auto;z-index:20;height:54px;display:flex;align-items:center;gap:10px;padding:0 10px 0 18px;border-radius:999px;background:rgba(10,15,20,.46);backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);border:1px solid rgba(255,255,255,.16)}
-.bar .brand{color:#fff;font-weight:500;letter-spacing:-.02em}.bar .brand b{color:#4fd1c5;font-weight:600}.bar .brand svg path{stroke:#e0a43a}
+.bar .brand{color:#fff;font-weight:500;letter-spacing:-.02em}.bar .brand svg path{stroke:#e0a43a}
 .bar .nav{display:flex;align-items:center;gap:4px;margin-right:8px}
 .bar .nav a{padding:6px 12px;border-radius:999px;color:rgba(232,240,244,.82);font:500 13px/1 var(--sans);text-decoration:none;transition:background .15s,color .15s}
 .bar .nav a:hover{background:rgba(255,255,255,.1);color:#fff}
 .brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:-.01em;margin-right:auto;text-decoration:none;color:var(--ink)}
-.brand b{color:var(--accd);font-weight:600}
 .pill,.glass{--gl:#4f5a62;position:relative;isolation:isolate;overflow:hidden;height:40px;padding:0 18px;border-radius:999px;border:0;display:inline-flex;align-items:center;justify-content:center;gap:8px;font:500 13.5px/1 var(--sans);color:#f3f6f8;text-shadow:0 1px 1px rgba(20,25,30,.45);text-decoration:none;white-space:nowrap;
   background:radial-gradient(90% 60% at 50% 118%,rgba(211,221,227,.32),transparent 70%),linear-gradient(180deg,color-mix(in oklab,var(--gl) 78%,#14191e) 0%,var(--gl) 46%,color-mix(in oklab,var(--gl) 86%,#d3dde3) 100%);
   box-shadow:0 0 0 1px rgba(20,25,30,.3),inset 0 10px 14px -12px rgba(20,25,30,.75),0 14px 24px -18px rgba(20,25,30,.6)}
@@ -142,11 +141,11 @@ h2{margin:14px 0 0;font:300 clamp(34px,5vw,72px)/1.0 var(--sans);letter-spacing:
 /* footer */
 footer{padding:clamp(56px,8vw,100px) max(4vw,16px) 34px;border-top:1px solid var(--line);display:grid;gap:24px}
 .big{font:300 clamp(54px,11vw,168px)/.86 var(--sans);letter-spacing:-.065em;margin:0;color:var(--ink)}
-.big span{color:#2b8f87}
 .fr{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap}
 .fmeta{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;padding-top:18px;border-top:1px solid var(--line);color:var(--haze);font-size:12.5px}
 @media(max-width:980px){.bench{grid-template-columns:1fr}}
 @media(max-width:760px){.bar .nav{display:none}.reelNav{left:16px;right:16px;bottom:16px;max-width:none;gap:4px}.reelNav button{height:28px;padding:0 8px;font-size:10px}.heroCopy{left:18px;right:18px;bottom:118px;max-width:none;gap:10px}.hero h1{font-size:clamp(28px,8vw,40px)}.hero .card p{font-size:14px;line-height:1.48}.hero .go{left:18px;right:auto;bottom:56px;font-size:15px}.hud{display:none}}
+@media(max-width:760px){.hero .go{left:18px;right:auto;bottom:92px}.heroCopy{bottom:166px}.hero .tag{left:18px;right:18px;width:fit-content;font-size:10px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -155,12 +154,11 @@ footer{padding:clamp(56px,8vw,100px) max(4vw,16px) 34px;border-top:1px solid var
 <section class="hero" aria-labelledby="hero-t">
   <div class="card">
     <header class="bar">
-      <a class="brand" href="#top"><svg width="22" height="22" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 24 L10 12 L15 18 L21 8 L28 24 Z" fill="none" stroke="#e0a43a" stroke-width="2.4" stroke-linejoin="round"/></svg>Slope <b>Walk</b></a>
+      <a class="brand" href="#top"><svg width="22" height="22" viewBox="0 0 30 30" aria-hidden="true"><path d="M2 24 L10 12 L15 18 L21 8 L28 24 Z" fill="none" stroke="#e0a43a" stroke-width="2.4" stroke-linejoin="round"/></svg>SlopeWalk</a>
       <nav class="nav" aria-label="Sections">
         <a href="#swell">Failure</a>
         <a href="#lab">Movement Lab</a>
       </nav>
-      <a class="pill acc" href="index.html">Open App →</a>
     </header>
     <canvas id="heroGl" aria-label="Animated 3D showreel modeled after the Frank Slide: pickup truck cab POV, Argo 8x8 panning, water level and SAA field readings, helicopter pilot and cockpit POV, LiDAR change detection sweep, and crew multiplayer"></canvas>
     <div id="heroTags" aria-hidden="true"></div>
@@ -172,7 +170,7 @@ footer{padding:clamp(56px,8vw,100px) max(4vw,16px) 34px;border-top:1px solid var
       <p>Open your private LiDAR — or click anywhere in Canada for <b>public 1–2 m HRDEM</b>. Drive, fly, measure change, read instruments, and explore together in your browser.</p>
     </div>
     <div class="reelNav" id="reelNav" role="tablist" aria-label="Showreel chapters"></div>
-    <a class="go key" href="index.html" aria-label="Start: open Slope Walk"><span class="sh"></span><span class="ed"></span><span class="fc">START</span></a>
+    <a class="go key" href="index.html" aria-label="Start: open SlopeWalk"><span class="sh"></span><span class="ed"></span><span class="fc">START</span></a>
   </div>
 </section>
 
@@ -217,8 +215,8 @@ footer{padding:clamp(56px,8vw,100px) max(4vw,16px) 34px;border-top:1px solid var
 
 <footer>
   <div class="fr">
-    <h2 class="big">Slope <span>Walk</span></h2>
-    <a class="key" href="index.html" aria-label="Launch Slope Walk"><span class="sh"></span><span class="ed"></span><span class="fc">LAUNCH APP →</span></a>
+    <h2 class="big">SlopeWalk</h2>
+    <a class="key" href="index.html" aria-label="Launch SlopeWalk"><span class="sh"></span><span class="ed"></span><span class="fc">LAUNCH APP →</span></a>
   </div>
   <div class="fmeta">
     <span>Built for geotechnical &amp; geohazard terrain inspection · Runs 100% in your browser.</span>
@@ -462,7 +460,7 @@ requestAnimationFrame(loop);
 </script>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
@@ -629,7 +627,7 @@ const hemi = new THREE.HemisphereLight(0xeef5fa, 0x5c665b, 0.9); scene.add(hemi)
 const sun = new THREE.DirectionalLight(0xfff4e4, 1.3); scene.add(sun, sun.target);
 const fill = new THREE.DirectionalLight(0xc9dceb, 0.35); fill.position.set(0, 1, 2); camera.add(fill, fill.target); fill.target.position.set(0, 0, -5);
 
-// ---------- real Slope Walk actors from src/crew.js ----------
+// ---------- real SlopeWalk actors from src/crew.js ----------
 // 1) F-250 Pickup + Trailer + Driver
 const truck = CREW.makeTruck({ paint: '#f1f2ee', stripe: '#3aa0e0' });
 scene.add(truck.root);
@@ -640,7 +638,7 @@ const trailer = CREW.makeTrailer({ paint: '#3b4248', argoPaint: '#4f5b3a', cargo
 scene.add(trailer.root);
 let towSt = null;
 
-// 2) Argo 8x8 + Driver (panning across landslide toe — Slope Walk dark olive green #4f5b3a)
+// 2) Argo 8x8 + Driver (panning across landslide toe — SlopeWalk dark olive green #4f5b3a)
 const argo = CREW.makeArgo({ paint: '#4f5b3a' });
 scene.add(argo.root);
 const argoDrv = CREW.makeCharacter({ hat: '#3aa0e0', seed: 23, body: 'm' });
@@ -700,7 +698,7 @@ engWL.root.position.set(WL_ENG_X, WL_ENG_Y, WL_ENG_Z);
 engWL.root.rotation.y = WL_TH;
 bench.add(engWL.root);
 
-// Authentic Slope Walk blue water-level tape reel HELD AT WAIST HEIGHT (y + 0.50, 0.40 m ahead of engineer)
+// Authentic SlopeWalk blue water-level tape reel HELD AT WAIST HEIGHT (y + 0.50, 0.40 m ahead of engineer)
 const wlReel = new THREE.Group();
 wlReel.position.set(WL_ENG_X + Math.sin(WL_TH) * 0.40, WL_ENG_Y + 0.50, WL_ENG_Z + Math.cos(WL_TH) * 0.40);
 wlReel.rotation.y = WL_TH;
@@ -1331,7 +1329,7 @@ scene.background = new THREE.Color(0xe4ecef);
 scene.fog = new THREE.Fog(0xe4ecef, 140, 420);
 const camera = new THREE.PerspectiveCamera(46, 1, 0.15, 900);
 
-// Smooth bare-earth Frank Slide terrain mesh matching the Hero & Slope Walk
+// Smooth bare-earth Frank Slide terrain mesh matching the Hero & SlopeWalk
 const SIZE = 560, CELLS = 140, CELL = SIZE / CELLS, TN = CELLS + 1;
 const HG = new Float32Array(TN * TN);
 for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) HG[j * TN + i] = H(-SIZE / 2 + i * CELL, -SIZE / 2 + j * CELL);
@@ -1375,7 +1373,7 @@ const sun = new THREE.DirectionalLight(0xfff6e8, 1.35);
 sun.position.set(160, 220, -140);
 scene.add(sun);
 
-// Real Slope Walk F-250 Truck & Driver
+// Real SlopeWalk F-250 Truck & Driver
 const truck = CREW.makeTruck({ paint: '#f1f2ee', stripe: '#3aa0e0' });
 scene.add(truck.root);
 {
@@ -1386,7 +1384,7 @@ scene.add(truck.root);
   truck.root.add(drv.root);
 }
 
-// Real Slope Walk AS350 Helicopter & Pilot + ground shadow disc + AGL drop line
+// Real SlopeWalk AS350 Helicopter & Pilot + ground shadow disc + AGL drop line
 const heli = CREW.makeHeli({ paint: '#d8453c', trim: '#f1f2ee' });
 scene.add(heli.root);
 {

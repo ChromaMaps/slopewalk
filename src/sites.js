@@ -899,7 +899,7 @@ export function createSitesTool(ctx) {
       f ? `<Folder><name>${xmlEsc(f)}</name>\n${items.map(pmOf).join('\n')}\n</Folder>` : items.map(pmOf).join('\n')
     ).join('\n');
 
-    const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>${xmlEsc(sourceName || 'Slope Walk Sites')}</name>\n${stylesXml}\n${bodyXml}\n</Document>\n</kml>\n`;
+    const kml = `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>${xmlEsc(sourceName || 'SlopeWalk Sites')}</name>\n${stylesXml}\n${bodyXml}\n</Document>\n</kml>\n`;
     const zip = new JSZip();
     zip.file('doc.kml', kml);
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
