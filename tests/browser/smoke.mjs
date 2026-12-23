@@ -1,10 +1,10 @@
 // Browser smoke test in headless Chrome. Setup and use: tests/browser/README.md
 import assert from 'node:assert/strict';
-import { start, AREA } from './harness.mjs';
+import { start, AREA, syntheticFiles } from './harness.mjs';
 
 const app = await start(), results = [];
 async function check(name, options, body) {
-  if (process.env.SW_ONLY && !name.includes(process.env.SW_ONLY)) return;
+  if (process.env.SW_ONLY && !new RegExp(process.env.SW_ONLY).test(name)) return;
   const session = await app.open(options);
   try {
     await body(session);
@@ -517,6 +517,75 @@ for (const how of ['worker', 'fallback']) await check(`Dropping a large KMZ keep
   await page.reload();
   await page.waitForFunction(() => window.__slopeWalk?.SITES?.length === 61, null, { timeout: 30000 });
   assert.deepEqual(await lines(), LONG);
+});
+
+await check('The wheel glides the 2D map: no tick is lost, and the point under the cursor stays put', {}, async ({ page }) => {
+  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { __testMap.setView([50.55, -111], 10, { animate: false }); window.__z = new Set(); __testMap.on('zoom', () => window.__z.add(__testMap.getZoom())); });
+  const under = () => page.evaluate(() => { const p = __testMap.containerPointToLatLng([300, 400]); return [p.lat, p.lng]; });
+  await page.mouse.move(300, 400);
+  const before = await under();
+  for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(60); }
+  await page.waitForFunction(() => !__testMap._wheelGliding, null, { timeout: 10000 });
+  const [zoom, steps] = await page.evaluate(() => [__testMap.getZoom(), window.__z.size]), after = await under();
+  assert.ok(Math.abs(zoom - 13) < 0.02, 'Six ticks should zoom in three levels, not ' + (zoom - 10));
+  assert.ok(steps > 8, 'Only ' + steps + ' zoom steps');
+  assert.ok(Math.hypot(before[0] - after[0], before[1] - after[1]) < 0.002, 'The map moved away from the cursor');
+});
+
+await check('Walk and fly: drag looks, the wheel goes from first to third person, and the cursor reads the ground', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page, 200);
+  await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); document.querySelector('[data-mode=walk]').click(); });
+  await page.waitForTimeout(800);
+  const behind = () => page.evaluate(() => localStorage.getItem('sw.tp') === '1'), locked = () => page.evaluate(() => !!document.pointerLockElement);
+  await page.mouse.move(500, 520);
+  await page.mouse.click(500, 520);
+  await page.waitForTimeout(400);
+  assert.equal(await locked(), false, 'A click must not capture the mouse');
+  await page.waitForFunction(() => document.getElementById('readTitle').textContent === 'Cursor' && /\d/.test(document.getElementById('rSlope').textContent), null, { timeout: 10000 });
+  await page.mouse.wheel(0, 100);
+  await page.waitForTimeout(400);
+  assert.equal(await behind(), true, 'Wheel out should step behind the walker');
+  const heading = () => page.evaluate(() => { const v = window.__slopeWalk.orbit.object.getWorldDirection(window.__slopeWalk.orbit.target.clone()); return Math.atan2(v.x, -v.z); });
+  const h0 = await heading();
+  await page.mouse.down(); await page.mouse.move(600, 520, { steps: 8 }); await page.mouse.up();
+  const turn = await heading() - h0;
+  assert.ok(turn < -0.4 && turn > -0.8, 'A drag to the right should swing the view left like the truck, not ' + turn);
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -100);
+  await page.waitForTimeout(400);
+  assert.equal(await behind(), false, 'Wheel in should return to first person');
+});
+
+await check('More than 16 loose LiDAR files are all indexed', {}, async ({ page }) => {
+  const files = syntheticFiles(), more = files.slice(0, 4).map(f => ({ ...f, name: 'copy_' + f.name }));
+  await page.setInputFiles('#fileIn', [...files, ...more]);
+  await page.waitForFunction(() => /^18 tiles indexed/.test(document.getElementById('idxStat').textContent), null, { timeout: 60000 });
+});
+
+await check('LiDAR headers and overview heights read in the worker match the page', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page, 200);
+  const r = await page.evaluate(async () => {
+    const { T, CONVERT } = window.__slopeWalk, make = URL.createObjectURL;
+    let blob; URL.createObjectURL = b => { blob = b; return make(b); };
+    await CONVERT.run({ what: 'area', fmt: 'tif', epsg: +T.epsg, cell: 0 });
+    URL.createObjectURL = make;
+    const file = new File([blob], 'a.tif'), img = await (await GeoTIFF.fromBlob(file)).getImage(), fd = img.fileDirectory;
+    const w = new Worker('./src/overview-worker.js'), ask = m => new Promise(done => { w.onmessage = e => done(e.data); w.postMessage({ id: 1, file, ...m }); });
+    const head = await ask({ head: true }), out = { box: img.getBoundingBox(), epsg: +T.epsg, head: head.out, error: head.error, raw: fd.Compression == null || fd.Compression === 1 };
+    if (out.raw) {
+      const iw = img.getWidth(), ih = img.getHeight(), [z] = await img.readRasters(), n = 20;
+      const o = await ask({ p: { iw, ih, sw: n, sh: n, bpp: 4, sf: 3, le: img.littleEndian, offsets: Float64Array.from(fd.TileOffsets || fd.StripOffsets, Number), rps: fd.RowsPerStrip || ih, tw: fd.TileWidth || 0, th: fd.TileLength || 0 } });
+      out.bad = 0; for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) { const v = z[Math.floor((r + 0.5) * ih / n) * iw + Math.floor((c + 0.5) * iw / n)], q = o.out[r * n + c]; if (v !== q && !(v !== v && q !== q)) out.bad++; }
+    }
+    return out;
+  });
+  assert.ok(r.head, 'The worker could not read the header: ' + r.error);
+  [r.head.x0, r.head.y0, r.head.x1, r.head.y1].forEach((v, i) => assert.ok(Math.abs(v - r.box[i]) < 1e-6));
+  assert.equal(r.head.epsg, r.epsg);
+  assert.equal(r.bad ?? 0, 0);
 });
 
 await check('Terrain exports as a GeoTIFF that reads back with the same heights', {}, async ({ page }) => {

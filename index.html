@@ -538,13 +538,14 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CREW } from './src/crew.js';
 import { swimPose } from './src/swim.js';
-import { createLidar2D } from './src/lidar2d.js?public=6';
+import { createLidar2D } from './src/lidar2d.js?public=7';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=7';
-import { createAlbertaInfra } from './src/ab-infra.js?qa=7';
+import { createAlbertaInfra } from './src/ab-infra.js?qa=8';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js?table=2';
 import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=1';
+import { smoothMap } from './src/map-smooth.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from './src/table.js';
 import { createConverter } from './src/convert.js';
 import { createPOV } from './src/pov.js';
@@ -557,7 +558,7 @@ var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRO
 //  the app follows the new binding; the old key for that action stops doing it (unless it's bound to something else).
 // ======================================================================
 const CTRL = (() => {
-  const DEF = { mouseSens: 1, invY: false, orbitPan: 'left', zoom: 1, padSens: 1, padInvY: false, dead: 0.15, swapSticks: false, keys: {}, pad: {} };
+  const DEF = { mouseSens: 1, invY: false, orbitPan: 'left', footMouse: 'drag', zoom: 1, padSens: 1, padInvY: false, dead: 0.15, swapSticks: false, keys: {}, pad: {} };
   let c = DEF; try { c = Object.assign({}, DEF, JSON.parse(localStorage.getItem('sw.ctrl') || '{}')); } catch (e) { }
   c.keys = c.keys || {}; c.pad = c.pad || {};
   let P2L = {}, BLOCK = new Set();
@@ -811,6 +812,25 @@ async function readRastersFast(img, opts) {
 // Pages kept for the Back button (persisted) resume as they were, so keep their workers.
 addEventListener('pagehide', e => { if (e.persisted) return; try { _tiffPool && _tiffPool.destroy && _tiffPool.destroy(); } catch (e) {} });
 
+// Reads LiDAR files in two workers, so that a large folder does not hold up the page.
+const LIDAR_FILES = (() => {
+  const jobs = new Map(), pool = [];
+  let n = 0, ok = typeof Worker !== 'undefined';
+  const fail = () => { ok = false; for (const j of jobs.values()) j[1](Error('LiDAR reader unavailable')); jobs.clear(); };
+  function ask(file, what) {
+    if (!ok) return Promise.reject(Error('LiDAR reader unavailable'));
+    const id = ++n, k = id % 2;
+    try {
+      if (!pool[k]) {
+        pool[k] = new Worker(new URL('./src/overview-worker.js?v=1', location.href));
+        pool[k].onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j[1](Error(data.error)) : j[0](data.out); };
+        pool[k].onerror = fail;
+      }
+      return new Promise((res, rej) => { jobs.set(id, [res, rej]); pool[k].postMessage({ id, file, ...what }); });
+    } catch (e) { fail(); return Promise.reject(e); }
+  }
+  return { ask, get ok() { return ok; } };
+})();
 async function readHeader(e) {
   const file = await e.getFile();
   const nm = e.name || file.name || '';
@@ -819,6 +839,7 @@ async function readHeader(e) {
     if (h.scattered) toast(`Gridded scattered XYZ “${nm}” at ${h.cell} m cells`, 3200);
     return h;
   }
+  if (LIDAR_FILES.ok) try { const h = await LIDAR_FILES.ask(file, { head: true }); if (h) return h; } catch (err) { /* use the full reader */ }
   const tiff = await GeoTIFF.fromBlob(file);
   const img = await tiff.getImage();
   const [x0, y0, x1, y1] = img.getBoundingBox(), geo = img.getGeoKeys() || {};
@@ -1541,7 +1562,12 @@ async function loadFiles(files) {
   const projections = files._prjs || files.filter(f => /\.prj$/i.test(f.name));
   files = files.filter(f => DEM_RE.test(f.name));
   if (!files.length) return toast('Choose at least one elevation file.');
-  if (files.length > MAX_TILES) { toast(`Loading the first ${MAX_TILES} tiles only.`); files = files.slice(0, MAX_TILES); }
+  // Too many to open as one area: index them, as with a folder, and open areas from the map
+  if (files.length > MAX_TILES) {
+    try { await indexEntries(withPrj(files.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, file: f, getFile: async () => f })), projections), `${files.length} files`); }
+    catch (err) { busy(null); toast(err.message, 8500); }
+    return;
+  }
   const t0 = performance.now();
   loading = true;
   try {
@@ -3509,6 +3535,7 @@ const ll = (E, N) => { const [lon, lat] = toLL.forward([E, N]); return [lat, lon
 const utm = (lat, lon) => toLL.inverse([lon, lat]);
 const map = L.map('map', { preferCanvas: true, zoomControl: false, attributionControl: true, worldCopyJump: false, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 110, wheelDebounceTime: 25 })
   .setView([56.5, -112.5], 6);
+smoothMap(map, L, { zoomSpeed: () => CTRL.get().zoom });
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 const BASE_OPT = { maxZoom: 19, maxNativeZoom: 19, keepBuffer: 4, updateWhenZooming: false, updateInterval: 100 };
 // A basemap hidden behind the LiDAR map keeps the tiles it has but downloads nothing until it shows again.
@@ -4174,8 +4201,8 @@ document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { b.blur
 
 const HELP = {
   orbit: '<b>Drag</b> pan · <b>Right-drag</b> rotate · <b>Wheel</b> zoom · <b>Double-click</b> walk here',
-  walk: '<b>WASD</b> move · <b>Click</b> mouse look · <b>Space</b> jump · <b>V</b> view · <b>F</b> pin · <b>T</b> tape',
-  fly: '<b>WASD</b> fly where you look · <b>Space/C</b> up/down · <b>Shift</b> fast · <b>V</b> view',
+  walk: '<b>WASD</b> move · <b>Drag</b> look · <b>Wheel</b> zoom · <b>Space</b> jump · <b>V</b> view · <b>F</b> pin · <b>T</b> tape',
+  fly: '<b>WASD</b> move · <b>Drag</b> look · <b>Wheel</b> zoom · <b>Space/C</b> up/down · <b>Shift</b> fast · <b>V</b> view',
   heli: '<b>WASD</b> move · <b>Q/E</b> turn · <b>Space/C</b> up/down · <b>V</b> view · <b>B</b> belly cam · <b>U</b> sling · <b>E</b> exit',
   drive: '<b>W/S</b> gas/brake · <b>A/D</b> steer · <b>Space</b> handbrake · <b>V</b> view · <b>B</b> rear cam · <b>R</b> radio · <b>E</b> exit',
   argo: '<b>W/S</b> gas/brake · <b>A/D</b> steer · <b>Space</b> handbrake · <b>V</b> view · <b>E</b> exit',
@@ -4196,9 +4223,9 @@ function setMode(m, at, reset) {
   markModes(m);
   const helpKey = m === 'drive' && driveKind === 'argo' && PAD.idx == null ? 'argo' : m;
   $('help').innerHTML = (PAD.idx != null ? HELP_PAD : HELP)[helpKey].replace(document.body.classList.contains('mp') ? ' · <b>F</b> pin · <b>T</b> tape' : '\u0000', '');   // rooms have no pins or tape
-  $('cross').style.display = m === 'walk' || m === 'fly' ? 'block' : 'none';
+  syncAim();
   $('patrolGrp').classList.toggle('hidden', m !== 'heli');
-  $('readTitle').textContent = m === 'orbit' ? 'Cursor' : m === 'drive' ? (driveKind === 'argo' ? 'Argo' : 'Truck') : m === 'heli' ? 'Helicopter' : 'Crosshair';
+  $('readTitle').textContent = m === 'orbit' ? 'Cursor' : m === 'drive' ? (driveKind === 'argo' ? 'Argo' : 'Truck') : m === 'heli' ? 'Helicopter' : centreAim() ? 'Crosshair' : 'Cursor';
   orbit.enabled = m === 'orbit';
   if (!T) return;
   if (was === 'drive' && m !== 'drive') leaveDrive(reset ? null : m);
@@ -4255,17 +4282,25 @@ function groundWalker(force, extra = 0) {
   else if (force && extra) camera.position.y = gy + extra;
   else if (mode === 'fly') camera.position.y = Math.max(camera.position.y, gy);
 }
+// Walk and fly aim with the free cursor, as in Orbit. The crosshair shows only when there is no cursor:
+// mouse captured, controller or touch.
+const centreAim = () => plc.isLocked || PAD.idx != null || TOUCH;
+function syncAim() {
+  const show = (mode === 'walk' || mode === 'fly') && centreAim() ? 'block' : 'none';
+  if ($('cross').style.display !== show) $('cross').style.display = show;
+}
 let dragLook = null;
 renderer.domElement.addEventListener('pointerdown', e => { if (TOUCH || e.button !== 0 || plc.isLocked || !(mode === 'walk' || mode === 'fly')) return; dragLook = { x: e.clientX, y: e.clientY, moved: false }; });
 addEventListener('pointermove', e => {
   if (!dragLook || plc.isLocked) return;
   const dx = e.clientX - dragLook.x, dy = e.clientY - dragLook.y; if (!dragLook.moved && Math.hypot(dx, dy) < 4) return;
   dragLook.moved = true; dragLook.x = e.clientX; dragLook.y = e.clientY;
-  const ks = 0.0035 * CTRL.get().mouseSens; euler.setFromQuaternion(camera.quaternion); euler.y -= dx * ks; euler.x = Math.max(-1.45, Math.min(1.45, euler.x - dy * ks * (CTRL.get().invY ? -1 : 1))); camera.quaternion.setFromEuler(euler); kick();
+  // same direction and speed as dragging round the truck
+  const ks = CTRL.get().mouseSens; euler.setFromQuaternion(camera.quaternion); euler.y += dx * 0.006 * ks; euler.x = MYCREW.clampLook(euler.x - dy * 0.005 * ks * (CTRL.get().invY ? -1 : 1)); camera.quaternion.setFromEuler(euler); kick();
 });
 addEventListener('pointerup', () => { if (dragLook) setTimeout(() => { dragLook = null; }, 0); });
 addEventListener('pointercancel', () => { dragLook = null; });
-renderer.domElement.addEventListener('click', () => { if (!TOUCH && (mode === 'walk' || mode === 'fly') && !plc.isLocked && !(dragLook && dragLook.moved)) plc.lock(); });
+renderer.domElement.addEventListener('click', () => { if (!TOUCH && (mode === 'walk' || mode === 'fly') && !plc.isLocked && CTRL.get().footMouse === 'lock' && !(dragLook && dragLook.moved)) plc.lock(); });
 renderer.domElement.addEventListener('dblclick', e => {
   if (mode !== 'orbit' || !T || e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents ||
       document.body.classList.contains('id3dOn') || document.body.classList.contains('map2d') || TAPE.on) return;
@@ -4325,7 +4360,9 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; dragLook
 
 // ---------- picking (ray-march the height field) ----------
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-function pick(sx, sy) {
+// From the camera you see through, which in third person is behind you
+function pick(sx, sy) { return MYCREW.fromView(() => pickRay(sx, sy)); }
+function pickRay(sx, sy) {
   if (!T) return null;
   if (sx == null) ndc.set(0, 0); else ndc.set(sx / vw() * 2 - 1, -(sy / vh()) * 2 + 1);
   ray.setFromCamera(ndc, camera);
@@ -4360,8 +4397,11 @@ function updateReadout(now) {
   const mk = mouse ? mouse[0] + ',' + mouse[1] : '';
   if (mk === lastMouse && lastCamM.equals(camera.matrixWorld) && !readoutStale) return;
   lastMouse = mk; lastCamM.copy(camera.matrixWorld); readoutStale = false;
-  const hit = mode === 'orbit' ? (mouse ? pick(mouse[0], mouse[1]) : null) : pick();
-  if (!hit) { $('rSlope').textContent = '–'; $('rRest').textContent = mode === 'orbit' ? 'Move over terrain' : 'Aim at terrain'; $('rMore').innerHTML = ''; return; }
+  syncAim();
+  const free = mode === 'orbit' || !centreAim();
+  if (mode !== 'orbit') $('readTitle').textContent = free ? 'Cursor' : 'Crosshair';
+  const hit = free ? (mouse ? pick(mouse[0], mouse[1]) : null) : pick();
+  if (!hit) { $('rSlope').textContent = '–'; $('rRest').textContent = free ? 'Move over terrain' : 'Aim at terrain'; $('rMore').innerHTML = ''; return; }
   const E = hit.x + T.cx, N = T.cy - hit.z, z = heightAt(E, N);
   const gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N), s = Math.atan(Math.hypot(gx, gy)) * 57.29578;
   const dist = mode === 'orbit' ? '' : ` · ${camera.position.distanceTo(hit).toFixed(1)} m away`;
@@ -7871,7 +7911,8 @@ function loop(now) {
       euler.x = Math.max(-1.45, Math.min(1.45, euler.x - p.ry * dt * 1.7));
       camera.quaternion.setFromEuler(euler);
     }
-    camera.getWorldDirection(fwd); const fwdY = mode === 'fly' ? fwd.y : 0; fwd.y = 0; fwd.normalize();
+    camera.getWorldDirection(fwd); const fwdY = mode === 'fly' && !MYCREW.behind ? fwd.y : 0;   // third person flies level, like the helicopter
+    fwd.y = 0; fwd.normalize();
     right.crossVectors(fwd, camera.up).normalize();
     mv.set(0, 0, 0);
     if (keys.KeyW || keys.ArrowUp) mv.add(fwd);
@@ -8940,9 +8981,9 @@ const MYCREW = (() => {
   let ch = null, sig = '', inV = null, board = 1, mud = 0, envT = 0;
   let swimFirst = false;
   let tp = false; try { tp = localStorage.getItem('sw.tp') === '1'; } catch (e) {}
-  const eye0 = new THREE.Vector3(), tpQ = new THREE.Quaternion(), tpP = new THREE.Vector3(), fw = new THREE.Vector3(), rt = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), cam3 = new THREE.Vector3();
-  let tpSpd = 0, tpHz = 0, tpOn = false, tpLook = false, tpWarm = false;
-  const tgt3 = new THREE.Vector3(), look3 = new THREE.Vector3();
+  const eye0 = new THREE.Vector3(), tpQ = new THREE.Quaternion(), tpP = new THREE.Vector3(), fw = new THREE.Vector3(), cam3 = new THREE.Vector3();
+  let tpSpd = 0, tpHz = 0, tpOn = false, tpWarm = false;
+  const look3 = new THREE.Vector3();
   const hat = () => (MP.active && MP.color) || CREW.HATS[0];
   function profile() {
     return { b: ME.b, g: 'none', k: driveKind, pk: String(mode === 'heli' ? ME.paint.heli : ME.paint[driveKind]).toLowerCase(), ph: PHOTOS.viewing ? 1 : 0, pin: PINS.lastMine, pi: PINS.lastEdit, tw: ME.tow && driveKind === 'truck' ? 1 : 0, hn: HONK.seq || undefined };
@@ -9000,26 +9041,26 @@ const MYCREW = (() => {
     ch.update(dt, { speed: mode === 'fly' ? tpHz : JUMP.air ? 0 : tpHz, action: mode === 'fly' ? 'fly' : swimming ? 'swim' : PHOTOS.viewing ? 'photo' : TAPE.on && mode === 'walk' ? 'tape' : 'idle' });
     // camera: behind and over the shoulder; right-drag swings it round me, and it eases back behind once I move
     if (performance.now() - tpInput > 1500 && tpHz > 0.5) { tpYaw *= Math.exp(-dt * 1.6); tpPitch *= Math.exp(-dt * 1.6); }
-    const fly = mode === 'fly', back = tpDist * (fly ? 1.8 : 1), lift = (fly ? 0.9 : 0.35) * Math.min(1.6, tpDist / 4.2);
-    camera.getWorldDirection(fw); rt.crossVectors(fw, UP).normalize();
-    tpLook = Math.abs(tpYaw) > 0.02 || Math.abs(tpPitch) > 0.02;
-    if (!tpLook) tgt3.copy(camera.position).addScaledVector(fw, -back).addScaledVector(rt, fly ? 0 : 0.55).addScaledVector(UP, lift);
-    else {
-      const a = yaw + tpYaw, hz = Math.cos(tpPitch) * back;
-      look3.set(ch.root.position.x, ch.root.position.y + 1.4, ch.root.position.z);
-      tgt3.set(look3.x - Math.sin(a) * hz, look3.y + lift + Math.sin(tpPitch) * back, look3.z + Math.cos(a) * hz);
-    }
-    const gC = groundY(tgt3.x, tgt3.z); if (isFinite(gC)) tgt3.y = Math.max(tgt3.y, gC * vex + 0.4);
-    if (!tpWarm || cam3.distanceToSquared(tgt3) > 2500) { cam3.copy(tgt3); tpWarm = true; }
-    else {
-      // velocity-compensated chase follow: move with the player first so Space+Shift boost never lags behind & snap-glitches
-      cam3.x += dx; cam3.y += dy; cam3.z += dz;
-      cam3.lerp(tgt3, 1 - Math.exp(-dt * 14));
-    }
+    // Same rig as the truck: the angles and the distance ease toward where the mouse put them, the camera swings on
+    // that arc and always aims at me, so I stay in the middle of the screen.
+    const pitch = Math.max(-0.1, Math.min(1.4, -Math.asin(Math.max(-1, Math.min(1, fw.y))) + tpPitch)), back = tpDist * (mode === 'fly' ? 1.8 : 1);
+    if (!tpWarm) { sYaw = yaw + tpYaw; sPitch = pitch; sBack = back; tpWarm = true; }
+    const ke = 1 - Math.exp(-dt * 12);
+    sYaw += wrapPI(yaw + tpYaw - sYaw) * ke; sPitch += (pitch - sPitch) * ke; sBack += (back - sBack) * ke;
+    look3.set(ch.root.position.x, ch.root.position.y + 1.35, ch.root.position.z);
+    const hz = Math.cos(sPitch) * sBack;
+    cam3.set(look3.x - Math.sin(sYaw) * hz, look3.y + Math.sin(sPitch) * sBack, look3.z + Math.cos(sYaw) * hz);
+    const gC = groundY(cam3.x, cam3.z); if (isFinite(gC)) cam3.y = Math.max(cam3.y, gC * vex + 0.4);
   }
-  function tpBefore() { if (!tpOn) return false; tpP.copy(camera.position); tpQ.copy(camera.quaternion); camera.position.copy(cam3); if (tpLook) camera.lookAt(look3); camera.updateMatrixWorld(); return true; }
-  function tpAfter() { camera.position.copy(tpP); camera.quaternion.copy(tpQ); camera.updateMatrixWorld(); }
-  function setTP(v, quiet) { if (swimming) swimFirst = !v; tp = v; try { localStorage.setItem('sw.tp', v ? '1' : '0'); } catch (e) {} document.querySelectorAll('#tpSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === '1') === tp)); if (!quiet) toast(tp ? 'Third person' : 'First person', 1200); kick(); }
+  let sYaw = 0, sPitch = 0, sBack = 0, inView = false;
+  function tpBefore() { if (!tpOn || inView) return false; inView = true; tpP.copy(camera.position); tpQ.copy(camera.quaternion); camera.position.copy(cam3); camera.lookAt(look3); camera.updateMatrixWorld(); return true; }
+  function fromView(fn) { const on = tpBefore(); try { return fn(); } finally { if (on) tpAfter(); } }
+  // In third person the camera stays above me, so the look angle starts just below level.
+  const clampLook = x => Math.max(-1.45, Math.min(tpOn ? 0.1 : 1.45, x));
+  function tpAfter() { inView = false; camera.position.copy(tpP); camera.quaternion.copy(tpQ); camera.updateMatrixWorld(); }
+  function setTP(v, quiet) {
+    if (v && !tpOn) { const e = new THREE.Euler(0, 0, 0, 'YXZ').setFromQuaternion(camera.quaternion); if (e.x > -0.2) { e.x = -0.2; camera.quaternion.setFromEuler(e); } }   // look slightly down on me, like the truck camera
+    if (swimming) swimFirst = !v; tp = v; try { localStorage.setItem('sw.tp', v ? '1' : '0'); } catch (e) {} document.querySelectorAll('#tpSeg button').forEach(b => b.classList.toggle('on', (b.dataset.v === '1') === tp)); if (!quiet) toast(tp ? 'Third person' : 'First person', 1200); kick(); }
   addEventListener('keydown', e => { if (e.code !== 'KeyV' || e.repeat || e.target.closest?.('input,textarea,select') || !(mode === 'walk' || mode === 'fly')) return; setTP(!tpOn); });
   // ---- the Crew panel: character, gear, camera on foot, vehicles and paint ----
   const PAL = { truck: ['#f1f2ee', '#b9c0c4', '#24292d', '#c8332b', '#2f6fb3', '#3f6b3a'], argo: ['#5c625f', '#4f5b3a', '#c8332b', '#f2c300', '#2f6fb3', '#24292d'], heli: ['#d8453c', '#f1f2ee', '#f2c300', '#2f6fb3', '#ff7a1a', '#2b3136'] };
@@ -9061,7 +9102,16 @@ const MYCREW = (() => {
   let tpDist = 4.2, tpYaw = 0, tpPitch = 0, tpDrag = null, tpInput = 0;
   window.TPCAM = { on: () => tpOn, toggle: () => setTP(!tpOn), zoom: k => { tpDist = Math.min(30, Math.max(1.6, tpDist * k)); tpInput = performance.now(); kick(); } };   // touch: View button and pinch
   const cv = renderer.domElement, onFootTP = () => tpOn && (mode === 'walk' || mode === 'fly') && !!T;
-  cv.addEventListener('wheel', e => { if (!onFootTP()) return; e.preventDefault(); tpDist = Math.min(30, Math.max(1.6, tpDist * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); tpInput = performance.now(); kick(); }, { passive: false });
+  // Wheel: out from my eyes to behind me and further back, in again to my eyes. While the mouse is captured the
+  // browser sends the wheel to the page, not the 3D view, so listen on the document.
+  document.addEventListener('wheel', e => {
+    if ((e.target !== cv && !plc.isLocked) || !T || SIM.on || e.ctrlKey || !(mode === 'walk' || mode === 'fly') || document.body.classList.contains('bigmap') || !e.deltaY) return;
+    e.preventDefault();
+    const k = Math.exp(Math.max(-1, Math.min(1, e.deltaY / 100)) * 0.12);
+    if (tpOn) { if (k < 1 && tpDist * k < 1.8) setTP(false, true); else tpDist = Math.min(30, Math.max(1.8, tpDist * k)); }
+    else if (k > 1) { tpDist = 2; setTP(true, true); }
+    tpInput = performance.now(); kick();
+  }, { passive: false });
   cv.addEventListener('contextmenu', e => { if (onFootTP()) e.preventDefault(); });
   cv.addEventListener('pointerdown', e => { if (e.button === 2 && onFootTP()) { tpDrag = [e.clientX, e.clientY]; e.preventDefault(); } });
   addEventListener('pointerup', e => { if (e.button === 2) tpDrag = null; });
@@ -9077,7 +9127,7 @@ const MYCREW = (() => {
     heliModel.parts.panel.draw({ pitch: s.pitch, roll: s.roll, kt, alt: alt + T.z0, agl: isFinite(g) ? alt - g : 0, hdg: s.yaw * 180 / Math.PI, vs: s.vel.y,
       nr: Math.round(s.rpm * 100), rpm: s.rpm, landed: s.landed, slope: s.skidSlope, tq: Math.min(110, 18 + kt * 0.45 + Math.max(0, s.vel.y) * 6), E: s.pos.x + T.cx, N: T.cy - s.pos.z });
   }
-  return { frame, profile, setVehicle, tpBefore, tpAfter, setTP, pinAnim, get tp() { return tp; }, get ch() { return ch; } };
+  return { frame, profile, setVehicle, tpBefore, tpAfter, fromView, clampLook, get behind() { return tpOn; }, setTP, pinAnim, get tp() { return tp; }, get ch() { return ch; } };
 })();
 
 // ======================================================================
@@ -9245,7 +9295,8 @@ const PINS = (() => {
   // ---- hover a pin (mouse in orbit, the crosshair on foot) to see it; click (or Enter) to edit ----
   const hov = document.createElement('div'); hov.id = 'pinHover'; hov.className = 'hidden'; document.body.appendChild(hov);
   let hot = null, hotT = 0, downAt = null; const pv = new THREE.Vector3();
-  function hover() {
+  function hover() { MYCREW.fromView(hoverNow); }
+  function hoverNow() {
     if (document.body.classList.contains('bigmap')) return;
     if (performance.now() - hotT < 90) return; hotT = performance.now();
     let best = null, bd = Infinity; const locked = plc.isLocked, cv = renderer.domElement, cw = cv.clientWidth, ch = cv.clientHeight;
@@ -9587,7 +9638,8 @@ const PHOTOS = (() => {
   }
   // ---------- picking ----------
   const rc = new THREE.Raycaster(), v2 = new THREE.Vector2(), projV = new THREE.Vector3();
-  function hit(e) {
+  function hit(e) { return MYCREW.fromView(() => hitNow(e)); }
+  function hitNow(e) {
     if (!group.visible || !group.children.length) return null;
     const cv = renderer.domElement, w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return null;
@@ -9799,7 +9851,7 @@ const PHOTOS = (() => {
   $('phImg').addEventListener('touchend', e => { if (!sw || pip) return; const t = e.changedTouches[0], dx = t.clientX - sw[0], dy = t.clientY - sw[1]; sw = null;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) { swiped = performance.now(); step(dx < 0 ? 1 : -1); } }, { passive: true });
   let swiped = 0;
-  const closeClick = () => { if (aimMode() && !TOUCH && !plc.isLocked) try { plc.lock(); } catch (err) {} relock = false; close(); };   // a click is a gesture: re-take the mouse
+  const closeClick = () => { if (relock && aimMode() && !TOUCH && !plc.isLocked) try { plc.lock(); } catch (err) {} relock = false; close(); };   // a click is a gesture: re-take the mouse
   $('phX').onclick = closeClick; $('phPrev').onclick = () => step(-1); $('phNext').onclick = () => step(1);
   $('phView').addEventListener('click', e => { if (performance.now() - swiped < 400) return; if (!pip && (e.target.id === 'phView' || e.target.id === 'phImg')) closeClick(); else if (pip && e.target.id === 'phImg') setPip(false); });
   addEventListener('keydown', e => { if (cur < 0) return; wakeReel();
@@ -10191,7 +10243,7 @@ const INSTR = (() => {
   // click a station (mouse in orbit, the crosshair on foot): the SAA opens or closes; others say what they are
   const ray = new THREE.Raycaster(), nd = new THREE.Vector2(); let down = null;
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
-  document.addEventListener('click', e => {
+  document.addEventListener('click', e => MYCREW.fromView(() => {
     if (!st.length || !T || SIM.on || (typeof TAPE !== 'undefined' && TAPE.on)) return;
     const locked = plc.isLocked; if (!locked && (e.target !== renderer.domElement || (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6))) return;
     const r = renderer.domElement.getBoundingClientRect(); nd.set(locked ? 0 : (e.clientX - r.left) / r.width * 2 - 1, locked ? 0 : -(e.clientY - r.top) / r.height * 2 + 1);
@@ -10208,7 +10260,7 @@ const INSTR = (() => {
     if (o.main === 'SAA') { o.m.toggle(); toast(`${label(o).join(' · ')}: enclosure ${o.m.open ? 'open' : 'closed'}`, 1400); }
     else toast(o.items.map(x => `${x.n} (${x.raw})`).join(' · '), 2200);
     kick();
-  }, true);
+  }), true);
   let lastT = null;
   function frame(dt) {
     if (!st.length) return;
@@ -10405,11 +10457,16 @@ const MAP2D = (() => {
     for (const p of OVR.values()) p.then(freeOvRec).catch(() => {});
     OVR.clear();
   }
-  const OV_IDB_MAX = 800;
+  const OV_IDB_MAX = 2500;     // about 25 KB each
   let ovIdbKeysP = null, ovIdbFlushT = 0;
   async function ovIdbPut(k, val) {
     try {
-      if (!ovIdbKeysP) ovIdbKeysP = kv.get('ovv1:keys').then(a => Array.isArray(a) ? a : []);
+      if (!ovIdbKeysP) ovIdbKeysP = kv.get('ovv1:keys').then(a => {
+        // 'ovv1:' heights could be misread from uncompressed files: drop them
+        const all = Array.isArray(a) ? a : [];
+        for (const old of all) if (old.startsWith('ovv1:')) kv.del(old);
+        return all.filter(x => !x.startsWith('ovv1:'));
+      });
       const keys = await ovIdbKeysP;
       const i = keys.indexOf(k); if (i >= 0) keys.splice(i, 1);
       keys.push(k);
@@ -10570,11 +10627,18 @@ const MAP2D = (() => {
     if (comp !== 1) return null;
     const spp = fd.SamplesPerPixel || 1;
     if (spp !== 1) return null;
-    const bps = Array.isArray(fd.BitsPerSample) ? fd.BitsPerSample[0] : (fd.BitsPerSample || 32);
-    const sf = Array.isArray(fd.SampleFormat) ? fd.SampleFormat[0] : (fd.SampleFormat || 1);
+    // These tags can be a number, an array or a typed array
+    const bps = (fd.BitsPerSample?.[0] ?? fd.BitsPerSample) || 32;
+    const sf = (fd.SampleFormat?.[0] ?? fd.SampleFormat) || 1;
     const bpp = bps >> 3;
     if (![2, 4, 8].includes(bpp)) return null;
     const le = img.littleEndian !== false;
+    const at = isTiled ? fd.TileOffsets : fd.StripOffsets;
+    if (at && LIDAR_FILES.ok) {
+      try {
+        return await LIDAR_FILES.ask(file, { p: { iw, ih, sw, sh, bpp, sf, le, offsets: Float64Array.from(at, Number), rps: fd.RowsPerStrip || ih, tw: isTiled ? fd.TileWidth : 0, th: isTiled ? fd.TileLength : 0 } });
+      } catch (e) { console.warn('overview worker', e); }
+    }
     const readVal = (dv, off) => {
       if (sf === 3) return bpp === 4 ? dv.getFloat32(off, le) : bpp === 8 ? dv.getFloat64(off, le) : NaN;
       if (sf === 2) return bpp === 2 ? dv.getInt16(off, le) : bpp === 4 ? dv.getInt32(off, le) : NaN;
@@ -10723,7 +10787,7 @@ const MAP2D = (() => {
     if (ovrIdx !== INDEX) { clearOVR(); ovrIdx = INDEX; }
     if (OVR.has(t)) { const hit = OVR.get(t); OVR.delete(t); OVR.set(t, hit); return hit; }
     const p = (async () => {
-      const h = await decodeOvHeights(t, 'ovv1:');
+      const h = await decodeOvHeights(t, 'ovv2:');
       const sk = sunKey();
       const cv = await buildOvHillAsync(h.d, h.sw, h.sh, h.cx, h.cy, h.nd, h.ok);
       return { cv, slopeCv: null, sunKey: sk, slopeSunKey: '', d: h.d, sw: h.sw, sh: h.sh, cx: h.cx, cy: h.cy, nd: h.nd, ok: h.ok };
@@ -11413,6 +11477,7 @@ const CTRLUI = (() => {
         <div class="crow"><span>Look speed</span><input type="range" min="0.3" max="2.5" step="0.1" value="${c.mouseSens}" data-k="mouseSens"><span class="v">${(+c.mouseSens).toFixed(1)}×</span></div>
         <label class="crow"><span>Invert look up/down</span><input type="checkbox" data-k="invY" ${c.invY ? 'checked' : ''}></label>
         <div class="crow"><span>Orbit: drag to pan with</span><select data-k="orbitPan"><option value="left"${c.orbitPan === 'left' ? ' selected' : ''}>Left button (right rotates)</option><option value="right"${c.orbitPan === 'right' ? ' selected' : ''}>Right button (left rotates)</option></select></div>
+        <div class="crow"><span>Walk and fly: look with</span><select data-k="footMouse"><option value="drag"${c.footMouse !== 'lock' ? ' selected' : ''}>Drag, like the truck</option><option value="lock"${c.footMouse === 'lock' ? ' selected' : ''}>Click to capture the mouse</option></select></div>
         <div class="crow"><span>Wheel zoom speed</span><input type="range" min="0.3" max="3" step="0.1" value="${c.zoom}" data-k="zoom"><span class="v">${(+c.zoom).toFixed(1)}×</span></div>
         <div class="csub">Keys <span class="k">click one, then press the new key</span></div>
         <div class="cgrid">${ACTIONS.map(([lg, n]) => `<span>${n}</span><button type="button" class="kb${waitKey === lg ? ' wait' : ''}" data-key="${lg}">${waitKey === lg ? 'Press a key…' : nice(CTRL.keyOf(lg))}</button>`).join('')}</div>

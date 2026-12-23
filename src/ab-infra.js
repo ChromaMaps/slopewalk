@@ -6,6 +6,7 @@
 //  Substance colors & water styling matched directly to Terraform.
 // ======================================================================
 import { readRange } from './read-range.js';
+import { SiteLine, siteLayers } from './site-geom.js?v=1';
 
 const PIPELINES_MANIFEST = 'https://chromamaps.github.io/terraform/data/pipelines.json';
 const AB_HYDRO = 'https://geospatial.alberta.ca/titan/rest/services/environment/base_water_feature/MapServer';
@@ -516,6 +517,17 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   // Retain Leaflet paths shared by adjacent views. A filter change only
   // attaches or detaches affected features, leaving unrelated paths alone.
   const pipePaths = new Map(), hydroPaths = new Map();
+  // Paths that project only the vertices visible at this zoom, near the view. Positions are worked out once per feature.
+  const makePath = siteLayers(L), geoms = new WeakMap();
+  function pathOf(f, options) {
+    let g = geoms.get(f);
+    if (!g) {
+      const flat = new Float64Array(f.coords.length * 2);
+      f.coords.forEach((c, i) => { flat[2 * i] = c[0]; flat[2 * i + 1] = c[1]; });
+      geoms.set(f, g = new SiteLine('line', flat));
+    }
+    return makePath(g, options);
+  }
   function prune(group, paths, keep) {
     for (const [feature, layer] of paths) if (!keep.has(feature)) {
       group.removeLayer(layer);
@@ -572,8 +584,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
           if (fillChanged && !s.inter) existing.setStyle({ weight: state.fillWater ? 3 : 2 });
           continue;
         }
-        const lls = s.coords.map(([lo, la]) => [la, lo]);
-        const line = L.polyline(lls, {
+        const line = pathOf(s, {
           renderer: hydroRenderer,
           pane: 'abHydroPane',
           color: s.inter ? '#68b5e8' : '#3a8fd6',
@@ -613,8 +624,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
         const pr = p.props || {};
         const live = !pr.st || /operat/i.test(pr.st);
         const col = pipeColorHex(pr);
-        const lls = p.coords.map(([lo, la]) => [la, lo]);
-        const line = L.polyline(lls, {
+        const line = pathOf(p, {
           renderer: pipeRenderer,
           pane: 'abPipePane',
           color: col,
