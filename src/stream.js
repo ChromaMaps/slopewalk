@@ -424,6 +424,7 @@ export function createStream(ctx) {
       H: d.H, GX: d.GX, GY: d.GY, C: d.C || null, curvScale: d.C ? job.curvScale : 0,
       rgba: d.rgba, tex, mesh: m, opacity: 1, settle: settleStart, imgTex: null, imgMeta: null, imgLoading: false,
     });
+    ch.fill = null;
     ch.windowPromise = null; // Future LODs reuse H/GX/GY.
     // Colours clamp at the ends of the range, so a widening too small to see is not worth repainting every chunk.
     const slack = (gZmax - gZmin) * 0.002;
@@ -460,6 +461,33 @@ export function createStream(ctx) {
     return p;
   }
 
+  // A chunk on the edge of the folder: part of it has no local tile under it. Checked every 1/25 of its width.
+  function hasGap(x0, y0, tiles) {
+    for (let j = 0; j < 25; j++) for (let i = 0; i < 25; i++) {
+      const e = x0 + (i + 0.5) * S / 25, n = y0 + (j + 0.5) * S / 25;
+      if (!tiles.some(t => e >= t.x0 && e <= t.x1 && n >= t.y0 && n <= t.y1)) return true;
+    }
+    return false;
+  }
+  // Public heights for the empty part of an edge chunk. Other chunks go first while they download, and after
+  // 6 seconds the chunk is built from the folder alone. A few download at a time, nearest first.
+  let filling = 0;
+  function waitForFill(ch) {
+    if (filling >= 4) { ch.fill = 'hold'; return; }
+    filling++;
+    ch.fill = 'wait';
+    let done = false;
+    const filled = pub => {
+      if (done) return;
+      done = true; filling--;
+      ch.fill = pub || 'none';
+      for (const c of chunks.values()) if (c.fill === 'hold') c.fill = null;
+      pump();
+    };
+    publicWindow(ch).then(filled, () => filled(null));
+    setTimeout(() => filled(null), 6000);
+  }
+
   function failChunk(ch) {
     ch.windowPromise = null;
     ch.lodPending = false;
@@ -474,6 +502,10 @@ export function createStream(ctx) {
       pump();
     }, 800 * ch.failures ** 2);
   }
+  function pubSpec(ch, pub) {
+    const key = `pub|${getWORK_EPSG()}|${ch.key}|${cell}`;
+    return { cached: true, cacheKey: key, baseKey: key, w: pub.w, h: pub.h, x0: pub.x0, x1: pub.x1, y0: pub.y0, y1: pub.y1, rx: pub.rx, ry: pub.ry, nd: null, data: pub.data };
+  }
   async function pump() {
     if (inflight || !streaming()) return;
     const f = focusEN(); if (!f) return;
@@ -481,7 +513,7 @@ export function createStream(ctx) {
     const lookE = E + velE * 6, lookN = N + velN * 6;
     let best = null, bestScore = Infinity, isUpgrade = false, next = null, nextScore = Infinity;
     for (const ch of chunks.values()) {
-      const wantLoad = ch.state === 'queued';
+      const wantLoad = ch.state === 'queued' && ch.fill !== 'wait' && ch.fill !== 'hold';
       const wantUp = ch.state === 'ready' && ch.lodPending;
       if (!wantLoad && !wantUp) continue;
       const cx = (ch.ix + 0.5) * S, cy = (ch.iy + 0.5) * S;
@@ -503,13 +535,14 @@ export function createStream(ctx) {
     const cheb = Math.max(Math.abs(best.ix - curIx), Math.abs(best.iy - curIy));
     const jobLod = isUpgrade ? (cheb <= 1 ? 0 : 1) : (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2);
     const jobStep = jobLod === 0 ? step : jobLod === 1 ? coarseStep : farStep;
-    if (!isUpgrade) best.state = 'loading';
     const x0 = best.ix * S, y0 = best.iy * S;
     const padWin = [x0 - cell * 2, y0 - cell * 2, x0 + S + cell * 2, y0 + S + cell * 2];
     const T0 = getT();
     const isPub = !!best.pub;
     const hitTiles = isPub || isUpgrade ? [] : tilesIn(...padWin);
     if (!isPub && !isUpgrade && !hitTiles.length) { best.state = 'empty'; pump(); return; }
+    if (hitTiles.length && loadPublicChunk && !best.fill && hasGap(x0, y0, hitTiles)) { waitForFill(best); pump(); return; }
+    if (!isUpgrade) best.state = 'loading';
 
     const jobEpoch = epoch, jobId = ++jobSeq;
     inflight = { id: jobId, key: best.key, chunk: best, isPub, epoch: jobEpoch };
@@ -539,9 +572,10 @@ export function createStream(ctx) {
           if (inflight?.id === jobId) inflight = null;
           pump(); return;
         }
-        const pKey = `pub|${getWORK_EPSG()}|${best.key}|${cell}`;
-        tileSpecs.push({ cached: true, cacheKey: pKey, baseKey: pKey, w: pub.w, h: pub.h, x0: pub.x0, x1: pub.x1, y0: pub.y0, y1: pub.y1, rx: pub.rx, ry: pub.ry, nd: null, data: pub.data });
+        tileSpecs.push(pubSpec(best, pub));
       } else {
+        // Later tiles overwrite earlier ones, so the public heights only show where the folder has none.
+        if (best.fill?.data) tileSpecs.push(pubSpec(best, best.fill));
         // Overlap independent file reads, preserving mosaic order.
         for (let i = 0; i < hitTiles.length; i += 6) {
           const batch = hitTiles.slice(i, i+6);

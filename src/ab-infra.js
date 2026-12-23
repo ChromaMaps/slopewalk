@@ -54,9 +54,9 @@ function pipeColorInt(p) {
 function pipeReader() {
   let worker = null, here = null, n = 0;
   const jobs = new Map();
-  const local = () => here ||= import('./pipe-tiles.js?v=2').then(m => m.pipeTiles(PIPELINES_MANIFEST));
+  const local = () => here ||= import('./pipe-tiles.js?v=3').then(m => m.pipeTiles(PIPELINES_MANIFEST));
   try {
-    worker = new Worker(new URL('./pipe-worker.js?v=2', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./pipe-worker.js?v=3', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j.fail(Error(data.error)) : j.done(data.out); };
     worker.onerror = () => {
       worker = null;
@@ -261,10 +261,22 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
 
   async function fetchHydroCell(bbox, id) {
     const env = bbox.join(',');
-    const j = await getJSON(`${AB_HYDRO}/${id}/query?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=FEATURE_TYPE,NAME&returnGeometry=true&geometryPrecision=5&f=geojson`, 15000);
+    const base = `${AB_HYDRO}/${id}/query?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=FEATURE_TYPE,NAME&returnGeometry=true&geometryPrecision=5&f=geojson`;
     const lines = [], polys = [];
-    if (!Array.isArray(j.features)) throw Error('Invalid AB water response');
-    for (const f of (j.features || [])) {
+    // The service caps each answer. Dense cells need more than one page.
+    const found = [];
+    let trunc = false;
+    for (let page = 0; page < 5; page++) {
+      let j;
+      try {
+        j = await getJSON(page ? `${base}&resultOffset=${found.length}` : base, 15000);
+        if (!Array.isArray(j.features)) throw Error('Invalid AB water response');
+      } catch (err) { if (!page) throw err; trunc = true; break; }   // keep the pages that arrived
+      found.push(...j.features);
+      trunc = arcTrunc(j);
+      if (!trunc || !j.features.length) break;
+    }
+    for (const f of found) {
       const g = f.geometry; if (!g) continue;
       const name = f.properties?.NAME || '';
       const ftype = f.properties?.FEATURE_TYPE || '';
@@ -278,7 +290,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
         arr.forEach((rings, i) => { if (rings[0] && rings[0].length >= 3) polys.push({ rings, name, ftype, _id: _id && `${_id}.${i}` }); });
       }
     }
-    return { lines, polys, trunc: arcTrunc(j) };
+    return { lines, polys, trunc };
   }
 
   function bcPipeFeats(j) {

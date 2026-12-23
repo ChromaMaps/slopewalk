@@ -38,6 +38,29 @@ class ChunkedSource {
   }
 }
 
+// Tiles carry a margin that repeats their neighbours' lines. Keep only the part inside the tile, so that no
+// stretch is drawn twice. Both neighbours cut a line at the same edge, so it stays joined.
+export function clipLine(pts, size) {
+  const runs = [];
+  let run = null;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], dx = b.x - a.x, dy = b.y - a.y;
+    let t0 = 0, t1 = 1;
+    for (const [d, room] of [[-dx, a.x], [dx, size - a.x], [-dy, a.y], [dy, size - a.y]]) {
+      if (d === 0) { if (room < 0) t1 = -1; }
+      else if (d < 0) t0 = Math.max(t0, room / d);
+      else t1 = Math.min(t1, room / d);
+    }
+    // A line along the shared edge belongs to the tile on its right or below
+    const onFarEdge = (dx === 0 && a.x === size) || (dy === 0 && a.y === size);
+    if (t0 >= t1 || onFarEdge) { run = null; continue; }
+    if (!run || t0 > 0) runs.push(run = [t0 > 0 ? { x: a.x + t0 * dx, y: a.y + t0 * dy } : a]);
+    run.push(t1 < 1 ? { x: a.x + t1 * dx, y: a.y + t1 * dy } : b);
+    if (t1 < 1) run = null;
+  }
+  return runs;
+}
+
 export function pipeTiles(manifest) {
   let deps = null, archive = null;
   const once = (get, set, make) => get() || set(make().catch(err => { set(null); throw err; }));
@@ -70,11 +93,10 @@ export function pipeTiles(manifest) {
         for (let k = 0; k < layer.length; k++) {
           const f = layer.feature(k);
           if (f.type !== 2) continue;
-          const { geometry: g, properties } = f.toGeoJSON(x, y, z);
-          for (const coords of g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : []) {
-            if (coords.length < 2) continue;
-            for (const c of coords) pts.push(c[0], c[1]);
-            ends.push(pts.length); props.push(properties || {});
+          const world = f.extent * 2 ** z, x0 = f.extent * x, y0 = f.extent * y;
+          for (const line of f.loadGeometry()) for (const run of clipLine(line, f.extent)) {
+            for (const p of run) pts.push((p.x + x0) * 360 / world - 180, 360 / Math.PI * Math.atan(Math.exp((1 - (p.y + y0) * 2 / world) * Math.PI)) - 90);
+            ends.push(pts.length); props.push(f.properties || {});
           }
         }
       }

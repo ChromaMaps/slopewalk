@@ -590,27 +590,35 @@ await check('LiDAR headers and overview heights read in the worker match the pag
 });
 
 await check('Pipeline tiles read in a worker and drawn in batches keep their hover text and filters', {}, async ({ page, context }) => {
-  // Stand-ins for the tile libraries: a tile is JSON, with one row of pipelines per substance
-  const lines = [['Natural Gas', 'Operating'], ['Crude Oil', 'Operating'], ['Crude Oil', 'Abandoned']].flatMap(([sub, st], r) => Array.from({ length: 400 }, (_, i) =>
-    ({ sub, st, lic: `${r}${i}`, line: '1', co: 'Test Co', c: [[-115.2 + i * 0.0008, 53.2 + r * 0.02], [-115.2 + i * 0.0008 + 0.0008, 53.2 + r * 0.02]] })));
+  // Stand-ins for the tile libraries: a tile is JSON, with one row of pipelines per substance and 100 lines per tile.
+  // Like the real archive, each tile repeats what lies up to 80 units past its edges.
+  const Z = 12, X0 = 737, Y0 = 1326, lonOf = x => x / 2 ** Z * 360 - 180, latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** Z))) * 180 / Math.PI;
+  const rows = [['Natural Gas', 'Operating', 0.2], ['Crude Oil', 'Operating', 0.5], ['Crude Oil', 'Abandoned', 0.8]];
+  const lines = rows.flatMap(([sub, st, y], r) => Array.from({ length: 400 }, (_, i) =>
+    ({ sub, st, lic: `${r}${i}`, line: '1', co: 'Test Co', y: Math.round(y * 4096), a: Math.round(i * 40.96), b: Math.round((i + 1) * 40.96) })));
+  const lat = r => latOf(Y0 + rows[r][2]), lon = f => lonOf(X0 + f);
   const js = body => r => r.fulfill({ status: 200, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body });
-  await context.route(/npm\/pmtiles@/, js(`let sent = false; export class PMTiles { constructor(s) {} async getHeader() { return { maxZoom: 14 }; } async getMetadata() { return {}; } async getZxy() { if (sent) return null; sent = true; return { data: new TextEncoder().encode(${JSON.stringify(JSON.stringify(lines))}) }; } }`));
+  await context.route(/npm\/pmtiles@/, js(`const all = ${JSON.stringify(lines)}; export class PMTiles { constructor(s) {} async getHeader() { return { maxZoom: ${Z} }; } async getMetadata() { return {}; }
+    async getZxy(z, x, y) { if (y !== ${Y0}) return null; const o = (x - ${X0}) * 4096, near = all.filter(l => l.b > o - 80 && l.a < o + 4176);
+      return { data: new TextEncoder().encode(JSON.stringify(near.map(({ a, b, y, ...properties }) => ({ properties, g: [{ x: Math.max(-80, a - o), y }, { x: Math.min(4176, b - o), y }] })))) }; } }`));
   await context.route(/npm\/pbf@/, js('export default class { constructor(b) { this.b = b; } }'));
-  await context.route(/npm\/@mapbox\/vector-tile@/, js('export class VectorTile { constructor(p) { const a = JSON.parse(new TextDecoder().decode(p.b)); this.layers = { x: { length: a.length, feature: i => ({ type: 2, toGeoJSON: () => { const { c, ...properties } = a[i]; return { properties, geometry: { type: "LineString", coordinates: c } }; } }) } }; } }'));
+  await context.route(/npm\/@mapbox\/vector-tile@/, js(`const lonlat = (p, x, y, z) => [(p.x / 4096 + x) / 2 ** z * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * (p.y / 4096 + y) / 2 ** z))) * 180 / Math.PI];
+    export class VectorTile { constructor(p) { const a = JSON.parse(new TextDecoder().decode(p.b)); this.layers = { x: { length: a.length, feature: i => ({ type: 2, extent: 4096, properties: a[i].properties, loadGeometry: () => [a[i].g],
+      toGeoJSON: (x, y, z) => ({ properties: a[i].properties, geometry: { type: 'LineString', coordinates: a[i].g.map(q => lonlat(q, x, y, z)) } }) }) } }; } }`));
   await context.route(/terraform\/data\/pipelines\.json/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"parts":[{"url":"a","size":9}]}' }));
-  await page.evaluate(() => { document.getElementById('bigBtn').click(); __testMap.setView([53.22, -115.04], 12, { animate: false }); window.__slopeWalk.AB_INFRA.setPipes(true); });
+  await page.evaluate(([a, b]) => { document.getElementById('bigBtn').click(); __testMap.setView([a, b], 12, { animate: false }); window.__slopeWalk.AB_INFRA.setPipes(true); }, [lat(1), lon(2)]);
   const count = n => page.waitForFunction(v => window.__slopeWalk.AB_INFRA.state.pipeCount === v, n, { timeout: 15000 });
-  await count(800);                                                       // operating lines only, the default
+  await count(800);                                                       // operating lines only, the default, and none twice at a tile edge
   const at = (lat, lng) => page.evaluate(([a, b]) => { const p = __testMap.latLngToContainerPoint([a, b]); return [p.x, p.y]; }, [lat, lng]);
   const tip = async (lat, lng) => { const [x, y] = await at(lat, lng); await page.mouse.move(x - 30, y); await page.waitForTimeout(80); await page.mouse.move(x, y); await page.waitForTimeout(120); return page.evaluate(() => document.querySelector('.leaflet-tooltip.sw')?.textContent || ''); };
-  assert.match(await tip(53.2, -115.0402), /AER Licence 0\d+-1.*Natural Gas.*Test Co/);
-  const first = await tip(53.22, -115.0402), second = await tip(53.22, -115.02);
+  assert.match(await tip(lat(0), lon(1.985)), /AER Licence 0\d+-1.*Natural Gas.*Test Co/);
+  const first = await tip(lat(1), lon(1.985)), second = await tip(lat(1), lon(2.205));
   assert.match(first, /Crude Oil/);
   assert.notEqual(first, second, 'The text must follow the cursor from one line to the next');
-  assert.equal(await tip(53.24, -115.0402), '', 'Abandoned lines are filtered out');
+  assert.equal(await tip(lat(2), lon(1.985)), '', 'Abandoned lines are filtered out');
   await page.evaluate(() => window.__slopeWalk.AB_INFRA.setFilter('', 'Crude Oil'));
   await count(800);
-  assert.match(await tip(53.24, -115.0402), /Crude Oil/);
+  assert.match(await tip(lat(2), lon(1.985)), /Crude Oil/);
   await page.evaluate(() => window.__slopeWalk.AB_INFRA.setPipes(false));
   await count(0);
 });
@@ -689,6 +697,67 @@ await check('Terrain exports as a GeoTIFF that reads back with the same heights'
     return z.reduce((m, v, i) => Math.max(m, Math.abs(v - T.H[i])), 0);
   });
   assert.ok(worst < 1e-3, 'Heights differ by ' + worst);
+});
+
+// ArcGIS and NRCan stand-ins for the failure cases below
+const CORS = { 'access-control-allow-origin': '*' };
+
+await check('Watercourses beyond the first page of a busy area are loaded', {}, async ({ page, context }) => {
+  const total = 2300, cap = 1000, centre = [53.155, -113.965];
+  let last = null;                                  // the final creek of the cell in the middle of the view
+  await context.route('**/geospatial.alberta.ca/**', r => {
+    const u = new URL(r.request().url()), q = u.searchParams, [w, s, e, n] = q.get('geometry').split(',').map(Number), from = +(q.get('resultOffset') || 0);
+    const features = [];
+    if (u.pathname.includes('/72/')) for (let i = from; i < Math.min(total, from + cap); i++) {
+      const x = w + (e - w) * ((i % 50) + 0.5) / 50, y = s + (n - s) * (Math.floor(i / 50) + 0.5) / (total / 50);
+      features.push({ type: 'Feature', id: `${w},${s},${i}`, properties: { NAME: i === total - 1 ? 'Last Creek' : '', FEATURE_TYPE: 'STR-PER' }, geometry: { type: 'LineString', coordinates: i === total - 1 ? [[w, centre[0]], [e, centre[0]]] : [[x, y], [x + 0.0004, y + 0.0004]] } });
+    }
+    if (features.length && from + cap >= total && w <= centre[1] && e >= centre[1] && s <= centre[0] && n >= centre[0]) last = from;
+    return r.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ type: 'FeatureCollection', features, properties: { exceededTransferLimit: from + cap < total && features.length > 0 } }) });
+  });
+  // One cell of the request grid fills the view
+  await page.evaluate(() => { document.getElementById('bigBtn').click(); __testMap.fitBounds([[53.13, -113.99], [53.18, -113.94]], { animate: false }); window.__slopeWalk.AB_INFRA.setHydro(true); });
+  await page.waitForFunction(() => { const s = window.__slopeWalk.AB_INFRA.state; return !s.busy && s.hydroCount > 0; }, null, { timeout: 20000 });
+  const r = await page.evaluate(at => {
+    const { AB_INFRA } = window.__slopeWalk, hits = AB_INFRA.identifyAt(L.latLng(at));
+    return { hits, note: AB_INFRA.state.note, text: document.querySelector('.idPop')?.textContent || '' };
+  }, centre);
+  assert.equal(last, 2000, 'The last page was never requested');
+  assert.match(r.text, /Last Creek/);
+  assert.doesNotMatch(r.note, /partial/);
+});
+
+await check('When NRCan does not answer, only the first load waits for it', {}, async ({ page, context }) => {
+  let asked = 0;
+  await context.route('**/stac/api/**', r => { asked++; return r.fulfill({ status: 503, headers: CORS, body: '' }); });
+  const load = () => page.evaluate(async () => {
+    const name = performance.getEntriesByType('resource').map(r => r.name).find(n => n.includes('/src/hrdem.js'));
+    const m = await import(name), r = await m.loadPublicDem({ lat: 50.55 + Math.random() / 100, lon: -111, radius: 300 });
+    return { source: r.source, down: m.nrcanDown?.() };
+  });
+  const first = await load(), n = asked, second = await load();
+  assert.ok(n > 0); assert.equal(asked, n, 'The failed service was asked again at once');
+  assert.equal(first.down, true); assert.equal(second.source, first.source);
+});
+
+await check('Ground continues past the edge of the LiDAR folder, and local heights stay as they are', { stream: true }, async ({ page }) => {
+  // The folder ends in the middle of the 250 m chunks
+  const shift = 100, files = syntheticFiles().map(f => f.name.endsWith('.asc') ? { ...f, buffer: Buffer.from(f.buffer.toString().replace(/xllcorner (\d+)/, (_, x) => 'xllcorner ' + (+x + shift))) } : f);
+  await page.setInputFiles('#fileIn', files);
+  await page.waitForFunction(() => window.__slopeWalk.T && window.__slopeWalk.mesh, null, { timeout: 90000 });
+  await page.evaluate(([e, n]) => window.__slopeWalk.loadArea(e, n, 200), [AREA.x0 + shift + 200, AREA.y0 + 500]);
+  await app.streamed(page);
+  const r = await page.evaluate(([x0, y0, d]) => {
+    const h = window.__slopeWalk.STREAM.heightAt, truth = (e, n) => 1000 + 30 * Math.sin((e - d - x0) / 90) + 25 * Math.cos((n - y0) / 70) + 0.05 * (e - d - x0);
+    let holes = 0, worst = 0;
+    for (let n = y0 + 20; n < y0 + 980; n += 12) {
+      for (let e = x0 - 200; e < x0 + d - 2; e += 12) if (!Number.isFinite(h(e, n))) holes++;
+      for (let e = x0 + d + 3; e < x0 + 500; e += 12) worst = Math.max(worst, Math.abs(h(e, n) - truth(e, n)));
+    }
+    return { holes, worst };
+  }, [AREA.x0, AREA.y0, shift]);
+  assert.equal(r.holes, 0, r.holes + ' points past the edge have no ground');
+  assert.ok(r.worst < 0.05, `Local heights moved by ${r.worst.toFixed(3)} m`);
 });
 
 await app.stop();

@@ -45,12 +45,20 @@ function ensureEpsg(code) {
   return k;
 }
 
+// After a failed or timed-out search, skip the catalogue for a while. Otherwise every area and every
+// streamed chunk waits out the full timeout again before it falls back to the 30 m model.
+const STAC_REST = 60000;
+let stacDownUntil = 0;
+export const nrcanDown = () => performance.now() < stacDownUntil;
+
 function stacJson(url) {
   if (stacCache.has(url)) return stacCache.get(url);
+  if (nrcanDown()) return Promise.reject(new Error('NRCan did not answer a moment ago'));
   const p = fetch(url, { signal: AbortSignal.timeout(15000) }).then(r => {
     if (!r.ok) throw new Error(`NRCan STAC HTTP ${r.status}`);
     return r.json();
   });
+  p.then(() => { stacDownUntil = 0; }, () => { stacDownUntil = performance.now() + STAC_REST; });
   p.catch(() => { if (stacCache.get(url) === p) stacCache.delete(url); });
   return lruSet(stacCache, url, p, 48);
 }
