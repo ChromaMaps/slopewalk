@@ -341,6 +341,12 @@ await check('The main address opens the landing page, START opens the tool, and 
     await page.waitForURL('**/index.html');
     await tool();
   }
+  await page.goto(base + 'landing.html');
+  await page.locator('.intro').click();
+  await page.goto(base);
+  await tool();
+  assert.equal(file(), '', 'Skip intro was not remembered');
+  await page.evaluate(() => localStorage.removeItem('sw.skipIntro'));
   await page.goto(base + '?room=ABCD');
   await tool();
   assert.equal(file(), '');
@@ -348,6 +354,108 @@ await check('The main address opens the landing page, START opens the tool, and 
   await page.goto(base);
   await tool();
   assert.equal(file(), '');
+});
+
+await check('A 2D profile loads elevation that is not in memory and fills holes from public data', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await page.evaluate(() => window.__testMap.setZoom(16, { animate: false }));
+  await page.locator('.mswitch button[data-k="lidar"]').first().click();
+  await page.waitForFunction(() => window.__slopeWalk.LMAP.on && window.__slopeWalk.LMAP.n > 0 && !window.__slopeWalk.LMAP.busy, null, { timeout: 60000 });
+  // From well inside the folder to 400 m outside it, with the view close on one tile
+  const ends = await page.evaluate(([x0, y0, size]) => {
+    const w = window.__slopeWalk, m = window.__testMap, ll = (E, N) => L.latLng(w.ll(E, N));
+    m.setView(ll(x0 + 125, y0 + 125), 18, { animate: false });
+    w.PROF2D.toggle(true);
+    w.PROF2D.onMapClick(ll(x0 + 125, y0 + 125));
+    w.PROF2D.onMapClick(ll(x0 + size + 400, y0 + 125));
+    return w.PROF2D.points.filter(p => !isFinite(p.zNew)).length;
+  }, [AREA.x0, AREA.y0, AREA.size]);
+  await page.waitForFunction(() => { const p = window.__slopeWalk.PROF2D.points; return p.length > 40 && p.every(q => isFinite(q.zNew)); }, null, { timeout: 60000 });
+  const s = await page.evaluate(([x0, size]) => {
+    const p = window.__slopeWalk.PROF2D.points;
+    return { inside: p.filter(q => q.E < x0 + size - 1).every(q => !q.pub), outside: p.filter(q => q.E > x0 + size + 1).every(q => q.pub), dashes: document.querySelectorAll('.profPub').length };
+  }, [AREA.x0, AREA.size]);
+  assert.deepEqual(s, { inside: true, outside: true, dashes: 1 }, 'Missing at first: ' + ends);
+});
+
+await check('Two clicks finish a measurement, a double-click does not load an area, and Add points continues', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await page.locator('.mswitch button[data-k="lidar"]').first().click();
+  await page.waitForFunction(() => window.__slopeWalk.LMAP.on);
+  await page.locator('#lidMeas').click();
+  const size = page.viewportSize(), x = size.width / 2, y = size.height / 2;
+  await page.mouse.click(x - 80, y);
+  await page.waitForTimeout(500);
+  await page.mouse.dblclick(x + 80, y);
+  await page.waitForTimeout(600);
+  const state = () => page.evaluate(() => ({ armed: window.__slopeWalk.MEAS2D.armed, n: window.__slopeWalk.MEAS2D.count, pin: document.querySelectorAll('.swPin').length, area: [window.__slopeWalk.T.x0, window.__slopeWalk.T.y0] }));
+  const area = await page.evaluate(() => [window.__slopeWalk.T.x0, window.__slopeWalk.T.y0]);
+  assert.deepEqual(await state(), { armed: false, n: 2, pin: 0, area });
+  await page.locator('#measBox [data-m="add"]').click();
+  await page.mouse.click(x + 80, y + 70);
+  await page.waitForTimeout(500);
+  await page.mouse.click(x, y + 110);
+  assert.deepEqual(await state(), { armed: true, n: 4, pin: 0, area });
+});
+
+await check('The 3D tape stops after two points, and Add point continues', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page, 200);
+  const s = await page.evaluate(() => {
+    const { TAPE, T } = window.__slopeWalk, p = d => ({ E: T.cx + d, N: T.cy, z: 1000 }), out = [];
+    const note = () => out.push([TAPE.on, TAPE.pts.length]);
+    TAPE.start(); TAPE.pts.length = 0; TAPE.add(p(0)); note(); TAPE.add(p(10)); note();
+    document.getElementById('tpAdd').click(); note(); TAPE.add(p(20)); note(); TAPE.add(p(30)); note();
+    return out;
+  });
+  assert.deepEqual(s, [[true, 1], [false, 2], [true, 2], [true, 3], [true, 4]]);
+});
+
+await check('The space around local LiDAR can show HRDEM, a basemap or nothing, and borders are drawn', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await page.evaluate(() => window.__testMap.setZoom(12, { animate: false }));
+  await page.waitForFunction(() => document.querySelector('.leaflet-border-pane canvas, .leaflet-borderPane-pane canvas, .leaflet-border canvas') || [...document.querySelectorAll('.leaflet-map-pane > *')].some(e => /border/.test(e.className) && e.querySelector('canvas')));
+  assert.equal(await page.locator('#lidBg').isVisible(), false);
+  await page.locator('.mswitch button[data-k="lidar"]').first().click();
+  await page.waitForFunction(() => window.__slopeWalk.LMAP.on);
+  assert.equal(await page.locator('#lidBg').isVisible(), true);
+  assert.equal(await page.locator('#basemap').isVisible(), false);
+  const layers = () => page.evaluate(() => { const u = []; window.__testMap.eachLayer(l => { if (l._url && !/Reference/.test(l._url)) u.push(/World_(\w+?)(_Map)?\//.exec(l._url)?.[1] || 'wms'); }); return { pub: window.__slopeWalk.PUB_LIDAR.on, base: u.filter(x => x !== 'wms') }; });
+  assert.deepEqual(await layers(), { pub: true, base: ['Imagery'] });
+  await page.locator('#lidBg').selectOption('topo');
+  assert.deepEqual(await layers(), { pub: false, base: ['Topo'] });
+  await page.locator('#lidBg').selectOption('none');
+  assert.deepEqual(await layers(), { pub: false, base: [] });
+  await page.locator('.mswitch button[data-k="sat"]').first().click();
+  assert.deepEqual(await layers(), { pub: false, base: ['Imagery'] });
+});
+
+await check('An empty identify click shows nothing', {}, async ({ page }) => {
+  await app.openFiles(page);
+  const n = await page.evaluate(() => { const w = window.__slopeWalk, c = window.__testMap.getCenter(); return w.AB_INFRA.identifyAt(c, null); });
+  assert.equal(n, 0);
+  assert.equal(await page.locator('.idPop').count(), 0);
+});
+
+await check('The QR card stays clear of the Multiplayer panel', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page, 200);
+  await page.addStyleTag({ content: '*{transition:none!important;animation:none!important}' });
+  await page.locator('#tMp').click();
+  await page.evaluate(() => { const q = document.getElementById('mpQR'); q.innerHTML = '<div style="width:210px;height:330px"></div>'; q.classList.remove('hidden'); });
+  await page.waitForTimeout(200);
+  const overlap = () => page.evaluate(() => {
+    const a = document.getElementById('mpQR').getBoundingClientRect(), p = document.querySelector('.pnl.on');
+    if (!a.width || !p) return false;
+    const b = p.getBoundingClientRect();
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  });
+  assert.equal(await overlap(), false);
+  assert.equal(await page.locator('#mpQR').isVisible(), true);
+  assert.equal(await page.locator('.pnl.on').count(), 1);
+  await page.setViewportSize({ width: 420, height: 800 });
+  await page.waitForTimeout(200);
+  assert.equal(await overlap(), false);
 });
 
 await app.stop();

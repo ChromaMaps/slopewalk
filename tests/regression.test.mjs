@@ -346,13 +346,14 @@ test('imagery for a streamed chunk is returned even though its box is not the ac
 test('2D LiDAR draws loaded terrain from a canvas and keeps public HRDEM where local tiles are missing', () => {
   const lidar = read('src/lidar2d.js');
   assert.doesNotMatch(lidar,/cv: tx\.image/);
-  const view = (index,hit) => fixture(section(lidar,'    function wantPublic() {','    function syncPublic() {'),'wantPublic',{
-    getINDEX:()=>index, utm:(a,b)=>[b,a], tilesIn:e=>hit(e) ? [1] : [],
+  const view = (index,hit,background='hrdem') => fixture(section(lidar,'    function wantPublic() {','    function syncPublic() {'),'wantPublic',{
+    getBackground:()=>background, getINDEX:()=>index, utm:(a,b)=>[b,a], tilesIn:e=>hit(e) ? [1] : [],
     map:{getSize:()=>({x:80,y:80}),containerPointToLatLng:([x,y])=>({lat:y,lng:x})}
   }).wantPublic();
   assert.equal(view(null,()=>true),true);
   assert.equal(view({},()=>true),false);
   assert.equal(view({},e=>e<40),true);
+  assert.equal(view({},e=>e<40,'topo'),false);
 });
 
 test('streamed chunks use the same slope and elevation colours as the app legend', () => {

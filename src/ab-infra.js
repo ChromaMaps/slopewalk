@@ -1231,7 +1231,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   }
 
   // Popup rows shared by the 2D map and the 3D game view
-  function buildSections(pipeHits, waterHits, tolLabel) {
+  function buildSections(pipeHits, waterHits) {
     const sections = [];
     for (const { p } of pipeHits.slice(0, 6)) {
       const pr = p.props || {};
@@ -1252,10 +1252,6 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       const nm = h.kind === 'line' ? (h.s.name || 'Unnamed watercourse') : (h.poly.name || 'Unnamed waterbody');
       const ft = h.kind === 'line' ? (h.s.ftype || (h.s.inter ? 'Intermittent stream' : 'Watercourse')) : (h.poly.ftype || 'River / Lake');
       sections.push(`<div class="idItem"><div class="idHd"><i style="background:#3a8fd6"></i><b>${esc(nm)}</b></div><div class="idMeta">${esc(ft)}</div></div>`);
-    }
-    if (!sections.length) {
-      const hint = (!state.pipes && !state.hydro) ? 'Turn on Pipelines or Watercourses in Layers first.' : `No pipeline or watercourse within ${tolLabel} of click.`;
-      sections.push(`<div class="idEmpty">${hint}</div>`);
     }
     return sections;
   }
@@ -1346,7 +1342,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     }
     kick?.();
 
-    const sections = buildSections(pipeHits, waterHits, `${Math.round(tolM)} m`);
+    const sections = buildSections(pipeHits, waterHits);
     const elevLine = extraInfo && isFinite(extraInfo.z) ? ` · Elev ${extraInfo.z.toFixed(1)} m${isFinite(extraInfo.slope) ? ` · ${extraInfo.slope.toFixed(1)}°` : ''}` : '';
     const llTxt = latlng ? `${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}° · ` : '';
     const foot = `<div class="idFoot">${llTxt}E ${E.toFixed(0)} N ${N.toFixed(0)}${elevLine}</div>`;
@@ -1400,7 +1396,8 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     }
 
     const [E, N] = utm(latlng.lat, latlng.lng);
-    const sections = buildSections(pipeHits, waterHits, '14 px');
+    if (!pipeHits.length && !waterHits.length) { map.closePopup(); return 0; }   // nothing here: stay quiet
+    const sections = buildSections(pipeHits, waterHits);
     const elevLine = extraInfo && isFinite(extraInfo.z) ? ` · Elev ${extraInfo.z.toFixed(1)} m${isFinite(extraInfo.slope) ? ` · ${extraInfo.slope.toFixed(1)}°` : ''}` : '';
     const foot = `<div class="idFoot">${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}° · E ${E.toFixed(0)} N ${N.toFixed(0)}${elevLine}</div>`;
     L.popup({ className: 'idPop', maxWidth: 320, closeButton: true })

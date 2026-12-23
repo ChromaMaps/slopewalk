@@ -11,6 +11,7 @@ export function createLidar2D(ctx) {
     $, map, L, PHONE, utm, ll, tilesIn, makeTexture, tick, esc, toggleBig,
     flyToLL, covLayer, drawMini, heightAt, cellVal, loadArea, applyColour,
     toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR, getT, getINDEX, getLoading,
+    getBackground = () => 'hrdem', syncBackground = () => {},
   } = ctx;
 
   let PROF2D, BOX2D, MEAS2D, ZBOX;
@@ -41,6 +42,7 @@ export function createLidar2D(ctx) {
     // Public HRDEM fills whatever the open folder doesn't cover. Skip it when local tiles fill the view.
     function wantPublic() {
       if (!getINDEX()) return true;
+      if (getBackground() !== 'hrdem') return false;
       const sz = map.getSize(), G = 8;
       for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) {
         const q = map.containerPointToLatLng([sz.x * i / G, sz.y * j / G]), [E, N] = utm(q.lat, q.lng);
@@ -50,6 +52,7 @@ export function createLidar2D(ctx) {
     }
     function syncPublic() {
       if (!PUB_LIDAR) return;
+      syncBackground();
       const want = on && wantPublic();
       if (PUB_LIDAR.on !== want) PUB_LIDAR.setOn(want);
     }
@@ -82,7 +85,7 @@ export function createLidar2D(ctx) {
         return PUB_LIDAR.sampleLatLng(lat, lon);
       };
       if (!getINDEX()) return pubSample();
-      const cand = tilesIn(E, N, E, N);
+      const cand = tilesIn(E - 0.005, N - 0.005, E + 0.005, N + 0.005);   // a point exactly on a tile edge belongs to both tiles
       if (HI2D) {
         for (const t of cand) {
           const hi = HI2D.sampleAt(t, E, N);
@@ -90,7 +93,7 @@ export function createLidar2D(ctx) {
         }
       }
       if (!cand.length) return pubSample();
-      if (!srcs.size) return null;
+      if (!srcs.size) return pubSample();
       for (const t of cand) {
         const hit = srcs.get(t);
         if (!hit || !hit.r || !hit.r.d) continue;
@@ -121,7 +124,31 @@ export function createLidar2D(ctx) {
         const aspect = slope > 0.5 ? (Math.atan2(-dx, -dy) * 180 / Math.PI + 360) % 360 : NaN;
         return { z, slope, aspect, hiRes: false };
       }
-      return null;
+      return pubSample();
+    }
+    // Best public elevation already in memory, even where the public layer is hidden.
+    function publicAt(E, N) {
+      if (!PUB_LIDAR) return null;
+      const [lat, lon] = ll(E, N);
+      return PUB_LIDAR.sampleLatLng(lat, lon, true);
+    }
+    // Load the elevation under these [E, N] points: local tiles not in memory yet, then public tiles for what is left.
+    async function loadElevation(points) {
+      const INDEX = getINDEX();
+      let got = false;
+      if (INDEX) {
+        const need = new Set();
+        for (const [E, N] of points) for (const t of tilesIn(E - 0.005, N - 0.005, E + 0.005, N + 0.005)) { const s = srcs.get(t); if (!s || !s.r || !s.r.d) need.add(t); }
+        const queue = [...need].slice(0, PHONE ? 24 : 80);
+        await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+          for (let t; (t = queue.shift());) {
+            try { const r = await MAP2D.ovRaster(t); if (getINDEX() !== INDEX) return; putSrc(t, r); got = true; } catch (e) { console.warn('profile tile', t.name, e); }
+          }
+        }));
+      }
+      const left = points.filter(([E, N]) => { const s = sampleAt(E, N); return !s || s.public; });
+      if (left.length && PUB_LIDAR) got = await PUB_LIDAR.loadAt(left.map(([E, N]) => ll(E, N))) || got;
+      return got;
     }
 
     // Dynamic GIS metric scale bar + North arrow (bottom-left on full-screen 2D map)
@@ -438,6 +465,7 @@ export function createLidar2D(ctx) {
       mount(); clearTimeout(shrinkT);
       on = v; cv.style.transition = instant ? 'none' : 'opacity .25s'; document.body.classList.toggle('lidarMap', v);
       const pub = v && !getINDEX();
+      syncBackground();
       if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(v); PUB_LIDAR.setOn(v && wantPublic()); }
       syncAlpha();
       covVis();
@@ -463,12 +491,13 @@ export function createLidar2D(ctx) {
     }
     addEventListener('pagehide', e => { if (e.persisted) return; clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); if (cv) { cv.width = 0; cv.height = 0; } });
     return {
-      setOn, setAlpha, sampleAt, updateScale, photos,
+      setOn, setAlpha, sampleAt, publicAt, loadElevation, updateScale, photos,
       get alpha() { return alpha; }, get on() { return on; }, get n() { return srcs.size; }, get busy() { return building; },
       refresh: () => {
         freeLoaded();
         if (!on) return;
         const pub = !getINDEX();
+        syncBackground();
         if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(on); PUB_LIDAR.setOn(wantPublic()); PUB_LIDAR.refresh(); }
         syncAlpha();
         if (pub) return;
@@ -479,11 +508,12 @@ export function createLidar2D(ctx) {
 
   // ---- PROF2D: 2D LiDAR cross-section profile (draggable A/B ends + Global Mapper slope angle tool) ----
   PROF2D = (() => {
-    let armed = false, ptA = null, ptB = null, prevLine = null, profLine = null, mkA = null, mkB = null, tracker = null, box = null, pts = [], stopDrag = null, savedPos = null, slopeSeg = null, rebuildT = 0;
+    let armed = false, ptA = null, ptB = null, prevLine = null, profLine = null, mkA = null, mkB = null, tracker = null, box = null, pts = [], stopDrag = null, savedPos = null, slopeSeg = null, rebuildT = 0, lineId = 0;
     const grp = L.layerGroup();
     const endIcon = (cls, lbl) => L.divIcon({ className: `profEnd ${cls}`, iconSize: [18, 18], iconAnchor: [9, 9], html: `<i>${lbl}</i>` });
 
     function clearMap() {
+      lineId++;
       clearTimeout(rebuildT); rebuildT = 0;
       grp.clearLayers();
       if (map.hasLayer(grp)) map.removeLayer(grp);
@@ -538,7 +568,7 @@ export function createLidar2D(ctx) {
         clearTimeout(rebuildT);
         if (!ptA || !ptB) return;
         const len = Math.hypot(ptB.E - ptA.E, ptB.N - ptA.N);
-        if (len >= 1) { slopeSeg = null; buildProfile(ptA.E, ptA.N, ptB.E, ptB.N, len, true); }
+        if (len >= 1) { slopeSeg = null; plot(len); }
       });
     }
 
@@ -562,7 +592,21 @@ export function createLidar2D(ctx) {
       wireHandle(mkB, false);
       tracker = L.circleMarker(ptA.ll, { radius: 6, color: '#fff', weight: 2, fillColor: '#ffd27a', fillOpacity: 1, interactive: false });
       slopeSeg = null;
-      buildProfile(ptA.E, ptA.N, ptB.E, ptB.N, len, false);
+      plot(len);
+    }
+
+    // Draw with the elevation in memory, then load what is missing under the line and draw again.
+    async function plot(len) {
+      const id = ++lineId, a = ptA, b = ptB;
+      const missing = buildProfile(a.E, a.N, b.E, b.N, len, true);
+      if (missing.length) {
+        const rd = box && box.querySelector('#profRead');
+        if (rd) rd.textContent = 'Loading missing elevation…'; else toast('Loading elevation…', 1400);
+        await LMAP.loadElevation(missing);
+        if (id !== lineId || !LMAP.on) return;
+        buildProfile(a.E, a.N, b.E, b.N, len, true);
+      }
+      if (!box) { toast('No elevation along this line', 2400); clearMap(); }
     }
 
     function buildProfile(E0, N0, E1, N1, len, keepOnEmpty) {
@@ -574,12 +618,15 @@ export function createLidar2D(ctx) {
       const hasTileCh = !!(isChgMode && CHG2D && CHG && CHG.files && CHG.files.length > 0);
       const chView = hasTCh ? CHG.view() : null;
       const medOff = hasTCh && CHG.align ? T.CH.med : 0;
-      const samples = [];
+      const samples = [], missing = [], local = !!getINDEX();
       let zmin = Infinity, zmax = -Infinity, maxGain = 0, maxLoss = 0, validN = 0, hiN = 0, ovN = 0, chN = 0;
 
       for (let i = 0; i <= Nsamp; i++) {
         const f = i / Nsamp, E = E0 + (E1 - E0) * f, N = N0 + (N1 - N0) * f, d = len * f;
-        const sp = LMAP.sampleAt(E, N);
+        let sp = LMAP.sampleAt(E, N);
+        if (!sp || !isFinite(sp.z) || (local && sp.public)) missing.push([E, N]);
+        if (!sp || !isFinite(sp.z) || (local && sp.public)) sp = LMAP.publicAt(E, N) || sp;
+        const pub = !!(local && sp && sp.public);   // fills a hole in the open folder
         const zLoaded = sp ? sp.z : NaN;
         const slope = sp ? sp.slope : NaN;
         let zNew = zLoaded, zOld = NaN, dz = NaN;
@@ -603,7 +650,7 @@ export function createLidar2D(ctx) {
               }
             }
           }
-          if (!gotCh && hasTileCh && CHG2D.sampleAtXY) {
+          if (!gotCh && !pub && hasTileCh && CHG2D.sampleAtXY) {
             const hit = CHG2D.sampleAtXY(E, N);
             if (hit && isFinite(hit.dAligned)) {
               chN++;
@@ -618,14 +665,15 @@ export function createLidar2D(ctx) {
           if (isFinite(zNew)) { if (zNew < zmin) zmin = zNew; if (zNew > zmax) zmax = zNew; }
           if (isFinite(zOld)) { if (zOld < zmin) zmin = zOld; if (zOld > zmax) zmax = zOld; }
         }
-        samples.push({ f, d, E, N, zNew, zOld, dz, slope });
+        samples.push({ f, d, E, N, zNew, zOld, dz, slope, pub });
       }
       if (validN < 2) {
-        if (!keepOnEmpty) { toast('Profile line does not cross visible LiDAR tiles (wait a moment for tiles to load)', 2400); clearMap(); }
-        return;
+        if (!keepOnEmpty) { toast('No elevation along this line', 2400); clearMap(); }
+        return missing;
       }
       pts = samples;
       renderChart(len, zmin, zmax, (hasTCh || hasTileCh) && chN > 1, maxGain, maxLoss, ovN > 0 && hiN === 0);
+      return missing;
     }
 
     function renderChart(len, zmin, zmax, hasCH, maxGain, maxLoss, isOvOnly) {
@@ -640,8 +688,8 @@ export function createLidar2D(ctx) {
 
       const pathFor = getZ => {
         let s = '', pen = false;
-        for (const p of pts) {
-          const z = getZ(p);
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i], z = getZ(p, i);
           if (!isFinite(z)) { pen = false; continue; }
           s += (pen ? 'L' : 'M') + sx(p.d).toFixed(1) + ',' + sy(z).toFixed(1);
           pen = true;
@@ -673,9 +721,18 @@ export function createLidar2D(ctx) {
           `<text x="${pl - 5}" y="${(dMid + 3).toFixed(1)}" text-anchor="end" fill="#8f9ba2" font-size="9">Δz</text>` +
           `<text x="${pl - 5}" y="${(dTop + dH).toFixed(1)}" text-anchor="end" fill="#8fb4ff" font-size="9">−${dMax.toFixed(1)}</text>` + dzSvg;
       }
-      const pNew = pathFor(p => p.zNew), pOld = hasCH ? pathFor(p => p.zOld) : '';
+      const pNew = pathFor(p => p.pub ? NaN : p.zNew);
+      const pPub = pathFor((p, i) => p.pub || pts[i - 1]?.pub || pts[i + 1]?.pub ? p.zNew : NaN);
+      const hasPub = pts.some(p => p.pub), hasGap = pts.some(p => !isFinite(p.zNew));
+      const pOld = hasCH ? pathFor(p => p.zOld) : '';
       const firstValid = pts.find(p => isFinite(p.zNew)), lastValid = [...pts].reverse().find(p => isFinite(p.zNew));
-      const fillArea = !hasCH && pNew && firstValid && lastValid ? `${pNew}L${sx(lastValid.d).toFixed(1)},${(pt + eH).toFixed(1)}L${sx(firstValid.d).toFixed(1)},${(pt + eH).toFixed(1)}Z` : '';
+      let fillArea = '';
+      if (!hasCH) for (let i = 0; i < pts.length; i++) {          // one closed area per unbroken run
+        if (!isFinite(pts[i].zNew)) continue;
+        const from = i; let s = '';
+        for (; i < pts.length && isFinite(pts[i].zNew); i++) s += (s ? 'L' : 'M') + sx(pts[i].d).toFixed(1) + ',' + sy(pts[i].zNew).toFixed(1);
+        fillArea += `${s}L${sx(pts[i - 1].d).toFixed(1)},${(pt + eH).toFixed(1)}L${sx(pts[from].d).toFixed(1)},${(pt + eH).toFixed(1)}Z`;
+      }
 
       const yr = CHG.years ? [Math.max(...CHG.years), Math.min(...CHG.years)] : null;
       const lblNew = yr ? String(yr[0]) : 'Newer', lblOld = yr ? String(yr[1]) : 'Older';
@@ -701,7 +758,8 @@ export function createLidar2D(ctx) {
           ${fillArea ? `<path d="${fillArea}" fill="rgba(79,209,197,.16)"/>` : ''}
           ${bands}
           ${pOld ? `<path d="${pOld}" fill="none" stroke="rgba(220,232,240,.65)" stroke-width="1.6" stroke-dasharray="4 3"/>` : ''}
-          <path d="${pNew}" fill="none" stroke="#4fd1c5" stroke-width="2.2"/>
+          ${pNew ? `<path d="${pNew}" fill="none" stroke="#4fd1c5" stroke-width="2.2"/>` : ''}
+          ${pPub ? `<path class="profPub" d="${pPub}" fill="none" stroke="#ffd27a" stroke-width="2" stroke-dasharray="5 3"/>` : ''}
           ${dzSvg}
           <g id="profSlpG" style="display:none">
             <line id="profSlpBase" stroke="rgba(255,210,122,.35)" stroke-width="1" stroke-dasharray="3 3"/>
@@ -715,7 +773,7 @@ export function createLidar2D(ctx) {
           <line id="profCur" x1="-10" y1="${pt}" x2="-10" y2="${H - pb}" stroke="rgba(255,210,122,.85)" stroke-width="1.2"/>
           <circle id="profDot" cx="-10" cy="-10" r="3.8" fill="#ffd27a" stroke="#0d1418" stroke-width="1.2"/>
         </svg>
-        <div class="pread" id="profRead">Drag on chart to measure a slope angle · drag A/B on map to adjust · hover to inspect.</div>`;
+        <div class="pread" id="profRead">Drag on chart to measure a slope angle · drag A/B on map to adjust · hover to inspect.${hasPub ? ' <span style="color:#ffd27a">Yellow dashes: public elevation where your LiDAR has none.</span>' : ''}${hasGap ? ' Gaps: no elevation found.' : ''}</div>`;
       document.body.appendChild(box);
       const phd = box.querySelector('.phd');
       phd.addEventListener('pointerdown', e => {
@@ -836,6 +894,7 @@ export function createLidar2D(ctx) {
 
     return {
       toggle, cancel, onMapClick,
+      get points() { return pts; },
       get armed() { return armed; },
       get open() { return !!box; },
     };
@@ -951,12 +1010,12 @@ export function createLidar2D(ctx) {
     };
   })();
 
-  // ---- MEAS2D: 2D multi-point distance, bearing, elevation & grade ruler ----
+  // ---- MEAS2D: 2D ruler: distance, bearing, elevation & grade. Two clicks measure; "Add points" continues as a path ----
   MEAS2D = (() => {
     const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     const fmtD = m => m < 1000 ? `${m.toFixed(1)} m` : `${(m / 1000).toFixed(3)} km`;
     const bearingOf = (dE, dN) => { const a = (Math.atan2(dE, dN) * 180 / Math.PI + 360) % 360; return `${String(Math.round(a)).padStart(3, '0')}° ${DIRS[Math.round(a / 45) % 8]}`; };
-    let armed = false, verts = [], poly = null, rubber = null, rubTip = null, box = null;
+    let armed = false, path = false, verts = [], poly = null, rubber = null, rubTip = null, box = null;
     const grp = L.layerGroup();
 
     function setCursor(c) { if (map.getContainer) map.getContainer().style.cursor = c; }
@@ -971,7 +1030,7 @@ export function createLidar2D(ctx) {
       clearMap(); closeBox();
     }
     function finish() {
-      armed = false; setCursor('');
+      armed = false; path = false; setCursor('');
       if (rubber) { grp.removeLayer(rubber); rubber = null; }
       if (rubTip) { grp.removeLayer(rubTip); rubTip = null; }
       if (verts.length < 2) cancel();
@@ -985,8 +1044,8 @@ export function createLidar2D(ctx) {
         if (CHG && CHG.armed) CHG.arm(false);
         PIN.hide();
         clearMap(); closeBox();
-        armed = true; setCursor('crosshair');
-        toast('Click points to measure distance, bearing & grade (double-click or Esc to finish)', 2600);
+        armed = true; path = false; setCursor('crosshair');
+        toast('Click two points to measure', 2000);
       } else if (verts.length >= 2) {
         finish();
       } else {
@@ -1023,6 +1082,11 @@ export function createLidar2D(ctx) {
           const b = e.target.closest('button'); if (!b) return;
           b.blur();
           if (b.dataset.m === 'new') toggle(true);
+          else if (b.dataset.m === 'add') {
+            if (armed) { finish(); return; }
+            armed = path = true; setCursor('crosshair'); updateBox();
+            toast('Click to add points. Double-click or Esc to finish.', 2400);
+          }
           else if (b.dataset.m === 'cp') {
             const cur = stats();
             const txt = `Distance ${fmtD(cur.horiz)}` +
@@ -1040,6 +1104,7 @@ export function createLidar2D(ctx) {
       if (s.brg) bits.push(s.brg);
       box.innerHTML = bits.join('<span class="msep"> · </span>') +
         `<button type="button" data-m="cp" title="Copy measurement">Copy</button>` +
+        `<button type="button" data-m="add" title="Continue as a path with more points">${armed ? 'Finish' : 'Add points'}</button>` +
         `<button type="button" data-m="new">New</button>` +
         `<button type="button" data-m="x" title="Clear (Esc)">✕</button>`;
     }
@@ -1065,7 +1130,7 @@ export function createLidar2D(ctx) {
         const midLL = L.latLng((prev.ll.lat + latlng.lat) / 2, (prev.ll.lng + latlng.lng) / 2);
         L.tooltip({ permanent: true, direction: 'center', className: 'measLbl', interactive: false })
           .setLatLng(midLL).setContent(fmtD(segLen)).addTo(grp);
-        updateBox();
+        if (!path) finish(); else updateBox();
       }
     }
 
@@ -1084,6 +1149,7 @@ export function createLidar2D(ctx) {
     return {
       toggle, cancel, finish, onMapClick,
       get armed() { return armed; },
+      get count() { return verts.length; },
       get open() { return verts.length > 0 || !!box; },
     };
   })();

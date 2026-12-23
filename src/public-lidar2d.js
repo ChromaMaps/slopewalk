@@ -311,6 +311,46 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     opacity: 0.92,
   });
 
+  // Province, state and country borders: thin light lines with a dark edge, readable on imagery and on grey LiDAR.
+  // Natural Earth 1:10m is too coarse for close work, so they stop above zoom 12.
+  const BORDER_PANE = 'borderPane', BORDER_MAX_Z = 12;
+  let borders = null, showBorders = true;
+  try { if (localStorage.getItem('sw.borders') === '0') showBorders = false; } catch (e) {}
+  if (!map.getPane(BORDER_PANE)) {
+    const bp = map.createPane(BORDER_PANE);
+    bp.style.zIndex = '345';
+    bp.style.pointerEvents = 'none';
+  }
+  async function loadBorders() {
+    if (borders) return;
+    borders = L.layerGroup();
+    try {
+      const d = await (await fetch(new URL('./borders.json', import.meta.url))).json();
+      const renderer = L.canvas({ pane: BORDER_PANE, padding: 0.3 });
+      const decode = o => { const out = []; let x = 0, y = 0; for (let i = 0; i < o.length; i += 2) { x += o[i]; y += o[i + 1]; out.push([y / d.scale, x / d.scale]); } return out; };
+      const add = (lines, o) => L.polyline(lines, { pane: BORDER_PANE, renderer, interactive: false, smoothFactor: 1.2, ...o }).addTo(borders);
+      const prov = d.provinces.map(decode), ctry = d.countries.map(decode);
+      add(prov, { color: '#0b1216', weight: 3.6, opacity: 0.6 });
+      add(ctry, { color: '#0b1216', weight: 4.8, opacity: 0.6 });
+      add(prov, { color: '#ffffff', weight: 1.5, opacity: 0.95 });
+      add(ctry, { color: '#ffd27a', weight: 2.2, opacity: 0.95 });
+    } catch (e) { console.warn('borders', e); borders = null; }
+  }
+  async function syncBorders() {
+    const want = showBorders && map.getZoom() <= BORDER_MAX_Z;
+    if (want && !borders) await loadBorders();
+    if (!borders) return;
+    if (showBorders && map.getZoom() <= BORDER_MAX_Z) { if (!map.hasLayer(borders)) borders.addTo(map); }
+    else if (map.hasLayer(borders)) map.removeLayer(borders);
+  }
+  map.on('zoomend', syncBorders);
+  setTimeout(syncBorders, 0);
+  function setBorders(v) {
+    showBorders = !!v;
+    try { localStorage.setItem('sw.borders', showBorders ? '1' : '0'); } catch (e) {}
+    syncBorders();
+  }
+
   function syncLabels() {
     const base = $('basemap')?.value || 'img';
     const satNeedsRef = !lidarActive && (base === 'img' || base === 'dark');
@@ -364,9 +404,36 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     if (queue.length) paintFrame = requestAnimationFrame(paint);
   }
 
-  function sampleLatLng(lat, lon) {
-    if (!on) return null;
-    const zBase = Math.min(12, Math.max(2, Math.floor(map.getZoom())));
+  // Tiles fetched for a profile line, which may run outside the view or where the public layer is hidden.
+  const lineDem = new Map();
+  const tileXY = (lat, lon, z) => {
+    const n = 1 << z, r = (lat * Math.PI) / 180;
+    return [Math.floor(((lon + 180) / 360) * n), Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n)];
+  };
+  // Load public elevation under these [lat, lon] points. Resolves true when something new arrived.
+  async function loadAt(points) {
+    let keys, z = 13;
+    do {
+      z--;
+      keys = new Set(points.map(([lat, lon]) => { const [x, y] = tileXY(lat, lon, z); return `${z}/${x}/${y}`; }));
+    } while (keys.size > 24 && z > 4);
+    let got = false;
+    await Promise.all([...keys].map(async key => {
+      if (demCache.has(key) || lineDem.has(key)) return;
+      const res = tileResM(z, +key.split('/')[2]);
+      const job = decodeInWorker(`${MAPTERHORN}/${key}.webp`, res, 'hill', { az: 315, alt: 45, multi: false });
+      const out = job && await job.promise;
+      if (!out) return;
+      lineDem.set(key, { h: out.h, sz: out.sz, res });
+      if (lineDem.size > 64) lineDem.delete(lineDem.keys().next().value);
+      got = true;
+    }));
+    return got;
+  }
+
+  function sampleLatLng(lat, lon, anyTile = false) {
+    if (!on && !anyTile) return null;
+    const zBase = anyTile ? 12 : Math.min(12, Math.max(2, Math.floor(map.getZoom())));
     const tryZ = [zBase, zBase - 1, zBase + 1];
     for (let z = zBase - 2; z >= 2; z--) tryZ.push(z);
     const latR = (lat * Math.PI) / 180;
@@ -377,7 +444,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
       const n = 1 << z;
       const xf = xfNorm * n, yf = yfNorm * n;
       const tx = Math.floor(xf), ty = Math.floor(yf);
-      const rec = demCache.get(`${z}/${tx}/${ty}`);
+      const rec = demCache.get(`${z}/${tx}/${ty}`) || (anyTile && lineDem.get(`${z}/${tx}/${ty}`));
       if (!rec) continue;
       const { h, sz, res } = rec;
       const u = (xf - tx) * sz - 0.5, v = (yf - ty) * sz - 0.5;
@@ -423,5 +490,5 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     }
   }
 
-  return { setOn, setLidarActive, setLabels, syncLabels, setAlpha, refresh, sampleLatLng, get on() { return on; }, get labels() { return showLabels; } };
+  return { setOn, setLidarActive, setLabels, syncLabels, setAlpha, refresh, sampleLatLng, loadAt, setBorders, get borders() { return showBorders; }, get on() { return on; }, get labels() { return showLabels; } };
 }

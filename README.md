@@ -14,4 +14,4 @@ Rooms run on a Cloudflare Worker, `slope-walk-relay`, from the `relay/` folder. 
 
 No LiDAR, KMZ or area files are stored in this repository — terrain only travels from the user's own machine at runtime.
 
-Imagery © Esri, Maxar, Earthstar Geographics. Libraries: three.js, Leaflet, geotiff.js, proj4js, JSZip (loaded from jsDelivr).
+Imagery © Esri, Maxar, Earthstar Geographics. Borders: Natural Earth (public domain). Libraries: three.js, Leaflet, geotiff.js, proj4js, JSZip (loaded from jsDelivr).

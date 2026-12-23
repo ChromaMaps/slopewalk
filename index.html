@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <script>
 // Front door: the bare address opens the landing page. Links with options (?room=...), index.html itself and a
-// refresh inside a multiplayer room open the tool.
+// refresh inside a multiplayer room open the tool. So does "Skip intro next time" on the landing page.
 (() => {
-  let inRoom = false;
+  let inRoom = false, skip = false;
   try { inRoom = !!sessionStorage.getItem('sw.mproom'); } catch (e) {}
-  if (/^https?:$/.test(location.protocol) && location.pathname.endsWith('/') && !location.search && !location.hash && !inRoom) location.replace('landing.html');
+  try { skip = localStorage.getItem('sw.skipIntro') === '1'; } catch (e) {}
+  if (/^https?:$/.test(location.protocol) && location.pathname.endsWith('/') && !location.search && !location.hash && !inRoom && !skip) location.replace('landing.html');
 })();
 </script>
 <title>SlopeWalk - LiDAR Viewer</title>
@@ -16,12 +17,15 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0f1418">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icon-180.png">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=5">
+<link rel="stylesheet" href="./src/styles.css?mobile=6">
 <style>
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
@@ -76,6 +80,15 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
           <option value="topo">Topo</option>
           <option value="street">Streets</option>
         </select>
+        <label id="lidBgW" title="What to show outside your LiDAR">Outside
+          <select id="lidBg">
+            <option value="hrdem">HRDEM</option>
+            <option value="img">Imagery</option>
+            <option value="topo">Topo</option>
+            <option value="street">Streets</option>
+            <option value="none">None</option>
+          </select>
+        </label>
         <button id="bigBtn" title="Expand map (M)">⤢</button>
       </div>
     </div>
@@ -525,10 +538,10 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CREW } from './src/crew.js';
 import { swimPose } from './src/swim.js';
-import { createLidar2D } from './src/lidar2d.js?public=4';
+import { createLidar2D } from './src/lidar2d.js?public=5';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
-import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=5';
-import { createAlbertaInfra } from './src/ab-infra.js?qa=6';
+import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=6';
+import { createAlbertaInfra } from './src/ab-infra.js?qa=7';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
@@ -3445,10 +3458,27 @@ const BASE = {
   topo: [L.tileLayer(ESRI + 'World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
   street: [L.tileLayer(ESRI + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', { ...BASE_OPT, attribution: 'Tiles &copy; Esri' })],
 };
-let baseOn = null;
+let baseOn = null, baseShown = null;
+function showBase(k) {
+  if (k === baseShown) return;
+  (BASE[baseShown] || []).forEach(l => map.removeLayer(l));
+  baseShown = k;
+  (BASE[k] || []).forEach(l => l.addTo(map));
+}
+// LiDAR map with a folder open: what fills the space around the tiles. The satellite map keeps its own basemap.
+const LIDAR_BG = {
+  value: (() => { try { const v = localStorage.getItem('sw.lidBg'); return ['hrdem', 'img', 'topo', 'street', 'none'].includes(v) ? v : 'hrdem'; } catch (e) { return 'hrdem'; } })(),
+  set(v) { this.value = v; try { localStorage.setItem('sw.lidBg', v); } catch (e) {} this.sync(); LMAP.refresh(); },
+  sync() {
+    const local = LMAP.on && !!INDEX;
+    showBase(local && this.value !== 'hrdem' ? this.value : baseOn);
+    document.body.classList.toggle('lidLocal', local);
+  },
+};
+$('lidBg').value = LIDAR_BG.value;
+$('lidBg').onchange = e => { e.target.blur(); LIDAR_BG.set(e.target.value); };
 function setBase(k) {
-  if (baseOn) BASE[baseOn].forEach(l => map.removeLayer(l));
-  baseOn = BASE[k] ? k : 'img'; BASE[baseOn].forEach(l => l.addTo(map)); $('basemap').value = baseOn; $('mapWrap').classList.toggle('mono', baseOn === 'dark');
+  baseOn = BASE[k] ? k : 'img'; showBase(baseOn); $('basemap').value = baseOn; $('mapWrap').classList.toggle('mono', baseOn === 'dark');
   try { PUB_LIDAR.syncLabels(); } catch (e) {}
   try { localStorage.setItem('sw_base3', baseOn); } catch (e) {}
 }
@@ -3679,6 +3709,7 @@ const PIN = (() => {
   }
   map.doubleClickZoom.disable();
   map.on('dblclick', e => {
+    if (toolTail) { toolTail = false; return; }
     if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) {
     const [E, N] = utm(e.latlng.lat, e.latlng.lng);
     const sp = typeof LMAP !== 'undefined' && LMAP.sampleAt ? LMAP.sampleAt(E, N) : null;
@@ -3691,7 +3722,10 @@ const PIN = (() => {
   });
   return { place, hide, refresh, showBox, clearBox, here: () => { hide(); }, get active() { return !!(mk || boxHooks); } };
 })();
+let toolTail = false;   // a click just finished a measurement or profile: the rest of a double-click must not reach the map
 map.on('click', e => {
+  if (toolTail && e.originalEvent?.detail > 1) return;
+  toolTail = false;
   if (typeof ZBOX !== 'undefined' && (ZBOX.consumeClick() || ZBOX.busy)) return;
   if (typeof SITES_UI !== 'undefined' && (SITES_UI.onMapClick(e.latlng) || SITES_UI.consumeClick())) return;
   if (typeof BOX2D !== 'undefined' && BOX2D.consumeClick()) return;
@@ -3701,7 +3735,7 @@ map.on('click', e => {
     return;
   }
   if (typeof PROF2D !== 'undefined' && PROF2D.armed) {
-    PROF2D.onMapClick(e.latlng);
+    PROF2D.onMapClick(e.latlng); toolTail = !PROF2D.armed;
     return;
   }
   if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) {
@@ -3711,7 +3745,7 @@ map.on('click', e => {
     return;
   }
   if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) {
-    MEAS2D.onMapClick(e.latlng);
+    MEAS2D.onMapClick(e.latlng); toolTail = !MEAS2D.armed;
     return;
   }
   PIN.place(e.latlng);
@@ -8320,6 +8354,12 @@ const LAYOUT = (() => {
   { const r = h('div', { class: 'prow' }), b = h('button', { type: 'button', class: 'gb' }, ICO.crew + '<span class="t">Crew &amp; vehicles</span>'), b2 = h('button', { type: 'button', class: 'gb' }, ICO.ctrl + '<span class="t">Controls</span>'); r.appendChild(b); r.appendChild(b2); pG.appendChild(r);
     b2.onclick = e => { e.currentTarget.blur(); show('set'); CTRLUI.open(); };
     b.onclick = e => { e.currentTarget.blur(); show('set'); show('crew'); }; }
+  { const r = h('div', { class: 'prow' }), b = h('button', { type: 'button', class: 'gb', id: 'introTog' }), b2 = h('button', { type: 'button', class: 'gb' }, '<span class="t">Open intro</span>');
+    const skip = () => { try { return localStorage.getItem('sw.skipIntro') === '1'; } catch (e) { return false; } };
+    const label = () => { b.innerHTML = `<span class="t">Intro page: ${skip() ? 'off' : 'on'}</span>`; b.setAttribute('aria-pressed', String(!skip())); };
+    b.onclick = () => { b.blur(); try { localStorage.setItem('sw.skipIntro', skip() ? '0' : '1'); } catch (e) {} label(); };
+    b2.onclick = () => { location.href = 'landing.html'; };
+    label(); r.appendChild(b); r.appendChild(b2); pG.appendChild(r); }
   for (const g of [...$('more').children]) if (!['fxRow', 'sunSlot'].includes(g.id)) pG.appendChild(g);
   // things that float under the bar: patrol autopilot (heli)
   const fp = h('div', { id: 'fpanel' }); if (PHONE) pG.insertBefore($('patrolGrp'), pG.children[1]); else fp.appendChild($('patrolGrp')); document.body.appendChild(fp);
@@ -8336,6 +8376,21 @@ const LAYOUT = (() => {
     if (!PHONE) { const r = b.getBoundingClientRect(), w = p.offsetWidth; p.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) + 'px'; }
   }
   const close = () => { if (open) show(open); };
+  // Keep the QR card clear of an open panel: beside it where there is room, otherwise whichever opened last wins.
+  function placeQR(last) {
+    const qr = $('mpQR'), p = document.querySelector('.pnl.on');
+    qr.style.left = qr.style.transform = '';
+    if (qr.classList.contains('hidden') || !p || body.classList.contains('presenter')) return;
+    const a = qr.getBoundingClientRect(), b = p.getBoundingClientRect(), gap = 12;
+    if (a.right + gap <= b.left || a.left >= b.right + gap || a.top >= b.bottom || a.bottom <= b.top) return;
+    const left = b.left - gap - a.width >= 10 ? b.left - gap - a.width : b.right + gap + a.width <= innerWidth - 10 ? b.right + gap : null;
+    if (left !== null) { qr.style.left = left + 'px'; qr.style.transform = 'none'; }
+    else if (last === qr) close();
+    else qr.classList.add('hidden');
+  }
+  const qrWatch = new MutationObserver(m => placeQR(m.at(-1).target));
+  for (const el of [$('mpQR'), ...Object.values(panels).map(x => x.p)]) qrWatch.observe(el, { attributes: true, attributeFilter: ['class'] });
+  addEventListener('resize', () => placeQR(null));
   for (const k in panels) panels[k].b.onclick = e => { e.currentTarget.blur(); show(k); };
   panels.crew.b0 = panels.crew.b;
   const crewAnchor = () => { panels.crew.b = body.classList.contains('mp-guest') ? panels.crew.b0 : bG; };
@@ -8404,13 +8459,15 @@ const LAYOUT = (() => {
     '<button type="button" class="nbtn" id="mapZBox" title="Drag a box to zoom in (Z · hold Shift to keep armed)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8L17 17M8.5 6v5M6 8.5h5"/></svg>Zoom</button>' +
     '<button type="button" class="nbtn" id="mapFit" title="Zoom to full LiDAR &amp; sites extent (Home)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><rect x="7" y="7" width="6" height="6" rx="1"/></svg>Fit</button>' +
     '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>' +
-    '<button type="button" class="nbtn" id="lidLbl" title="Show/hide provincial boundaries &amp; place labels">Labels</button>' +
+    '<button type="button" class="nbtn" id="lidLbl" title="Show or hide place names">Labels</button>' +
+    '<button type="button" class="nbtn" id="lidBdr" title="Show or hide province, state and country borders">Borders</button>' +
     '<button type="button" class="nbtn" id="mapId" title="Identify pipelines &amp; watercourses (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
   head.insertBefore(mapNav, sw1.nextSibling);
   mapNav.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return; b.blur();
     if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { try { AB_INFRA.setIdentify(false); } catch (er) {} ZBOX.toggle(); sw(); }
     else if (b.id === 'lidLbl') { try { PUB_LIDAR.setLabels(!PUB_LIDAR.labels); } catch (er) {} sw(); }
+    else if (b.id === 'lidBdr') { PUB_LIDAR.setBorders(!PUB_LIDAR.borders); sw(); }
     else if (b.id === 'mapId' && !MP.active) {
       try {
         const next = !AB_INFRA.identifyArmed;
@@ -8438,7 +8495,7 @@ const LAYOUT = (() => {
     '<label class="lop hidden" id="lidOpW" title="Blend Change Detection colours over LiDAR hillshade"><span>Change</span><input type="range" id="lidOp" min="0" max="1" step="0.05" value="0.9"></label>' +
     '<button type="button" class="lbtn" id="lidSun" title="Adjust 2D LiDAR sun angle &amp; multi-direction hillshade">Sun</button>' +
     '<button type="button" class="lbtn" id="lidProf" title="Click two points anywhere on the 2D LiDAR map to plot an elevation &amp; Change profile">Profile</button>' +
-    '<button type="button" class="lbtn" id="lidMeas" title="Click points on the 2D LiDAR map to measure distance, bearing, elevation &amp; grade">Measure</button>');
+    '<button type="button" class="lbtn" id="lidMeas" title="Click two points on the 2D LiDAR map to measure distance, bearing, elevation &amp; grade">Measure</button>');
   head.insertBefore(lidTools, mapNav.nextSibling);
   // Global Mapper-style compact 2D Sun Angle & Multi-Direction Hillshade popover
   const lidSunPop = h('div', { id: 'lidSunPop', class: 'hidden' },
@@ -8534,6 +8591,7 @@ const LAYOUT = (() => {
     const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) opIn.value = String(CHG.opacity ?? 0.9);
     const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.toggle('on', !lidSunPop.classList.contains('hidden'));
     const lb2 = mapNav.querySelector('#lidLbl'); if (lb2) { try { lb2.classList.toggle('on', PUB_LIDAR.labels); } catch (e) {} }
+    mapNav.querySelector('#lidBdr').classList.toggle('on', PUB_LIDAR.borders);
     const idb = mapNav.querySelector('#mapId'); if (idb) { try { idb.classList.toggle('on', AB_INFRA.identifyArmed); } catch (e) {} }
     const zb = mapNav.querySelector('#mapZBox'); if (zb) zb.classList.toggle('on', typeof ZBOX !== 'undefined' && ZBOX.armed);
     const bb = mapNav.querySelector('#mapBack'); if (bb) bb.disabled = !(typeof ZBOX !== 'undefined' && ZBOX.canBack);
@@ -9707,13 +9765,13 @@ const PHOTOS = (() => {
   return { frame, syncStream, loadFiles: loadPhotoFiles, get visible() { return shown; }, setVisible, clear: clearAll, get active() { return performance.now() / 1000 < activeT || (shown && onScreen > 0 && !!T); }, get list() { return list; }, open, exif, aimOpen, padView, camStep, get viewing() { return cur >= 0; } };
 })();
 // ======================================================================
-//  TAPE: a measuring tape. Click points on the ground in any view, or pull it out in walk mode: it's anchored at your
+//  TAPE: a measuring tape. Click two points on the ground in any view ("Add point" continues as a path), or pull it out in walk mode: it's anchored at your
 //  feet, the free end follows you as you walk, T (or the button) pins a point, Esc / Done ends. Readout: slope and
 //  horizontal distance, Δh, grade and angle of the last leg, and totals (along the tape, horizontal, on the ground).
 // ======================================================================
 const TAPE = (() => {
   const pts = [], group = new THREE.Group(); group.renderOrder = 5; scene.add(group);
-  let on = false, live = null, dirty = true, hoverT = 0, down = null;
+  let on = false, path = false, live = null, dirty = true, hoverT = 0, down = null;
   const yel = new THREE.MeshBasicMaterial({ color: 0xffd23f }), ghost = new THREE.LineBasicMaterial({ color: 0xffd23f, transparent: true, opacity: .35, depthTest: false });
   const postG = CREW.vox([[0.06, 0.5, 0.06, 0, 0.25, 0, '#ffd23f'], [0.14, 0.04, 0.14, 0, 0.02, 0, '#1f2326']]), cyl = new THREE.CylinderGeometry(1, 1, 1, 6).rotateX(Math.PI / 2);
   const btn = document.createElement('button'); btn.id = 'tapeBtn'; btn.title = 'Measuring tape: click points on the ground, or pull it out and walk (T)';
@@ -9731,19 +9789,26 @@ const TAPE = (() => {
   }
   const fromWorld = v => { const E = v.x + T.cx, N = T.cy - v.z, h = heightAt(E, N); return isFinite(h) ? { E, N, z: h } : null; };
   const W = (p, o = 0.12) => new THREE.Vector3(p.E - T.cx, (p.z - T.z0) * vex + o, T.cy - p.N);
-  function add(p) { if (!p) return toast('No ground there', 1200); if (pts.length && Math.hypot(p.E - pts.at(-1).E, p.N - pts.at(-1).N) < 0.05) return; pts.push(p); dirty = true; navigator.vibrate?.(8); if (mode === 'walk') MYCREW.ch?.tapeMark?.(); kick(); }
+  function add(p) { if (!p) return toast('No ground there', 1200); if (pts.length && Math.hypot(p.E - pts.at(-1).E, p.N - pts.at(-1).N) < 0.05) return; pts.push(p); dirty = true; navigator.vibrate?.(8); if (mode === 'walk') MYCREW.ch?.tapeMark?.(); if (!path && pts.length === 2) stop(); kick(); }
   function start() {
     if (!T) return toast('Load an area first', 1400);
-    clear(); on = true; box.classList.remove('hidden'); btn.classList.add('on');
-    if (walking()) { add(here()); $('tpHint').textContent = 'walk to measure · T adds a point · Esc ends'; }
-    else $('tpHint').textContent = 'click the ground to add points · Esc ends';
+    clear(); on = true; path = false; box.classList.remove('hidden'); btn.classList.add('on');
+    if (walking()) { add(here()); $('tpHint').textContent = 'walk, then T sets the end'; }
+    else $('tpHint').textContent = 'click two points';
     dirty = true; kick();
   }
-  function stop() { if (!on) return; on = false; live = null; btn.classList.remove('on'); dirty = true; if (pts.length < 2) close(); else $('tpHint').textContent = 'done · T or the tape button starts a new one'; kick(); }
+  function stop() { if (!on) return; on = path = false; live = null; btn.classList.remove('on'); dirty = true; if (pts.length < 2) close(); else $('tpHint').textContent = 'done · T or the tape button starts a new one'; kick(); }
   function close() { clear(); box.classList.add('hidden'); }
   function clear() { pts.length = 0; live = null; dirty = true; }
   btn.onclick = e => { btn.blur(); on ? stop() : start(); };
-  $('tpAdd').onclick = e => { e.currentTarget.blur(); if (!on) return start(); add(walking() ? here() : live); };
+  // two points finish a measurement; "Add point" carries on from the last one as a path
+  $('tpAdd').onclick = e => {
+    e.currentTarget.blur();
+    if (!on && pts.length < 2) return start();
+    path = true;
+    if (!on) { on = true; btn.classList.add('on'); $('tpHint').textContent = walking() ? 'walk, T adds a point · Esc ends' : 'click to add points · Esc ends'; dirty = true; kick(); return; }
+    add(walking() ? here() : live);
+  };
   $('tpUndo').onclick = e => { e.currentTarget.blur(); pts.pop(); dirty = true; kick(); };
   $('tpClr').onclick = e => { e.currentTarget.blur(); const w = on; clear(); if (w && walking()) add(here()); kick(); };
   $('tpDone').onclick = e => { e.currentTarget.blur(); on ? stop() : close(); };
@@ -11409,6 +11474,7 @@ const ID3D = (() => {
     const tolM = Math.max(4, Math.min(250, 14 * mpp));
     const [lat, lng] = ll(E, N);
     const r = AB_INFRA.identifyAtEN(E, N, tolM, { lat, lng }, { z, slope });
+    if (!r.count) { card.classList.add('hidden'); return; }   // nothing here: stay quiet
     body.innerHTML = r.html;
     card.classList.remove('hidden');
     card.scrollTop = 0;
@@ -11475,6 +11541,7 @@ const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = c
   loadArea: (...a) => loadArea(...a),
   applyColour, toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR,
   getT: () => T, getINDEX: () => INDEX, getLoading: () => loading,
+  getBackground: () => LIDAR_BG.value, syncBackground: () => LIDAR_BG.sync(),
 });
 PROF2D = _PROF2D; BOX2D = _BOX2D; MEAS2D = _MEAS2D; ZBOX = _ZBOX;
 
@@ -11570,7 +11637,7 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => {
   if (T !== t) return;
   buildContours(); WATER.refresh(); AB_INFRA.onCoverage(); renderInfo(); kick();
 });
-window.__slopeWalk = { EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
+window.__slopeWalk = { ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 </script>
 </body>
 </html>

@@ -936,3 +936,13 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   html.phone #mini {width:80px;height:80px}
   html.phone #tbtns {gap:6px}
 }
+
+  /* ===== LiDAR map: the basemap picker becomes "Outside" once a folder is open ===== */
+  #lidBgW{display:none;align-items:center;gap:6px;color:#cfd8dc;font:12px system-ui;background:#161d22ee;border:1px solid var(--line);border-radius:7px;padding:2px 4px 2px 9px}
+  #lidBgW select{border:0!important;background:none!important}
+  #lidBgW option{background:#161d22}
+  body.lidarMap #basemap{display:none}
+  body.lidarMap.lidLocal #lidBgW{display:inline-flex}
+  #mpGps{display:inline-flex;align-items:center;gap:8px}
+  #mpGps .i{position:static;flex:none;width:16px;height:16px}
+  #measBox button{white-space:nowrap}
