@@ -6904,13 +6904,13 @@ const MP = (() => {
   // ---------- UI wiring ----------
   $('mpHost').onclick = () => {
     if (!T) return toast('Load an area first', 1500);
-    connect(rid(4), 'host');
+    connect(rid(8), 'host');
     $('mpQR').classList.remove('hidden'); drawQR();
     if (PHONE) PHONEUI.drawer(false);
   };
   $('mpJoin').onclick = () => {
     const c = $('mpCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (c.length < 4) return toast('Enter the 4-letter room code', 1500);
+    if (c.length < 4) return toast('Enter the room code', 1500);
     askName(c);
   };
   $('mpCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('mpJoin').click(); });

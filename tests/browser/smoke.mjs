@@ -232,6 +232,43 @@ await check('Streamed elevation colours match between neighbouring chunks, and t
   for (const z of s.range) assert.ok(s.legend.includes(z.toFixed(1)), 'The legend shows another range: ' + s.legend);
 });
 
+await check('Room codes have 8 characters, and typed, linked and older 4-character codes join', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  // Record relay addresses instead of connecting.
+  const stub = () => {
+    window.__rooms = [];
+    window.WebSocket = class { constructor(url) { window.__rooms.push(url); this.readyState = 0; } send() {} close() {} };
+  };
+  const last = () => page.evaluate(() => window.__rooms.at(-1));
+  await page.evaluate(stub);
+  const codes = [];
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => document.getElementById('mpHost').onclick());
+    codes.push(new URL(await last()).pathname);
+    assert.equal(await page.locator('#mpQR .code').textContent(), codes[i].slice(6));
+    await page.evaluate(() => document.getElementById('mpLeave').onclick());
+  }
+  for (const c of codes) assert.match(c, /^\/room\/[A-HJKMNP-Z2-9]{8}$/);
+  assert.notEqual(codes[0], codes[1]);
+  const join = async (code, open) => {
+    await open();
+    await page.locator('#mpDlgName').fill('Tester');
+    await page.locator('#mpDlgGo').click();
+    await page.waitForFunction(() => window.__rooms.length > 0);
+    assert.equal(new URL(await last()).pathname, '/room/' + code);
+  };
+  const typed = code => () => page.evaluate(c => {
+    window.__rooms = []; document.getElementById('mpCode').value = c.toLowerCase(); document.getElementById('mpJoin').onclick();
+  }, code);
+  await join(codes[0].slice(6), typed(codes[0].slice(6)));
+  await page.evaluate(() => document.getElementById('mpLeave').onclick());
+  await join('ABCD', typed('ABCD'));
+  await page.evaluate(() => sessionStorage.clear());
+  await page.addInitScript(stub);
+  await join(codes[1].slice(6), () => page.goto(page.url().split('?')[0] + '?room=' + codes[1].slice(6)));
+});
+
 await app.stop();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);
 process.exit(results.every(Boolean) ? 0 : 1);
