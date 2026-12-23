@@ -53,7 +53,7 @@ export function createStream(ctx) {
   function ensureWorker() {
     if (worker) return worker;
     workerKeys.clear();
-    worker = new Worker(new URL('./stream-worker.js?geometry=5', import.meta.url));
+    worker = new Worker(new URL('./stream-worker.js?geometry=6', import.meta.url));
     worker.postMessage({ op: 'budget', mb: workerMB(Math.round(TILECACHE.budget / 2 ** 20)) });
     const owner = worker;
     worker.onmessage = e => { if (worker === owner) onWorkerMsg(e.data); };
@@ -146,6 +146,7 @@ export function createStream(ctx) {
     clearTimeout(covTimer);
     clearTimeout(statsTimer); statsTimer = 0;
     clearTimeout(elevTimer); elevTimer = 0;
+    clearTimeout(paintTimer); paintTimer = 0; paintQueue.clear();
     for (const ch of chunks.values()) disposeChunk(ch);
     chunks.clear();
     readyCount = 0;
@@ -301,6 +302,28 @@ export function createStream(ctx) {
     ch.mesh.material.needsUpdate = true;
   }
 
+  // Repaint every chunk after a colour or sun change, nearest first, in short slices so the view keeps moving.
+  // A chunk waits in the set only once, however many callers ask for it.
+  const paintQueue = new Set();
+  let paintTimer = 0;
+  function repaintAll() {
+    for (const ch of chunks.values()) if (ch.state === 'ready' && ch.mesh) paintQueue.add(ch);
+    if (paintQueue.size && !paintTimer) paintTimer = setTimeout(paintSlice, 0);
+  }
+  function paintSlice() {
+    paintTimer = 0;
+    if (!streaming()) { paintQueue.clear(); return; }
+    const f = focusEN() || [0, 0], kind = $('colour').value, start = performance.now();
+    const far = ch => Math.hypot(ch.x0 + ch.size / 2 - f[0], ch.y0 + ch.size / 2 - f[1]);
+    for (const ch of [...paintQueue].sort((a, b) => far(a) - far(b))) {
+      paintQueue.delete(ch);
+      paintChunk(ch, kind);
+      if (performance.now() - start > 12) break;
+    }
+    kick();
+    if (paintQueue.size) paintTimer = setTimeout(paintSlice, 8);
+  }
+
   // Chunk arrivals may outpace the display. Refresh panel statistics at
   // most ten times per second while still drawing each newly ready mesh.
   let statsTimer = 0;
@@ -402,8 +425,10 @@ export function createStream(ctx) {
       rgba: d.rgba, tex, mesh: m, opacity: 1, settle: settleStart, imgTex: null, imgMeta: null, imgLoading: false,
     });
     ch.windowPromise = null; // Future LODs reuse H/GX/GY.
-    if (d.czmin < gZmin) gZmin = d.czmin;
-    if (d.czmax > gZmax) gZmax = d.czmax;
+    // Colours clamp at the ends of the range, so a widening too small to see is not worth repainting every chunk.
+    const slack = (gZmax - gZmin) * 0.002;
+    if (d.czmin < gZmin - slack) gZmin = d.czmin;
+    if (d.czmax > gZmax + slack) gZmax = d.czmax;
     ch.elevKey = job.elevKey;
     // The colour or sun changed while the worker was painting this chunk.
     if (job.style !== paintStyle()) paintChunk(ch, $('colour').value);
@@ -821,16 +846,11 @@ export function createStream(ctx) {
     onTerrainLoaded,
     onColourChange(kind) {
       if (syncLock(true)) return;
-      if (streaming() && readyCount > 0) {
-        for (const ch of chunks.values()) paintChunk(ch, kind);
-        kick();
-      }
+      if (streaming() && readyCount > 0) repaintAll();
     },
     recolorAll() {
       if (!streaming() || readyCount === 0) return;
-      const kind = $('colour').value;
-      for (const ch of chunks.values()) paintChunk(ch, kind);
-      kick();
+      repaintAll();
     },
     onDetail() { if (streaming()) onTerrainLoaded(); },
     onVex() { group.scale.y = getVex(); },

@@ -7,6 +7,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0f1418">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
@@ -20,18 +22,18 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
 } }
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400;500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/proj4@2.12.1/dist/proj4.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
-<script src="./src/dem-ascii.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/proj4@2.12.1/dist/proj4.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script defer src="./src/dem-ascii.js"></script>
 </head>
 <body>
 <aside id="side">
@@ -521,7 +523,7 @@ import { createAlbertaInfra } from './src/ab-infra.js?qa=6';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js';
 import { createPOV } from './src/pov.js';
-import { createStream } from './src/stream.js?geometry=7';
+import { createStream } from './src/stream.js?geometry=8';
 import { loadPublicDem, loadPublicChunk, prefetchPublicDem } from './src/hrdem.js';
 var STREAM, PROF2D, BOX2D, MEAS2D, ZBOX, HI2D, CHG2D, SITES_UI, HEADTRACK, MIRRORS, SLING, RADIO;   // hoisted module bindings (no TDZ when referenced by earlier callbacks or startup hooks)
 // ======================================================================
@@ -7805,6 +7807,7 @@ function loop(now) {
   const t = now || 0;
   const animating = SIM.on || mode !== 'orbit' || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.animating || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
   if (!(animating || dirty > 0 || t - lastDraw > 1000)) return;
+  if (renderer.getContext().isContextLost()) return;    // graphics reset: wait for the rebuild (see 'graphics reset')
   if (dirty > 0) dirty--;
   lastDraw = t;
   const tp3 = MYCREW.tpBefore();
@@ -9395,7 +9398,9 @@ const PHOTOS = (() => {
       }
       // neighbours bounce apart
       for (const q of R) if (q !== r && q.size) {
-        const A = r.sp.position, B = q.sp.position, dx = A.x - B.x, dy = A.y - B.y, dz = A.z - B.z, dd = Math.hypot(dx, dy, dz), m = (r.size + q.size) * 0.5;
+        const A = r.sp.position, B = q.sp.position, dx = A.x - B.x, dy = A.y - B.y, dz = A.z - B.z, m = (r.size + q.size) * 0.5;
+        if (dx >= m || dx <= -m || dz >= m || dz <= -m) continue;   // too far apart: skip the square root
+        const dd = Math.hypot(dx, dy, dz);
         if (dd < m) { const k = (m - dd) / m * 60 * dt, n = dd > 1e-3 ? 1 / dd : 0; r.v.x += (n ? dx * n : Math.cos(r.ph)) * k; r.v.y += dy * n * k * 0.5; r.v.z += (n ? dz * n : Math.sin(r.ph)) * k; r.wob = Math.min(0.08, r.wob + k * 0.004); }
       }
       // integrate, with air drag; stay above the ground
@@ -11535,6 +11540,27 @@ const START = (() => {
   getSiteLL: () => T ? ll(T.cx, T.cy) : null,
 }));
 
+// ---------- graphics reset ----------
+// Browsers can drop the WebGL context (phone in the background, sleep, driver restart). three.js uploads again
+// whatever still has its CPU copy. Terrain, imagery, contours, overlays and water released theirs, so build them again.
+renderer.domElement.addEventListener('webglcontextlost', () => {
+  toast('The browser paused the 3D graphics. Reload the page if the view stays blank.', 6000);
+});
+renderer.domElement.addEventListener('webglcontextrestored', async () => {
+  const t = T, hadMesh = !!mesh;
+  disposeMesh();
+  for (const o of [...contourGroup.children]) { contourGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
+  clearOverlay(); WATER.clear();
+  if (imgTex) imgTex.dispose();
+  imgTex = imgFor = imgPending = null;
+  if (!t) { kick(); return; }
+  t.imgMeta = null;
+  STREAM.onTerrainLoaded();
+  buildOverlay();
+  if (hadMesh) await buildMeshAsync();
+  if (T !== t) return;
+  buildContours(); WATER.refresh(); AB_INFRA.onCoverage(); renderInfo(); kick();
+});
 window.__slopeWalk = { EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 </script>
 </body>

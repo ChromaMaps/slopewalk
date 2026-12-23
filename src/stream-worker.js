@@ -199,7 +199,9 @@ self.onmessage = async e => {
         const c0 = Math.max(0, Math.min(tw - 2, Math.floor(fc)));
         const r0 = Math.max(0, Math.min(th - 2, Math.floor(fr)));
         const u = fc - c0, w = fr - r0;
-        if (u >= 0 && u <= 1 && w >= 0 && w <= 1) {
+        // Up to half a cell past the outer cell centres, extend the slope. Repeating the edge value
+        // instead leaves a crease along every source tile edge.
+        if (u >= -0.5 && u <= 1.5 && w >= -0.5 && w <= 1.5) {
           const i0 = r0 * tw + c0;
           const a = data[i0], b = data[i0 + 1], c = data[i0 + tw], d = data[i0 + tw + 1];
           if (a !== ndv && b !== ndv && c !== ndv && d !== ndv && a > -1000 && b > -1000 && c > -1000 && d > -1000) {

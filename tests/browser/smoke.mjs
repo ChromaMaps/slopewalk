@@ -268,6 +268,67 @@ await check('Room codes have 4 characters, and typed, linked and older 8-charact
   await join(codes[1].slice(6), () => page.goto(page.url().split('?')[0] + '?room=' + codes[1].slice(6)));
 });
 
+await check('Streamed ground is level across the edges of the source tiles', { stream: true }, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  await app.streamed(page);
+  const worst = await page.evaluate(([x0, y0]) => {
+    const truth = (e, n) => 1000 + 30 * Math.sin((e - x0) / 90) + 25 * Math.cos((n - y0) / 70) + 0.05 * (e - x0);
+    let w = 0;
+    for (const edge of [250, 500, 750]) for (let a = 260; a < 740; a += 7) {
+      if (a % 250 < 5) continue;
+      w = Math.max(w, Math.abs(window.__slopeWalk.STREAM.heightAt(x0 + edge, y0 + a) - truth(x0 + edge, y0 + a)),
+        Math.abs(window.__slopeWalk.STREAM.heightAt(x0 + a, y0 + edge) - truth(x0 + a, y0 + edge)));
+    }
+    return w;
+  }, [AREA.x0, AREA.y0]);
+  assert.ok(worst < 0.03, `Off by ${worst.toFixed(3)} m at a tile edge`);
+});
+
+await check('A sun change repaints each streamed chunk once', { stream: true }, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  await app.streamed(page);
+  // Painting is spread over frames, which are slow in software rendering: wait until the count stops rising.
+  const paints = () => page.evaluate(async () => {
+    const total = () => window.__slopeWalk.STREAM.group.children.reduce((s, m) => s + m.material.map.version, 0);
+    for (let last = -1, same = 0; same < 4;) {
+      await new Promise(r => setTimeout(r, 1000));
+      const n = total(); same = n === last ? same + 1 : 0; last = n;
+    }
+    return window.__slopeWalk.STREAM.group.children.map(m => m.material.map.version);
+  });
+  await app.colour(page, 'slope');
+  const before = await paints();
+  await page.evaluate(() => { const el = document.getElementById('sunAz'); el.value = '120'; el.dispatchEvent(new Event('input')); });
+  assert.deepEqual(await paints(), before.map(v => v + 1));
+});
+
+for (const stream of [false, true]) await check(`The 3D view comes back after a graphics reset, streaming ${stream ? 'on' : 'off'}`, { stream }, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  if (stream) await app.streamed(page);
+  await page.evaluate(() => {
+    const el = document.getElementById('contours'); el.value = [...el.options].find(o => +o.value).value; el.dispatchEvent(new Event('change'));
+    window.__slopeWalk.setMode('drive');
+  });
+  await app.colour(page, 'img');
+  await page.waitForTimeout(3000);
+  await page.evaluate(async () => {
+    const x = window.__slopeWalk.renderer.getContext().getExtension('WEBGL_lose_context');
+    x.loseContext(); await new Promise(r => setTimeout(r, 500)); x.restoreContext();
+  });
+  await page.waitForTimeout(1000);
+  if (stream) await app.streamed(page);
+  await page.waitForFunction(() => window.__slopeWalk.mesh?.material.map?.channel === 1, null, { timeout: 60000 });
+  const s = await page.evaluate(() => {
+    const w = window.__slopeWalk, r = w.renderer;
+    r.render(w.scene, w.cam);
+    return { tris: r.info.render.triangles, contours: w.contourGroup.children.length };
+  });
+  assert.ok(s.tris > 50000, 'Only ' + s.tris + ' triangles drawn'); assert.ok(s.contours > 0);
+});
+
 await app.stop();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);
 process.exit(results.every(Boolean) ? 0 : 1);
