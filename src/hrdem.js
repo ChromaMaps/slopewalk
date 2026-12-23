@@ -63,12 +63,39 @@ function stacJson(url) {
   return lruSet(stacCache, url, p, 48);
 }
 
+// The mosaics are cut into tiles about 500 km wide, so search a whole 0.25 degree square once and test
+// each tile's outline here. Otherwise every streamed chunk waits for its own search with the same answer.
+const STAC_CELL = 0.25;
 async function findHrdemTiles(collection, ll) {
-  const json = await stacJson(`${STAC}/search?collections=${collection}&bbox=${ll.map(v => v.toFixed(6)).join(',')}&limit=20`);
-  return (json.features || []).filter(f => f.assets && f.assets.dtm).map(f => ({
+  const box = ll.map((v, i) => (i < 2 ? Math.floor : Math.ceil)(v / STAC_CELL) * STAC_CELL);
+  const json = await stacJson(`${STAC}/search?collections=${collection}&bbox=${box.map(v => v.toFixed(6)).join(',')}&limit=20`);
+  return (json.features || []).filter(f => f.assets && f.assets.dtm && touches(f, ll)).map(f => ({
     id: f.id,
     href: f.assets.dtm.href,
   }));
+}
+// True when the tile's outline reaches into the box [west, south, east, north].
+export function touches(f, [w, s, e, n]) {
+  const b = f.bbox, g = f.geometry;
+  if (b?.length === 4 && (b[0] > e || b[2] < w || b[1] > n || b[3] < s)) return false;
+  const rings = g?.type === 'Polygon' ? [g.coordinates[0]] : g?.type === 'MultiPolygon' ? g.coordinates.map(p => p[0]) : null;
+  if (!rings) return true;
+  const inside = (x, y, r) => {
+    let hit = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++)
+      if (r[i][1] > y !== r[j][1] > y && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) hit = !hit;
+    return hit;
+  };
+  // An edge crosses the box when a part of it survives clipping to all four sides.
+  const crosses = ([ax, ay], [bx, by]) => {
+    let t0 = 0, t1 = 1;
+    for (const [p, q] of [[ax - bx, ax - w], [bx - ax, e - ax], [ay - by, ay - s], [by - ay, n - ay]]) {
+      if (p === 0) { if (q < 0) return false; }
+      else if (p < 0) t0 = Math.max(t0, q / p); else t1 = Math.min(t1, q / p);
+    }
+    return t0 <= t1;
+  };
+  return rings.some(r => inside(w, s, r) || r.some((p, i) => i && crosses(r[i - 1], p)));
 }
 
 // Start both catalogues together, but never block a 1 m read on 2 m results.

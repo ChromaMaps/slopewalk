@@ -135,13 +135,13 @@ export function createStream(ctx) {
     if (ch.imgTex) ch.imgTex.dispose();
     if (ch.miniCv) { ch.miniCv.width = 0; ch.miniCv.height = 0; ch.miniCv = null; }
     if (ch.state === 'ready') readyCount = Math.max(0, readyCount - 1);
-    ch.windowPromise = null;
+    ch.public = null;
     ch.H = ch.GX = ch.GY = ch.C = ch.rgba = ch.mesh = ch.tex = ch.imgTex = ch.imgMeta = null;
   }
 
   function clearChunks(keepMeshVisible = true) {
     epoch++;
-    ahead = null;
+    downloads = 0;
     inflight = null;
     clearTimeout(covTimer);
     clearTimeout(statsTimer); statsTimer = 0;
@@ -370,7 +370,7 @@ export function createStream(ctx) {
       if (d.error) console.warn('stream chunk error', d.key, d.error);
       if (d.error || job.isPub) failChunk(ch);
       else if (ch.mesh) ch.lodPending = false;
-      else ch.state = 'empty';
+      else ch.state = ch.refill ? 'queued' : 'empty';   // nothing in the folder here, but public heights have arrived
       pump(); return;
     }
     clearTimeout(ch.retry); ch.failures = 0;
@@ -384,7 +384,7 @@ export function createStream(ctx) {
     g.boundingBox = new THREE.Box3(new THREE.Vector3(-half,d.minY,-half), new THREE.Vector3(half,d.maxY,half));
     g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
 
-    if (ch.state === 'ready' && ch.mesh) {
+    if (ch.state === 'ready' && ch.mesh && !d.H) {
       ch.mesh.geometry.dispose();
       ch.mesh.geometry = g;
       ch.vx = d.vx; ch.vy = d.vy; ch.step = d.step; ch.lod = d.lod || 0; ch.lodPending = false;
@@ -398,6 +398,14 @@ export function createStream(ctx) {
       return;
     }
 
+    // An edge chunk built again with public heights: swap it in place and keep its imagery.
+    const old = ch.mesh ? { imgTex: ch.imgTex, imgMeta: ch.imgMeta, imgLod: ch.imgLod, imgLoading: ch.imgLoading } : null;
+    if (old) {
+      group.remove(ch.mesh);
+      ch.mesh.geometry.dispose(); ch.mesh.material.dispose(); ch.tex.dispose();
+      if (ch.miniCv) { ch.miniCv.width = 0; ch.miniCv = null; }
+      readyCount--;
+    }
     const T = getT();
     const texW = d.N + 1, texH = d.N + 1;
     const tex = new THREE.DataTexture(d.rgba, texW, texH, THREE.RGBAFormat);
@@ -411,7 +419,7 @@ export function createStream(ctx) {
     // 100% opaque chunks (zero transparency sorting glitches); distant horizon chunks gently settle up out of atmospheric fog
     const mat = SNOWMAT(new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
     const m = new THREE.Mesh(g, mat);
-    const isFar = (d.lod || 0) >= 1;
+    const isFar = !old && (d.lod || 0) >= 1;
     const settleStart = isFar ? 1 : 0;
     m.position.set(d.cx - T.cx, settleStart ? -5.5 : 0, -(d.cy - T.cy));
     group.add(m);
@@ -424,8 +432,12 @@ export function createStream(ctx) {
       H: d.H, GX: d.GX, GY: d.GY, C: d.C || null, curvScale: d.C ? job.curvScale : 0,
       rgba: d.rgba, tex, mesh: m, opacity: 1, settle: settleStart, imgTex: null, imgMeta: null, imgLoading: false,
     });
-    ch.fill = null;
-    ch.windowPromise = null; // Future LODs reuse H/GX/GY.
+    if (!ch.refill) ch.public = null; // Future LODs reuse H/GX/GY.
+    if (old) {
+      Object.assign(ch, old);
+      if (ch.imgMeta) g.setAttribute('uv1', new THREE.BufferAttribute(chunkImageryUVs(ch, ch.imgMeta), 2).onUpload(dropCPU));
+      if (ch.imgTex && $('colour').value === 'img') mat.map = ch.imgTex;
+    }
     // Colours clamp at the ends of the range, so a widening too small to see is not worth repainting every chunk.
     const slack = (gZmax - gZmin) * 0.002;
     if (d.czmin < gZmin - slack) gZmin = d.czmin;
@@ -445,22 +457,6 @@ export function createStream(ctx) {
     pump();
   }
 
-  // Retain a padded elevation window only for its chunk lifetime. Upgrading
-  // the mesh detail doesn't change the source samples.
-  let ahead = null;
-  function publicWindow(ch) {
-    const epsg = getWORK_EPSG();
-    const key = [epsg, S, cell].join('/');
-    if (ch.windowKey === key && ch.windowPromise) return ch.windowPromise;
-    const padding = cell * 2;
-    ch.windowKey = key;
-    const p = loadPublicChunk({ x0: ch.ix * S - padding, y0: ch.iy * S - padding,
-      size: S + 2 * padding, cell, epsg });
-    ch.windowPromise = p;
-    p.catch(() => { if (ch.windowPromise === p) ch.windowPromise = null; });
-    return p;
-  }
-
   // A chunk on the edge of the folder: part of it has no local tile under it. Checked every 1/25 of its width.
   function hasGap(x0, y0, tiles) {
     for (let j = 0; j < 25; j++) for (let i = 0; i < 25; i++) {
@@ -469,28 +465,51 @@ export function createStream(ctx) {
     }
     return false;
   }
-  // Public heights for the empty part of an edge chunk. Other chunks go first while they download, and after
-  // 6 seconds the chunk is built from the folder alone. A few download at a time, nearest first.
-  let filling = 0;
-  function waitForFill(ch) {
-    if (filling >= 4) { ch.fill = 'hold'; return; }
-    filling++;
-    ch.fill = 'wait';
-    let done = false;
-    const filled = pub => {
-      if (done) return;
-      done = true; filling--;
-      ch.fill = pub || 'none';
-      for (const c of chunks.values()) if (c.fill === 'hold') c.fill = null;
-      pump();
-    };
-    publicWindow(ch).then(filled, () => filled(null));
-    setTimeout(() => filled(null), 6000);
+  // Low score first: near the camera and where it is heading.
+  function score(ch, [E, N], ringed = true) {
+    const cx = (ch.ix + 0.5) * S, cy = (ch.iy + 0.5) * S;
+    const cheb = Math.max(Math.abs(ch.ix - Math.floor(E / S)), Math.abs(ch.iy - Math.floor(N / S)));
+    return (!ringed || cheb <= 1 ? 0 : cheb === 2 ? 1200 : 2800)
+      + Math.hypot(cx - E - velE * 6, cy - N - velN * 6) + Math.hypot(cx - E, cy - N) * 0.35;
+  }
+  // Public heights download apart from the mesh jobs, so local LiDAR never waits for the internet.
+  // ch.net is 'want', then 'busy', then null. An edge chunk is built from the folder first and again when they arrive.
+  let downloads = 0;
+  function fetchPublic() {
+    const f = streaming() && focusEN();
+    if (!f) return;
+    while (downloads < 4) {
+      let ch = null, low = Infinity;
+      for (const c of chunks.values()) if (c.net === 'want') {
+        const sc = score(c, f);
+        if (sc < low) { low = sc; ch = c; }
+      }
+      if (!ch) return;
+      downloads++;
+      ch.net = 'busy';
+      const at = epoch, pad = cell * 2;
+      const arrived = pub => {
+        if (at !== epoch) return;
+        downloads--;
+        ch.net = null;
+        if (chunks.get(ch.key) === ch) {
+          if (pub) {
+            ch.public = pub;
+            if (ch.state === 'empty') ch.state = 'queued';
+            else if (ch.state !== 'queued') ch.refill = true;
+          } else if (ch.pub) failChunk(ch);
+        }
+        fetchPublic();
+        pump();
+      };
+      loadPublicChunk({ x0: ch.ix * S - pad, y0: ch.iy * S - pad, size: S + 2 * pad, cell, epsg: getWORK_EPSG() })
+        .then(arrived, err => { console.warn('public terrain', err); arrived(null); });
+    }
   }
 
   function failChunk(ch) {
-    ch.windowPromise = null;
     ch.lodPending = false;
+    ch.public = null;
     if (!ch.mesh) ch.state = 'empty';
     ch.failures = (ch.failures || 0) + 1;
     clearTimeout(ch.retry);
@@ -498,7 +517,7 @@ export function createStream(ctx) {
     ch.retry = setTimeout(() => {
       if (chunks.get(ch.key) !== ch || !streaming()) return;
       if (ch.mesh) ch.lodPending = true;
-      else ch.state = 'queued';
+      else { ch.state = 'queued'; if (ch.pub) { ch.net = 'want'; fetchPublic(); } }
       pump();
     }, 800 * ch.failures ** 2);
   }
@@ -510,26 +529,19 @@ export function createStream(ctx) {
     if (inflight || !streaming()) return;
     const f = focusEN(); if (!f) return;
     const [E, N] = f, curIx = Math.floor(E / S), curIy = Math.floor(N / S);
-    const lookE = E + velE * 6, lookN = N + velN * 6;
-    let best = null, bestScore = Infinity, isUpgrade = false, next = null, nextScore = Infinity;
+    let best = null, bestScore = Infinity, isUpgrade = false;
     for (const ch of chunks.values()) {
-      const wantLoad = ch.state === 'queued' && ch.fill !== 'wait' && ch.fill !== 'hold';
-      const wantUp = ch.state === 'ready' && ch.lodPending;
-      if (!wantLoad && !wantUp) continue;
-      const cx = (ch.ix + 0.5) * S, cy = (ch.iy + 0.5) * S;
+      const wantLoad = ch.state === 'queued' && (!ch.pub || ch.public);
+      const wantFill = ch.state === 'ready' && ch.refill;
+      const wantUp = !wantFill && ch.state === 'ready' && ch.lodPending;
+      if (!wantLoad && !wantUp && !wantFill) continue;
       const cheb = Math.max(Math.abs(ch.ix - curIx), Math.abs(ch.iy - curIy));
       if (wantUp && ch.lod <= (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2)) {
         ch.lodPending = false;
         continue;
       }
-      const isCur = cheb === 0;
-      const ringPen = cheb <= 1 ? 0 : cheb === 2 ? 1200 : 2800;
-      const sc = isCur && wantLoad ? -1e9
-        : (wantUp ? 4000 : ringPen) + Math.hypot(cx - lookE, cy - lookN) + Math.hypot(cx - E, cy - N) * 0.35;
-      if (sc < bestScore) {
-        next = best; nextScore = bestScore;
-        bestScore = sc; best = ch; isUpgrade = wantUp;
-      } else if (sc < nextScore) { next = ch; nextScore = sc; }
+      const sc = cheb === 0 && wantLoad ? -1e9 : score(ch, f, !wantUp) + (wantUp ? 4000 : 0);
+      if (sc < bestScore) { bestScore = sc; best = ch; isUpgrade = wantUp; }
     }
     if (!best) return;
     const cheb = Math.max(Math.abs(best.ix - curIx), Math.abs(best.iy - curIy));
@@ -541,8 +553,13 @@ export function createStream(ctx) {
     const isPub = !!best.pub;
     const hitTiles = isPub || isUpgrade ? [] : tilesIn(...padWin);
     if (!isPub && !isUpgrade && !hitTiles.length) { best.state = 'empty'; pump(); return; }
-    if (hitTiles.length && loadPublicChunk && !best.fill && hasGap(x0, y0, hitTiles)) { waitForFill(best); pump(); return; }
-    if (!isUpgrade) best.state = 'loading';
+    if (hitTiles.length && loadPublicChunk && !best.edgeSeen) {
+      best.edgeSeen = true;
+      if (hasGap(x0, y0, hitTiles)) { best.net = 'want'; fetchPublic(); }
+    }
+    const pub = best.public;
+    if (!isUpgrade) best.refill = false;
+    if (!isUpgrade && !best.mesh) best.state = 'loading';
 
     const jobEpoch = epoch, jobId = ++jobSeq;
     inflight = { id: jobId, key: best.key, chunk: best, isPub, epoch: jobEpoch };
@@ -557,25 +574,10 @@ export function createStream(ctx) {
       }
       const tileSpecs = [];
       if (isPub) {
-        const current = publicWindow(best);
-        // Overlap one likely next window with the current read. Keep mesh jobs
-        // serialized, and recheck the camera priority on every pump.
-        if (ahead === current) ahead = null;
-        if (!ahead && next?.pub && next.state === 'queued' && !next.windowPromise) {
-          const p = ahead = publicWindow(next);
-          const release = () => { if (ahead === p) ahead = null; };
-          p.then(release, release);
-        }
-        const pub = await current;
-        if (jobEpoch !== epoch || !streaming()) { if (inflight && inflight.id === jobId) inflight = null; return; }
-        if (chunks.get(best.key) !== best) {
-          if (inflight?.id === jobId) inflight = null;
-          pump(); return;
-        }
         tileSpecs.push(pubSpec(best, pub));
       } else {
         // Later tiles overwrite earlier ones, so the public heights only show where the folder has none.
-        if (best.fill?.data) tileSpecs.push(pubSpec(best, best.fill));
+        if (pub) tileSpecs.push(pubSpec(best, pub));
         // Overlap independent file reads, preserving mosaic order.
         for (let i = 0; i < hitTiles.length; i += 6) {
           const batch = hitTiles.slice(i, i+6);
@@ -642,7 +644,7 @@ export function createStream(ctx) {
           // Local LiDAR wins. Public HRDEM fills chunks the open folder doesn't cover.
           const local = tilesIn(x0, y0, x0 + S, y0 + S).length > 0, pub = !local && !!loadPublicChunk;
           const hasCov = local || pub;
-          chunks.set(k, { ix, iy, key: k, epoch, pub, state: hasCov ? 'queued' : 'empty', lod: wantLod });
+          chunks.set(k, { ix, iy, key: k, epoch, pub, net: pub ? 'want' : null, state: hasCov ? 'queued' : 'empty', lod: wantLod });
           if (hasCov) { rev++; changed = true; }
         }
       }
@@ -655,7 +657,7 @@ export function createStream(ctx) {
       if (readyHere && mesh.visible) { mesh.visible = false; kick(); }
       else if (!readyHere && !mesh.visible && readyCount === 0) { mesh.visible = true; kick(); }
     }
-    if (changed || force) { pump(); if (changed) { scheduleOverlaySync(); renderInfo(); } }
+    if (changed || force) { fetchPublic(); pump(); if (changed) { scheduleOverlaySync(); renderInfo(); } }
   }
 
   function frame(dt) {
@@ -850,7 +852,9 @@ export function createStream(ctx) {
     get stats() {
       let hi = 0, lo = 0, tot = 0;
       for (const c of chunks.values()) { if (c.state === 'empty') continue; tot++; if (c.state === 'ready') { if (c.lod > 0) lo++; else hi++; } }
-      return { ready: readyCount, hi, lo, total: tot, size: S, cell, step, coarseStep };
+      let filling = 0;                           // chunks still waiting for public heights
+      for (const c of chunks.values()) if (c.net || c.refill) filling++;
+      return { ready: readyCount, hi, lo, total: tot, filling, size: S, cell, step, coarseStep };
     },
     hasPoint(E, N) {
       const ch = chunks.get(`${Math.floor(E / S)},${Math.floor(N / S)}`);

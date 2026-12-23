@@ -762,6 +762,7 @@ await check('Ground continues past the edge of the LiDAR folder, and local heigh
   await page.waitForFunction(() => window.__slopeWalk.T && window.__slopeWalk.mesh, null, { timeout: 90000 });
   await page.evaluate(([e, n]) => window.__slopeWalk.loadArea(e, n, 200), [AREA.x0 + shift + 200, AREA.y0 + 500]);
   await app.streamed(page);
+  await page.waitForFunction(() => !window.__slopeWalk.STREAM.stats.filling, null, { timeout: 30000 });
   const r = await page.evaluate(([x0, y0, d]) => {
     const h = window.__slopeWalk.STREAM.heightAt, truth = (e, n) => 1000 + 30 * Math.sin((e - d - x0) / 90) + 25 * Math.cos((n - y0) / 70) + 0.05 * (e - d - x0);
     let holes = 0, worst = 0;
@@ -773,6 +774,69 @@ await check('Ground continues past the edge of the LiDAR folder, and local heigh
   }, [AREA.x0, AREA.y0, shift]);
   assert.equal(r.holes, 0, r.holes + ' points past the edge have no ground');
   assert.ok(r.worst < 0.05, `Local heights moved by ${r.worst.toFixed(3)} m`);
+});
+
+await check('Streamed LiDAR from the folder does not wait for a slow NRCan, and one search serves all chunks', { stream: true }, async ({ page, context }) => {
+  let free, asked = 0;
+  const held = new Promise(done => { free = done; });
+  await context.route('**/stac/api/**', async r => { asked++; await held; return r.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: '{"features":[]}' }).catch(() => {}); });
+  // The folder ends inside the 250 m chunks, so its outer chunks also need public heights
+  const shift = 100, files = syntheticFiles().map(f => f.name.endsWith('.asc') ? { ...f, buffer: Buffer.from(f.buffer.toString().replace(/xllcorner (\d+)/, (_, x) => 'xllcorner ' + (+x + shift))) } : f);
+  await page.setInputFiles('#fileIn', files);
+  await page.waitForFunction(() => window.__slopeWalk.T && window.__slopeWalk.mesh, null, { timeout: 90000 });
+  await page.evaluate(([e, n]) => window.__slopeWalk.loadArea(e, n, 200), [AREA.x0 + shift + 400, AREA.y0 + 500]);
+  // Every chunk with folder data is ready while NRCan is still silent
+  await page.waitForFunction(([x0, y0]) => {
+    const c = window.__slopeWalk.STREAM.chunksForMap().filter(c => c.x0 >= x0 && c.x0 < x0 + 1000 && c.y0 >= y0 && c.y0 < y0 + 1000);
+    return c.length >= 16 && c.every(c => c.state === 'ready');
+  }, [AREA.x0, AREA.y0], { timeout: 12000 });
+  const gap = () => page.evaluate(([x, y]) => window.__slopeWalk.STREAM.heightAt(x, y), [AREA.x0 + 50, AREA.y0 + 500]);
+  assert.ok(Number.isNaN(await gap()), 'Public heights cannot be here yet');
+  free();
+  await page.waitForFunction(() => { const s = window.__slopeWalk.STREAM.stats; return s.ready === s.total && !s.filling; }, null, { timeout: 60000 });
+  assert.ok(Number.isFinite(await gap()), 'The empty strip was never filled');
+  assert.ok(asked <= 8, `${asked} searches for one small area`);
+});
+
+await check('A big lake is split into triangles once, in a worker, however often the terrain changes', { stream: true }, async ({ page, context }) => {
+  const [lat, lon] = await page.evaluate(([e, n]) => { proj4.defs('EPSG:26912') || proj4.defs('EPSG:26912', '+proj=utm +zone=12 +datum=NAD83 +units=m +no_defs'); const [x, y] = proj4('EPSG:26912', 'EPSG:4326', [e, n]); return [y, x]; }, [AREA.x0 + 500, AREA.y0 + 500]);
+  await context.route('**/geospatial.alberta.ca/**', async r => {
+    const u = new URL(r.request().url()), features = [];
+    if (u.pathname.includes('/107/')) {
+      const ring = Array.from({ length: 3001 }, (_, i) => { const a = (i % 3000) / 3000 * 2 * Math.PI, k = 1 + 0.1 * Math.sin(a * 40); return [lon + 0.002 * k * Math.cos(a), lat + 0.0013 * k * Math.sin(a)]; });
+      const island = Array.from({ length: 41 }, (_, i) => { const a = -(i % 40) / 40 * 2 * Math.PI; return [lon + 0.0005 * Math.cos(a), lat + 0.0003 * Math.sin(a)]; });
+      features.push({ type: 'Feature', id: 9, properties: { NAME: 'Big Lake', FEATURE_TYPE: 'LAKE-PER' }, geometry: { type: 'Polygon', coordinates: [ring, island] } });
+    }
+    return r.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ type: 'FeatureCollection', features }) });
+  });
+  await page.evaluate(() => {
+    window.__sent = 0;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (m, ...rest) { if (m?.sizes) window.__sent++; return post.call(this, m, ...rest); };
+  });
+  await app.openFiles(page);
+  await app.loadArea(page);
+  await app.streamed(page);
+  await page.evaluate(() => window.__slopeWalk.AB_INFRA.setHydro(true));
+  // Blue surface area, seen from above
+  const area = () => page.evaluate(() => {
+    let sum = 0;
+    window.__slopeWalk.scene.traverse(o => {
+      if (!o.isMesh || o.material.color?.getHex() !== 0x5c94b8) return;
+      const p = o.geometry.attributes.position.array;
+      for (let i = 0; i < p.length; i += 9) sum += Math.abs((p[i + 3] - p[i]) * (p[i + 8] - p[i + 2]) - (p[i + 6] - p[i]) * (p[i + 5] - p[i + 2])) / 2;
+    });
+    return sum;
+  });
+  await page.waitForFunction(() => { let n = 0; window.__slopeWalk.scene.traverse(o => { if (o.isMesh && o.material.color?.getHex() === 0x5c94b8) n++; }); return n > 0; }, null, { timeout: 20000 });
+  const first = await area();
+  for (let i = 0; i < 5; i++) await page.evaluate(() => window.__slopeWalk.AB_INFRA.onCoverage());
+  await page.waitForTimeout(300);
+  // Metres per degree at this latitude. The wavy edge adds half a percent.
+  const m = 111320, truth = Math.PI * m * m * Math.cos(lat * Math.PI / 180) * (0.002 * 0.0013 * 1.005 - 0.0005 * 0.0003);
+  assert.ok(Math.abs(first / truth - 1) < 0.01, `Lake area ${Math.round(first)} m2, expected ${Math.round(truth)}`);
+  assert.ok(Math.abs(await area() - first) < 1);
+  assert.equal(await page.evaluate(() => window.__sent), 1);
 });
 
 await app.stop();

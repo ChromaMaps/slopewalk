@@ -597,6 +597,58 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     });
   }
 
+  // The triangles of a lake or river depend only on its outline, so make them once. New terrain only moves their heights.
+  let triCache = new WeakMap(), triWorker = null, triSeq = 0;
+  const triJobs = new Map();
+  const BIG_LAKE = 1500;                         // points: about 10 ms of work
+  function trianglesOf(poly) {
+    let t = triCache.get(poly);
+    if (t) return t.faces ? t : null;
+    const rings = ringsEN(poly).map(r => {
+      const a = r[0], b = r[r.length - 1];
+      return r.length > 2 && Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.01 ? r.slice(0, -1) : r;
+    }).filter((r, i) => !i || r.length >= 3);
+    t = { all: rings.flat(), sizes: rings.map(r => r.length), faces: null };
+    triCache.set(poly, t);
+    if (t.sizes[0] < 3) t.faces = [];
+    else if (t.all.length < BIG_LAKE || !sendTriangles(t)) triangulateHere(t);
+    return t.faces ? t : null;
+  }
+  // Coordinates from the outline's first point, y down as in the scene.
+  const triLocal = t => t.all.map(([E, N]) => [E - t.all[0][0], t.all[0][1] - N]);
+  function triangulateHere(t) {
+    let k = 0;
+    const pts = triLocal(t).map(([x, y]) => new THREE.Vector2(x, y));
+    const [outer, ...holes] = t.sizes.map(n => pts.slice(k, k += n));
+    t.faces = THREE.ShapeUtils.triangulateShape(outer, holes).flat();
+  }
+  function sendTriangles(t) {
+    if (triWorker === false) return false;
+    const done = () => { dirty3D = true; retriangulated = true; sync3D(); };
+    try {
+      if (!triWorker) {
+        triWorker = new Worker(new URL('./tri-worker.js', import.meta.url), { type: 'module' });
+        triWorker.onmessage = ({ data }) => {
+          const job = triJobs.get(data.id);
+          triJobs.delete(data.id);
+          if (!job) return;
+          if (data.error) triangulateHere(job); else job.faces = data.faces;
+          done();
+        };
+        triWorker.onerror = () => {              // no worker here (offline, old browser): do it on the page
+          triWorker = false;
+          for (const job of triJobs.values()) triangulateHere(job);
+          triJobs.clear();
+          done();
+        };
+      }
+      triJobs.set(++triSeq, t);
+      const xy = Float64Array.from(triLocal(t).flat());
+      triWorker.postMessage({ id: triSeq, xy, sizes: t.sizes }, [xy.buffer]);
+      return true;
+    } catch (err) { triJobs.delete(triSeq); triWorker = false; return false; }
+  }
+  let retriangulated = false;
   // Check only the walker's local 32 m bin against draped channel segments.
   const wetCells = new Map(), lakes = [];
   function addWet(ax, ay, bx, by, width, za, zb) {
@@ -641,11 +693,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       r.st !== state.st || r.sub !== state.sub || r.co !== state.co;
     const waterChanged = terrainChanged || r.hydro !== state.hydro || r.fill !== state.fillWater;
     const redoChannels = waterChanged || r.lines !== lastHydroLines;
-    const redoPolys = waterChanged || r.polys !== lastHydroPolys;
+    const redoPolys = waterChanged || r.polys !== lastHydroPolys || retriangulated;
     if (!redoPipes && !redoChannels && !redoPolys) return;
     if (redoPipes) disposeGroup(pipes3D);
     if (redoChannels) { disposeGroup(channels3D); wetCells.clear(); }
-    if (redoPolys) { disposeGroup(water3D); lakes.length = 0; }
+    if (redoPolys) { disposeGroup(water3D); lakes.length = 0; retriangulated = false; }
     const visPipes = redoPipes && state.pipes ? lastPipes.filter(p => matchesFilter(p.props)) : [];
 
     // 1) Drape pipelines on 3D ground (0.45 m above terrain)
@@ -711,35 +763,28 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       for (const poly of lastHydroPolys) {
         const outer = poly.rings[0];
         if (!outer || outer.length < 3) continue;
-        const pts2 = [];
         let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
         const outerEN = ringsEN(poly)[0];
         for (let i = 0; i < outer.length; i++) {
           const [E, N] = outerEN[i];
           if (E < minE) minE = E; if (E > maxE) maxE = E;
           if (N < minN) minN = N; if (N > maxN) maxN = N;
-          pts2.push(new THREE.Vector2(E - T.cx, T.cy - N));
         }
         if (maxE < T.x0 || minE > T.x1 || maxN < T.y0 || minN > T.y1) continue;
         lakes.push({minE,maxE,minN,maxN,rings:ringsEN(poly)});
-        if (pts2.length > 2 && pts2[0].distanceTo(pts2[pts2.length - 1]) < 0.01) pts2.pop();
-        if (pts2.length < 3) continue;
-        const holes = ringsEN(poly).slice(1).map(r => {
-          const hp = r.map(([E, N]) => new THREE.Vector2(E - T.cx, T.cy - N));
-          if (hp.length > 2 && hp[0].distanceTo(hp[hp.length - 1]) < 0.01) hp.pop();
-          return hp;
-        }).filter(h => h.length >= 3);
-        const faces = THREE.ShapeUtils.triangulateShape(pts2, holes);
-        const all = pts2.concat(...holes);
-        const heights = all.map(v => heightAt(v.x + T.cx, T.cy - v.y));
-        for (const [ia, ib, ic] of faces) {
-          const a = all[ia], b = all[ib], c = all[ic];
+        const tri = trianglesOf(poly);
+        if (!tri) continue;                      // still being made in the worker, which then calls sync3D
+        const { all, faces } = tri;
+        const heights = all.map(([E, N]) => heightAt(E, N));
+        for (let f = 0; f < faces.length; f += 3) {
+          const ia = faces[f], ib = faces[f + 1], ic = faces[f + 2];
           const za = heights[ia], zb = heights[ib], zc = heights[ic];
           if (!isFinite(za) || !isFinite(zb) || !isFinite(zc)) continue;
+          const a = all[ia], b = all[ib], c = all[ic];
           triPos.push(
-            a.x, (za - T.z0) * vex + 0.35, a.y,
-            b.x, (zb - T.z0) * vex + 0.35, b.y,
-            c.x, (zc - T.z0) * vex + 0.35, c.y
+            a[0] - T.cx, (za - T.z0) * vex + 0.35, T.cy - a[1],
+            b[0] - T.cx, (zb - T.z0) * vex + 0.35, T.cy - b[1],
+            c[0] - T.cx, (zc - T.z0) * vex + 0.35, T.cy - c[1]
           );
         }
       }
@@ -1367,6 +1412,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       utmCache = new WeakMap();
       bbCache = new WeakMap();
       ringCache = new WeakMap();
+      triCache = new WeakMap();
       terrainGen++;
       clear3D();
       clearIdentify3D();
