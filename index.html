@@ -5981,7 +5981,7 @@ const MP = (() => {
     ws.onmessage = e => { if (st.ws !== ws || !st.want) return; try { onMsg(e.data); } catch (err) { console.error('mp', err); } };
     ws.onclose = e => { if (st.ws === ws) { disconnect();
       if (st.want && e.code === 4000) { leave(true); toast('You joined this room from another tab or device, so this one left', 5000); return; }   // the relay handed my seat to a newer connection with my id
-      if (st.want) { status(st.tries >= 2 ? 'Cannot reach relay — try <b>Test relay</b> below' : 'Connection lost — reconnecting…'); net(false); retry(); } } };
+      if (st.want) { status(e.code === 4029 ? 'Too many joins from this network — trying again shortly…' : st.tries >= 2 ? 'Cannot reach relay — try <b>Test relay</b> below' : 'Connection lost — reconnecting…'); net(false); retry(); } } };
     ws.onerror = () => {};
   }
   function disconnect() {
