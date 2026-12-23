@@ -706,14 +706,15 @@ await check('Watercourses beyond the first page of a busy area are loaded', {}, 
   const total = 2300, cap = 1000, centre = [53.155, -113.965];
   let last = null;                                  // the final creek of the cell in the middle of the view
   await context.route('**/geospatial.alberta.ca/**', r => {
-    const u = new URL(r.request().url()), q = u.searchParams, [w, s, e, n] = q.get('geometry').split(',').map(Number), from = +(q.get('resultOffset') || 0);
-    const features = [];
+    const u = new URL(r.request().url()), q = u.searchParams, [w, s, e, n] = q.get('geometry').split(',').map(Number), at = +(q.get('resultOffset') || 0);
+    // Like the real service: without a sort order, pages repeat what was already sent
+    const from = q.has('orderByFields') ? at : 0, features = [];
     if (u.pathname.includes('/72/')) for (let i = from; i < Math.min(total, from + cap); i++) {
       const x = w + (e - w) * ((i % 50) + 0.5) / 50, y = s + (n - s) * (Math.floor(i / 50) + 0.5) / (total / 50);
       features.push({ type: 'Feature', id: `${w},${s},${i}`, properties: { NAME: i === total - 1 ? 'Last Creek' : '', FEATURE_TYPE: 'STR-PER' }, geometry: { type: 'LineString', coordinates: i === total - 1 ? [[w, centre[0]], [e, centre[0]]] : [[x, y], [x + 0.0004, y + 0.0004]] } });
     }
     if (features.length && from + cap >= total && w <= centre[1] && e >= centre[1] && s <= centre[0] && n >= centre[0]) last = from;
-    return r.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ type: 'FeatureCollection', features, properties: { exceededTransferLimit: from + cap < total && features.length > 0 } }) });
+    return r.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ type: 'FeatureCollection', features, properties: { exceededTransferLimit: at + cap < total && features.length > 0 } }) });
   });
   // One cell of the request grid fills the view
   await page.evaluate(() => { document.getElementById('bigBtn').click(); __testMap.fitBounds([[53.13, -113.99], [53.18, -113.94]], { animate: false }); window.__slopeWalk.AB_INFRA.setHydro(true); });
@@ -725,6 +726,20 @@ await check('Watercourses beyond the first page of a busy area are loaded', {}, 
   assert.equal(last, 2000, 'The last page was never requested');
   assert.match(r.text, /Last Creek/);
   assert.doesNotMatch(r.note, /partial/);
+});
+
+await check('A watercourse that crosses two request cells is drawn once', {}, async ({ page, context }) => {
+  let cells = 0;
+  await context.route('**/geospatial.alberta.ca/**', r => {
+    const u = new URL(r.request().url()), withId = /OBJECTID/.test(u.searchParams.get('outFields')), mine = u.pathname.includes('/72/');
+    if (mine) cells++;
+    const creek = { type: 'Feature', ...(withId && { id: 7 }), properties: { NAME: 'Long Creek', FEATURE_TYPE: 'STR-PER' }, geometry: { type: 'LineString', coordinates: [[-114.1, 53.13], [-113.8, 53.12]] } };
+    return r.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: JSON.stringify({ type: 'FeatureCollection', features: mine ? [creek] : [] }) });
+  });
+  await page.evaluate(() => { document.getElementById('bigBtn').click(); __testMap.setView([53.125, -114], 12, { animate: false }); window.__slopeWalk.AB_INFRA.setHydro(true); });
+  await page.waitForFunction(() => { const s = window.__slopeWalk.AB_INFRA.state; return !s.busy && s.hydroCount > 0; }, null, { timeout: 20000 });
+  assert.ok(cells > 1, 'The view must cover more than one cell');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.AB_INFRA.state.hydroCount), 1);
 });
 
 await check('When NRCan does not answer, only the first load waits for it', {}, async ({ page, context }) => {

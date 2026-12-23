@@ -261,9 +261,10 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
 
   async function fetchHydroCell(bbox, id) {
     const env = bbox.join(',');
-    const base = `${AB_HYDRO}/${id}/query?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=FEATURE_TYPE,NAME&returnGeometry=true&geometryPrecision=5&f=geojson`;
+    const base = `${AB_HYDRO}/${id}/query?where=1%3D1&geometry=${env}&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outSR=4326&outFields=OBJECTID,FEATURE_TYPE,NAME&orderByFields=OBJECTID&returnGeometry=true&geometryPrecision=5&f=geojson`;
     const lines = [], polys = [];
-    // The service caps each answer. Dense cells need more than one page.
+    // The service caps each answer. Dense cells need more than one page. Without a sort order its pages overlap
+    // and miss features. Without OBJECTID features have no id, and one that crosses a cell edge is drawn twice.
     const found = [];
     let trunc = false;
     for (let page = 0; page < 5; page++) {
