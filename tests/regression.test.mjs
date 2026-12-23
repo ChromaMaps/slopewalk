@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { packGeom, unpackGeom, validGeom, parseFlat, splitKml, SiteLine } from '../src/site-geom.js';
 
 const read = path => readFileSync(new URL('../'+path, import.meta.url), 'utf8');
 const html = read('index.html');
@@ -100,7 +101,7 @@ test('site save confirms the last edit, tolerates late restore, retries failed w
   };
   const api = fixture(section(sites,'  function serializeSites()', '  function syncStat(')+
     section(sites,'  async function restoreSaved()', '  function detectDelimiter('),
-    'saveSites,restoreSaved',{kv,sourceName:'fixture', getSITES:()=>list,
+    'saveSites,restoreSaved',{kv,packGeom,unpackGeom,validGeom,sourceName:'fixture', getSITES:()=>list,
       $:id=>id==='siteSaveStatus'?status:retry,toast(){},console:{warn(){}},
       addEventListener(){dirty=true},removeEventListener(){dirty=false}});
   const restoring = api.restoreSaved();
@@ -380,4 +381,20 @@ test('the 2D map falls back to the LiDAR file when browser storage never answers
   assert.equal(await storedOverview('a'), null);
   assert.equal(await storedOverview('b'), null);
   assert.equal(asked, 1);
+});
+
+test('long site lines keep every coordinate, and skip only vertices too small to see',() => {
+  assert.deepEqual([...parseFlat('\n -114.5,51.25,0  x,1 200,5 ,3 -114.25,51.5\t-114,52,')],[-114.5,51.25,-114.25,51.5,-114,52]);
+  const pts = Array.from({length:400},(_,i)=>[-114+i*1e-4,51+(i===200 ? .01 : 0)]);
+  const {text,big} = splitKml('<a><coordinates>'+pts.map(p=>p.join(',')).join(' ')+'</coordinates><coordinates>1,2</coordinates></a>');
+  assert.equal(text,'<a><coordinates>#0</coordinates><coordinates>1,2</coordinates></a>');
+  const g = new SiteLine('line',big[0].flat,big[0].rank);
+  assert.deepEqual(g.lonlat,pts);
+  g.project(p=>p,20);
+  assert.ok(g.rough.length < 10 && g.rough.some(p=>p[1]===51.01),'The bend must stay in the rough version');
+  assert.deepEqual(g.near([-114+100.5e-4,50.9,-114+102.5e-4,51.001]),[[100,103]]);
+  assert.deepEqual(unpackGeom(packGeom(g)).lonlat,pts);
+  assert.deepEqual(unpackGeom({type:'line',lonlat:pts}).lonlat,pts);
+  assert.equal(validGeom(unpackGeom({type:'line',lonlat:[...pts,[-114,95]]})),false);
+  assert.equal(validGeom(unpackGeom({type:'line',lonlat:[...pts,[-114,null]]})),false);
 });

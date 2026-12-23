@@ -2,6 +2,7 @@
 //  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
 import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
+import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=1';
 
 export function createSitesTool(ctx) {
   const {
@@ -42,7 +43,7 @@ export function createSitesTool(ctx) {
       folder: s.folder || '',
       color: s.color || '',
       kind: s.kind || 'point',
-      geoms: (s.geoms || []).map(g => ({ type: g.type, lonlat: g.lonlat })),
+      geoms: (s.geoms || []).map(packGeom),
     }));
   }
 
@@ -117,7 +118,6 @@ export function createSitesTool(ctx) {
     projectSites();
     markCoverage();
     syncStat();
-    renderSites();
     buildOverlay();
     if (refit) miniFit();
     else drawMini();
@@ -140,11 +140,9 @@ export function createSitesTool(ctx) {
           i, name: o.name || '(unnamed)', id: o.id || '', desc: o.desc || '',
           data: o.data || {}, folder: o.folder || '', color: o.color || '',
           kind: o.kind || (o.geoms && o.geoms[0] ? o.geoms[0].type : 'point'),
-          geoms: o.geoms || [],
-        })).filter(s => s.geoms.length && s.geoms[0].lonlat && s.geoms[0].lonlat.length);
-        if (list.length !== saved.items.length || list.some(s => s.geoms.some(g =>
-          !Array.isArray(g.lonlat) || !g.lonlat.length || g.lonlat.some(p => !Array.isArray(p) ||
-            !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || Math.abs(p[0]) > 180 || Math.abs(p[1]) > 90))))
+          geoms: (o.geoms || []).map(unpackGeom),
+        })).filter(s => s.geoms.length && (s.geoms[0]?.flat || s.geoms[0]?.lonlat)?.length);
+        if (list.length !== saved.items.length || list.some(s => s.geoms.some(g => !validGeom(g))))
           throw Error('Invalid saved site coordinates');
         if (list.length) {
           sourceName = saved.name || 'sites';
@@ -158,6 +156,8 @@ export function createSitesTool(ctx) {
           miniFit();
           sitesChanged();
           showStorage('Saved on this device');
+          // Long lines saved by an earlier version: store them again in the faster form
+          if (saved.items.some((o, i) => o.geoms.some((g, j) => !g.flat && list[i].geoms[j].flat))) saveSites();
           return true;
         }
       }
@@ -440,24 +440,14 @@ export function createSitesTool(ctx) {
       }
 
       // KML / KMZ
-      let text;
-      if (/\.kmz$/i.test(file.name)) {
-        const zip = await JSZip.loadAsync(file);
-        const kmls = Object.keys(zip.files).filter(n => /\.kml$/i.test(n));
-        if (!kmls.length) throw new Error('No .kml inside the KMZ.');
-        const main = kmls.find(n => /(^|\/)doc\.kml$/i.test(n)) || kmls[0];
-        text = await zip.file(main).async('string');
-      } else {
-        text = await file.text();
-      }
-      const prev = append ? [...getSITES()] : [];
-      parseKml(text, file.name);
-      if (append && prev.length) {
-        const merged = [...prev, ...getSITES()];
-        setSITES(merged);
+      const { text, big } = await readKml(file, JSZip);
+      if (append && getSITES().length) {
+        setSITES([...getSITES(), ...parseKml(text, file.name, big, true)]);
+        setSelected(null);
         sourceName = sourceName ? `${sourceName} + ${file.name}` : file.name;
         commitAll(true);
       } else {
+        parseKml(text, file.name, big);
         sourceName = file.name;
         syncStat(file.name);
         saveSites();

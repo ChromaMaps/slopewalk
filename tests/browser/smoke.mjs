@@ -478,6 +478,47 @@ await check('Tables load with columns in any order, from CSV and Excel', {}, asy
   assert.deepEqual(await load('c.xlsx', Buffer.from(book)), [['Toe & <crest>', -117.5, 50.25]]);
 });
 
+// A pipeline-sized file: 60 lines of 5,000 points. The page must stay usable while it loads.
+const LONG = Array.from({ length: 60 }, (_, k) => Array.from({ length: 5000 }, (_, i) =>
+  [+(-111.3 + 0.6 * i / 5000).toFixed(7), +(50.556 + k * 0.01 + 0.001 * Math.sin(i / 60)).toFixed(7)]));
+for (const how of ['worker', 'fallback']) await check(`Dropping a large KMZ keeps the page responsive and keeps every point (${how})`, {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page, 200);
+  await page.evaluate(how => { if (how === 'fallback') window.Worker = class { constructor() { throw Error('no worker'); } }; }, how);
+  const longest = await page.evaluate(async lines => {
+    const kml = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>' + lines.map((l, k) => `<Placemark><name>Line ${k}</name><LineString><coordinates>${l.map(p => p.join(',') + ',0').join(' ')}</coordinates></LineString></Placemark>`).join('') + '</Document></kml>';
+    const point = '<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><name>Lone point</name><Point><coordinates>-111,50.55</coordinates></Point></Placemark></kml>';
+    const dt = new DataTransfer(), zip = new JSZip(); zip.file('doc.kml', kml);
+    dt.items.add(new File([await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })], 'long.kmz')); dt.items.add(new File([point], 'point.kml'));
+    let last = performance.now(), worst = 0;
+    const id = setInterval(() => { const t = performance.now(); worst = Math.max(worst, t - last); last = t; }, 10);
+    document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    while (window.__slopeWalk.SITES.length !== lines.length + 1) await new Promise(r => setTimeout(r, 50));
+    await new Promise(r => setTimeout(r, 300)); clearInterval(id);
+    return worst;
+  }, LONG);
+  if (how === 'worker') assert.ok(longest < 1500, `The page froze for ${Math.round(longest)} ms`);
+  const lines = () => page.evaluate(() => window.__slopeWalk.SITES.filter(s => s.kind === 'line').map(s => s.geoms[0].lonlat));
+  assert.deepEqual(await lines(), LONG);
+  const drawn = await page.evaluate(() => { let n = 0; window.__slopeWalk.scene.traverse(o => { if (o.isLineSegments && o.geometry.attributes.color) n += o.geometry.attributes.position.count; }); return n; });
+  assert.ok(drawn > 50, 'The line is not drawn on the 3D ground');
+  await page.waitForFunction(() => /Saved/.test(document.getElementById('siteSaveStatus').textContent), null, { timeout: 20000 });
+  // Put the record back in the form that earlier versions saved, then reload
+  if (how === 'fallback') await page.evaluate(() => new Promise((done, fail) => {
+    const open = indexedDB.open('slopewalk'); open.onerror = fail;
+    open.onsuccess = () => {
+      const db = open.result, st = db.transaction('kv', 'readwrite').objectStore('kv'), get = st.get('sites_v1');
+      get.onsuccess = () => {
+        const r = get.result; r.items.forEach(s => { s.geoms = s.geoms.map(g => g.flat ? { type: g.type, lonlat: Array.from({ length: g.flat.length / 2 }, (_, i) => [g.flat[2 * i], g.flat[2 * i + 1]]) } : g); });
+        st.put(r, 'sites_v1').onsuccess = () => { db.close(); done(); };
+      };
+    };
+  }));
+  await page.reload();
+  await page.waitForFunction(() => window.__slopeWalk?.SITES?.length === 61, null, { timeout: 30000 });
+  assert.deepEqual(await lines(), LONG);
+});
+
 await check('Terrain exports as a GeoTIFF that reads back with the same heights', {}, async ({ page }) => {
   await app.openFiles(page);
   await app.loadArea(page, 200);

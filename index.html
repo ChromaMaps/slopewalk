@@ -543,7 +543,8 @@ import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=7';
 import { createAlbertaInfra } from './src/ab-infra.js?qa=7';
 import { createChg2D } from './src/chg2d.js';
-import { createSitesTool } from './src/sites.js?table=1';
+import { createSitesTool } from './src/sites.js?table=2';
+import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from './src/table.js';
 import { createConverter } from './src/convert.js';
 import { createPOV } from './src/pov.js';
@@ -1388,12 +1389,8 @@ async function handleDropSiteOrInstr(file, append) {
   }
   if ((isKmz || isKml) && typeof INSTR !== 'undefined') {
     try {
-      let kmlTxt = '';
-      if (isKmz) {
-        const zip = await JSZip.loadAsync(await file.arrayBuffer());
-        const entry = Object.values(zip.files).find(f => !f.dir && /\.kml$/i.test(f.name));
-        if (entry) kmlTxt = await entry.async('string');
-      } else kmlTxt = await file.text();
+      busy('Reading ' + file.name + '…'); await tick();
+      const { text: kmlTxt } = await readKml(file, JSZip);
       if (kmlTxt) {
         const doc = new DOMParser().parseFromString(kmlTxt, 'text/xml');
         const pms = [...doc.getElementsByTagNameNS('*', 'Placemark')];
@@ -1419,9 +1416,10 @@ async function handleDropSiteOrInstr(file, append) {
           nonInstrCount++;
         }
         if (instrRows.length) INSTR.build('name,longitude,latitude,type\n' + instrRows.join('\n'), file.name);
-        if (!nonInstrCount && instrRows.length) return;
+        if (!nonInstrCount && instrRows.length) { busy(null); return; }
       }
     } catch (_) {}
+    busy(null);
   }
   if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append });
   return loadKmz(file);
@@ -3203,7 +3201,8 @@ async function loadKmz(file) {
   if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file);
 }
 
-function parseKml(text, fname) {
+// `big` holds the long coordinate lists that readKml took out of the text; `hold` returns the sites without showing them.
+function parseKml(text, fname, big = [], hold = false) {
   const doc = new DOMParser().parseFromString(text, 'text/xml');
   if (doc.getElementsByTagName('parsererror').length) throw new Error('Not valid KML.');
   const kids = (el, tag) => [...el.children].filter(c => c.localName === tag);
@@ -3212,6 +3211,10 @@ function parseKml(text, fname) {
   const parseCoords = s => s.trim().split(/\s+/).map(p => p.split(','))
     .filter(a => a.length >= 2 && a[0] !== '' && a[1] !== '' && Math.abs(+a[0]) <= 180 && Math.abs(+a[1]) <= 90)
     .map(([lon,lat]) => [+lon,+lat]);
+  const geomOf = (type, s) => {
+    const ref = /^\s*#(\d+)\s*$/.exec(s), b = ref && big[+ref[1]];
+    return b ? (b.flat.length ? new SiteLine(type, b.flat, b.rank, b.merc) : { type, lonlat: [] }) : { type, lonlat: parseCoords(s) };
+  };
   const out = [];
   const pms = doc.getElementsByTagNameNS('*', 'Placemark');
   for (const pm of pms) {
@@ -3225,9 +3228,9 @@ function parseKml(text, fname) {
     for (let p = pm.parentElement; p; p = p.parentElement) if (p.localName === 'Folder') { folder = txt(p, 'name'); break; }
     const geoms = [];
     for (const g of pm.getElementsByTagNameNS('*', 'Point')) { const c = first(g, 'coordinates'); if (c) geoms.push({ type: 'point', lonlat: parseCoords(c.textContent) }); }
-    for (const g of pm.getElementsByTagNameNS('*', 'LineString')) { const c = first(g, 'coordinates'); if (c) geoms.push({ type: 'line', lonlat: parseCoords(c.textContent) }); }
-    for (const g of pm.getElementsByTagNameNS('*', 'Polygon')) { const ob = first(g, 'outerBoundaryIs') || g; const c = first(ob, 'coordinates'); if (c) geoms.push({ type: 'poly', lonlat: parseCoords(c.textContent) }); }
-    const keep = geoms.filter(g => g.lonlat.length);
+    for (const g of pm.getElementsByTagNameNS('*', 'LineString')) { const c = first(g, 'coordinates'); if (c) geoms.push(geomOf('line', c.textContent)); }
+    for (const g of pm.getElementsByTagNameNS('*', 'Polygon')) { const ob = first(g, 'outerBoundaryIs') || g; const c = first(ob, 'coordinates'); if (c) geoms.push(geomOf('poly', c.textContent)); }
+    const keep = geoms.filter(g => g.flat || g.lonlat.length);
     if (!keep.length) continue;
     const colRaw = data.color || data.Color || '';
     const color = /^#[0-9a-f]{6}$/i.test(colRaw) ? colRaw : '';
@@ -3235,6 +3238,7 @@ function parseKml(text, fname) {
     out.push({ i: out.length, name, id: idKey ? data[idKey] : '', desc, data, folder, color, kind: keep[0].type, geoms: keep });
   }
   if (!out.length) throw new Error('No placemarks with coordinates found.');
+  if (hold) return out;
   SITES = out; selected = null;
   projectSites();
   markCoverage();
@@ -3244,7 +3248,7 @@ function parseKml(text, fname) {
     $('kmzStat').innerHTML = `<b>${out.length}</b> features · ${nPts} sites · ${esc(fname)}`;
     $('clearKmz').classList.remove('hidden');
   }
-  renderSites(); buildOverlay(); miniFit();
+  buildOverlay(); miniFit();
   sitesChanged();
 }
 function setWorkCRS(code, quiet) {
@@ -3263,18 +3267,41 @@ function projectSites() {
   for (const s of SITES) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const g of s.geoms) {
+      if (g.flat) {
+        // Long line: its box comes from the rough version, grown by how far that may be off
+        g.project(p => f.forward(p));
+        for (const [x, y] of g.rough) { x0 = Math.min(x0, x - g.tol); x1 = Math.max(x1, x + g.tol); y0 = Math.min(y0, y - g.tol); y1 = Math.max(y1, y + g.tol); }
+        continue;
+      }
       g.pts = g.lonlat.map(p => f.forward(p));
       for (const [x, y] of g.pts) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
     }
     const g0 = s.geoms[0];
     if (g0.type === 'point') [s.E, s.N] = g0.pts[0];
-    else if (g0.type === 'line') [s.E, s.N] = g0.pts[Math.floor(g0.pts.length / 2)];
+    else if (g0.type === 'line') [s.E, s.N] = g0.flat ? f.forward(g0.at(Math.floor(g0.count / 2))) : g0.pts[Math.floor(g0.pts.length / 2)];
     else { s.E = g0.pts.reduce((a, p) => a + p[0], 0) / g0.pts.length; s.N = g0.pts.reduce((a, p) => a + p[1], 0) / g0.pts.length; }
     s.box = [x0, y0, x1, y1];
   }
 }
+// Does a long line cross a LiDAR tile? Walk its rough version, checking each 1 km square of the tile index once.
+function lineCovered(pts) {
+  const b = INDEX.bounds, empty = new Set();
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[i + 1] || p;
+    if (Math.max(p[0], q[0]) < b.x0 || Math.min(p[0], q[0]) > b.x1 || Math.max(p[1], q[1]) < b.y0 || Math.min(p[1], q[1]) > b.y1) continue;
+    const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 50));
+    for (let k = 0; k < n; k++) {
+      const E = p[0] + (q[0] - p[0]) * k / n, N = p[1] + (q[1] - p[1]) * k / n;
+      const e = Math.floor(E / 1000), m = Math.floor(N / 1000), key = e + ',' + m;
+      if (empty.has(key)) continue;
+      if (covered(E, N)) return true;
+      if (!tilesIn(e * 1000 - 1, m * 1000 - 1, e * 1000 + 1001, m * 1000 + 1001).length) empty.add(key);
+    }
+  }
+  return false;
+}
 function markCoverage() {
-  for (const s of SITES) s.covered = INDEX ? (covered(s.E, s.N) || s.geoms.some(g => g.pts.some(p => covered(p[0], p[1])))) : null;
+  for (const s of SITES) s.covered = INDEX ? (covered(s.E, s.N) || s.geoms.some(g => g.flat ? lineCovered(g.rough) : g.pts.some(p => covered(p[0], p[1])))) : null;
   renderSites();
 }
 
@@ -3334,12 +3361,37 @@ function clearOverlay() {
     o.traverse(x => { if (x.geometry) x.geometry.dispose(); if (x.material) x.material.dispose(); if (x.isCSS2DObject) x.element.remove(); });
   }
 }
-function drapedPoints(pts, closed) {
+// Lon/lat box around a box in the working coordinates (its edges are slightly curved in lon/lat)
+function geoBox(x0, y0, x1, y1) {
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) {
+    const [lat, lon] = ll(x0 + (x1 - x0) * i / 4, y0 + (y1 - y0) * j / 4);
+    a = Math.min(a, lon); c = Math.max(c, lon); b = Math.min(b, lat); d = Math.max(d, lat);
+  }
+  const px = (c - a) * 0.02 + 1e-5, py = (d - b) * 0.02 + 1e-5;
+  return [a - px, b - py, c + px, d + py];
+}
+// Where the ground can have a height: the loaded area, plus the chunks around it when streaming
+function groundBox() {
+  const m = typeof STREAM !== 'undefined' && STREAM.active ? 6000 : 0;
+  return [T.x0 - m, T.y0 - m, T.x1 + m, T.y1 + m];
+}
+function drapedPoints(pts, closed, box) {
   const out = [], step = Math.max(2, T.cell * 2);
   const P = closed && (pts[0][0] !== pts.at(-1)[0] || pts[0][1] !== pts.at(-1)[1]) ? [...pts, pts[0]] : pts;
   for (let i = 0; i < P.length - 1; i++) {
     const [a, b] = [P[i], P[i + 1]], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / step));
-    for (let k = 0; k < n; k++) {
+    // Only the part of the segment over the ground needs heights
+    let t0 = 0, t1 = 1;
+    for (const ax of [0, 1]) {
+      const d = b[ax] - a[ax], lo = box[ax] - a[ax], hi = box[ax + 2] - a[ax];
+      if (!d) { if (lo > 0 || hi < 0) t1 = -1; }
+      else { t0 = Math.max(t0, Math.min(lo / d, hi / d)); t1 = Math.min(t1, Math.max(lo / d, hi / d)); }
+    }
+    if (t0 > t1) { if (out.at(-1) !== null) out.push(null); continue; }
+    const k0 = Math.max(0, Math.floor(t0 * n)), k1 = Math.min(n, Math.ceil(t1 * n) + 1);
+    if (k0 > 0) out.push(null);
+    for (let k = k0; k < k1; k++) {
       const t = k / n, E = a[0] + (b[0] - a[0]) * t, N = a[1] + (b[1] - a[1]) * t, z = heightAt(E, N);
       out.push(isFinite(z) ? toWorld(E, N, z + 0.15 + (T.meshStep || T.cell) * 0.15) : null);
     }
@@ -3389,7 +3441,7 @@ function buildOverlay() {
   kick();
   if (!T || !SITES.length || document.body.classList.contains('mp-guest')) return;
   const span = Math.max(T.x1 - T.x0, T.y1 - T.y0), pinH = Math.max(6, span / 60);
-  const pins = [], lineRuns = [];
+  const pins = [], lineRuns = [], box = groundBox(), geo = geoBox(...box);
   let vertexCount = 0;
   for (const s of SITES) {
     for (const g of s.geoms) {
@@ -3403,7 +3455,9 @@ function buildOverlay() {
         overlay.add(lbl);
       } else {
         const color = new THREE.Color(s.color || (g.type === 'line' ? 0xe8603c : 0x4fd1c5));
-        for (const run of drapedPoints(g.pts,g.type === 'poly')) {
+        // Long line: only the stretches near the loaded ground
+        const parts = !g.flat ? [g.pts] : g.type === 'poly' ? (g.near(geo).length ? [g.pts] : []) : g.near(geo).map(([a,b]) => g.slice(a,b));
+        for (const pts of parts) for (const run of drapedPoints(pts,g.type === 'poly',box)) {
           lineRuns.push({run,color});
           vertexCount += run.length;
         }
@@ -3530,18 +3584,20 @@ function drawCoverage() {
   if (segs.length) covLayer.addLayer(L.polyline(segs, { color: '#4fd1c5', weight: 1.5, opacity: 0.9, interactive: false }));
 }
 
+let lineLayer = null;
 function drawSitesOnMap() {
+  lineLayer ||= siteLayers(L);
   siteLayer.clearLayers();
   for (const s of SITES) {
     const sel = selected === s;
     const tipTxt = esc(s.name) + (s.folder ? ` <span style="opacity:.65">· ${esc(s.folder)}</span>` : '') + '<br><span style="opacity:.6;font-size:10px">Click to go · Right-click to edit</span>';
     for (const g of s.geoms) {
       if (g.type === 'point') continue;
-      const lls = g.pts.map(p => ll(p[0], p[1]));
       const baseC = s.color || (g.type === 'line' ? '#e8603c' : '#4fd1c5');
-      const lyr = g.type === 'line'
-        ? L.polyline(lls, { color: sel ? '#e0a43a' : baseC, weight: sel ? 4 : 3 })
-        : L.polygon(lls, { color: sel ? '#e0a43a' : baseC, weight: 2, fillOpacity: 0.12 });
+      const look = g.type === 'line'
+        ? { color: sel ? '#e0a43a' : baseC, weight: sel ? 4 : 3 }
+        : { color: sel ? '#e0a43a' : baseC, weight: 2, fillOpacity: 0.12 };
+      const lyr = g.flat ? lineLayer(g, look) : (g.type === 'line' ? L.polyline : L.polygon)(g.lonlat.map(([lon, lat]) => [lat, lon]), look);
       lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
         .on('click', ev => { L.DomEvent.stop(ev); goSite(s); })
         .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
@@ -5755,7 +5811,13 @@ const AREA = (() => {
     const m = 300, inBox = s => s.box && s.box[2] >= t.x0 - m && s.box[0] <= t.x1 + m && s.box[3] >= t.y0 - m && s.box[1] <= t.y1 + m;
     const pick = SITES.filter(inBox);
     if (!pick.length) return '';
+    const near = geoBox(t.x0 - m, t.y0 - m, t.x1 + m, t.y1 + m);
     const geom = g => {
+      // Long line: send only the stretches near the area
+      if (g.flat && g.type === 'line') {
+        const runs = g.near(near).map(([a, b]) => ({ type: 'line', lonlat: Array.from({ length: b - a + 1 }, (_, i) => g.at(a + i)) }));
+        return runs.length > 1 ? `<MultiGeometry>${runs.map(geom).join('')}</MultiGeometry>` : runs.length ? geom(runs[0]) : '';
+      }
       const c = g.lonlat.map(([lo, la]) => `${lo.toFixed(7)},${la.toFixed(7)},0`).join(' ');
       return g.type === 'point' ? `<Point><coordinates>${c}</coordinates></Point>`
            : g.type === 'line' ? `<LineString><coordinates>${c}</coordinates></LineString>`
@@ -5764,6 +5826,7 @@ const AREA = (() => {
     const folders = new Map();
     for (const s of pick) {
       const g = s.geoms.length > 1 ? `<MultiGeometry>${s.geoms.map(geom).join('')}</MultiGeometry>` : geom(s.geoms[0]);
+      if (!g) continue;
       const pm = `<Placemark><name>${xml(s.name)}</name>${s.id ? `<ExtendedData><Data name="SiteID"><value>${xml(s.id)}</value></Data></ExtendedData>` : ''}${g}</Placemark>`;
       (folders.get(s.folder || '') || folders.set(s.folder || '', []).get(s.folder || '')).push(pm);
     }
