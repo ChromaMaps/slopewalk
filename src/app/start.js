@@ -1,4 +1,4 @@
-import 'sw/shapes';   // keeps the start-up order: this file runs right after shapes.js
+import 'sw/package';   // keeps the start-up order: this file runs right after package.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { createConverter } from '../convert.js?v=5';

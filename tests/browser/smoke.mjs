@@ -1112,6 +1112,37 @@ await check('Crop: a layer keeps what is inside a polygon, Delete and Escape wor
   await page.mouse.click(...await px(500, 420)); assert.ok(await page.locator('#mapAct').isVisible());
 });
 
+await check('Package: LiDAR inside a polygon, sites and photos go into one file, and dropping it on a new visit brings them back', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const at = (x, y) => page.evaluate(([e, n]) => { const [a, b] = window.__slopeWalk.ll(e, n); return `${b},${a}`; }, [AREA.x0 + x, AREA.y0 + y]);
+  const ring = [await at(400, 400), await at(600, 400), await at(600, 600), await at(400, 600), await at(400, 400)].join(' ');
+  const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Inner</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark><Placemark><name>In</name><Point><coordinates>${await at(500, 500)}</coordinates></Point></Placemark><Placemark><name>Far</name><Point><coordinates>${await at(900, 900)}</coordinates></Point></Placemark></Document></kml>`;
+  await page.setInputFiles('#kmzIn', { name: 'made-up.kml', mimeType: 'application/xml', buffer: Buffer.from(kml) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  await page.evaluate(async () => {
+    delete window.showSaveFilePicker; const c = document.createElement('canvas'); c.width = 80; c.height = 60; c.getContext('2d').fillRect(0, 0, 40, 60);
+    const f = new File([await new Promise(r => c.toBlob(r, 'image/jpeg'))], 'a.jpg', { type: 'image/jpeg', lastModified: 1e12 }); f._path = 'Trip/2025/North/a.jpg'; const P = window.__slopeWalk.PHOTOS; await P.loadFiles([f]); await P.moveTo(P.list[0], ...window.__slopeWalk.ll(window.__slopeWalk.T.cx, window.__slopeWalk.T.cy));
+  });
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  await page.locator('#layers [data-k^="n:ep_"]').first().click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Save as package' }).click();
+  await page.fill('#pkName', 'Made: up'); await page.selectOption('#pkArea', { label: 'Inside “Inner”' });
+  const [d] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]); assert.equal(d.suggestedFilename(), 'Made_ up.slopewalk');
+  const { readFile } = await import('node:fs/promises'), bytes = await readFile(await d.path());
+  assert.equal(await page.locator('#packDlg').count(), 0);
+  const ground = p => p.evaluate(async ([E, N]) => { const s = window.__slopeWalk; await s.loadArea(E, N, 60); return [s.T.H.length, [...s.T.H].filter(Number.isFinite).reduce((a, b) => a + b, 0)]; }, [AREA.x0 + 500, AREA.y0 + 500]), before = await ground(page);
+  // A new visit: nothing is saved in this browser
+  const next = await app.open(); const p = next.page;
+  const drop = b64 => p.evaluate(t => { const b = Uint8Array.from(atob(t), c => c.charCodeAt(0)), x = new DataTransfer(); x.items.add(new File([b], 'Made up.slopewalk', { lastModified: 5 })); dispatchEvent(new DragEvent('drop', { dataTransfer: x, bubbles: true, cancelable: true })); }, b64);
+  const said = t => p.waitForFunction(x => document.getElementById('toast').textContent.includes(x), t);
+  await drop(bytes.subarray(0, bytes.length - 90).toString('base64')); await said('it is not complete');
+  await drop(bytes.toString('base64')); await said('Opened Made up.slopewalk: 1 LiDAR layer, 1 sites layer, 1 photo');
+  assert.deepEqual(await p.evaluate(() => window.__slopeWalk.SITES.map(s => s.name).sort()), ['In', 'Inner']);
+  const ph = await p.evaluate(() => { const r = window.__slopeWalk.PHOTOS.list[0]; return [r.name, r.year, r.site, r.hand, Number.isFinite(r.lat)]; }); assert.deepEqual(ph, ['a.jpg', '2025', 'North', true, true]);
+  assert.deepEqual(await ground(p), before, 'The ground is exactly the same');
+  const b = await p.evaluate(() => window.__slopeWalk.EPOCHS.list[0].index.bounds); assert.ok(b.x1 - b.x0 < 215 && b.y1 - b.y0 < 215, 'Only the LiDAR around the polygon is in the file');
+  await drop(bytes.toString('base64')); await said('already open'); assert.equal(await p.evaluate(() => window.__slopeWalk.SITES.length), 2);
+  assert.deepEqual(next.errors, []); await next.context.close();
+});
+
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });

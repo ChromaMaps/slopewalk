@@ -6,6 +6,7 @@ import { CHG, applyColour } from 'sw/change';
 import { setWorkCRS, markCoverage } from 'sw/sites-3d';
 import { utm, drawCoverage, drawMini, miniFit, toggleBig } from 'sw/map';
 import { CHG2D, LMAP } from 'sw/controls-ui';
+import { PACK } from 'sw/package';
 
 // ======================================================================
 //  TILE INDEX (folder)
@@ -48,7 +49,7 @@ function workerPool(url, size) {
       return new Promise((res, rej) => { const id = ++n; jobs.set(id, { res, rej, k }); load[k] = (load[k] || 0) + 1; pool[k].postMessage({ id, ...message }); });
     } catch (e) { fail(); return Promise.reject(e); }
   }
-  return { ask, get ok() { return ok; } };
+  return { ask, size, get ok() { return ok; } };
 }
 // Decodes one image of a GeoTIFF in a worker, or here if that fails
 const TIFF_POOL = workerPool('./src/tiff-worker.js?v=1', TILE_CONCURRENCY);
@@ -204,6 +205,9 @@ const EPOCHS = (() => {
     return ep;
   }
 
+  // One more set in the list, without changing what is shown
+  function add(entries, label) { const ep = { id: nextId++, label, year: parseYear(label), entries, index: null, dirHandle: null }; list.push(ep); return ep; }
+
   async function activatePrimary(ep, reloadTerrain = true) {
     if (!ep) return;
     const prevT = T ? { center: proj4('EPSG:' + T.epsg, 'EPSG:4326', [T.cx,T.cy]).reverse(), r: T.radius } : null;
@@ -326,7 +330,7 @@ const EPOCHS = (() => {
   }
 
   return {
-    list, byId, registerPrimary, registerCompare, activatePrimary, setPair, remove, restore, rename,
+    list, byId, add, registerPrimary, registerCompare, activatePrimary, setPair, remove, restore, rename,
     get primaryId() { return primaryId; },
     get compareId() { return compareId; },
   };
@@ -379,17 +383,17 @@ async function openDirHandle(dir) {
   kv.set('dir', dir);
   $('reopen').classList.add('hidden');
 }
-// offer to reopen the last folder
+// offer to reopen the last folder or package
 (async () => {
   const dir = await kv.get('dir');
-  if (dir && dir.kind === 'directory') {
+  if (dir && (dir.kind === 'directory' || dir.kind === 'file')) {
     const b = $('reopen'); b.textContent = `Reopen “${dir.name}”`; b.classList.remove('hidden');
     b.onclick = async () => {
       try {
         if ((await dir.queryPermission({ mode: 'read' })) !== 'granted' &&
             (await dir.requestPermission({ mode: 'read' })) !== 'granted') return;
-        await openDirHandle(dir);
-      } catch (err) { busy(null); toast('Could not reopen folder: ' + err.message, 7000); }
+        if (dir.kind === 'file') await PACK.open(await dir.getFile(), dir); else await openDirHandle(dir);
+      } catch (err) { busy(null); toast(`Could not reopen “${dir.name}”: ` + (err.name === 'NotFoundError' ? 'it was moved or deleted' : err.message), 7000); }
     };
   }
 })();
@@ -399,5 +403,5 @@ export function set_INDEX(v) { return INDEX = v; }
 
 export {
   INDEX, DEM_RE, walkHandle, runPool, readRastersFast, LIDAR_FILES, readHeader, elevationCrs, withPrj, prjCodes,
-  nameOfFiles, verifiedHeaders, indexEntries, EPOCHS, tilesIn, covered, openDirHandle
+  nameOfFiles, workerPool, verifiedHeaders, indexEntries, EPOCHS, tilesIn, covered, openDirHandle
 };

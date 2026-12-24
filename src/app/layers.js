@@ -14,6 +14,7 @@ import { PHOTOS } from 'sw/photos';
 import { CONVERT } from 'sw/start';
 import { ATTR } from 'sw/attr';
 import { SHAPES } from 'sw/shapes';
+import { PACK } from 'sw/package';
 
 // ======================================================================
 //  LAYERS: the panel on the left, like Google Earth or Global Mapper. Hidden until the Layers button in the bar is
@@ -33,11 +34,11 @@ const LAYERS = (() => {
     <div id="lyList"></div><div id="lyUndo" class="hidden" role="status"><span></span><button type="button">Undo</button></div><section id="lySel" aria-label="Selected layer"></section>`;
   document.body.appendChild(el);
   $('lyRe').appendChild($('reopen'));                        // "Reopen last folder" shows itself when the browser needs a click
-  const ADD = [['openFolder', 'LiDAR folder'], ['openFiles', 'LiDAR files'], ['openKmz', 'Sites: KMZ, CSV or Excel'], ['phOpen', 'Photo folder'], ['inLoad', 'Instruments CSV']];
+  const ADD = [['pack', 'SlopeWalk package'], ['openFolder', 'LiDAR folder'], ['openFiles', 'LiDAR files'], ['openKmz', 'Sites: KMZ, CSV or Excel'], ['phOpen', 'Photo folder'], ['inLoad', 'Instruments CSV']];
   $('lyMenu').innerHTML = ADD.map(([id, t]) => `<button type="button" data-go="${id}">${t}</button>`).join('') + '<p>Or drop files anywhere. They stay on your device.</p>';
   const menu = v => { $('lyMenu').classList.toggle('hidden', !v); $('lyAdd').setAttribute('aria-expanded', v); };
   $('lyAdd').onclick = e => { e.currentTarget.blur(); menu($('lyMenu').classList.contains('hidden')); };
-  $('lyMenu').onclick = e => { const b = e.target.closest('[data-go]'); if (b) { menu(false); const id = b.dataset.go; $(id === 'openKmz' && SITES.length ? 'appendSiteBtn' : id).click(); } };   // more sites are added to what is there
+  $('lyMenu').onclick = e => { const b = e.target.closest('[data-go]'); if (b) { menu(false); const id = b.dataset.go; if (id === 'pack') return PACK.pick(); $(id === 'openKmz' && SITES.length ? 'appendSiteBtn' : id).click(); } };   // more sites are added to what is there
   addEventListener('pointerdown', e => { if (!e.target.closest('#lyMenu,#lyAdd')) menu(false); });
   addEventListener('keydown', e => {                          // Esc closes the menu, and only the menu
     if (e.key === 'Escape' && !$('lyMenu').classList.contains('hidden')) { menu(false); e.preventDefault(); e.stopImmediatePropagation(); }
@@ -268,6 +269,7 @@ const LAYERS = (() => {
     if (id === 'pins') return [{ t: 'KMZ, Google Earth', go: () => $('pinKmz').click() }, { t: 'Report CSV', go: () => $('pinCsv').click() }];
     const vec = isSites(id), out = (vec ? VEC : RAS).map(([fmt, t]) => ({ t, off: !vec && !T, go: () => save(id, fmt) }));
     if (fold(id)) return out;
+    if (id.startsWith('ep_')) out.unshift({ t: 'SlopeWalk package', go: () => PACK.ask(+id.slice(3)) }, { hr: 1 });
     if (!vec) out.unshift({ note: T ? 'The loaded area' : 'Load an area first' });
     return [...out, { hr: 1 }, { t: vec ? 'More options' : 'More options and other files', go: () => vec ? CONVERT.open('sites', scope(id)) : CONVERT.open(T ? 'area' : 'file') }];
   }
@@ -415,6 +417,7 @@ else if (id.startsWith('ep_')) {
     if (id === 'contours') m.push({ t: 'Every', sub: () => radio(cont, v => change(cont, v)) });
     if (id === 'outside') m.push({ t: 'Show', sub: () => radio(bg, v => change(bg, v)) });
     if (can.color) m.push({ hr: 1 }, { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([k, t]) => ({ t, go: () => SHAPES.start(k, id.slice(2)) })) }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id.slice(2)) });
+    if (id.startsWith('ep_')) m.push({ hr: 1 }, { t: 'Save as package', go: () => PACK.ask(+id.slice(3)) });
     if (can.formats) m.push({ hr: 1 }, { t: 'Export', sub: () => formats(id) });
     if (can.rm) m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
     return m[0]?.hr ? m.slice(1) : m;

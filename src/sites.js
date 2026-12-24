@@ -807,6 +807,23 @@ export function createSitesTool(ctx) {
     setSITES(list); setSelected(null);
     renderSites(); commitAll(false);
   }
+  // ---- in and out of a .slopewalk package: plain lists of coordinates, exact ----
+  const plainSite = s => ({ name: s.name || '(unnamed)', id: s.id || '', desc: s.desc || '', data: s.data || {}, folder: s.folder || '', color: s.color || '', kind: s.kind || 'point',
+    geoms: s.geoms.map(g => ({ type: g.type, lonlat: g.flat ? Array.from({ length: g.count }, (_, i) => g.at(i)) : g.lonlat, ...(g.holes?.length && { holes: g.holes }) })) });
+  const pack = keep => SETS.map(k => ({ name: k.name, color: k.color, fade: k.fade, hide: k.hide, off: [...k.off], items: getSITES().filter(s => s.set === k.id && keep(s)).map(plainSite) })).filter(k => k.items.length);
+  function unpack(sets) {                                      // returns how many layers were new
+    const fresh = [];
+    for (const k of sets) {
+      if (!Array.isArray(k.items)) throw Error('its sites are damaged');
+      const same = SETS.some(x => { const mine = getSITES().filter(s => s.set === x.id); return mine.length === k.items.length && JSON.stringify(mine.map(plainSite)) === JSON.stringify(k.items); }); if (same) continue;
+      const items = k.items.map(o => ({ ...plainSite(o), geoms: o.geoms.map(unpackGeom) })); if (items.some(s => !s.geoms.length || s.geoms.some(g => !validGeom(g)))) throw Error('its sites are damaged');
+      fresh.push([k, items]);
+    }
+    if (!fresh.length) return 0;
+    closeEditor(); setSITES([...getSITES(), ...fresh.flatMap(f => f[1])]); setSelected(null);
+    for (const [k, items] of fresh.reverse()) { const set = addSet(String(k.name || 'Sites'), items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1 }); set.hide = !!k.hide; for (const f of k.off || []) set.off.add(String(f)); }
+    commitAll(false); return fresh.length;
+  }
   // A layer got another name, colour, place or see-through: show it everywhere and save
   function changed() { syncStat(); renderSites(); buildOverlay(); drawMini(); saveSites(); }
 
@@ -840,6 +857,7 @@ export function createSitesTool(ctx) {
     consumeClick: () => performance.now() < ignoreClickUntil,
     replaceAll,
     changed,
+    pack, unpack,
     renamed: () => { renderSites(); buildOverlay(); saveSoon(); },
     moved: () => commitAll(false),
     toPlane: (lat, lon) => utm(lat, lon),

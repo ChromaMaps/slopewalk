@@ -960,6 +960,18 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   #csvMapDlg .cmWest{display:flex;align-items:center;gap:6px;color:#eef2f4}
   #convDlg{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(6,10,14,.55);backdrop-filter:blur(6px)}
   #convDlg .card{width:min(500px,calc(100vw - 24px));max-height:88vh;overflow:auto;padding:16px 18px;border-radius:16px;background:rgba(14,20,25,.96);border:1px solid rgba(255,255,255,.18);color:#eef2f4;font:13px/1.45 system-ui;box-shadow:0 30px 70px -20px #000}
+  /* save as package */
+  #packDlg{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(6,10,14,.55);backdrop-filter:blur(6px)}
+  #packDlg .card{width:min(500px,calc(100vw - 24px));max-height:88vh;overflow:auto;box-sizing:border-box;padding:18px 20px;border-radius:18px;background:rgba(20,28,34,.94);border:1px solid rgba(255,255,255,.18);color:#eef2f4;font:13.5px/1.45 inherit;font-family:inherit;box-shadow:0 30px 70px -20px #000}
+  #packDlg .hd{display:flex;justify-content:space-between;align-items:center;font-size:16px} #packDlg p{margin:4px 0 14px;color:#b9c5cc}
+  #packDlg .hd button{border:0;background:none;color:#cfd8dd;font-size:15px;min-width:32px;min-height:32px;border-radius:9px;cursor:pointer} #packDlg .hd button:hover{background:rgba(255,255,255,.1)}
+  #packDlg .pkForm{display:grid;grid-template-columns:72px minmax(0,1fr);gap:11px 12px;align-items:center;font-size:13.5px} #packDlg .pkForm>span{align-self:start;padding-top:7px} #packDlg .pkForm>:is(label,span){color:#b9c5cc}
+  #packDlg :is(input[type=text],select){width:100%;box-sizing:border-box;min-height:36px;padding:0 11px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(8,13,17,.6);color:#fff;font:inherit} #packDlg select option{background:#141c22}
+  #packDlg .pkList{max-height:190px;overflow:auto;border-radius:10px;border:1px solid rgba(255,255,255,.12)} #packDlg .pkRow{display:flex;align-items:center;gap:9px;min-height:35px;padding:0 11px;cursor:pointer}
+  #packDlg .pkRow+.pkRow{border-top:1px solid rgba(255,255,255,.08)} #packDlg .pkRow span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #packDlg .pkRow small{color:#aebbc3;font-size:12px} #packDlg input[type=checkbox]{accent-color:#4fd1c5;width:16px;height:16px;margin:0}
+  #packDlg .pkBar{height:5px;margin-top:16px;border-radius:9px;background:rgba(255,255,255,.12);overflow:hidden} #packDlg .pkBar.hidden{display:none} #packDlg .pkBar i{display:block;height:100%;width:0;background:#4fd1c5;transition:width .2s}
+  #packDlg .ft{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-top:16px} #packDlg .stat{flex:1;font-size:12.5px;color:#b9c5cc;margin:0}
+  #packDlg .ft button{min-height:36px;padding:0 20px;border-radius:11px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#eef2f4;font:inherit;cursor:pointer} #packDlg .ft button.pri{background:#4fd1c5;border-color:#4fd1c5;color:#0d1418;font-weight:600} #packDlg button:disabled{opacity:.45}
   #convDlg .hd{display:flex;justify-content:space-between;align-items:center;font-size:15px}
   #convDlg .cmGrid{display:grid;grid-template-columns:100px minmax(0,1fr);gap:9px 12px;align-items:center;margin:14px 0 10px}
   #convDlg .cmGrid label{color:#aebbc3}

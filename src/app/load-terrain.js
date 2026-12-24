@@ -25,6 +25,7 @@ import { WATER } from 'sw/water';
 import { PHOTOS, PHOTO_RE } from 'sw/photos';
 import { INSTR } from 'sw/instruments';
 import { CHG2D, AB_INFRA, SITES_UI } from 'sw/controls-ui';
+import { PACK } from 'sw/package';
 import { RADIO } from 'sw/start';
 
 // ======================================================================
@@ -363,7 +364,7 @@ addEventListener('drop', async e => {
 
   // 1) Check for dropped directories first (modern FileSystemDirectoryHandle, with webkitGetAsEntry fallback)
   const dirHandles = [];
-  const webkitDirs = [];
+  const webkitDirs = [], packs = new Map();                    // packages: file name → handle, so that it can be reopened later
   if (items.length) {
     for (const it of items) {
       if (it.kind !== 'file') continue;
@@ -371,6 +372,7 @@ addEventListener('drop', async e => {
         try {
           const h = await it.getAsFileSystemHandle();
           if (h && h.kind === 'directory') { dirHandles.push(h); continue; }
+          if (h && PACK.RE.test(h.name)) packs.set(h.name, h);
         } catch (_) {}
       }
       if (typeof it.webkitGetAsEntry === 'function') {
@@ -435,6 +437,7 @@ addEventListener('drop', async e => {
   }
   if (dirHandles.length || webkitDirs.length) return;
 
+  for (const f of plainFiles) if (PACK.RE.test(f.name)) await PACK.open(f, packs.get(f.name));
   // 2) Dropped individual/multiple files: KMZ/KML/CSV, GeoTIFFs (1st = Primary, 2nd = auto Change Detection), or JPEGs
   const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv|xls[xm]?)$/i.test(f.name));
   if (siteFiles.length) {

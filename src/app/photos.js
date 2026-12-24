@@ -121,7 +121,7 @@ const PHOTOS = (() => {
         let x = null; try { x = await exif(f); } catch (err) {}
         if (run !== linkGen) return;
         const r = { id: ++nextId, file: f, name: f.name, alt: NaN, dir: NaN, date: '', orient: 1, ...x };
-        if (!located(r) || (r.lat === 0 && r.lon === 0)) { r.lat = r.lon = NaN; if (spots[key]) { [r.lat, r.lon] = spots[key]; r.alt = NaN; r.hand = true; } }
+        if (!located(r) || (r.lat === 0 && r.lon === 0)) { r.lat = r.lon = NaN; if (f._at) spots[key] ||= f._at; if (spots[key]) { [r.lat, r.lon] = spots[key]; r.alt = NaN; r.hand = true; } }
         added.push(Object.assign(r, where(f, r))); if (++n % 25 === 0) $('phStat').textContent = `Reading… ${n} of ${files.length}`;
       });
     } finally { reading--; }
