@@ -12,6 +12,7 @@ import { INDEX, EPOCHS } from 'sw/tiles';
 import { INSTR } from 'sw/instruments';
 import { PHOTOS } from 'sw/photos';
 import { CONVERT } from 'sw/start';
+import { ATTR } from 'sw/attr';
 
 // ======================================================================
 //  LAYERS: the panel on the left, like Google Earth or Global Mapper. Hidden until the Layers button in the bar is
@@ -163,7 +164,7 @@ const LAYERS = (() => {
     selSig = s;
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);
     const isL = !!r.src, can = able(r), acts = [];
-    if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
+    if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
     if (can.formats) acts.push(act('export', 'Export')); if (can.rm) acts.push(act('rm', 'Remove'));
     const pick = (from, id, label) => `<label class="lyF"><span>${label}</span><select id="${id}">${[...from.options].map(o => `<option value="${o.value}"${o.value === from.value ? ' selected' : ''}>${esc(o.textContent)}</option>`).join('')}</select></label>`;
     box.innerHTML = `<div class="lyHd"><b title="${esc(r.name)}">${esc(sel === 'ground' ? 'Ground colour' : r.name)}</b><span>${r.eye === undefined ? '' : r.eye ? 'Showing' : 'Hidden'}</span></div>` +
@@ -208,6 +209,7 @@ const LAYERS = (() => {
     else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo
       if (photoOf(id) && sel === id && e.timeStamp - clicked < 450) run(id, 'show');
       sel = id; clicked = e.timeStamp;
+      if (isSites(id) && ATTR.follow(...(fold(id) ? parts(id) : [id.slice(2), null]))) live = true;      // an open table shows the layer you pick
     }
     else if (k.startsWith('e:')) { const r = groups().flatMap(g => g[1]).find(x => x.id === id); if (r) setEye(id, !r.eye); }
     else if (k.startsWith('s:')) { const x = SITES[+id]; if (siteHidden(x)) { setEye('k:' + x.set, true); hideFolder(x.set, x.folder || '', false); } goSite(x); }
@@ -229,7 +231,7 @@ const LAYERS = (() => {
   const photosOf = id => PHOTOS.list.filter(p => id === 'photos' || id === 'y:' + p.year && PHOTOS.located(p) || id === 'h:' + p.grp || id === 'p:' + p.id);
   function able(r) {
     const id = r.id, s = r.src, ph = photoOf(id), at = isPhotos(id) && photosOf(id).some(PHOTOS.located), k = SETS.indexOf(setOfRow(id));
-    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, use: !!s?.use, name: isSites(id) || id.startsWith('ep_'),
+    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, table: isSites(id), use: !!s?.use, name: isSites(id) || id.startsWith('ep_'),
       show: !!ph, here: !!ph && !PHOTOS.located(ph), off: !!ph?.hand, up: k > 0, down: k >= 0 && k < SETS.length - 1, color: k >= 0,
       formats: isSites(id) || id === 'pins' || !!s && main(r), rm: s ? !!s.rm : id === 'instr' || id === 'pins' || isSites(id) || isPhotos(id) };
   }
@@ -237,6 +239,7 @@ const LAYERS = (() => {
     const ph = photoOf(id);
     if (a === 'zoom' && isSites(id)) LAYOUT.layers.fit(sitesOf(id).flatMap(s => [ll(s.box[0], s.box[1]), ll(s.box[2], s.box[3])]));
     else if (a === 'zoom' && isPhotos(id)) LAYOUT.layers.fit(photosOf(id).filter(PHOTOS.located).map(p => [p.lat, p.lon]));
+    else if (a === 'table') openTable(id);
     else if (a === 'show') PHOTOS.open(PHOTOS.list.indexOf(ph));
     else if (a === 'here') placeHere(ph);
     else if (a === 'off') { PHOTOS.moveTo(ph, null); reveal(ph); }
@@ -246,6 +249,7 @@ const LAYERS = (() => {
     else LAYOUT.layers.act(id, a);
     setTimeout(() => paint(true), 0);
   }
+  function openTable(id) { ATTR.show(...(fold(id) ? parts(id) : [id.slice(2), null])); }
   function paintSet(k, c) { k.color = c; SITES_UI.changed(); selSig = ''; paint(true); }
   function moveSet(id, to) { const k = SETS.find(x => x.id === id); SETS.splice(SETS.indexOf(k), 1); SETS.splice(to, 0, k); SITES_UI.changed(); paint(true); }
   function placeHere(p) {                                      // the middle of what you are looking at
@@ -264,11 +268,11 @@ const LAYERS = (() => {
     return [...out, { hr: 1 }, { t: vec ? 'More options' : 'More options and other files', go: () => vec ? CONVERT.open('sites', scope(id)) : CONVERT.open(T ? 'area' : 'file') }];
   }
   const scope = id => ({ list: sitesOf(id), name: fold(id) ? parts(id)[1] || 'No folder' : setOfRow(id).name });
-  async function save(id, fmt) {
-    const vec = isSites(id);
+  async function save(id, fmt, some) {                         // some: { list, name }, a part of the sites
+    const vec = !!some || isSites(id);
     busy('Exporting…'); await tick();
     try {
-      const made = await CONVERT.run({ what: vec ? 'sites' : 'area', fmt, epsg: vec ? +WORK_EPSG : +T.epsg || +WORK_EPSG, cell: 0, ...(vec && scope(id)) });
+      const made = await CONVERT.run({ what: vec ? 'sites' : 'area', fmt, epsg: vec ? +WORK_EPSG : +T.epsg || +WORK_EPSG, cell: 0, ...(vec && (some || scope(id))) });
       toast(made.length > 2 ? `Saved ${made.length} files` : 'Saved ' + made.join(', '), 2600);
     } catch (e) { console.error(e); toast('Could not export: ' + e.message, 6000); }
     finally { busy(null); }
@@ -283,15 +287,16 @@ const LAYERS = (() => {
   }
   async function takeBack() { const u = undo; offer(); if (u) { await u(); toast('Put back', 1200); paint(true); } }
   undoEl.lastChild.onclick = e => { e.currentTarget.blur(); takeBack(); };
-  function dropSites(gone, what, id) {
+  function dropSites(gone, what, id) { offer(what, takeOut(gone, id)); }
+  function takeOut(gone, id = '') {                            // removes sites and returns the way back
     const was = SITES, sets = [...SETS], out = new Set(gone), [k, f] = fold(id) ? parts(id) : [], off = k && SETS.find(x => x.id === k)?.off, hid = off?.delete(f);
     SITES_UI.replaceAll(was.filter(s => !out.has(s)));
-    offer(what, () => {                                       // back in their old places, next to anything added or removed since
+    return () => {                                            // back in their old places, next to anything added or removed since
       const now = new Set(SITES), old = new Set(was), need = new Set(gone.map(s => s.set));
       sets.forEach((x, i) => { if (need.has(x.id)) putSet(x, i); });
       if (hid) off.add(f);
       SITES_UI.replaceAll([...was.filter(s => out.has(s) || now.has(s)), ...SITES.filter(s => !old.has(s))]);
-    });
+    };
   }
   async function remove(id) {
     const r = rowOf(id); if (!r || !able(r).rm) return;
@@ -395,6 +400,7 @@ else if (id.startsWith('ep_')) {
     if (can.zoom) m.push({ t: 'Go to', go: () => run(id, 'zoom') });
     if (can.here) m.push({ t: 'Place in view', go: () => run(id, 'here') });
     if (can.off) m.push({ t: 'Take off the map', go: () => run(id, 'off') });
+    if (can.table) m.push({ t: 'Attribute table', go: () => run(id, 'table') });
     if (can.list) m.push({ t: 'Open list', go: () => run(id, 'list') });
     if (can.use) m.push({ t: 'Use as main', go: () => run(id, 'use') });
     if (can.name) m.push({ t: 'Rename', key: 'F2', go: () => rename(id) });
@@ -480,7 +486,8 @@ else if (id.startsWith('ep_')) {
   }
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
   setInterval(() => { if (open && !document.hidden) paint(); }, 500);
-  return { get open() { return open; }, toggle, frame, compare, add: () => menu(true),
+  return { get open() { return open; }, toggle, frame, compare, add: () => menu(true), menu: popup, takeOut,
+    exportMenu: (some, at, note) => popup([...(note ? [{ note }] : []), ...VEC.map(([fmt, t]) => ({ t, go: () => save('', fmt, some) }))], at, true),
     get target() { return !open ? '' : sel.startsWith('k:') ? sel.slice(2) : fold(sel) ? parts(sel)[0] : ''; } };       // the layer new sites go to
 })();
 

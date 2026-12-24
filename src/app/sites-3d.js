@@ -9,6 +9,7 @@ import { loadPublicArea, loadArea, heightAt, toWorld } from 'sw/load-terrain';
 import { dropCPU } from 'sw/terrain-mesh';
 import { frameOn } from 'sw/change';
 import { LAYERS } from 'sw/layers';
+import { ATTR } from 'sw/attr';
 import { LAYOUT } from 'sw/layout';
 import { ll, utm, drawMini, miniFit, toggleBig, sitesChangedOnMap } from 'sw/map';
 import { setMode } from 'sw/view';
@@ -21,6 +22,9 @@ import { AB_INFRA, ID3D, SITES_UI } from 'sw/controls-ui';
 // ======================================================================
 let SITES = [];
 let selected = null;
+const PICKED = new Set();                                      // rows selected in the attribute table
+const sitePicked = s => s === selected || PICKED.has(s);
+function pickSites(list) { if (!list.length && !PICKED.size) return; PICKED.clear(); for (const s of list) PICKED.add(s); if (list.length) selected = null; lightSites(); kick(); sitesChangedOnMap(); }
 
 // Every file of sites is a layer of its own: { id, name, color, fade, hide, off }. A site knows its layer by s.set. The first
 // layer in the list is on top on the map. off holds the names of hidden folders. (Used by the Layers panel and src/sites.js.)
@@ -275,10 +279,10 @@ function drapedPoints(pts, closed, box) {
 }
 function makeLabel(s) {
   const el = document.createElement('div');
-  el.className = 'lbl' + (s.kind !== 'point' ? ' ' + s.kind : '') + (selected === s ? ' sel' : '');
+  el.className = 'lbl' + (s.kind !== 'point' ? ' ' + s.kind : '') + (sitePicked(s) ? ' sel' : '');
   el.textContent = s.name;
   if (siteColor(s)) el.style.borderColor = siteColor(s);
-  el.onclick = e => { e.stopPropagation(); if (ID3D.armed) ID3D.site(s, e.clientX, e.clientY); else goSite(s); };
+  el.onclick = e => { e.stopPropagation(); if (ID3D.armed) ID3D.site(s, e.clientX, e.clientY); else if (!ATTR.take(s, e)) goSite(s); };
   const o = new CSS2DObject(el); o.userData.site = s; o.userData.set = s.set;
   return o;
 }
@@ -286,7 +290,7 @@ function makeLabel(s) {
 function updatePinColors(pins) {
   const color = new THREE.Color();
   pins.userData.pinSites.forEach((s,i) => {
-    pins.setColorAt(i, color.set(s === selected ? 0xe0a43a : (siteColor(s) || 0x3aa0e0)));
+    pins.setColorAt(i, color.set(sitePicked(s) ? 0xe0a43a : (siteColor(s) || 0x3aa0e0)));
   });
   pins.instanceColor.needsUpdate = true;
 }
@@ -370,12 +374,15 @@ function buildOverlay() {
   overlay.scale.y = vex;
 }
 function updateLabelSel() {
-  overlay.traverse(o => {
-    if (o.isCSS2DObject) o.element.classList.toggle('sel', o.userData.site === selected);
-    if (o.isInstancedMesh && o.userData.pinSites) updatePinColors(o);
-  });
+  lightSites();
   kick();
   drawMini();
+}
+function lightSites() {
+  overlay.traverse(o => {
+    if (o.isCSS2DObject) o.element.classList.toggle('sel', sitePicked(o.userData.site));
+    if (o.isInstancedMesh && o.userData.pinSites) updatePinColors(o);
+  });
 }
 
 // Other files change these through a setter: an import is read-only.
@@ -384,5 +391,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, groupSites, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
+  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, pickSites, groupSites, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
 };

@@ -1013,6 +1013,25 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   .lyCols{display:flex;gap:5px} #lySel .lyCols button{width:20px;min-height:20px;height:20px;padding:0;border-radius:50%;background:var(--c);border:2px solid rgba(255,255,255,.16);box-shadow:none} #lySel .lyCols button.on{border-color:#fff}
   .lyPh{display:flex;align-items:center;gap:12px} .lyPh img{flex:none;width:84px;height:84px;border-radius:12px;background:rgba(255,255,255,.06)} .lyPh p{margin:0;font-size:12.5px;color:#c7d3da}
   .lyCtx button>i{flex:none;width:14px;height:14px;border-radius:50%}
+  /* attribute table */
+  #attr{position:fixed;z-index:24;left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;border-radius:20px;overflow:hidden;color:#e9eef1;font:13px/1.35 system-ui,Segoe UI,Roboto,sans-serif;background:rgba(14,19,23,.84);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 50px -24px #000c}
+  body.bigmap #attr{z-index:601} body.lyOpen:not(.presenter):not(.mp-guest) #attr{left:344px} #attr.hidden,body.presenter #attr,body.mp-guest #attr{display:none}
+  .atSize{position:absolute;left:0;right:0;top:0;height:7px;cursor:ns-resize;z-index:3}
+  .atTop{display:flex;align-items:center;gap:8px;padding:10px 12px 9px 16px;flex:none} .atTop b{font-size:14.5px;font-weight:600;color:#fff;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .atTop .atN{flex:1 0 auto;color:#b7c4cc;font-variant-numeric:tabular-nums;white-space:nowrap} .atTop .atB{display:flex;gap:6px;flex:none} .atTop .atB:not(:has(button:not([hidden]))){display:none}
+  #atQ{width:190px;min-width:90px;flex:0 1 190px;height:32px;padding:0 13px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.28);color:#fff;font:inherit} #atQ::placeholder{color:#aebbc3}
+  .atTop button{height:32px;padding:0 13px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(180deg,#36424a,#28323a);color:#eef2f4;font:500 12.5px system-ui,Segoe UI,Roboto,sans-serif;white-space:nowrap;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)} .atTop button[hidden]{display:none}
+  .atTop button:hover{background:linear-gradient(180deg,#44525b,#323e46)} .atTop button:focus-visible,#atQ:focus-visible{outline:2px solid rgba(255,255,255,.6);outline-offset:1px} .atTop .atX{width:32px;padding:0;flex:none}
+  .atG{flex:1;min-height:0;overflow:auto;outline:0;border-top:1px solid rgba(255,255,255,.1);scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent;user-select:none}
+  .atH{position:sticky;top:0;z-index:2;display:flex;height:32px;min-width:100%;background:#1b242a;color:#c3ced5;font-weight:600} .atR{position:relative;min-width:100%}
+  .atC{position:relative;flex:none;box-sizing:border-box;height:32px;line-height:32px;padding:0 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .atH .atC{display:flex;gap:6px;cursor:pointer} .atH .atC span{overflow:hidden;text-overflow:ellipsis} .atH em{font-style:normal;font-size:9px;color:#4fd1c5} .atH .atC i{position:absolute;right:0;top:6px;bottom:6px;width:7px;cursor:col-resize;border-right:1px solid rgba(255,255,255,.18)}
+  .atC.num{position:sticky;left:0;z-index:1;background:#1b242a;color:#93a2ab;text-align:right;cursor:default}
+  .atL{position:absolute;left:0;display:flex;min-width:100%;height:32px;border-bottom:1px solid rgba(255,255,255,.06);box-sizing:border-box} .atL:hover{background:rgba(255,255,255,.05)} .atL.sel{background:rgba(79,209,197,.17)} .atL.sel .num{background:#1f3f42;color:#d8f3f0} .atL.off{color:#93a2ab}
+  .atC.ro{color:#a9b7bf} .atG:focus .atC.act,.atG:focus-within .atC.act{box-shadow:inset 0 0 0 2px #4fd1c5} .atC.act{box-shadow:inset 0 0 0 1px rgba(79,209,197,.6)}
+  .atE,#atNew{box-sizing:border-box;width:calc(100% + 16px);height:28px;margin:2px -8px;padding:0 8px;border:0;border-radius:4px;outline:2px solid #4fd1c5;background:#0c1215;color:#fff;font:inherit;user-select:text;display:block} .atNone{margin:12px 16px;color:#aebbc3}
+  body.atOpen #help{display:none!important} body.atOpen :is(#read,#info,#lidScale,#profBox,#m2d,#mapAct,#feed,#map .leaflet-bottom){margin-bottom:var(--at)}
+  @media(max-width:900px){body.lyOpen:not(.presenter):not(.mp-guest) #attr{left:324px} .atTop [data-b=go]{display:none}} @media(max-width:1200px){.atTop [data-b=row],.atTop .atN{display:none}}
   .lyNote{margin:0;font-size:12.5px;color:#aebbc3}
   #lyNew{flex:1;min-width:0;height:28px;margin:3px 8px 3px 30px;padding:0 10px;border-radius:9px;border:1px solid #4fd1c5;background:rgba(0,0,0,.4);color:#fff;font:inherit}
   #lyUndo{display:flex;align-items:center;gap:10px;margin:0 10px 10px;padding:6px 6px 6px 13px;border-radius:14px;background:rgba(0,0,0,.36);border:1px solid rgba(255,255,255,.12)} #lyUndo.hidden{display:none}

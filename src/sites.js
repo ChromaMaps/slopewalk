@@ -96,6 +96,10 @@ export function createSitesTool(ctx) {
     return flushSites();
   }
 
+  // Edits that follow each other quickly are written once, after a short pause. Leaving the page meanwhile asks first.
+  let soon = 0;
+  function saveSoon() { revision++; addEventListener('beforeunload', warnOnExit); showStorage('Saving sites…'); clearTimeout(soon); soon = setTimeout(flushSites, 700); }
+
   function syncStat() {
     const list = getSITES();
     const nPts = list.filter(s => s.kind === 'point').length;
@@ -829,12 +833,16 @@ export function createSitesTool(ctx) {
     exporter: { list: getSITES, job: exportJob },
     restoreSaved,
     saveSites,
+    saveSoon,
     syncStat,
     onMapClick,
     cancelModes: () => { stopPlace(); stopMove(); },
     consumeClick: () => performance.now() < ignoreClickUntil,
     replaceAll,
     changed,
+    moved: () => commitAll(false),
+    toPlane: (lat, lon) => utm(lat, lon),
+    get rev() { return revision; },
     get busy() { return placing || !!movingSite; },
     get editing() { return !!cur; },
   };

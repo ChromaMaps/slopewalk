@@ -7,7 +7,8 @@ import { INDEX, tilesIn } from 'sw/tiles';
 import { loadPublicArea, loading, loadArea } from 'sw/load-terrain';
 import { CHG, applyColour } from 'sw/change';
 import { LAYERS } from 'sw/layers';
-import { SITES, selected, renderSites, goSite, siteHidden, siteColor, groupSites, SETS } from 'sw/sites-3d';
+import { ATTR } from 'sw/attr';
+import { SITES, renderSites, goSite, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
@@ -108,7 +109,7 @@ function siteShape(g, look) {
 // A click on a feature on the map goes there, or shows its details while Identify is on
 function siteClick(ev, s) {
   L.DomEvent.stop(ev);
-  if (AB_INFRA.identifyArmed) identifyOnMap(ev.latlng); else goSite(s);
+  if (AB_INFRA.identifyArmed) identifyOnMap(ev.latlng); else if (!ATTR.take(s, ev.originalEvent)) goSite(s);
 }
 function identifyOnMap(at) {
   const [E, N] = utm(at.lat, at.lng);
@@ -120,13 +121,14 @@ function sitesChangedOnMap() { sitesStale = true; if (document.body.classList.co
 function flushSitesOnMap() { if (sitesStale) drawSitesOnMap(); }
 // Room to leave at the top left when fitting something in view: the bars, and the Layers panel when it is open
 function mapPad() { const p = $('layers'); return [p && p.offsetWidth ? p.offsetLeft + p.offsetWidth + 14 : 24, 68]; }
+function mapPadEnd() { const p = $('attr'); return [24, p && p.offsetHeight ? p.offsetHeight + 24 : 24]; }                    // and at the bottom: the attribute table
 function drawSitesOnMap() {
   sitesStale = false;
   siteLayer.clearLayers();
   const bySet = groupSites();
   for (const k of [...SETS].reverse()) for (const s of bySet.get(k.id) || []) {           // the top layer is drawn last
     if (siteHidden(s)) continue;
-    const sel = selected === s, a = sel ? 1 : k.fade;
+    const sel = sitePicked(s), a = sel ? 1 : k.fade;
     const tipTxt = () => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : 'Click to go'} · Right-click to edit</span>`;
     for (const g of s.geoms) {
       if (g.type === 'point') continue;
@@ -171,7 +173,7 @@ function miniFit(instant = true) {
   const b = L.latLngBounds([]);
   if (INDEX) { const x = INDEX.bounds; b.extend(ll(x.x0, x.y0)); b.extend(ll(x.x1, x.y1)); }
   for (const s of SITES) { b.extend(ll(s.box[0], s.box[1])); b.extend(ll(s.box[2], s.box[3])); }
-  if (b.isValid()) map.fitBounds(b, { paddingTopLeft: mapPad(), paddingBottomRight: [24, 24], animate: !instant });
+  if (b.isValid()) map.fitBounds(b, { paddingTopLeft: mapPad(), paddingBottomRight: mapPadEnd(), animate: !instant });
 }
 function showLoadedOnMap() {
   if (!T) return;
@@ -477,6 +479,6 @@ $('loadHere').onclick = () => {
 export function set_toggleBig(v) { return toggleBig = v; }
 
 export {
-  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, flushSitesOnMap, mapPad, miniFit, showLoadedOnMap, PIN, toggleBig,
+  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, toggleBig,
   updateCamMarker, parseGo, flyToLL
 };

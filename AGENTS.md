@@ -35,6 +35,7 @@ When you finish, update the command center as `HANDOFF.md` describes. Never comm
 | Day and night, water, rain, snow | `sky.js`, `water.js`, `weather.js` |
 | Top bar and its panels | `layout.js` |
 | Layers panel on the left | `layers.js` (phones: `layout.js`) |
+| Attribute table of a sites layer | `attr.js` |
 | Pins, photos, tape, walks, instruments | `pins.js`, `photos.js`, `tape-walks.js`, `instruments.js` |
 | 2D map | `map2d.js` |
 | Field work animations | `sim.js` |

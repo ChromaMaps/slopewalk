@@ -960,6 +960,45 @@ await check('Settings has no intro buttons, and the helicopter and fly mode are 
   assert.ok(v[0] > 230 && v[0] < 270 && v[1] > 550 && v[1] < 650, v.map(Math.round).join(' and ') + ' km/h');
 });
 
+await check('Attribute table: sort, edit with Undo, move a point, columns, rows, filtered export, and edits survive a reload', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const text = await page.evaluate(([x, y]) => ['Name,Latitude,Longitude,Priority,Visits', ...[['Site 10', 480, 500, 'High', 12], ['Site 2', 520, 500, 'Low', 3], ['Site 1', 500, 520, '', 100]].map(([n, e, m, p, v]) => [n, ...window.__slopeWalk.ll(x + e, y + m), p, v].join(','))].join('\n'), [AREA.x0, AREA.y0]);
+  await page.setInputFiles('#kmzIn', { name: 'visits.csv', mimeType: 'text/csv', buffer: Buffer.from(text) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  await page.click('#layers [data-k="n:k:a1"]'); await page.click('#lySel [data-a=table]');
+  const heads = () => page.evaluate(() => [...document.querySelectorAll('#attr .atH [data-c] span')].map(e => e.textContent)), H = await heads();
+  const column = async t => page.evaluate(c => [...document.querySelectorAll(`#attr .atL [data-c="${c}"]`)].map(e => e.textContent), (await heads()).indexOf(t));
+  const cell = (r, t) => page.locator(`#attr .atL[data-r="${r}"] [data-c="${H.indexOf(t)}"]`), head = t => page.locator(`#attr .atH [data-c="${H.indexOf(t)}"]`);
+  const site = (n, k) => page.evaluate(([n, k]) => { const s = window.__slopeWalk.SITES.find(s => s.name === n); return k in s ? s[k] : s.data[k]; }, [n, k]);
+  const type = async (r, t, v) => { await cell(r, t).dblclick(); await page.keyboard.press('Control+a'); await page.keyboard.type(v); await page.keyboard.press('Enter'); };
+  await head('Visits').click(); assert.deepEqual(await column('Visits'), ['3', '12', '100'], 'Numbers sort as numbers');
+  await head('Priority').click(); assert.equal((await column('Priority')).at(-1), '', 'Empty cells stay last');
+  await head('Priority').click(); assert.equal((await column('Priority')).at(-1), ''); await head('Priority').click();
+  assert.deepEqual(await column('Name'), ['Site 10', 'Site 2', 'Site 1'], 'A third click gives the order of the file');
+  await type(1, 'Priority', 'Urgent'); assert.equal(await site('Site 2', 'Priority'), 'Urgent');
+  await page.keyboard.press('Control+z'); assert.equal(await site('Site 2', 'Priority'), 'Low');
+  await type(1, 'Priority', 'Urgent');
+  const E = await site('Site 2', 'E'), N = await site('Site 2', 'N');
+  await type(1, 'Easting', String(E + 5));
+  assert.ok(Math.abs(await site('Site 2', 'E') - E - 5) < .02 && Math.abs(await site('Site 2', 'N') - N) < .02, 'A new easting moves the point east only');
+  await type(1, 'Latitude', 'nonsense'); assert.ok(Math.abs(await site('Site 2', 'N') - N) < .02, 'A position that makes no sense is refused');
+  await cell(0, 'Name').click(); await cell(2, 'Name').click({ modifiers: ['Shift'] });
+  await page.waitForFunction(() => document.querySelectorAll('.lbl.sel').length === 3);
+  await cell(2, 'Name').click(); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
+  await page.keyboard.press('Control+z'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3); assert.deepEqual(await column('Name'), ['Site 10', 'Site 2', 'Site 1']);
+  await page.click('#attr [data-b=col]'); await page.keyboard.type('Status'); await page.keyboard.press('Enter');
+  assert.ok((await heads()).includes('Status'));
+  await page.fill('#atQ', 'urgent'); assert.deepEqual(await column('Name'), ['Site 2']);
+  await page.click('#attr [data-b=out]');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.locator('.lyCtx button', { hasText: 'CSV' }).click()]), out = readFileSync(await d.path(), 'utf8').trim().split(/\r?\n/);
+  assert.equal(out.length, 2); assert.match(out[0], /Status/); assert.match(out[1], /Urgent/);
+  await page.waitForFunction(() => document.getElementById('siteSaveStatus').textContent === 'Saved on this device');
+  await page.reload(); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  assert.equal(await site('Site 2', 'Priority'), 'Urgent'); assert.ok(Math.abs(await site('Site 2', 'E') - E - 5) < .02);
+});
+
 await check('Layers panel: each sites file is a layer with its own colour, see-through and place, and survives a reload', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   const ll = (x, y) => page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n).join(','), [AREA.x0 + x, AREA.y0 + y]);

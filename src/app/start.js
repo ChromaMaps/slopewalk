@@ -1,4 +1,4 @@
-import 'sw/layers';   // keeps the start-up order: this file runs right after layers.js
+import 'sw/attr';   // keeps the start-up order: this file runs right after attr.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { createConverter } from '../convert.js?v=5';

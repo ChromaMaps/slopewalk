@@ -5,7 +5,7 @@ import { ensure3DMesh } from 'sw/load-terrain';
 import { SUN, renderLegend } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
 import { SITES, siteHidden, siteColor } from 'sw/sites-3d';
-import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, toggleBig, set_toggleBig, updateCamMarker, flushSitesOnMap, mapPad } from 'sw/map';
+import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, toggleBig, set_toggleBig, updateCamMarker, flushSitesOnMap, mapPad, mapPadEnd } from 'sw/map';
 import { set_placeSun, set_toggleMore, sunChanged, setMode, set_setMode } from 'sw/view';
 import { driveKind, truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -176,7 +176,7 @@ const LAYOUT = (() => {
     setTimeout(() => {
       map.invalidateSize(false);
       const b = L.latLngBounds(pts);
-      if (b.isValid()) map.fitBounds(b, { paddingTopLeft: mapPad(), paddingBottomRight: [24, 24], maxZoom: 16 });
+      if (b.isValid()) map.fitBounds(b, { paddingTopLeft: mapPad(), paddingBottomRight: mapPadEnd(), maxZoom: 16 });
     }, 60);
   };
   const clearPrimaryLidar = () => {
