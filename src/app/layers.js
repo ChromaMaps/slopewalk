@@ -13,6 +13,7 @@ import { INSTR } from 'sw/instruments';
 import { PHOTOS } from 'sw/photos';
 import { CONVERT } from 'sw/start';
 import { ATTR } from 'sw/attr';
+import { SHAPES } from 'sw/shapes';
 
 // ======================================================================
 //  LAYERS: the panel on the left, like Google Earth or Global Mapper. Hidden until the Layers button in the bar is
@@ -413,6 +414,7 @@ else if (id.startsWith('ep_')) {
     if (id === 'ground') m.push({ t: 'Colour by', sub: () => radio(base, v => change(base, v)) });
     if (id === 'contours') m.push({ t: 'Every', sub: () => radio(cont, v => change(cont, v)) });
     if (id === 'outside') m.push({ t: 'Show', sub: () => radio(bg, v => change(bg, v)) });
+    if (can.color) m.push({ hr: 1 }, { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([k, t]) => ({ t, go: () => SHAPES.start(k, id.slice(2)) })) }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id.slice(2)) });
     if (can.formats) m.push({ hr: 1 }, { t: 'Export', sub: () => formats(id) });
     if (can.rm) m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
     return m[0]?.hr ? m.slice(1) : m;

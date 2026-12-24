@@ -552,6 +552,16 @@
   #mapNav .nbtn:hover:not(:disabled){background:rgba(255,255,255,.13)}
   #mapNav .nbtn.on{background:#4fd1c5;color:#0d1418;border-color:#4fd1c5;font-weight:600}
   #mapNav .nbtn:disabled{opacity:.35;cursor:default}
+  /* draw, split, combine, crop */
+  #mapHead:has(#shapes.on) .areaBox{display:none} #mapHead #shapes{padding:6px;align-items:flex-start}
+  #shapes button{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#e6ecef;font:13px/1 inherit;font-family:inherit;cursor:pointer;white-space:nowrap}
+  #shapes button:hover:not(:disabled){background:rgba(255,255,255,.13)} #shapes button:disabled{opacity:.38;cursor:default}
+  #shapes button.on{background:#4fd1c5;border-color:#4fd1c5;color:#0d1418;font-weight:600} #shapes .hidden{display:none}
+  #shapes .shBar{display:flex;flex-wrap:wrap;gap:5px;align-items:center;max-width:680px} #shapes .shBar.hidden{display:none}
+  #shapes .shBar i{width:1px;height:18px;margin:0 4px;background:rgba(255,255,255,.16)}
+  #shapes .shHint{width:0;min-width:calc(100% - 12px);margin:1px 6px 2px;font-size:12.5px;line-height:1.35;color:#c4cfd6}
+  .shDraw,.shDraw .leaflet-interactive{cursor:crosshair!important} .shDraw .leaflet-tooltip-pane{display:none}
+  html:not(.phone) body.bigmap:has(#shapes.on) #fpanel{top:222px}
   #lidTools{display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(16,22,27,.84);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.12);align-self:center}
   body:not(.lidarMap) #lidTools{display:none!important}
   body.lidarMap #loadHere{display:none!important}

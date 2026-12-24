@@ -1071,6 +1071,47 @@ await check('Layers panel: a long list stays quick, with a short list in Sites a
   assert.deepEqual(list, [300, '4,700 more. Search to find them.']);
 });
 
+await check('Draw: a polygon and a line on the 2D map, split, combine and Undo, kept after a reload', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); await page.waitForTimeout(400);
+  const list = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => [s.name, s.kind, s.geoms.length].join(' '))), tool = t => page.click(`#shapes [data-t="${t}"]`), { width, height } = page.viewportSize(), X = Math.round(width / 2), Y = Math.round(height / 2);
+  const path = async pts => { for (const [x, y] of pts) { await page.mouse.click(X + x, Y + y); await page.waitForTimeout(320); } await page.keyboard.press('Enter'); await page.waitForTimeout(250); };
+  await page.click('#shOpen'); await tool('area'); await path([[0, 0], [120, 0], [120, 90], [0, 90]]);
+  assert.deepEqual(await list(), ['Polygon 1 poly 1']);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'seName'); await page.keyboard.type('Slide');
+  await tool('split'); await path([[-20, 40], [140, 50]]); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2, null, { timeout: 5000 }); assert.deepEqual(await list(), ['Slide 1 poly 1', 'Slide 2 poly 1']);
+  await tool('combine'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 1); assert.deepEqual(await list(), ['Slide poly 1']);
+  await page.keyboard.press('Control+z'); assert.equal((await list()).length, 2); await page.keyboard.press('Control+z'); assert.deepEqual(await list(), ['Slide poly 1']);
+  await tool('line'); await path([[-150, 0], [-100, 40]]); await page.keyboard.press('Tab');
+  // A line that starts on the end of another one touches it, so the two combine into one
+  await tool('line'); await path([[-98, 43], [-60, -20]]);
+  const ends = await page.evaluate(() => window.__slopeWalk.SITES.slice(1).map(s => s.geoms[0].lonlat)); assert.deepEqual(ends[1][0], ends[0][1], 'It snaps to the corner that is there');
+  await tool('done'); assert.ok(await page.locator('#shOpen').isVisible());
+  await page.waitForFunction(() => document.getElementById('siteSaveStatus').textContent === 'Saved on this device');
+  await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 3); assert.deepEqual(await list(), ['Slide poly 1', 'Line 1 line 1', 'Line 2 line 1']);
+});
+
+await check('Crop: a layer keeps what is inside a polygon, Delete and Escape work, and a click still places the pin when Draw is closed', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const at = (x, y) => page.evaluate(([e, n]) => { const [a, b] = window.__slopeWalk.ll(e, n); return `${b},${a}`; }, [AREA.x0 + x, AREA.y0 + y]), pt = async (n, x, y) => `<Placemark><name>${n}</name><Point><coordinates>${await at(x, y)}</coordinates></Point></Placemark>`;
+  const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${await pt('In', 500, 500)}${await pt('Out', 900, 500)}<Placemark><name>Long</name><LineString><coordinates>${await at(100, 520)} ${await at(900, 520)}</coordinates></LineString></Placemark></Document></kml>`;
+  await page.setInputFiles('#kmzIn', { name: 'made-up.kml', mimeType: 'application/xml', buffer: Buffer.from(kml) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  const names = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => s.name).join()), px = (x, y) => page.evaluate(([e, n]) => { const m = window.__slopeWalk.map, p = m.latLngToContainerPoint(window.__slopeWalk.ll(e, n)), r = m.getContainer().getBoundingClientRect(); return [p.x + r.x, p.y + r.y]; }, [AREA.x0 + x, AREA.y0 + y]);
+  await page.waitForTimeout(500);
+  await page.click('#layers [data-k^="n:k:"]', { button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Crop to a polygon' }).click();
+  for (const [x, y] of [[400, 400], [600, 400], [600, 600], [400, 600]]) { await page.mouse.click(...await px(x, y)); await page.waitForTimeout(320); }
+  await page.keyboard.press('Enter'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
+  assert.equal(await names(), 'In,Long'); const w = await page.evaluate(() => { const b = window.__slopeWalk.SITES[1].box; return b[2] - b[0]; }); assert.ok(Math.abs(w - 200) < 6, `The line is cut at the polygon: ${w} m`);
+  await page.keyboard.press('Control+z'); assert.equal(await names(), 'In,Out,Long');
+  await page.mouse.click(...await px(500, 500)); assert.match(await page.locator('.shHint').textContent(), /“In” is selected/);
+  await page.keyboard.press('Delete'); assert.equal(await names(), 'Out,Long'); await page.keyboard.press('Control+z'); assert.equal(await names(), 'In,Out,Long');
+  await page.click('#shapes [data-t="line"]'); await page.keyboard.press('Escape'); assert.ok(await page.locator('.shBar').isVisible(), 'Escape puts the tool away first');
+  await page.keyboard.press('Escape'); assert.ok(!await page.locator('.shBar').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap')));
+  await page.mouse.click(...await px(500, 420)); assert.ok(await page.locator('#mapAct').isVisible());
+});
+
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });

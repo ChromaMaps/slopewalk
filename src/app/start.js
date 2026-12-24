@@ -1,4 +1,4 @@
-import 'sw/attr';   // keeps the start-up order: this file runs right after attr.js
+import 'sw/shapes';   // keeps the start-up order: this file runs right after shapes.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { createConverter } from '../convert.js?v=5';
@@ -103,6 +103,6 @@ const CONVERT = createConverter({
   },
 });
 $('convSites').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); CONVERT.open('sites'); };
-window.__slopeWalk = { CONVERT, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
+window.__slopeWalk = { CONVERT, map, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get SITES() { return SITES; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 
 export { HEADTRACK, MIRRORS, SLING, RADIO, CONVERT };

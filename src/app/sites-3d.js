@@ -418,5 +418,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, pickSites, groupSites, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
+  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
 };

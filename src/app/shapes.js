@@ -1,0 +1,256 @@
+import 'sw/attr';   // keeps the start-up order: this file runs right after attr.js
+import { $, PHONE, toast, busy, tick } from 'sw/core';
+import { map, toggleBig, PIN } from 'sw/map';
+import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
+import { AB_INFRA, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
+import { LAYERS } from 'sw/layers';
+import { ATTR } from 'sw/attr';
+import { unpackGeom } from '../site-geom.js?v=3';
+import { splitLine, splitArea, joinAreas, joinLines, cropShapes, size } from '../shape-ops.js';
+
+// ======================================================================
+//  SHAPES: draw points, lines and areas on the 2D map, and split, combine or crop the ones there are. The Draw button
+//  opens the bar. While it is open, a click on a shape selects it. Everything has Undo, and the files themselves never
+//  change. The geometry is in src/shape-ops.js. Not on phones.
+// ======================================================================
+const SHAPES = (() => {
+  if (PHONE) return { on: false, tool: '', start() {}, close() {}, mapClick() {}, doubleClick() {}, siteClick() {}, menu() {} };
+  const box = document.createElement('div'); box.id = 'shapes'; box.className = 'box';
+  box.innerHTML = `<button type="button" id="shOpen" aria-expanded="false" title="Draw on the map, or split, combine and crop shapes"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16l.8-3.6L13.5 3.7l2.8 2.8L7.6 15.2 4 16z"/></svg>Draw</button>
+    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
+      <button type="button" data-t="point">Point</button><button type="button" data-t="line">Line</button><button type="button" data-t="area">Polygon</button><i></i>
+      <button type="button" data-t="split">Split</button><button type="button" data-t="combine">Combine</button><button type="button" data-t="crop" aria-haspopup="true">Crop</button><i></i>
+      <button type="button" data-t="delete">Delete</button><button type="button" data-t="undo">Undo</button><button type="button" data-t="done">Done</button>
+      <p class="shHint" role="status"></p></div>`;
+  $('mapHead').appendChild(box);
+  const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), openB = $('shOpen'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
+  let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null;     // goal: the layer new shapes go to; crop: { name, sites }
+  const undo = [];                                             // ways back, newest last
+  const LINE = { color: '#ffd166', weight: 2.5, interactive: false }, draft = L.layerGroup();
+  const path = L.polyline([], LINE), next = L.polyline([], { ...LINE, dashArray: '5 6', weight: 2 }), fill = L.polygon([], { stroke: false, fillColor: '#ffd166', fillOpacity: .16, interactive: false });
+
+  // ---- what is selected: the same selection as the attribute table ----
+  const live = s => SITES[s.i] === s && !siteHidden(s);
+  const picks = () => (PICKED.size ? [...PICKED] : selected ? [selected] : []).filter(live);      // in the order they were clicked
+  function choose(list) { if (SITES_UI.editing) SITES_UI.closeEditor(); pickSites(list); }
+  function clear() { if (selected) pickSites([selected]); choose([]); }
+
+  // ---- the bar ----
+  const others = () => AB_INFRA.identifyArmed || MEAS2D.armed || PROF2D.armed || BOX2D.busy;
+  function quiet() {                                           // one tool at a time
+    if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false);
+    for (const t of [MEAS2D, PROF2D, ZBOX, BOX2D]) if (t.armed || t.open || t.hasBox) t.cancel();
+    SITES_UI.cancelModes(); PIN.hide();
+  }
+  function toggle(v = !on) {
+    if (v && !document.body.classList.contains('bigmap')) toggleBig(true);
+    if (v && !document.body.classList.contains('bigmap')) return;            // a guest in a room has no map
+    on = v; box.classList.toggle('on', v); openB.classList.toggle('hidden', v); openB.setAttribute('aria-expanded', v); bar.classList.toggle('hidden', !v); arm('');
+    if (v) quiet(); else { clear(); goal = null; }
+  }
+  function arm(t) {
+    tool = t; pts = []; cursor = null; if (t !== 'crop') crop = null;
+    pane.classList.toggle('shDraw', !!t); map.removeLayer(draft); draft.clearLayers();
+    if (t) { quiet(); if (SITES_UI.editing) SITES_UI.closeEditor(); draft.addTo(map); for (const l of [fill, path, next]) { l.setLatLngs([]); draft.addLayer(l); } }
+    paint();
+  }
+  const target = () => SETS.find(k => k.id === (goal || LAYERS.target)) || SETS.find(k => k.name === 'Drawings');
+  const len = m => m < 1000 ? `${m.toFixed(m < 100 ? 1 : 0)} m` : `${(m / 1000).toFixed(2)} km`, sq = m => m < 10000 ? `${Math.round(m).toLocaleString()} m²` : `${(m / 10000).toFixed(2)} ha`;
+  function words() {
+    const into = `Goes to the layer “${target()?.name || 'Drawings'}”.`, n = pts.length;
+    if (tool === 'point') return `Click where the point goes. ${into}`;
+    if (tool === 'line' || tool === 'split') {
+      if (n) { const all = cursor ? [...pts, cursor] : pts; return `${len(size(all))}. ${n > 1 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; }
+      const p = tool === 'split' && picks().length; return tool === 'line' ? `Click to start the line. ${into}` : `Draw a line across ${p ? (p > 1 ? `the ${p} selected shapes` : `“${short(picks()[0].name)}”`) : 'the lines or polygons to split'}.`;
+    }
+    if (tool) { const all = cursor && n ? [...pts, cursor] : pts; if (n) return `${all.length > 2 ? sq(size(all, true)) + '. ' : ''}${n > 2 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; return tool === 'crop' ? `Draw around what to keep of ${crop.name}.` : `Click the corners of the polygon. ${into}`; }
+    const p = picks(); return p.length ? `${p.length === 1 ? `“${short(p[0].name)}” is` : p.length + ' are'} selected. Shift+click adds more.` : 'Pick a tool, or click a shape to select it.';
+  }
+  const short = n => n.length > 32 ? n.slice(0, 20) + '…' + n.slice(-10) : n;
+  let last = '';
+  function paint() {
+    if (!on) return;
+    const n = picks().length, h = words(); if (h !== last) hint.textContent = last = h;
+    for (const b of bar.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === tool);
+    btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = btn('crop').disabled = !SITES.length;
+  }
+  btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
+  openB.onclick = e => { e.currentTarget.blur(); toggle(true); };
+  bar.addEventListener('click', e => {
+    const b = e.target.closest('[data-t]'), t = b?.dataset.t; if (!t) return; b.blur();
+    if (t === 'done') toggle(false); else if (t === 'undo') takeBack(); else if (t === 'delete') remove(); else if (t === 'combine') { arm(''); combine(); }
+    else if (t === 'crop') { arm(''); askCrop(b.getBoundingClientRect()); } else arm(tool === t ? '' : t);
+  });
+  for (const t of ['click', 'dblclick', 'wheel', 'pointerdown']) box.addEventListener(t, e => e.stopPropagation());
+  // Another map tool takes over
+  document.addEventListener('click', e => { if (on && tool && e.target.closest?.('#mapId,#lidProf,#lidMeas,#lidBox')) arm(''); }, true);
+
+  // ---- drawing ----
+  const pair = at => [at.lng, at.lat];
+  function snap(at) {                                          // to a corner that is already there, so that shapes really touch
+    const p = map.latLngToContainerPoint(at), q = map.containerPointToLatLng([p.x + 9, p.y]), near = Math.abs(q.lng - at.lng), k = Math.cos(at.lat * Math.PI / 180);
+    let best = null, d = near; const test = (x, y) => { const e = Math.hypot(x - at.lng, (y - at.lat) / k); if (e < d) { d = e; best = [x, y]; } };
+    const [E, N] = SITES_UI.toPlane(at.lat, at.lng), m = near * k * 111320 + 1;
+    for (const s of SITES) {
+      const b = s.box; if (!b || E < b[0] - m || E > b[2] + m || N < b[1] - m || N > b[3] + m || siteHidden(s)) continue;
+      for (const g of s.geoms) { if (g.flat) for (let i = 0; i < g.flat.length; i += 2) test(g.flat[i], g.flat[i + 1]); else for (const c of g.lonlat) test(c[0], c[1]); for (const h of g.holes || []) for (const c of h) test(c[0], c[1]); }
+    }
+    return best || pair(at);
+  }
+  function add(at) {
+    const area = tool === 'area' || tool === 'crop';
+    if (tool === 'point') return made('point', [pair(at)]);
+    if (area && pts.length > 2 && map.latLngToContainerPoint([pts[0][1], pts[0][0]]).distanceTo(map.latLngToContainerPoint(at)) < 10) return finish();
+    const p = tool === 'split' || tool === 'crop' ? pair(at) : snap(at), l = pts.at(-1);
+    if (!l || l[0] !== p[0] || l[1] !== p[1]) pts.push(p);
+    show();
+  }
+  function show() {
+    const at = pts.map(([x, y]) => [y, x]), c = cursor && pts.length ? [cursor[1], cursor[0]] : null, area = tool === 'area' || tool === 'crop';
+    path.setLatLngs(at); next.setLatLngs(c ? (area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]) : area && at.length > 2 ? [at.at(-1), at[0]] : []); fill.setLatLngs(area ? (c ? [...at, c] : at) : []);
+    draft.eachLayer(l => { if (l instanceof L.CircleMarker) draft.removeLayer(l); });
+    for (const p of at) draft.addLayer(L.circleMarker(p, { radius: 4, color: '#1a1205', weight: 1.5, fillColor: '#ffd166', fillOpacity: 1, interactive: false }));
+    paint();
+  }
+  function trail() { const at = pts.map(([x, y]) => [y, x]), c = [cursor[1], cursor[0]], area = tool === 'area' || tool === 'crop'; next.setLatLngs(area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]); if (area) fill.setLatLngs([...at, c]); paint(); }
+  map.on('mousemove', e => { if (!tool || !pts.length) return; cursor = pair(e.latlng); trail(); });
+  function finish() {
+    const t = tool, p = pts; cursor = null;
+    if (!t || !p.length) return;
+    if (t === 'line' && p.length > 1) made('line', p);
+    else if (t === 'area' && p.length > 2) made('area', [...p, p[0]]);
+    else if (t === 'split' && p.length > 1) { arm(''); split(p); }
+    else if (t === 'crop' && p.length > 2) { const c = crop; arm(''); cropTo({ type: 'poly', lonlat: [...p, p[0]] }, c); }
+    else { show(); toast(t === 'line' || t === 'split' ? 'A line needs two corners' : 'A polygon needs three corners', 1600); }
+  }
+  const WORD = { point: 'Point', line: 'Line', area: 'Polygon' };
+  function made(t, lonlat) {
+    const used = new Set(SITES.map(s => s.name)); let n = 1; while (used.has(`${WORD[t]} ${n}`)) n++;
+    const type = t === 'area' ? 'poly' : t, s = { name: `${WORD[t]} ${n}`, id: '', desc: '', data: {}, folder: '', color: '', kind: type, geoms: [unpackGeom({ type, lonlat })] }, k = target();
+    arm(''); clear(); if (k) { s.set = k.id; k.hide = false; k.off.delete(''); } else addSet('Drawings', [s]);
+    swap(new Map(), [s]); SITES_UI.openEditor(s); paint();
+    setTimeout(() => { $('seName').focus(); $('seName').select(); }, 30);
+  }
+
+  // ---- changes, each with a way back ----
+  // out: Map of a site to the sites that take its place. more: new sites, at the end of the list.
+  function swap(out, more = []) {
+    const was = SITES, sets = [...SETS], fresh = new Set([...out.values()].flat().concat(more));
+    SITES_UI.replaceAll([...was.flatMap(s => out.get(s) || [s]), ...more]);
+    undo.push(() => {
+      const now = new Set(SITES), old = new Set(was), need = new Set([...out.keys()].map(s => s.set));
+      sets.forEach((k, i) => { if (need.has(k.id)) putSet(k, i); });
+      SITES_UI.replaceAll([...was.filter(s => out.has(s) || now.has(s)), ...SITES.filter(s => !old.has(s) && !fresh.has(s))]);
+    });
+    if (undo.length > 30) undo.shift();
+  }
+  function takeBack() {
+    if (pts.length) { pts.pop(); if (!pts.length) cursor = null; return show(); }
+    const u = undo.pop(); if (!u) return;
+    arm(''); clear(); u(); toast('Undone', 1000); paint();
+  }
+  const like = (s, geoms, name = s.name) => { const g = geoms.map(unpackGeom); return { ...s, name, data: { ...s.data }, kind: g[0].type, geoms: g }; };
+  const origin = new WeakMap();                                // a piece knows the site it came from, so that all of them together get its name back
+  // Long work shows the busy sign first. The polygon library can refuse a badly broken shape: then nothing changes.
+  async function work(f) {
+    busy('Working…'); await tick();
+    try { f(); } catch (e) { console.error(e); toast('This did not work: one of the shapes is broken, for example it crosses itself.', 4500); }
+    finally { busy(null); paint(); }
+  }
+  function remove() {
+    const p = picks(); if (!p.length) return;
+    arm(''); clear(); swap(new Map(p.map(s => [s, []]))); toast(`Deleted ${p.length === 1 ? `“${short(p[0].name)}”` : p.length + ' shapes'}`, 1800); paint();
+  }
+  function split(cut) {
+    const p = picks(), out = new Map(); let n = 0;
+    return work(() => {
+      for (const s of p.length ? p : SITES) {
+        if (siteHidden(s) || !far(s, cut)) continue;
+        const rest = [], extra = [];
+        for (const g of s.geoms) {
+          const parts = g.type === 'line' ? splitLine(g.lonlat, cut).map(lonlat => ({ type: 'line', lonlat })) : g.type === 'point' ? [g] : splitArea(g, cut);
+          if (parts.length > 1) { rest.push(parts[0]); extra.push(...parts.slice(1)); } else rest.push(g);
+        }
+        if (!extra.length) continue;
+        out.set(s, [rest, ...extra.map(g => [g])].map((g, i) => { const piece = like(s, g, `${s.name} ${i + 1}`), o = origin.get(s) || s; origin.set(piece, o); return piece; })); n += extra.length + 1;
+      }
+      if (!out.size) return toast('The line has to go right across a line or a polygon', 2600);
+      swap(out); choose([...out.values()].flat()); toast(`Split ${out.size === 1 ? 'one shape' : out.size + ' shapes'} into ${n}`, 2200);
+    });
+  }
+  function far(s, line) {                                      // is any of the cut near the site?
+    const p = line.map(([x, y]) => SITES_UI.toPlane(y, x)), e = p.map(q => q[0]), n = p.map(q => q[1]), b = s.box, m = 50;
+    return !(Math.max(...e) < b[0] - m || Math.min(...e) > b[2] + m || Math.max(...n) < b[1] - m || Math.min(...n) > b[3] + m);
+  }
+  function combine() {
+    const p = picks(), all = p.flatMap(s => s.geoms), kinds = new Set(all.map(g => g.type));
+    if (p.length < 2) return toast('Select two or more lines, or polygons, with Shift+click', 2600);
+    if (kinds.size > 1 || kinds.has('point')) return toast('Pick only lines, or only polygons', 2600);
+    return work(() => {
+      const line = kinds.has('line'), geoms = line ? joinLines(all.map(g => g.lonlat)).map(lonlat => ({ type: 'line', lonlat })) : joinAreas(all), [a, ...rest] = p, o = origin.get(a), s = like(a, geoms, o && p.every(x => origin.get(x) === o) ? o.name : a.name);
+      swap(new Map([[a, [s]], ...rest.map(r => [r, []])])); choose([s]);
+      toast(`Combined ${p.length} ${line ? 'lines' : 'polygons'}${geoms.length > 1 ? `. They do not all touch, so it has ${geoms.length} parts` : ''}. Name and details are from “${short(s.name)}”`, 4200);
+    });
+  }
+  // ---- crop: first which layer, then the area: the selected one, or a new one ----
+  function askCrop(at) {
+    const p = picks(), area = p.length === 1 && p[0].kind === 'poly' ? p[0] : null, sets = SETS.filter(k => !k.hide && SITES.some(s => s.set === k.id && s !== area && !siteHidden(s))), go = (name, sites) => startCrop({ name, sites }, area);
+    const items = sets.slice(0, 14).map(k => ({ t: short(k.name), go: () => go(`“${short(k.name)}”`, () => SITES.filter(s => s.set === k.id && !siteHidden(s))) }));
+    if (sets.length > 1) items.push({ hr: 1 }, { t: 'All layers shown', go: () => go('all layers shown', () => SITES.filter(s => !siteHidden(s))) });
+    if (!items.length) return toast('No other shapes to crop', 1800);
+    LAYERS.menu([{ note: area ? `Keep what is inside “${short(area.name)}”, of:` : 'Crop which layer?' }, ...items], { left: at.left, top: at.bottom + 6, right: at.right });
+  }
+  function startCrop(what, area) {
+    if (area) { const g = area.geoms.filter(g => g.type !== 'line' && g.type !== 'point'); if (g.length === 1) return cropTo(g[0], what, area); toast('That polygon has several parts. Draw one instead.', 2600); }
+    crop = what; arm('crop');
+  }
+  function cropTo(area, what, self) {
+    return work(() => {
+      const list = what.sites().filter(s => s !== self), out = new Map(); let gone = 0, cut = 0;
+      for (const s of list) {
+        const g = cropShapes(s.geoms, area); if (g === s.geoms) continue;
+        if (g.length) { cut++; out.set(s, [like(s, g)]); } else { gone++; out.set(s, []); }
+      }
+      if (gone === list.length) return toast(`Nothing of ${what.name} is inside that polygon, so nothing changed`, 3200);
+      if (!out.size) return toast(`All of ${what.name} is already inside`, 2400);
+      clear(); swap(out); toast(`Kept ${(list.length - gone).toLocaleString()} of ${list.length.toLocaleString()}${cut ? `, ${cut.toLocaleString()} cut at the edge` : ''}. Undo brings the rest back`, 4000);
+    });
+  }
+
+  // ---- the map asks first ----
+  function mapClick(e) {
+    if (!on || !tool && others()) return false;
+    if (e.originalEvent?.detail > 1) return true;              // the second half of a double-click
+    if (tool) add(e.latlng); else { clear(); paint(); }
+    return true;
+  }
+  function siteClick(e, s) {
+    if (!on || !tool && others()) return false;
+    if (tool) { if (!(e.originalEvent?.detail > 1)) add(e.latlng); return true; }
+    const k = e.originalEvent || {}, more = k.shiftKey || k.ctrlKey || k.metaKey;
+    if (ATTR.open) { ATTR.take(s, k); setTimeout(paint, 60); return true; }
+    const p = picks(); choose(!more ? [s] : p.includes(s) ? p.filter(x => x !== s) : [...p, s]); paint(); return true;
+  }
+  addEventListener('keydown', e => {
+    if (!on || !document.body.classList.contains('bigmap') || document.querySelector('.lyCtx') || e.target.closest?.('input,textarea,select,[contenteditable],#attr,#layers,dialog,[role=dialog]')) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.key === 'Escape') { if (tool) arm(''); else if (SITES_UI.editing || others() || ZBOX.armed) return; else if (picks().length) { clear(); paint(); } else toggle(false); }
+    else if (e.key === 'Enter' && tool) finish();
+    else if (e.key === 'Backspace' && tool) takeBack();
+    else if (e.key === 'Delete' && !tool && picks().length) remove();
+    else if (ctrl && e.key.toLowerCase() === 'z' && (undo.length || pts.length)) takeBack();
+    else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+  setInterval(() => { if (on && !document.hidden) { if (!document.body.classList.contains('bigmap')) toggle(false); else paint(); } }, 400);
+
+  // From the menu of a layer in the Layers panel
+  function start(t, id) {
+    toggle(true); if (!on) return;
+    const k = SETS.find(x => x.id === id); goal = id;
+    if (t === 'crop') startCrop({ name: `“${short(k.name)}”`, sites: () => SITES.filter(s => s.set === id && !siteHidden(s)) }); else arm(t);
+  }
+  return { get on() { return on; }, get tool() { return tool; }, start, close: () => toggle(false), mapClick, siteClick, doubleClick: () => { if (!on || !tool && others()) return false; if (tool) finish(); return true; }, menu: () => { if (!tool) return false; finish(); return true; } };
+})();
+
+export { SHAPES };

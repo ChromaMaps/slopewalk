@@ -8,6 +8,7 @@ import { loadPublicArea, loading, loadArea } from 'sw/load-terrain';
 import { CHG, applyColour } from 'sw/change';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
+import { SHAPES } from 'sw/shapes';
 import { SITES, renderSites, goSite, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -109,8 +110,10 @@ function siteShape(g, look) {
 // A click on a feature on the map goes there, or shows its details while Identify is on
 function siteClick(ev, s) {
   L.DomEvent.stop(ev);
+  if (SHAPES.siteClick(ev, s)) return;
   if (AB_INFRA.identifyArmed) identifyOnMap(ev.latlng); else if (!ATTR.take(s, ev.originalEvent)) goSite(s);
 }
+function siteMenu(ev, s) { L.DomEvent.stop(ev); if (!SHAPES.menu() && SITES_UI) SITES_UI.openEditor(s); }
 function identifyOnMap(at) {
   const [E, N] = utm(at.lat, at.lng);
   AB_INFRA.identifyAt(at, LMAP.sampleAt ? LMAP.sampleAt(E, N) : null);
@@ -142,20 +145,20 @@ function drawSitesOnMap() {
   for (const k of [...SETS].reverse()) for (const s of bySet.get(k.id) || []) {           // the top layer is drawn last
     if (siteHidden(s)) continue;
     const mine = []; drawn.set(s, mine);
-    const tipTxt = () => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : 'Click to go'} · Right-click to edit</span>`;
+    const tipTxt = () => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : SHAPES.on ? 'Click to select' : 'Click to go'} · Right-click to edit</span>`;
     for (const g of s.geoms) {
       if (g.type === 'point') continue;
       const lyr = siteShape(g, siteLook(s, g, k)); mine.push([lyr, g]);
       lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
         .on('click', ev => siteClick(ev, s))
-        .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
+        .on('contextmenu', ev => siteMenu(ev, s));
       siteLayer.addLayer(lyr);
     }
     if (s.kind === 'point') {
       const m = L.circleMarker(ll(s.E, s.N), siteLook(s, s.geoms[0], k)); mine.push([m, s.geoms[0]]);
       m.bindTooltip(tipTxt, { className: 'sw', direction: 'top', offset: [0, -6] })
         .on('click', ev => siteClick(ev, s))
-        .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
+        .on('contextmenu', ev => siteMenu(ev, s));
       siteLayer.addLayer(m);
     }
   }
@@ -329,6 +332,7 @@ const PIN = (() => {
   map.doubleClickZoom.disable();
   map.on('dblclick', e => {
     if (toolTail) { toolTail = false; return; }
+    if (SHAPES.doubleClick()) return;
     if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) { identifyOnMap(e.latlng); return; }
   if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) { MEAS2D.finish(); return; }
     if ((typeof CHG !== 'undefined' && CHG.armed) || (typeof PROF2D !== 'undefined' && PROF2D.armed) || (typeof BOX2D !== 'undefined' && BOX2D.busy) || (typeof ZBOX !== 'undefined' && ZBOX.busy)) return;
@@ -343,6 +347,7 @@ map.on('click', e => {
   if (typeof ZBOX !== 'undefined' && (ZBOX.consumeClick() || ZBOX.busy)) return;
   if (typeof SITES_UI !== 'undefined' && (SITES_UI.onMapClick(e.latlng) || SITES_UI.consumeClick())) return;
   if (typeof BOX2D !== 'undefined' && BOX2D.consumeClick()) return;
+  if (SHAPES.mapClick(e)) return;
   if (INDEX && typeof CHG !== 'undefined' && CHG.armed) {
     const [E, N] = utm(e.latlng.lat, e.latlng.lng);
     CHG.probeAt(E, N);
@@ -359,6 +364,7 @@ map.on('click', e => {
   }
   PIN.place(e.latlng);
 });
+map.on('contextmenu', () => SHAPES.menu());                // a right-click ends the line or area
 $('radius').onchange = () => { PIN.refresh(); try { localStorage.setItem('sw.radius', $('radius').value); } catch (e) { } if (typeof MAP2D !== 'undefined') MAP2D.syncR(); };
 try { const r0 = localStorage.getItem('sw.radius'); if (r0 && [...$('radius').options].some(o => o.value === r0)) $('radius').value = r0; } catch (e) { }
 
