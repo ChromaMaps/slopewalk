@@ -1158,6 +1158,12 @@ await check('Crop LiDAR: only the ground inside a polygon stays, on the map and 
   await page.waitForFunction(() => /4 of 16 tiles left/.test(document.getElementById('toast').textContent), null, { timeout: 60000 });
   const cut = await state(); assert.deepEqual([cut.sets, cut.corner, cut.mid, cut.z], [[4], false, before.mid, before.z]); assert.ok(cut.box[2] - cut.box[0] < 175 && cut.box[0] >= AREA.x0 + 415, String(cut.box));
   await page.click('#shapes [data-t="undo"]'); await page.waitForFunction(() => document.getElementById('toast').textContent === 'Undone', null, { timeout: 60000 }); assert.deepEqual(await state(), before);
+  // Undo of a crop says so when the LiDAR has been removed since
+  await page.mouse.click(...mid); await page.waitForFunction(() => /“Inner” is selected/.test(document.querySelector('.shHint').textContent));
+  await page.locator('#layers [data-k^="n:ep_"]').first().click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Crop to a polygon' }).click();
+  await page.waitForFunction(() => /4 of 16 tiles left/.test(document.getElementById('toast').textContent), null, { timeout: 60000 }); await page.waitForTimeout(100);
+  await page.evaluate(() => { const E = window.__slopeWalk.EPOCHS; E.remove(E.list[0].id); }); await page.click('#shapes [data-t="undo"]');
+  await page.waitForFunction(() => /no longer loaded/.test(document.getElementById('toast').textContent));
 });
 
 await check('Make map: a PDF with its place in the world, a preview, and plain words when a background does not answer', {}, async ({ page }) => {
@@ -1174,6 +1180,14 @@ await check('Make map: a PDF with its place in the world, a preview, and plain w
   // The frame on the page and the corners in the world agree with the scale
   const wide = await page.evaluate(([a, o, c, p]) => { const f = proj4('EPSG:4326', 'EPSG:26912').forward, x = f([o, a]), y = f([p, c]); return [Math.hypot(x[0] - y[0], x[1] - y[1]), x[1] - y[1]]; }, [g[2], g[3], g[4], g[5]]);
   assert.ok(Math.abs(wide[0] - (b[2] - b[0]) / 72 * .0254 * 2500) < .01 && Math.abs(wide[1]) < .01, `${wide}`);
+  // A page made before is not used again once a layer is hidden or the title changes, and Stop leaves no empty file
+  const look = async () => { await page.click('#maker [data-a="look"]'); await page.waitForSelector('#mkView canvas', { timeout: 60000 }); const u = await page.evaluate(() => document.querySelector('#mkView canvas').toDataURL()); await page.click('#mkView [data-a="x"]'); return u; };
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  const one = await look(); assert.equal(await look(), one); await page.locator('#layers [data-k^="e:k:"]').first().click(); const two = await look(); assert.notEqual(two, one, 'A hidden layer leaves the page');
+  await page.fill('#mkTitle', 'Another'); assert.notEqual(await look(), two, 'The new title is on the page');
+  await page.evaluate(() => { window.gone = []; const file = size => ({ name: 'x.pdf', getFile: async () => ({ size }), remove: async () => window.gone.push(size), createWritable: async () => { throw new Error('no room'); } }); let n = 0; window.showSaveFilePicker = async () => file(n++ ? 9 : 0); });
+  for (let i = 0; i < 2; i++) { await page.click('#maker .pri'); await page.waitForFunction(() => /no room/.test(document.getElementById('toast').textContent), null, { timeout: 60000 }); await page.evaluate(() => { document.getElementById('toast').textContent = ''; }); }
+  assert.deepEqual(await page.evaluate(() => { delete window.showSaveFilePicker; return window.gone; }), [0], 'Only an empty file is taken away');
   await page.selectOption('#mkBack', 'base'); await page.click('#maker .pri'); await page.waitForFunction(() => /Canada base map did not answer/.test(document.querySelector('#maker .stat').textContent), null, { timeout: 60000 });
   await page.keyboard.press('Escape'); assert.ok(await page.locator('#mkOpen').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap'))); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), before);
 });

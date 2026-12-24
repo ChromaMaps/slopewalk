@@ -181,7 +181,7 @@ const PACK = (() => {
         if (out) await out.close(); else saveBlob(new Blob(parts, { type: 'application/octet-stream' }), name + '.slopewalk');
         run = false; shut(); toast(`Saved ${handle?.name || name + '.slopewalk'}, ${mb(r.size)}. Drop it onto SlopeWalk to open it.`, 5000);
       } catch (err) {
-        await out?.abort?.().catch(() => {}); run = false; if (err.stopped || stop) { shut(); toast('Stopped. Nothing was saved.', 2200); return; }
+        await out?.abort?.().catch(() => {}); await unmade(handle); run = false; if (err.stopped || stop) { shut(); toast('Stopped. Nothing was saved.', 2200); return; }
         console.error(err); go.textContent = 'Save'; go.classList.add('pri'); for (const x of dlg.querySelectorAll('input,select')) x.disabled = false; q('.pkBar').classList.add('hidden');
         say.textContent = 'Could not save: ' + (err.name === 'QuotaExceededError' ? 'the disk is full' : err.message);
       }
@@ -195,7 +195,9 @@ const PACK = (() => {
       catch (err) { if (err.name === 'AbortError') return; console.warn('Open picker', err); }
     inp.click();
   }
-  return { RE, open, ask, pick, crop, get busy() { return opening || !!dlg; } };
+  // Picking a name makes an empty file at once. If nothing was saved, that file goes again; a file with anything in it is never touched.
+  async function unmade(handle) { try { if (handle?.remove && !(await handle.getFile()).size) await handle.remove(); } catch (e) { console.warn('Empty file', e); } }
+  return { RE, open, ask, pick, crop, unmade, get busy() { return opening || !!dlg; } };
 })();
 
 export { PACK };

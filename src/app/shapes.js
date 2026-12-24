@@ -150,7 +150,7 @@ const SHAPES = (() => {
   async function takeBack() {
     if (pts.length) { pts.pop(); if (!pts.length) cursor = null; return show(); }
     const u = undo.pop(); if (!u) return;
-    arm(''); clear(); if (working) return undo.push(u); working = true; try { await u(); } finally { working = false; } toast('Undone', 1000); paint();
+    arm(''); clear(); if (working) return undo.push(u); working = true; let did; try { did = await u(); } finally { working = false; } toast(did === false ? 'That LiDAR is no longer loaded, so there is nothing to undo' : 'Undone', did === false ? 2600 : 1000); paint();
   }
   const like = (s, geoms, name = s.name) => { const g = geoms.map(unpackGeom); return { ...s, name, data: { ...s.data }, kind: g[0].type, geoms: g }; };
   const origin = new WeakMap();                                // a piece knows the site it came from, so that all of them together get its name back
@@ -236,11 +236,12 @@ const SHAPES = (() => {
         if (!c.entries.length) { if (what.lidar.length === 1) return toast(`There is no LiDAR of ${what.name} inside that polygon, so nothing changed`, 3200); said.push(`${short(ep.label)} is not in the polygon and stays whole`); continue; }
         plan.push([ep, { entries: ep.entries, dirHandle: ep.dirHandle, pack: ep.pack, win }, { entries: c.entries, dirHandle: null, pack: null }]); said.push(`${short(ep.label)}: ${c.entries.length} of ${c.was} tiles left`);
       }
+      const gone = plan.filter(p => !EPOCHS.byId(p[0].id)).length; if (gone) { if (gone === plan.length && !what.sites) return; for (let i = plan.length; i--;) if (!EPOCHS.byId(plan[i][0].id)) plan.splice(i, 1); said.length = 0; }      // removed while it was being cropped
       const out = new Map(); if (what.sites) for (const s of what.sites()) if (s !== self) { const g = cropShapes(s.geoms, area); if (g !== s.geoms) out.set(s, g.length ? [like(s, g)] : []); }
       if (!plan.length && !out.size) return toast(said[0] || `All of ${what.name} is already inside`, 2600);
       clear(); let sites = null; if (out.size) { swap(out); sites = undo.pop(); }
-      const run = async k => { for (const p of plan) await EPOCHS.swap(p[0], p[k]); };
-      await run(2); undo.push(async () => { busy('Putting it back…'); try { sites?.(); await run(1); } finally { busy(null); } }); if (undo.length > 30) undo.shift();
+      const run = async k => { let n = 0; for (const p of plan) if (await EPOCHS.swap(p[0], p[k])) n++; return n; };
+      await run(2); undo.push(async () => { busy('Putting it back…'); try { sites?.(); return !!await run(1) || !!sites; } finally { busy(null); } }); if (undo.length > 30) undo.shift();
       toast(`${said.join('. ') || 'Cropped'}. Your files are not changed`, 4500);
     });
   }

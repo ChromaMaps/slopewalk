@@ -9,6 +9,7 @@ import { map, toggleBig, PIN } from 'sw/map';
 import { PHOTOS } from 'sw/photos';
 import { AB_INFRA, MEAS2D, PROF2D, BOX2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 import { SHAPES } from 'sw/shapes';
+import { PACK } from 'sw/package';
 import { hillshade } from '../export-core.js?v=1';
 import { saveBlob } from '../export-run.js?v=1';
 import { Pdf, pdfPen, canvasPen, layout, PAGES, SCALES, PT, nice, textW, fit, wrap } from '../geopdf.js?v=1';
@@ -48,7 +49,7 @@ const MAKER = (() => {
     return { pg, zone, epsg, f, m, x0, y1, x1: x0 + pg.map.w * m, y0: y1 - pg.map.h * m, E, N };
   }
   const ring = F => [[F.x0, F.y0], [F.x0, F.y1], [F.x1, F.y1], [F.x1, F.y0]].map(p => { const [x, y] = F.f.inverse(p); return [y, x]; });
-  function paint() { if (!on) return; const r = ring(frame()); dim.setLatLngs([[[-85, -360], [85, -360], [85, 360], [-85, 360]], r]); edge.setLatLngs(r); grip.setLatLng(at); made = null; }
+  function paint() { if (!on) return; const r = ring(frame()); dim.setLatLngs([[[-85, -360], [85, -360], [85, 360], [-85, 360]], r]); edge.setLatLngs(r); grip.setLatLng(at); }
   grip.on('drag', () => { const p = grip.getLatLng(); at = [p.lat, p.lng]; paint(); });
   const room = () => { const s = map.getSize(), l = box.getBoundingClientRect(), c = map.getContainer().getBoundingClientRect(); return { x0: Math.min(l.right - c.left + 24, s.x * .6), x1: s.x - 24, y0: 90, y1: s.y - 40 }; };
   function fitView() {                                         // the page in the middle of the free part of the map, as large as a usual scale allows
@@ -58,7 +59,7 @@ const MAKER = (() => {
 
   // ---- the panel ----
   function backs() {
-    const has = !!(T?.CH), l = [['hill', INDEX ? 'LiDAR hillshade' : 'Hillshade, Canada LiDAR'], ...(INDEX ? [['slope', 'LiDAR slope'], ['chg', has ? 'LiDAR change, loaded area' : 'LiDAR change: load an area first', !has]] : []), ['sat', 'Satellite'], ['base', 'Canada base map'], ['none', 'White']];
+    seen = loaded(); const has = !!(T?.CH), l = [['hill', INDEX ? 'LiDAR hillshade' : 'Hillshade, Canada LiDAR'], ...(INDEX ? [['slope', 'LiDAR slope'], ['chg', has ? 'LiDAR change, loaded area' : 'LiDAR change: load an area first', !has]] : []), ['sat', 'Satellite'], ['base', 'Canada base map'], ['none', 'White']];
     $('mkBack').innerHTML = l.map(([k, t, off]) => `<option value="${k}"${off ? ' disabled' : ''}>${t}</option>`).join(''); $('mkBack').value = l.some(b => b[0] === O.back && !b[2]) ? O.back : 'hill';
   }
   function toggle(v = !on) {
@@ -66,14 +67,13 @@ const MAKER = (() => {
     if (!v && run) return stop();
     on = v; if (v) { SHAPES.close(); if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false); for (const t of [MEAS2D, PROF2D, ZBOX, BOX2D]) if (t.armed || t.open || t.hasBox) t.cancel(); SITES_UI.cancelModes(); SITES_UI.closeEditor(); PIN.hide(); }
     box.classList.toggle('on', v); openB.classList.toggle('hidden', v); openB.setAttribute('aria-expanded', v); form.classList.toggle('hidden', !v); if (v) lay.addTo(map); else { map.removeLayer(lay); made = null; return; }
-    if (!$('mkTitle').value) $('mkTitle').value = (INDEX?.label || SETS[0]?.name || 'Map').replace(/\.\w{2,5}$/, '');
+    if (!$('mkTitle').value) $('mkTitle').value = ([INDEX?.label, SETS[0]?.name].find(n => n && !/^\d+ files?$/.test(n)) || 'Map').replace(/\.\w{2,5}$/, '');
     $('mkPage').value = O.page; for (const b of form.querySelectorAll('[data-w]')) b.setAttribute('aria-pressed', !!+b.dataset.w === O.wide); for (const c of form.querySelectorAll('[data-s]')) c.checked = O[c.dataset.s]; form.querySelector('[data-s=photos]').closest('label').classList.toggle('hidden', !PHOTOS.list.length);
     backs(); say(HINT);
     const s = map.getSize(), r = room(); map.panBy([s.x / 2 - (r.x0 + r.x1) / 2, s.y / 2 - (r.y0 + r.y1) / 2], { animate: false }); fitView();      // what was in the middle stays in sight beside the panel
   }
   openB.onclick = e => { e.currentTarget.blur(); toggle(true); };
   form.addEventListener('change', e => { const s = e.target.dataset.s; if (s) O[s] = e.target.checked; else if (e.target.id === 'mkPage') { O.page = e.target.value; } else if (e.target.id === 'mkBack') O.back = e.target.value; else if (e.target.id === 'mkScale') scale = +e.target.value; keep(); if (e.target.id === 'mkPage') fitView(); else paint(); });
-  form.addEventListener('input', () => { made = null; });
   form.addEventListener('click', e => {
     const w = e.target.closest('[data-w]'), a = e.target.closest('[data-a]')?.dataset.a; if (w) { O.wide = !!+w.dataset.w; for (const b of form.querySelectorAll('[data-w]')) b.setAttribute('aria-pressed', b === w); keep(); fitView(); }
     if (a === 'x') toggle(false); else if (a === 'fit') fitView(); else if (a === 'look') run ? stop() : look();
@@ -82,8 +82,10 @@ const MAKER = (() => {
   for (const t of ['click', 'dblclick', 'wheel', 'pointerdown', 'keyup']) box.addEventListener(t, e => e.stopPropagation());
   box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); toggle(false); } e.stopPropagation(); });
   addEventListener('keydown', e => { if (!on || e.key !== 'Escape' || $('mkView') || document.querySelector('.lyCtx') || e.target.closest?.('input,textarea,select,#layers,#attr,[role=dialog]')) return; e.preventDefault(); e.stopImmediatePropagation(); toggle(false); }, true);
-  setInterval(() => { if (!on || document.hidden) return; if (!document.body.classList.contains('bigmap')) { if (run) stop(); toggle(false); } }, 400);
-  function stop() { if (run) { run.stop = true; say('Stopping…'); } }
+  // The list of backgrounds follows what is loaded
+  let seen = ''; const loaded = () => `${!!INDEX}${!!T?.CH}`;
+  setInterval(() => { if (!on || document.hidden) return; if (!run && seen !== loaded() && document.activeElement !== $('mkBack')) backs(); if (!document.body.classList.contains('bigmap')) { if (run) stop(); toggle(false); } }, 400);
+  function stop() { if (run) { run.stop = true; say('Stopping…'); for (const c of run.waits) c.abort(); } }
   const halt = r => { if (r.stop) throw Object.assign(new Error('stopped'), { stopped: true }); };
 
   // ---- making the picture ----
@@ -93,6 +95,12 @@ const MAKER = (() => {
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) [X[j * nx + i], Y[j * nx + i]] = t.forward([F.x0 + i * S * res, F.y1 - j * S * res]);
     return { X, Y, row(y, x0, x1, ox, oy) { const v = y / S, j = Math.floor(v), b = v - j; for (let x = x0; x < x1; x++) { const u = x / S, i = Math.floor(u), a = u - i, k = j * nx + i, p = (1 - a) * (1 - b), q = a * (1 - b), r = (1 - a) * b, s = a * b; ox[x] = X[k] * p + X[k + 1] * q + X[k + nx] * r + X[k + nx + 1] * s; oy[x] = Y[k] * p + Y[k + 1] * q + Y[k + nx] * r + Y[k + nx + 1] * s; } } };
   }
+  // Cells much finer than the page: the mean of each block. Taking single cells instead would show as speckle.
+  function coarse(t, k) {
+    if (k < 2) return t; const w = Math.ceil(t.w / k), h = Math.ceil(t.h / k), d = t.data, o = new Float32Array(w * h).fill(NaN);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let n = 0, s = 0; for (let r = y * k, re = Math.min(t.h, r + k); r < re; r++) for (let c = x * k, ce = Math.min(t.w, c + k); c < ce; c++) { const z = d[r * t.w + c]; if (z !== t.nd && z > -1e5 && z < 1e5) { s += z; n++; } } if (n) o[y * w + x] = s / n; }
+    return { ...t, w, h, data: o, nd: null, rx: t.rx * k, ry: t.ry * k };
+  }
   async function heights(F, w, h, res, r) {                     // LiDAR at the detail of the page; NaN where there is none
     const H = new Float32Array(w * h).fill(NaN), W = warp(F, w, h, res, WORK_EPSG), back = proj4('EPSG:' + WORK_EPSG, 'EPSG:' + F.epsg), ox = new Float64Array(w), oy = new Float64Array(w);
     const min = a => a.reduce((m, v) => Math.min(m, v), Infinity), max = a => a.reduce((m, v) => Math.max(m, v), -Infinity), win = [min(W.X), min(W.Y), max(W.X), max(W.Y)], tiles = tilesIn(...win); let n = 0, bad = 0;
@@ -100,6 +108,7 @@ const MAKER = (() => {
       halt(r); say(`Reading LiDAR, tile ${++n} of ${tiles.length}`); await tick();
       let t; try { t = await readTileWindow(await e.getFile(), e.name, win, res, e.path, { noCache: true }); } catch (err) { console.warn('LiDAR tile for the map', e.name, err); bad++; continue; } if (!t) continue;
       const c = [[t.x0, t.y0], [t.x1, t.y0], [t.x0, t.y1], [t.x1, t.y1]].map(p => back.forward(p)), cl = (v, m) => Math.max(0, Math.min(m, v)), xa = cl(Math.floor((min(c.map(p => p[0])) - F.x0) / res) - 2, w), xb = cl(Math.ceil((max(c.map(p => p[0])) - F.x0) / res) + 2, w), ya = cl(Math.floor((F.y1 - max(c.map(p => p[1]))) / res) - 2, h), yb = cl(Math.ceil((F.y1 - min(c.map(p => p[1]))) / res) + 2, h);
+      if (t.rx * 1.5 < res) t = coarse(t, Math.min(16, Math.round(res / t.rx)));
       const d = t.data, nd = t.nd, ok = z => z !== nd && z > -1e5 && z < 1e5;
       for (let y = ya; y < yb; y++) {
         W.row(y + .5, xa, xb, ox, oy);
@@ -116,7 +125,7 @@ const MAKER = (() => {
     sat: { name: 'Satellite', max: 19, px: 256, url: (z, x, y) => `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, credit: 'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community. Map image is the intellectual property of Esri and is used herein under license.' },
     base: { name: 'Canada base map', max: 17, px: 256, url: (z, x, y) => `https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_CBCT_GEOM_3857/MapServer/tile/${z}/${y}/${x}`, over: (z, x, y) => `https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_TXT_3857/MapServer/tile/${z}/${y}/${x}`, credit: 'Canada Base Map © Natural Resources Canada, Open Government Licence – Canada.' },
     nrcan: { name: 'Canada LiDAR hillshade', min: 10, max: 16, px: 512, url: (z, x, y) => { const s = 2 * M0 / 2 ** z, a = x * s - M0, b = M0 - y * s; return `https://datacube.services.geo.ca/ows/elevation?service=WMS&request=GetMap&layers=dtm-hillshade&styles=&format=image%2Fpng&transparent=true&version=1.3.0&width=512&height=512&crs=EPSG%3A3857&bbox=${a},${b - s},${a + s},${b}`; }, credit: 'Hillshade outside the LiDAR © Natural Resources Canada (HRDEM), Open Government Licence – Canada.' } };
-  const picture = async url => { for (let k = 0; ; k++) try { const c = new AbortController(), t = setTimeout(() => c.abort(), 20000); try { const a = await fetch(url, { signal: c.signal }); if (!a.ok) throw new Error(a.status); return await createImageBitmap(await a.blob()); } finally { clearTimeout(t); } } catch (e) { if (k) throw e; } };
+  const picture = async (url, r) => { for (let k = 0; ; k++) try { halt(r); const c = new AbortController(), t = setTimeout(() => c.abort(), 20000); r.waits.add(c); try { const a = await fetch(url, { signal: c.signal }); if (!a.ok) throw new Error(a.status); return await createImageBitmap(await a.blob()); } finally { clearTimeout(t); r.waits.delete(c); } } catch (e) { if (k || e.stopped) throw e; } };
   async function web(g, S, F, w, h, res, r) {                   // map tiles from the web, turned to fit the page. Returns the share that did not come.
     const cos = Math.cos(at[0] * Math.PI / 180), merc = p => { const [lon, lat] = F.f.inverse(p); return [(lon + 180) / 360, .5 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / 2 / Math.PI]; };
     const line = []; for (let i = 0; i <= 8; i++) { const a = F.x0 + (F.x1 - F.x0) * i / 8, b = F.y0 + (F.y1 - F.y0) * i / 8; line.push(merc([a, F.y0]), merc([a, F.y1]), merc([F.x0, b]), merc([F.x1, b])); }
@@ -124,14 +133,17 @@ const MAKER = (() => {
     let z = Math.min(S.max, Math.max(1, Math.ceil(Math.log2(2 * M0 * cos / S.px / res) - .35))); while (z > 1) { const [a, b] = range(z); if ((b[0] - a[0] + 1) * (b[1] - a[1] + 1) <= 420) break; z--; } if (S.min && z < S.min) return 1;
     const [a, b] = range(z), jobs = []; for (let y = a[1]; y <= b[1]; y++) for (let x = a[0]; x <= b[0]; x++) jobs.push([x, y]); let done = 0, lost = 0, next = 0; const cut = z < 9 ? 4 : z < 12 ? 2 : 1;
     const spot = (x, y) => { const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI, [e, n] = F.f.forward([x / 2 ** z * 360 - 180, lat]); return [(e - F.x0) / res, (F.y1 - n) / res]; };
-    const put = (im, x, y) => { for (let j = 0; j < cut; j++) for (let i = 0; i < cut; i++) { const s = im.width / cut, p = spot(x + i / cut, y + j / cut), q = spot(x + (i + 1) / cut, y + j / cut), o = spot(x + i / cut, y + (j + 1) / cut), e = .6 / Math.hypot(q[0] - p[0], q[1] - p[1]) * s; g.setTransform((q[0] - p[0]) / s, (q[1] - p[1]) / s, (o[0] - p[0]) / s, (o[1] - p[1]) / s, p[0], p[1]); g.drawImage(im, i * s, j * s, s, s, -e / 2, -e / 2, s + e, s + e); } g.setTransform(1, 0, 0, 1, 0, 0); };
+    const put = (im, x, y) => { for (let j = 0; j < cut; j++) for (let i = 0; i < cut; i++) { const s = im.width / cut, p = spot(x + i / cut, y + j / cut), q = spot(x + (i + 1) / cut, y + j / cut), o = spot(x + i / cut, y + (j + 1) / cut), e = 1.5 / Math.hypot(q[0] - p[0], q[1] - p[1]) * s; g.setTransform((q[0] - p[0]) / s, (q[1] - p[1]) / s, (o[0] - p[0]) / s, (o[1] - p[1]) / s, p[0], p[1]); g.drawImage(im, i * s, j * s, s, s, -e / 2, -e / 2, s + e, s + e); } g.setTransform(1, 0, 0, 1, 0, 0); };
     const tops = [];
-    await Promise.all(Array.from({ length: 8 }, async () => { while (next < jobs.length) { halt(r); const [x, y] = jobs[next++]; try { const im = await picture(S.url(z, x, y)); halt(r); put(im, x, y); im.close(); } catch (e) { if (e.stopped) throw e; lost++; } if (S.over) try { tops.push([await picture(S.over(z, x, y)), x, y]); } catch (e) {} say(`${S.name}, ${++done} of ${jobs.length}`); } }));
+    await Promise.all(Array.from({ length: 8 }, async () => { while (next < jobs.length) { halt(r); const [x, y] = jobs[next++]; try { const im = await picture(S.url(z, x, y), r); halt(r); put(im, x, y); im.close(); } catch (e) { if (e.stopped) throw e; lost++; } if (S.over) try { tops.push([await picture(S.over(z, x, y), r), x, y]); } catch (e) {} say(`${S.name}, ${++done} of ${jobs.length}`); } }));
     for (const [im, x, y] of tops) { put(im, x, y); im.close(); } return lost / jobs.length;
   }
+  // Everything the picture depends on. Names, lines and the title are drawn afresh each time.
+  const facts = () => [INDEX, T, T?.CH, CHG.revision, CHG.sign, CHG.lim, CHG.thr, CHG.style, CHG.smooth, CHG.minA, CHG.align, CHG.coreg, CHG.slopeAware, SUN.az, SUN.alt, O.page, O.wide, scale, at.join(), $('mkBack').value];
+  const words = () => ({ title: $('mkTitle').value.trim() || 'Map', sub: $('mkSub').value.trim(), o: { ...O } });
   const yieldNow = () => new Promise(ok => setTimeout(ok, 0));
   async function build(r) {
-    const F = frame(), { pg, m } = F, dpi = O.page === 'archd' ? 150 : 200, w = Math.round(pg.map.w / 72 * dpi), h = Math.round(pg.map.h / 72 * dpi), res = (F.x1 - F.x0) / w, back = $('mkBack').value, credits = [], notes = [];
+    const key = facts(), F = frame(), { pg, m } = F, dpi = O.page === 'archd' ? 150 : 200, w = Math.round(pg.map.w / 72 * dpi), h = Math.round(pg.map.h / 72 * dpi), res = (F.x1 - F.x0) / w, back = $('mkBack').value, credits = [], notes = [];
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d', { willReadFrequently: true }); if (!g) throw new Error('the page is too large for this browser'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high';
     const relief = back === 'hill' || back === 'slope' || back === 'chg'; let H = null;
     if (relief && INDEX) { const got = await heights(F, w, h, res, r); H = got.H; if (got.bad) notes.push(`${got.bad} LiDAR tile${got.bad === 1 ? '' : 's'} could not be read`); }
@@ -164,7 +176,7 @@ const MAKER = (() => {
       }
       credits.unshift(`LiDAR: ${INDEX.label}${back === 'chg' && CHG.name ? `, compared with ${CHG.name}` : ''}.`);
     }
-    return { F, cv, back, credits, notes, feats: features(F), title: $('mkTitle').value.trim() || 'Map', sub: $('mkSub').value.trim(), date: new Date(), o: { ...O } };
+    return { key, F, cv, back, credits, notes, feats: features(F), date: new Date(), ...words() };
   }
 
   // ---- lines, names and the foot of the page ----
@@ -226,7 +238,7 @@ const MAKER = (() => {
 
   // ---- preview and save ----
   async function make() {                                      // the same page is made once
-    if (made) return made; const r = run = { stop: false }, go = form.querySelector('.pri'), lb = form.querySelector('[data-a=look]'); go.disabled = true; lb.textContent = 'Stop'; for (const x of form.querySelectorAll('input,select,[data-w],[data-a=fit]')) x.disabled = true; grip.dragging.disable();
+    const k = facts(); if (made && made.key.every((v, i) => v === k[i])) return Object.assign(made, words(), { feats: features(made.F), date: new Date() }); made = null; const r = run = { stop: false, waits: new Set() }, go = form.querySelector('.pri'), lb = form.querySelector('[data-a=look]'); go.disabled = true; lb.textContent = 'Stop'; for (const x of form.querySelectorAll('input,select,[data-w],[data-a=fit]')) x.disabled = true; grip.dragging.disable();
     try { const R = await build(r); halt(r); say(R.notes.length ? R.notes.join('. ') + '.' : HINT); return made = R; }
     catch (e) { if (!e.stopped) console.error(e); say(e.stopped ? HINT : 'Could not make the map: ' + e.message); return null; }
     finally { run = null; go.disabled = false; lb.textContent = 'Preview'; for (const x of form.querySelectorAll('input,select,[data-w],[data-a=fit]')) x.disabled = false; grip.dragging?.enable(); if (!on) made = null; }
@@ -246,7 +258,7 @@ const MAKER = (() => {
   async function save() {
     if (run) return; const name = ($('mkTitle').value.trim() || 'Map').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 90) + '.pdf'; let handle = null;
     if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ id: 'slopewalk-map', suggestedName: name, types: [{ description: 'PDF map', accept: { 'application/pdf': ['.pdf'] } }] }); } catch (e) { if (e.name === 'AbortError') return; console.warn('Save picker', e); }
-    const R = await make(); if (!R) return;
+    const R = await make(); if (!R) { PACK.unmade(handle); return; }
     busy('Writing the PDF…'); await tick();
     try {
       const { F } = R, { W, H, map: M } = F.pg, d = new Pdf(R.title), S = 1024, pw = M.w / R.cv.width, ph = M.h / R.cv.height;
@@ -256,7 +268,7 @@ const MAKER = (() => {
       draw(pdfPen(d.ops, H), R); d.place(M, H, ring(F), F.zone); const blob = await d.build(W, H);
       if (handle) { const o = await handle.createWritable(); await o.write(blob); await o.close(); } else saveBlob(blob, name);
       toast(`Saved ${handle?.name || name}, ${(blob.size / 1e6).toFixed(1)} MB. Open it in Avenza, ChromaMaps or Global Mapper`, 5000); return true;
-    } catch (e) { console.error(e); toast('Could not save the PDF: ' + (e.name === 'QuotaExceededError' ? 'the disk is full' : e.message), 6000); }
+    } catch (e) { console.error(e); PACK.unmade(handle); toast('Could not save the PDF: ' + (e.name === 'QuotaExceededError' ? 'the disk is full' : e.message), 6000); }
     finally { busy(null); }
   }
   return { get on() { return on; }, close: () => { if (on) toggle(false); }, open: () => toggle(true) };
