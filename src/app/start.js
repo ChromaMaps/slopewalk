@@ -1,4 +1,4 @@
-import 'sw/package';   // keeps the start-up order: this file runs right after package.js
+import 'sw/mapmaker';   // keeps the start-up order: this file runs right after mapmaker.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { createConverter } from '../convert.js?v=5';

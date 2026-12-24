@@ -9,6 +9,7 @@ import { CHG, applyColour } from 'sw/change';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { SHAPES } from 'sw/shapes';
+import { MAKER } from 'sw/mapmaker';
 import { SITES, renderSites, goSite, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -110,7 +111,7 @@ function siteShape(g, look) {
 // A click on a feature on the map goes there, or shows its details while Identify is on
 function siteClick(ev, s) {
   L.DomEvent.stop(ev);
-  if (SHAPES.siteClick(ev, s)) return;
+  if (MAKER.on || SHAPES.siteClick(ev, s)) return;
   if (AB_INFRA.identifyArmed) identifyOnMap(ev.latlng); else if (!ATTR.take(s, ev.originalEvent)) goSite(s);
 }
 function siteMenu(ev, s) { L.DomEvent.stop(ev); if (!SHAPES.menu() && SITES_UI) SITES_UI.openEditor(s); }
@@ -269,8 +270,8 @@ const PIN = (() => {
     mk.setIcon(mkIcon(false));
     renderBar();
     syncFootprint();
-    const [pE, pN] = utm(latlng.lat, latlng.lng);
-    if (!covered(pE, pN)) prefetchPublicDem(latlng.lat, latlng.lng, +$('radius').value);
+    const { lat, lng } = mk.getLatLng(), [pE, pN] = utm(lat, lng);
+    if (!covered(pE, pN)) prefetchPublicDem(lat, lng, +$('radius').value);
   }
   async function go(opts = {}) {
     if (!mk || loading) return;
@@ -332,7 +333,7 @@ const PIN = (() => {
   map.doubleClickZoom.disable();
   map.on('dblclick', e => {
     if (toolTail) { toolTail = false; return; }
-    if (SHAPES.doubleClick()) return;
+    if (MAKER.on || SHAPES.doubleClick()) return;
     if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) { identifyOnMap(e.latlng); return; }
   if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) { MEAS2D.finish(); return; }
     if ((typeof CHG !== 'undefined' && CHG.armed) || (typeof PROF2D !== 'undefined' && PROF2D.armed) || (typeof BOX2D !== 'undefined' && BOX2D.busy) || (typeof ZBOX !== 'undefined' && ZBOX.busy)) return;
@@ -347,7 +348,7 @@ map.on('click', e => {
   if (typeof ZBOX !== 'undefined' && (ZBOX.consumeClick() || ZBOX.busy)) return;
   if (typeof SITES_UI !== 'undefined' && (SITES_UI.onMapClick(e.latlng) || SITES_UI.consumeClick())) return;
   if (typeof BOX2D !== 'undefined' && BOX2D.consumeClick()) return;
-  if (SHAPES.mapClick(e)) return;
+  if (MAKER.on || SHAPES.mapClick(e)) return;
   if (INDEX && typeof CHG !== 'undefined' && CHG.armed) {
     const [E, N] = utm(e.latlng.lat, e.latlng.lng);
     CHG.probeAt(E, N);

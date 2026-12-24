@@ -7,6 +7,7 @@ import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { EPOCHS } from 'sw/tiles';
 import { PACK } from 'sw/package';
+import { MAKER } from 'sw/mapmaker';
 import { unpackGeom } from '../site-geom.js?v=3';
 import { splitLine, splitArea, joinAreas, joinLines, cropShapes, size } from '../shape-ops.js';
 
@@ -48,7 +49,7 @@ const SHAPES = (() => {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true);
     if (v && !document.body.classList.contains('bigmap')) return;            // a guest in a room has no map
     on = v; box.classList.toggle('on', v); openB.classList.toggle('hidden', v); openB.setAttribute('aria-expanded', v); bar.classList.toggle('hidden', !v); arm('');
-    if (v) quiet(); else { clear(); goal = null; }
+    if (v) { MAKER.close(); quiet(); } else { clear(); goal = null; }
   }
   function arm(t) {
     tool = t; pts = []; cursor = null; if (t !== 'crop') crop = null;

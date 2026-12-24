@@ -1160,6 +1160,24 @@ await check('Crop LiDAR: only the ground inside a polygon stays, on the map and 
   await page.click('#shapes [data-t="undo"]'); await page.waitForFunction(() => document.getElementById('toast').textContent === 'Undone', null, { timeout: 60000 }); assert.deepEqual(await state(), before);
 });
 
+await check('Make map: a PDF with its place in the world, a preview, and plain words when a background does not answer', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const [lat, lon] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
+  await page.setInputFiles('#kmzIn', { name: 'made-up.csv', mimeType: 'text/csv', buffer: Buffer.from(`name,lat,lon\nMiddle,${lat},${lon}\n`) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 1);
+  await page.evaluate(() => { delete window.showSaveFilePicker; if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); await page.waitForTimeout(400);
+  await page.click('#mkOpen'); await page.fill('#mkTitle', 'Made: up'); await page.selectOption('#mkScale', '2500');
+  const before = await page.evaluate(() => window.__slopeWalk.SITES.length); await page.mouse.click(900, 600); assert.ok(!await page.locator('#mapAct').isVisible(), 'A click on the map drops no pin while the page is there');
+  await page.click('#maker [data-a="look"]'); await page.waitForSelector('#mkView canvas', { timeout: 60000 });
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#mkView [data-a="save"]')]); assert.equal(d.suggestedFilename(), 'Made_ up.pdf');
+  const { readFile } = await import('node:fs/promises'), pdf = (await readFile(await d.path())).toString('latin1'), num = k => new RegExp(`/${k} \\[([^\\]]+)\\]`).exec(pdf)[1].split(' ').map(Number), g = num('GPTS'), b = num('BBox');
+  assert.match(pdf, /\/EPSG 26912/); assert.match(pdf, /\/Subtype \/Image/); assert.equal(await page.locator('#mkView').count(), 0);
+  // The frame on the page and the corners in the world agree with the scale
+  const wide = await page.evaluate(([a, o, c, p]) => { const f = proj4('EPSG:4326', 'EPSG:26912').forward, x = f([o, a]), y = f([p, c]); return [Math.hypot(x[0] - y[0], x[1] - y[1]), x[1] - y[1]]; }, [g[2], g[3], g[4], g[5]]);
+  assert.ok(Math.abs(wide[0] - (b[2] - b[0]) / 72 * .0254 * 2500) < .01 && Math.abs(wide[1]) < .01, `${wide}`);
+  await page.selectOption('#mkBack', 'base'); await page.click('#maker .pri'); await page.waitForFunction(() => /Canada base map did not answer/.test(document.querySelector('#maker .stat').textContent), null, { timeout: 60000 });
+  await page.keyboard.press('Escape'); assert.ok(await page.locator('#mkOpen').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap'))); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), before);
+});
+
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
