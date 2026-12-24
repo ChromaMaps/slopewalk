@@ -1006,6 +1006,13 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   #lySel .abCard{padding:0;border:0;background:none;box-shadow:none} #lySel .abHd,#lySel #abPipesBtn,#lySel #abHydroBtn{display:none} #lySel [data-for=pipes] .abBtns{display:none} #lySel .abFilt{margin-top:0}
   #lySel [data-for=water] .abFilt,#lySel [data-for=water] .abCoRow,#lySel [data-for=water] .abLeg,#lySel [data-for=pipes] #abFillBtn{display:none}
   #lySel .abLeg{font-size:12px} #lySel .abFilt select{max-width:none;font-size:12.5px;padding:6px 8px}
+  .lyRow.kid2,.lyNone.kid2{margin-left:40px} .lyRow.kid3,.lyNone.kid3{margin-left:58px}
+  .lyRow.drag .lyName{cursor:grab} body.lyCarry,body.lyCarry *{cursor:grabbing!important}
+  .lyGhost{position:fixed;left:0;top:0;z-index:730;max-width:240px;padding:6px 12px;border-radius:999px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;background:#4fd1c5;color:#06211e;font:600 12.5px system-ui,Segoe UI,Roboto,sans-serif;box-shadow:0 10px 24px -8px #000}
+  .lyMark{height:2px;margin:-1px 8px;border-radius:2px;background:#4fd1c5;pointer-events:none}
+  .lyCols{display:flex;gap:5px} #lySel .lyCols button{width:20px;min-height:20px;height:20px;padding:0;border-radius:50%;background:var(--c);border:2px solid rgba(255,255,255,.16);box-shadow:none} #lySel .lyCols button.on{border-color:#fff}
+  .lyPh{display:flex;align-items:center;gap:12px} .lyPh img{flex:none;width:84px;height:84px;border-radius:12px;background:rgba(255,255,255,.06)} .lyPh p{margin:0;font-size:12.5px;color:#c7d3da}
+  .lyCtx button>i{flex:none;width:14px;height:14px;border-radius:50%}
   .lyNote{margin:0;font-size:12.5px;color:#aebbc3}
   #lyNew{flex:1;min-width:0;height:28px;margin:3px 8px 3px 30px;padding:0 10px;border-radius:9px;border:1px solid #4fd1c5;background:rgba(0,0,0,.4);color:#fff;font:inherit}
   #lyUndo{display:flex;align-items:center;gap:10px;margin:0 10px 10px;padding:6px 6px 6px 13px;border-radius:14px;background:rgba(0,0,0,.36);border:1px solid rgba(255,255,255,.12)} #lyUndo.hidden{display:none}

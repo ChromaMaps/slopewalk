@@ -960,6 +960,57 @@ await check('Settings has no intro buttons, and the helicopter and fly mode are 
   assert.ok(v[0] > 230 && v[0] < 270 && v[1] > 550 && v[1] < 650, v.map(Math.round).join(' and ') + ' km/h');
 });
 
+await check('Layers panel: each sites file is a layer with its own colour, see-through and place, and survives a reload', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const ll = (x, y) => page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n).join(','), [AREA.x0 + x, AREA.y0 + y]);
+  const drop = (name, text) => page.evaluate(([n, t]) => { const d = new DataTransfer(); d.items.add(new File([t], n)); dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, [name, text]);
+  const count = n => page.waitForFunction(v => window.__slopeWalk.SITES.length === v, n), key = k => page.locator(`#layers [data-k="${k}"]`);
+  await drop('one.csv', `name,lat,lon\nA,${await ll(480, 500)}\nB,${await ll(520, 500)}`); await count(2);
+  await drop('two.csv', `name,lat,lon\nC,${await ll(500, 520)}`); await count(3);
+  await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  const names = () => page.evaluate(() => [...document.querySelectorAll('#lyList [data-k^="n:k:"] .nm')].map(e => e.textContent));
+  assert.deepEqual(await names(), ['two.csv', 'one.csv'], 'The newest file is on top');
+  await key('n:k:a1').click(); await page.click('.lyCols [aria-label=Red]');
+  await page.evaluate(() => { const f = document.getElementById('lyFade'); f.value = '50'; for (const t of ['input', 'change']) f.dispatchEvent(new Event(t, { bubbles: true })); });
+  const look = () => page.evaluate(() => { const o = {}; window.__slopeWalk.scene.traverse(x => { if (x.userData.pinSites) o[x.userData.pinSites[0].name] = [x.material.opacity, x.instanceColor.array[0] > .7 && x.instanceColor.array[1] < .1]; }); return o; });
+  assert.deepEqual(await look(), { A: [.5, true], C: [1, false] }, 'Only the picked layer changes');
+  await key('n:k:a1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Move up' }).click();
+  assert.deepEqual(await names(), ['one.csv', 'two.csv']);
+  await key('n:k:a2').click(); await page.keyboard.press('Delete'); await count(2); await page.click('#lyUndo button'); await count(3);
+  assert.deepEqual(await names(), ['one.csv', 'two.csv']);
+  await page.waitForFunction(() => document.getElementById('siteSaveStatus').textContent === 'Saved on this device');
+  await page.reload(); await count(3);
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  assert.deepEqual(await names(), ['one.csv', 'two.csv']);
+  await page.locator('#lyList [data-k^="n:k:"]').first().click();
+  assert.equal(await page.locator('#lyFade').inputValue(), '50');
+  assert.equal(await page.locator('.lyCols .on').getAttribute('aria-label'), 'Red');
+});
+
+await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
+  // Small JPEGs drawn here have no GPS, like photos sent through a chat app
+  const drop = names => page.evaluate(async ns => { const d = new DataTransfer(); for (const n of ns) { const c = document.createElement('canvas'); c.width = 80; c.height = 60; c.getContext('2d').fillRect(0, 0, 40, 60); d.items.add(new File([await new Promise(r => c.toBlob(r, 'image/jpeg'))], n, { lastModified: 5000 })); }
+    dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, names);
+  const count = n => page.waitForFunction(v => window.__slopeWalk.PHOTOS.list.length === v, n), key = k => page.locator(`#layers [data-k="${k}"]`);
+  await drop(['a.jpg', 'b.jpg']); await count(2);
+  await drop(['b.jpg', 'c.jpg']); await count(3);
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  await key('o:photos').click(); await key('o:h:No location').click();
+  const b = await key('n:p:1').boundingBox();
+  await page.mouse.move(b.x + 40, b.y + 12); await page.mouse.down(); await page.mouse.move(b.x + 90, b.y + 40, { steps: 3 });
+  const [x, y] = await page.evaluate(() => { const c = document.querySelector('#view canvas').getBoundingClientRect(); return [c.x + c.width * .6, c.y + c.height * .6]; });
+  await page.mouse.move(x, y, { steps: 4 }); await page.mouse.up();
+  await page.waitForFunction(() => { const p = window.__slopeWalk.PHOTOS.list.find(p => p.id === 1); return p.hand && p.in && p.sp; });
+  await key('n:photos').click(); await page.keyboard.press('Delete'); await count(0);
+  await page.click('#lyUndo button'); await count(3);
+  await page.waitForFunction(() => window.__slopeWalk.PHOTOS.list.find(p => p.id === 1).sp);
+  await key('n:p:1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Take off the map' }).click();
+  await page.waitForFunction(() => !window.__slopeWalk.PHOTOS.list.find(p => p.id === 1).sp);
+});
+
 await check('Layers panel: right-click exports one folder, Delete and Undo, rename, Outside, and no change pop-up without a second set', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   const kml = await page.evaluate(([e, n]) => { const p = (x, y, t) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `<Placemark><name>${t}</name><Point><coordinates>${lo},${la},0</coordinates></Point></Placemark>`; };
@@ -969,20 +1020,20 @@ await check('Layers panel: right-click exports one folder, Delete and Undo, rena
   await count(3);
   assert.equal(await page.locator('#expSiteCsv').isVisible(), false, 'Exports live in the Layers panel');
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
-  await page.click('#tLidar'); await key('fold').click();
+  await page.click('#tLidar'); await key('o:k:a1').click();
   // Right-click, Export, CSV: only the folder's own sites
-  await key('n:f:North').click({ button: 'right' });
+  await key('n:f:a1/North').click({ button: 'right' });
   await page.locator('.lyCtx button', { hasText: 'Export' }).click();
   const [d] = await Promise.all([page.waitForEvent('download'), page.locator('.lyCtx').nth(1).locator('button', { hasText: 'CSV' }).click()]);
   const text = readFileSync(await d.path(), 'utf8');
   assert.match(text, /Alpha/); assert.match(text, /Bravo/); assert.doesNotMatch(text, /Charlie/);
   // Delete and Undo, and a hidden folder comes back hidden
-  await key('e:f:South').click(); await key('n:sites').click(); await page.keyboard.press('Delete'); await count(0);
+  await key('e:f:a1/South').click(); await key('n:k:a1').click(); await page.keyboard.press('Delete'); await count(0);
   await page.click('#lyUndo button'); await count(3);
-  assert.equal(await key('e:f:South').getAttribute('aria-pressed'), 'false');
+  assert.equal(await key('e:f:a1/South').getAttribute('aria-pressed'), 'false');
   await page.locator('#view canvas').first().dispatchEvent('pointerdown'); await page.keyboard.press('Delete'); await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), 3, 'Delete belongs to the panel only while it is in use');
-  await key('n:f:North').click(); await page.keyboard.press('F2'); await page.keyboard.type('Creek'); await page.keyboard.press('Enter');
+  await key('n:f:a1/North').click(); await page.keyboard.press('F2'); await page.keyboard.type('Creek'); await page.keyboard.press('Enter');
   assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.filter(s => s.folder === 'Creek').length), 2);
   // Outside, and Change without a second set
   await key('e:outside').click(); assert.equal(await page.evaluate(() => document.getElementById('lidBg').value), 'none');
@@ -1017,9 +1068,9 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await page.click('#tLidar');
   assert.equal(await visible(), true);
   assert.equal(await labels(), 3);
-  await key('fold').click(); await key('e:f:North').click();
+  await key('o:k:a1').click(); await key('e:f:a1/North').click();
   assert.equal(await labels(), 1);
-  await key('e:f:North').click();
+  await key('e:f:a1/North').click();
   assert.equal(await labels(), 3);
   // Contours: on with the eye, then a new interval from the settings under the list
   await key('e:contours').click();
@@ -1029,9 +1080,9 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await key('n:ground').click(); await page.selectOption('#lyCol', 'slope');
   assert.equal(await page.evaluate(() => document.getElementById('colour').value), 'slope');
   // See-through stays on when the sites are drawn again
-  await key('n:sites').click();
+  await key('n:k:a1').click();
   await page.evaluate(() => { const f = document.getElementById('lyFade'); f.value = '50'; f.dispatchEvent(new Event('input', { bubbles: true })); });
-  await key('e:f:South').click(); await page.waitForTimeout(500);
+  await key('e:f:a1/South').click(); await page.waitForTimeout(500);
   const faded = await page.evaluate(() => window.__slopeWalk.scene.children.flatMap(o => o.children).filter(o => o.isCSS2DObject && /Alpha|Bravo/.test(o.element.textContent)).map(o => +o.element.style.opacity));
   assert.deepEqual(faded, [.5, .5]);
   // Search finds a site, and typing does not drive
@@ -1043,10 +1094,10 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   assert.equal(await page.evaluate(() => document.activeElement.closest('#lyList') !== null), true);
   assert.equal(await page.evaluate(() => window.__slopeWalk.MAP2D?.on ?? false), false);
   await page.evaluate(() => { window.__sp = 0; addEventListener('keydown', e => { if (e.code === 'Space') window.__sp++; }); });
-  await key('e:sites').focus(); await page.keyboard.press('Space');
+  await key('e:k:a1').focus(); await page.keyboard.press('Space');
   assert.equal(await page.evaluate(() => window.__sp), 0);
-  assert.equal(await key('e:sites').getAttribute('aria-pressed'), 'false');
-  await key('e:sites').press('Space');
+  assert.equal(await key('e:k:a1').getAttribute('aria-pressed'), 'false');
+  await key('e:k:a1').press('Space');
   // Pipelines and change detection keep their own settings here
   await key('e:pipes').click(); await key('n:pipes').click();
   assert.equal(await page.locator('#lySel #abSt').isVisible(), true);
@@ -1054,13 +1105,13 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   assert.equal(await page.locator('#lySel #cmpFolder').isVisible(), true);
   assert.equal(await page.locator('#lySel [data-a=export]').isVisible(), true);
   // Adding a site keeps hidden folders hidden; a search result brings its site back into view
-  await key('e:f:North').click();
+  await key('e:f:a1/North').click();
   await page.evaluate(() => document.getElementById('appendSiteBtn').click());
   await page.setInputFiles('#kmzIn', { name: 'more.csv', mimeType: 'text/csv', buffer: Buffer.from('name,lat,lon\nDelta,' + await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n).join(','), [AREA.x0 + 480, AREA.y0 + 480])) });
   await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4);
-  assert.equal(await key('e:f:North').getAttribute('aria-pressed'), 'false');
+  assert.equal(await key('e:f:a1/North').getAttribute('aria-pressed'), 'false');
   await page.fill('#lyQ', 'alpha'); await page.locator('#lyList [data-k^="s:"]').click(); await page.fill('#lyQ', '');
-  assert.equal(await key('e:f:North').getAttribute('aria-pressed'), 'true');
+  assert.equal(await key('e:f:a1/North').getAttribute('aria-pressed'), 'true');
   // Fit leaves room for the panel, and Esc closes the Add menu but not the map
   await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('tMap').click(); });
   await page.click('#mapFit'); await page.waitForTimeout(1200);

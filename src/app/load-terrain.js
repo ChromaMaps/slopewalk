@@ -22,7 +22,7 @@ import { STREAM } from 'sw/autoload';
 import { MP } from 'sw/multiplayer';
 import { TOD } from 'sw/sky';
 import { WATER } from 'sw/water';
-import { PHOTOS } from 'sw/photos';
+import { PHOTOS, PHOTO_RE } from 'sw/photos';
 import { INSTR } from 'sw/instruments';
 import { CHG2D, AB_INFRA, SITES_UI } from 'sw/controls-ui';
 import { RADIO } from 'sw/start';
@@ -285,6 +285,7 @@ const hasDropFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].in
 addEventListener('dragenter', e => { if (!hasDropFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); }, true);
 addEventListener('dragover', e => { if (!hasDropFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.body.classList.add('dragging'); }, true);
 addEventListener('dragleave', e => { if (!hasDropFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('dragging'); }, true);
+const isPhoto = n => PHOTO_RE.test(n) || /\.hei[cf]$/i.test(n);      // HEIC gets a clear message
 async function handleDropSiteOrInstr(file, append) {
   const isKmz = /\.kmz$/i.test(file.name), isKml = /\.kml$/i.test(file.name), isCsv = /\.(csv|tsv|xls[xm])$/i.test(file.name);
   const instrRe = /\b(saa|shape\s*accel|inclinometer|standpipe|water\s*level|piezometer|vwp|survey\s*pin|saa[-_\s]?\d|si[-_\s]?\d|wl[-_\s]?\d)\b/i;
@@ -394,13 +395,13 @@ addEventListener('drop', async e => {
     }
     // Check if dropped folder holds JPEG field photos
     const jpgs = [];
-    const walkJpg = async (d) => {
+    const walkJpg = async (d, at) => {
       for await (const [n, h] of d.entries()) {
-        if (h.kind === 'directory') await walkJpg(h);
-        else if (/\.jpe?g$/i.test(n)) jpgs.push(await h.getFile());
+        if (h.kind === 'directory') await walkJpg(h, at + n + '/');
+        else if (isPhoto(n)) { const f = await h.getFile(); f._path = at + n; jpgs.push(f); }      // the path holds the year and the site
       }
     };
-    try { await walkJpg(dir); } catch (_) {}
+    try { await walkJpg(dir, dir.name + '/'); } catch (_) {}
     if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
       await PHOTOS.loadFiles(jpgs);
       continue;
@@ -426,7 +427,7 @@ addEventListener('drop', async e => {
       }
       continue;
     }
-    const jpgs = allEnt.filter(x => /\.jpe?g$/i.test(x.name)).map(x => x.file);
+    const jpgs = allEnt.filter(x => isPhoto(x.name)).map(x => { x.file._path = x.path; return x.file; });
     if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
       await PHOTOS.loadFiles(jpgs);
       continue;
@@ -447,7 +448,7 @@ addEventListener('drop', async e => {
       toast(`Loaded ${tifs.length} tile${tifs.length > 1 ? 's' : ''} for Change Detection`, 2600);
     }
   }
-  const jpgs = plainFiles.filter(f => /\.jpe?g$/i.test(f.name));
+  const jpgs = plainFiles.filter(f => isPhoto(f.name));
   if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
     await PHOTOS.loadFiles(jpgs);
   }

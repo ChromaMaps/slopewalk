@@ -21,9 +21,42 @@ import { AB_INFRA, ID3D, SITES_UI } from 'sw/controls-ui';
 // ======================================================================
 let SITES = [];
 let selected = null;
+
+// Every file of sites is a layer of its own: { id, name, color, fade, hide, off }. A site knows its layer by s.set. The first
+// layer in the list is on top on the map. off holds the names of hidden folders. (Used by the Layers panel and src/sites.js.)
+const SETS = [], byId = new Map();
+const SET_COLORS = ['', '#f57c00', '#ab47bc', '#2e9e4f', '#f2c300', '#e53935', '#00acc1', '#ec407a'];
+let setN = 0;
+const freeName = (name, not) => { let n = name || 'Sites', i = 2; while (SETS.some(k => k !== not && k.name === n)) n = `${name} (${i++})`; return n; };
+function addSet(name, items = [], o = {}) {
+  const k = { id: 'a' + ++setN, name: freeName(name), color: o.color ?? SET_COLORS.find(c => !SETS.some(x => x.color === c)) ?? '', fade: o.fade ?? 1, hide: false, off: new Set() };
+  for (const s of items) s.set = k.id;
+  if (o.last) SETS.push(k); else SETS.unshift(k);
+  byId.set(k.id, k); return k;
+}
+const setOf = s => byId.get(s.set);
+function putSet(k, at) { if (!SETS.includes(k)) SETS.splice(Math.min(at, SETS.length), 0, k); byId.set(k.id, k); }   // back after Undo
+function pruneSets() {                                         // a layer goes when its last site does
+  const used = new Set(SITES.map(s => s.set));
+  for (const k of [...SETS]) if (!used.has(k.id)) { SETS.splice(SETS.indexOf(k), 1); byId.delete(k.id); }
+}
+const siteColor = s => s.color || setOf(s)?.color || '';
+function siteHidden(s) { const k = setOf(s); return !!k && (k.hide || k.off.size > 0 && k.off.has(s.folder || '')); }
+const sitesRedrawn = () => { buildOverlay(); sitesChangedOnMap(); };
+function hideSets(ids, hide) { for (const id of ids) { const k = byId.get(id); if (k) k.hide = hide; } sitesRedrawn(); }
+function hideFolder(id, folder, hide) { byId.get(id)?.off[hide ? 'add' : 'delete'](folder); sitesRedrawn(); }
+// See-through of one layer in the 3D view, without drawing it again
+function fadeSet(id) {
+  const a = byId.get(id)?.fade ?? 1;
+  for (const o of overlay.children) if (o.userData.set === id) {
+    if (o.isCSS2DObject) o.element.style.opacity = a < 1 ? a : '';
+    else { const m = o.material; m.opacity = a; if (m.transparent !== a < 1) { m.transparent = a < 1; m.needsUpdate = true; } }
+  }
+  kick();
+}
 $('openKmz').onclick = () => $('kmzIn').click();
 $('kmzIn').onchange = e => { if (e.target.files[0]) loadKmz(e.target.files[0]); e.target.value = ''; };
-$('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []; selected = null; SITES_UI?.saveSites(); renderSites(); buildOverlay(); drawMini(); $('kmzStat').textContent = 'No sites loaded'; $('clearKmz').classList.add('hidden'); if ($('sitesExpRow')) $('sitesExpRow').classList.add('hidden'); sitesChanged(); };
+$('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []; selected = null; pruneSets(); SITES_UI?.saveSites(); renderSites(); buildOverlay(); drawMini(); $('kmzStat').textContent = 'No sites loaded'; $('clearKmz').classList.add('hidden'); if ($('sitesExpRow')) $('sitesExpRow').classList.add('hidden'); sitesChanged(); };
 // patrol line list follows the KMZ (the dropdown is disabled when empty, so it can't refresh itself on focus)
 function sitesChanged() { apStop(false, 'Autopilot off: sites changed'); if (mode === 'heli') apUI.refresh(); else apUI.invalidate(); }
 $('q').oninput = renderSites;
@@ -75,7 +108,7 @@ function parseKml(text, fname, big = [], hold = false) {
   }
   if (!out.length) throw new Error('No placemarks with coordinates found.');
   if (hold) return out;
-  SITES = out; selected = null;
+  SITES = out; selected = null; pruneSets(); addSet(fname, out, { color: '' });
   projectSites();
   markCoverage();
   if (typeof SITES_UI !== 'undefined' && SITES_UI) SITES_UI.syncStat(fname);
@@ -143,12 +176,12 @@ function markCoverage() {
 
 function renderSites() {
   const q = $('q').value.trim().toLowerCase();
-  const list = SITES.filter(s => !q || (s.name + ' ' + s.id + ' ' + s.folder + ' ' + (s.desc || '')).toLowerCase().includes(q));
+  const list = SITES.filter(s => !q || (s.name + ' ' + s.id + ' ' + s.folder + ' ' + (s.desc || '') + ' ' + (setOf(s)?.name || '')).toLowerCase().includes(q));
   $('siteList').innerHTML = list.map(s => {
     const cov = s.covered === false ? '<span class="badge">no LiDAR</span>' : '';
-    const sub = [s.id && s.id !== s.name.split(' ')[0] ? s.id : '', s.folder, s.kind !== 'point' ? (s.kind === 'line' ? 'line' : 'polygon') : '']
+    const sub = [s.id && s.id !== s.name.split(' ')[0] ? s.id : '', s.folder, SETS.length > 1 ? setOf(s)?.name : '', s.kind !== 'point' ? (s.kind === 'line' ? 'line' : 'polygon') : '']
       .filter(Boolean).join(' · ');
-    const dotSty = s.color ? ` style="background:${esc(s.color)}"` : '';
+    const col = siteColor(s), dotSty = col ? ` style="background:${esc(col)}"` : '';
     return `<div class="site${selected === s ? ' sel' : ''}${s.covered === false ? ' nocov' : ''}" data-i="${s.i}">
       <span class="dot ${s.kind}"${dotSty}></span><div style="flex:1;min-width:0"><div class="t">${esc(s.name)}${cov}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><button type="button" class="sEd" data-ed="${s.i}" title="Edit site (name, notes, coords, color)">✎</button></div>`;
   }).join('') || (SITES.length ? '<div class="stat">No matches</div>' : '');
@@ -190,26 +223,6 @@ async function goSite(s) {
 }
 
 // ---------- 3D overlay (pins, lines, polygons, labels) ----------
-// Folders of a KMZ can be hidden one by one from the Layers panel. A newly loaded file starts with everything showing;
-// adding, editing or deleting sites in the same list keeps what was hidden.
-var hiddenFolders = null;
-function siteHidden(s) {
-  if (!hiddenFolders) return false;
-  if (hiddenFolders.of !== SITES) {
-    const now = new Set(SITES);
-    if (!hiddenFolders.of.some(x => now.has(x))) { hiddenFolders = null; return false; }
-    hiddenFolders.of = SITES;
-  }
-  return hiddenFolders.names.has(s.folder || '');
-}
-const foldersHidden = () => { siteHidden({}); return [...hiddenFolders?.names || []]; };
-function setFolderHidden(name, hide) {
-  siteHidden({});
-  hiddenFolders ||= { of: SITES, names: new Set() };
-  hiddenFolders.names[hide ? 'add' : 'delete'](name);
-  if (!hiddenFolders.names.size) hiddenFolders = null;
-  buildOverlay(); sitesChangedOnMap();
-}
 function clearOverlay() {
   for (const o of [...overlay.children]) {
     overlay.remove(o);
@@ -264,19 +277,20 @@ function makeLabel(s) {
   const el = document.createElement('div');
   el.className = 'lbl' + (s.kind !== 'point' ? ' ' + s.kind : '') + (selected === s ? ' sel' : '');
   el.textContent = s.name;
+  if (siteColor(s)) el.style.borderColor = siteColor(s);
   el.onclick = e => { e.stopPropagation(); if (ID3D.armed) ID3D.site(s, e.clientX, e.clientY); else goSite(s); };
-  const o = new CSS2DObject(el); o.userData.site = s;
+  const o = new CSS2DObject(el); o.userData.site = s; o.userData.set = s.set;
   return o;
 }
 // One instanced mesh for the pin bodies. Labels remain separate click targets.
 function updatePinColors(pins) {
   const color = new THREE.Color();
   pins.userData.pinSites.forEach((s,i) => {
-    pins.setColorAt(i, color.set(s === selected ? 0xe0a43a : (s.color || 0x3aa0e0)));
+    pins.setColorAt(i, color.set(s === selected ? 0xe0a43a : (siteColor(s) || 0x3aa0e0)));
   });
   pins.instanceColor.needsUpdate = true;
 }
-function addSitePins(points, pinH) {
+function addSitePins(points, pinH, set) {
   if (!points.length) return;
   const pole = new THREE.CylinderGeometry(pinH/60,pinH/60,pinH,6).translate(0,pinH/2,0);
   const head = new THREE.SphereGeometry(pinH/10,12,8).translate(0,pinH,0);
@@ -284,7 +298,7 @@ function addSitePins(points, pinH) {
   pole.dispose(); head.dispose();
   const pins = new THREE.InstancedMesh(geometry,new THREE.MeshBasicMaterial(),points.length);
   const transform = new THREE.Matrix4();
-  pins.userData.pinH = pinH;
+  pins.userData.pinH = pinH; pins.userData.set = set;
   pins.userData.pinSites = points.map(({base,site},i) => {
     pins.setMatrixAt(i,transform.makeTranslation(base.x,base.y,base.z));
     return site;
@@ -293,14 +307,17 @@ function addSitePins(points, pinH) {
   updatePinColors(pins);
   overlay.add(pins);
 }
+function groupSites() { const m = new Map(); for (const s of SITES) { const l = m.get(s.set); if (l) l.push(s); else m.set(s.set, [s]); } return m; }
 function buildOverlay() {
   clearOverlay();
   kick();
   if (!T || !SITES.length || document.body.classList.contains('mp-guest')) return;
   const span = Math.max(T.x1 - T.x0, T.y1 - T.y0), pinH = Math.max(6, span / 60);
-  const pins = [], lineRuns = [], box = groundBox(), geo = geoBox(...box);
+  const box = groundBox(), geo = geoBox(...box), bySet = groupSites();
+  for (const [set, list] of bySet) {
+  const pins = [], lineRuns = [];
   let vertexCount = 0;
-  for (const s of SITES) {
+  for (const s of list) {
     if (siteHidden(s)) continue;
     for (const g of s.geoms) {
       if (g.type === 'point') {
@@ -312,7 +329,7 @@ function buildOverlay() {
         lbl.position.copy(base); lbl.position.y += pinH;
         overlay.add(lbl);
       } else {
-        const color = new THREE.Color(s.color || (g.type === 'line' ? 0xe8603c : 0x4fd1c5));
+        const color = new THREE.Color(siteColor(s) || (g.type === 'line' ? 0xe8603c : 0x4fd1c5));
         // Long line: only the stretches near the loaded ground
         const parts = !g.flat ? [g.pts] : g.type === 'poly' ? (g.near(geo).length ? [g.pts] : []) : g.near(geo).map(([a,b]) => g.slice(a,b));
         for (const pts of parts) for (const run of drapedPoints(pts,g.type === 'poly',box)) {
@@ -328,7 +345,7 @@ function buildOverlay() {
       }
     }
   }
-  addSitePins(pins,pinH);
+  addSitePins(pins,pinH,set);
   if (vertexCount) {
     const pos = new Float32Array(vertexCount*3), colors = new Float32Array(pos.length);
     const Index = vertexCount < 65535 ? Uint16Array : Uint32Array;
@@ -345,7 +362,10 @@ function buildOverlay() {
     geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).onUpload(dropCPU));
     geometry.setIndex(new THREE.BufferAttribute(indices,1).onUpload(dropCPU));
     geometry.computeBoundingSphere();
-    overlay.add(new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true})));
+    const lines = new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true})); lines.userData.set = set;
+    overlay.add(lines);
+  }
+  if ((byId.get(set)?.fade ?? 1) < 1) fadeSet(set);
   }
   overlay.scale.y = vex;
 }
@@ -364,5 +384,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, setFolderHidden, foldersHidden
+  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, groupSites, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
 };

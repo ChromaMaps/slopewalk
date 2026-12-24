@@ -12,7 +12,7 @@ export function createSitesTool(ctx) {
     getWORK_EPSG, getT, getINDEX, getMode, getOrbit, getCamera, getTruck, getHeli,
     getLMAP, heightAt, ll, utm,
     projectSites, markCoverage, renderSites, buildOverlay, drawMini, miniFit, sitesChanged, goSite,
-    toggleBig, parseKml, JSZip,
+    toggleBig, parseKml, JSZip, SETS, addSet, pruneSets, freeName, siteColor, targetSet,
   } = ctx;
 
   const COLORS = [
@@ -26,7 +26,7 @@ export function createSitesTool(ctx) {
     ['#ab47bc', 'Purple', '#ab47bc'],
   ];
 
-  let sourceName = 'sites';
+  const sourceName = () => SETS.map(k => k.name).reverse().join(' + ');      // every sites layer, oldest first
   let appendNext = false;
   let cur = null;
   let placing = false;
@@ -43,6 +43,7 @@ export function createSitesTool(ctx) {
       data: s.data || {},
       folder: s.folder || '',
       color: s.color || '',
+      set: s.set,
       kind: s.kind || 'point',
       geoms: (s.geoms || []).map(packGeom),
     }));
@@ -72,7 +73,7 @@ export function createSitesTool(ctx) {
         const target = revision;
         const items = serializeSites();
         showStorage('Saving sites…');
-        await kv.writeSites(items.length ? { name: sourceName || 'sites', items } : null);
+        await kv.writeSites(items.length ? { name: sourceName() || 'sites', items, sets: SETS.map(({ id, name, color, fade }) => ({ id, name, color, fade })) } : null);
         committed = target;
         if (committed === revision) {
           removeEventListener('beforeunload', warnOnExit);
@@ -95,15 +96,14 @@ export function createSitesTool(ctx) {
     return flushSites();
   }
 
-  function syncStat(fname) {
-    if (fname) sourceName = fname;
+  function syncStat() {
     const list = getSITES();
     const nPts = list.filter(s => s.kind === 'point').length;
     const nOther = list.length - nPts;
     const st = $('kmzStat');
     if (st) {
       st.innerHTML = list.length
-        ? `<b>${list.length}</b> ${list.length === 1 ? 'feature' : 'features'} · ${nPts} ${nPts === 1 ? 'point' : 'points'}${nOther ? ` · ${nOther} line/poly` : ''} · ${esc(sourceName || 'sites')}`
+        ? `<b>${list.length}</b> ${list.length === 1 ? 'feature' : 'features'} · ${nPts} ${nPts === 1 ? 'point' : 'points'}${nOther ? ` · ${nOther} line/poly` : ''} · ${esc(sourceName() || 'sites')}`
         : 'No sites loaded';
     }
     const show = list.length > 0;
@@ -114,7 +114,15 @@ export function createSitesTool(ctx) {
     }
   }
 
+  // A file becomes a layer of its own, on top. append false: it takes the place of everything there was.
+  function addLayer(items, name, append) {
+    setSITES(append ? [...getSITES(), ...items] : items); setSelected(null);
+    if (!append) pruneSets();
+    addSet(name, items);
+    commitAll(true);
+  }
   function commitAll(refit = false) {
+    pruneSets();
     const list = getSITES();
     list.forEach((s, idx) => { s.i = idx; });
     projectSites();
@@ -147,12 +155,16 @@ export function createSitesTool(ctx) {
         if (list.length !== saved.items.length || list.some(s => s.geoms.some(g => !validGeom(g))))
           throw Error('Invalid saved site coordinates');
         if (list.length) {
-          sourceName = saved.name || 'sites';
-          setSITES(list);
+          setSITES(list); pruneSets();
+          // Older saves have one list and no layers
+          const had = new Map((Array.isArray(saved.sets) ? saved.sets : []).map(k => [k.id, { ...k, items: [] }])), rest = [];
+          saved.items.forEach((o, i) => (had.get(o.set)?.items || rest).push(list[i]));
+          for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, last: true });
+          if (rest.length) addSet(saved.name || 'Sites', rest, { color: '', last: true });
           setSelected(null);
           projectSites();
           markCoverage();
-          syncStat(sourceName);
+          syncStat();
           renderSites();
           buildOverlay();
           miniFit();
@@ -167,7 +179,7 @@ export function createSitesTool(ctx) {
       if (!current()) return false;
       if (k && k.text) {
         parseKml(k.text, k.name);
-        syncStat(k.name);
+        syncStat();
         showStorage('Saved on this device');
         return true;
       }
@@ -320,16 +332,7 @@ export function createSitesTool(ctx) {
       toast('No valid coordinates. Check the X/Y columns, coordinate ranges and EPSG codes.', 4000);
       return false;
     }
-    if (append && getSITES().length) {
-      const merged = [...getSITES(), ...out];
-      setSITES(merged);
-      sourceName = sourceName ? `${sourceName} + ${fname}` : fname;
-    } else {
-      setSITES(out);
-      setSelected(null);
-      sourceName = fname;
-    }
-    commitAll(true);
+    addLayer(out, fname, append);
     toast(`${append ? 'Added' : 'Loaded'} ${out.length} site${out.length === 1 ? '' : 's'} from ${fname}${skipped ? ` (${skipped} row${skipped === 1 ? '' : 's'} skipped for invalid coordinates or CRS)` : ''}`, 3200);
     return true;
   }
@@ -444,14 +447,10 @@ export function createSitesTool(ctx) {
       // KML / KMZ
       const { text, big } = await readKml(file, JSZip);
       if (append && getSITES().length) {
-        setSITES([...getSITES(), ...parseKml(text, file.name, big, true)]);
-        setSelected(null);
-        sourceName = sourceName ? `${sourceName} + ${file.name}` : file.name;
-        commitAll(true);
+        addLayer(parseKml(text, file.name, big, true), file.name, true);
       } else {
         parseKml(text, file.name, big);
-        sourceName = file.name;
-        syncStat(file.name);
+        syncStat();
         saveSites();
       }
     } catch (err) {
@@ -660,11 +659,12 @@ export function createSitesTool(ctx) {
     const s = {
       i: list.length,
       name: `Site ${list.length + 1}`,
-      id: '', desc: '', data: {}, folder: '', color: '#4fd1c5',
+      id: '', desc: '', data: {}, folder: '', color: '',
       kind: 'point', geoms: [{ type: 'point', lonlat: [[lon, lat]] }],
     };
+    const k = SETS.find(x => x.id === targetSet()) || SETS.find(x => x.name === 'My sites');      // the layer picked in the panel, or My sites
+    if (k) s.set = k.id; else addSet('My sites', [s]);
     list.push(s);
-    if (!sourceName || sourceName === 'sites') sourceName = 'custom_sites';
     commitAll(false);
     openEditor(s);
     setTimeout(() => { const ni = ed.querySelector('#seName'); if (ni) { ni.focus(); ni.select(); } }, 30);
@@ -715,9 +715,9 @@ export function createSitesTool(ctx) {
 
   // ---- Exporters: CSV & KMZ ----
   const stamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
-  const slugOf = n => n.replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)$/i, '').replace(/[^\w.\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'sites';
+  const slugOf = n => n.replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)(?=( \(\d+\))?$)/i, '').replace(/[^\w.\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'sites';
   const baseSlug = () => {
-    const [first, ...more] = (sourceName || 'sites').split(' + ');
+    const [first, ...more] = (sourceName() || 'sites').split(' + ');
     return slugOf(first) + (more.length ? `_and_${more.length}_more` : '');
   };
 
@@ -760,7 +760,7 @@ export function createSitesTool(ctx) {
         Number.isFinite(pN) ? pN.toFixed(2) : '',
         epsg,
         Number.isFinite(z) ? z.toFixed(2) : '',
-        s.color || '',
+        siteColor(s),
         ...extraKeys.map(k => (s.data && s.data[k] != null) ? s.data[k] : ''),
       ]);
     }
@@ -776,10 +776,10 @@ export function createSitesTool(ctx) {
   // Everything the export worker needs, as plain data
   // list and name: a part of the sites, such as one folder. Without them, all sites.
   function exportJob(fmt, epsg = getWORK_EPSG(), list = getSITES(), name = '') {
-    const job = { fmt, epsg, workEpsg: getWORK_EPSG(), name: `${name ? slugOf(name) : baseSlug()}_${stamp()}`, title: name || sourceName || 'SlopeWalk Sites' };
+    const job = { fmt, epsg, workEpsg: getWORK_EPSG(), name: `${name ? slugOf(name) : baseSlug()}_${stamp()}`, title: name || sourceName() || 'SlopeWalk Sites' };
     if (fmt === 'csv' || fmt === 'xlsx') { const { rows, numeric } = siteTable(epsg, list); return { ...job, rows, numeric: [...numeric] }; }
     job.feats = list.map(s => ({
-      name: s.name || '', folder: s.folder || '', desc: s.desc || '', color: s.color || '', kind: s.kind || 'point', data: s.data || {}, E: s.E, N: s.N, z: elevOf(s),
+      name: s.name || '', folder: s.folder || '', desc: s.desc || '', color: siteColor(s), kind: s.kind || 'point', data: s.data || {}, E: s.E, N: s.N, z: elevOf(s),
       geoms: s.geoms.filter(g => g.flat ? g.count : g.lonlat.length).map(g => ({ type: g.type === 'point' || g.type === 'line' ? g.type : 'poly', flat: g.flat || flat(g.lonlat), holes: (g.holes || []).map(flat) })),
     })).filter(f => f.geoms.length);
     return job;
@@ -798,13 +798,13 @@ export function createSitesTool(ctx) {
   const exportCsv = () => exportSites('csv'), exportKmz = () => exportSites('kmz');
 
   // Used by the Layers panel: put another list in place (removing and undoing), and rename the list
-  function replaceAll(list, name) {
+  function replaceAll(list) {
     closeEditor(); stopPlace();
     setSITES(list); setSelected(null);
-    sourceName = name || sourceName;
     renderSites(); commitAll(false);
   }
-  function rename(name) { sourceName = name; syncStat(); saveSites(); }
+  // A layer got another name, colour, place or see-through: show it everywhere and save
+  function changed() { syncStat(); renderSites(); buildOverlay(); drawMini(); saveSites(); }
 
   // ---- Wire up Sites panel buttons ----
   if ($('addSiteBtn')) $('addSiteBtn').onclick = e => { e.currentTarget.blur(); startNewSite(); };
@@ -834,8 +834,7 @@ export function createSitesTool(ctx) {
     cancelModes: () => { stopPlace(); stopMove(); },
     consumeClick: () => performance.now() < ignoreClickUntil,
     replaceAll,
-    rename,
-    get name() { return sourceName; },
+    changed,
     get busy() { return placing || !!movingSite; },
     get editing() { return !!cur; },
   };

@@ -16,14 +16,15 @@ export function createConverter(ctx) {
   const crsName = c => c === 4326 ? 'Latitude / longitude (WGS84)' : c === 3400 ? 'Alberta 10TM Forest (EPSG:3400)' : c === 3401 ? 'Alberta 10TM Resource (EPSG:3401)' : c >= 26901 && c <= 26923 ? `NAD83 UTM ${c - 26900}N (EPSG:${c})` : c >= 32601 && c <= 32660 ? `WGS84 UTM ${c - 32600}N (EPSG:${c})` : `EPSG:${c}`;
   const crsList = () => [...new Set([+getEPSG(), 4326, 26908, 26909, 26910, 26911, 26912, 26913, 26914, 3400, 3401])];
 
-  function open(what) {
+  // scope: { list, name } for one layer of sites. Without it, all sites.
+  function open(what, scope = null) {
     dlg?.remove(); files = [];
-    const T = getT(), n = sites.list().length, here = +getEPSG();
+    const T = getT(), mine = scope?.list || sites.list(), n = mine.length, here = +getEPSG();
     if (!what) what = T ? 'area' : n ? 'sites' : 'file';
     dlg = document.createElement('div'); dlg.id = 'convDlg'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-label', 'Convert and export');
     dlg.innerHTML = `<div class="card"><div class="hd"><b>Convert &amp; export</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
       <div class="cmGrid">
-        <label for="cvWhat">What</label><select id="cvWhat"><option value="area"${T ? '' : ' disabled'}>${T ? `Loaded terrain · ${Math.round(T.nx * T.cell)} × ${Math.round(T.ny * T.cell)} m at ${+T.cell.toFixed(2)} m` : 'Loaded terrain (load an area first)'}</option><option value="file">LiDAR files from this computer</option><option value="sites"${n ? '' : ' disabled'}>${n ? `Sites · ${n}` : 'Sites (load a CSV, Excel or KMZ first)'}</option></select>
+        <label for="cvWhat">What</label><select id="cvWhat"><option value="area"${T ? '' : ' disabled'}>${T ? `Loaded terrain · ${Math.round(T.nx * T.cell)} × ${Math.round(T.ny * T.cell)} m at ${+T.cell.toFixed(2)} m` : 'Loaded terrain (load an area first)'}</option><option value="file">LiDAR files from this computer</option><option value="sites"${n ? '' : ' disabled'}>${n ? `${scope ? esc(scope.name) : 'Sites'} · ${n}` : 'Sites (load a CSV, Excel or KMZ first)'}</option></select>
         <label class="cvF" for="cvPick">Files</label><button type="button" id="cvPick" class="cvF">Choose GeoTIFF, ASC or XYZ</button>
         <label for="cvFmt">Save as</label><select id="cvFmt"></select>
         <label for="cvCrs">Coordinates</label><select id="cvCrs">${crsList().map(c => `<option value="${c}"${c === here ? ' selected' : ''}>${esc(crsName(c))}</option>`).join('')}</select>
@@ -44,7 +45,7 @@ export function createConverter(ctx) {
       else if (!f && own) { own.remove(); $('cvCrs').value = String(here); }
       const fmt = $('cvFmt').value; $('cvCrs').disabled = !!FIXED[fmt]; if (FIXED[fmt]) $('cvCrs').value = '4326';
       $('cvPick').textContent = files.length ? `${files.filter(x => !/\.prj$/i.test(x.name)).length} chosen` : 'Choose GeoTIFF, ASC or XYZ';
-      $('cvNote').textContent = fmt === 'shp' ? 'Points, lines and polygons go in separate shapefiles. Column names are cut to 10 characters.' : v && (fmt === 'xlsx' || fmt === 'csv') && sites.list().some(s => s.kind !== 'point') ? 'A line or polygon gets one row with one position. Use KMZ, Shapefile or GeoJSON to keep its shape.' : !v && $('cvCrs').value !== (f ? '0' : String(here)) ? 'Heights are resampled to the new grid. Vertical datum is not changed.' : '';
+      $('cvNote').textContent = fmt === 'shp' ? 'Points, lines and polygons go in separate shapefiles. Column names are cut to 10 characters.' : v && (fmt === 'xlsx' || fmt === 'csv') && mine.some(s => s.kind !== 'point') ? 'A line or polygon gets one row with one position. Use KMZ, Shapefile or GeoJSON to keep its shape.' : !v && $('cvCrs').value !== (f ? '0' : String(here)) ? 'Heights are resampled to the new grid. Vertical datum is not changed.' : '';
     };
     sync();
     $('cvWhat').onchange = () => { sync(); }; $('cvFmt').onchange = () => { const was = $('cvCrs').disabled; sync(); if (was && !FIXED[$('cvFmt').value]) { $('cvCrs').value = $('cvWhat').value === 'file' ? '0' : String(here); sync(); } }; $('cvCrs').onchange = sync;
@@ -53,7 +54,7 @@ export function createConverter(ctx) {
     dlg.addEventListener('pointerdown', e => { if (e.target === dlg) shut(); });
     dlg.querySelector('[data-a=x]').onclick = shut;
     dlg.querySelector('[data-a=go]').onclick = async () => {
-      const o = { what: $('cvWhat').value, fmt: $('cvFmt').value, epsg: +$('cvCrs').value, cell: +$('cvCell').value };
+      const o = { what: $('cvWhat').value, fmt: $('cvFmt').value, epsg: +$('cvCrs').value, cell: +$('cvCell').value, ...(scope || {}) };
       if (o.what === 'file' && !files.length) return $('cvIn').click();
       let write;
       if (o.what === 'file' && files.filter(x => !/\.prj$/i.test(x.name)).length > 1 && window.showDirectoryPicker) {

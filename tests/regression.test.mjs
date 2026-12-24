@@ -104,7 +104,7 @@ test('site save confirms the last edit, tolerates late restore, retries failed w
   };
   const api = fixture(section(sites,'  function serializeSites()', '  function syncStat(')+
     section(sites,'  async function restoreSaved()', '  function detectDelimiter('),
-    'saveSites,restoreSaved',{kv,packGeom,unpackGeom,validGeom,sourceName:'fixture', getSITES:()=>list,
+    'saveSites,restoreSaved',{kv,packGeom,unpackGeom,validGeom,sourceName:()=>'fixture',SETS:[],addSet(){},pruneSets(){}, getSITES:()=>list,
       $:id=>id==='siteSaveStatus'?status:retry,toast(){},console:{warn(){}},
       addEventListener(){dirty=true},removeEventListener(){dirty=false}});
   const restoring = api.restoreSaved();

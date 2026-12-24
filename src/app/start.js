@@ -1,7 +1,7 @@
 import 'sw/layers';   // keeps the start-up order: this file runs right after layers.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
-import { createConverter } from '../convert.js?v=4';
+import { createConverter } from '../convert.js?v=5';
 import { createPOV } from '../pov.js';
 import { $, Q, JUMP, defineEPSG, WORK_EPSG, busy, tick, toast, esc, renderer, scene, camera, orbit, kick, T, mesh, mode, vex } from 'sw/core';
 import { INDEX, indexEntries, EPOCHS, tilesIn } from 'sw/tiles';

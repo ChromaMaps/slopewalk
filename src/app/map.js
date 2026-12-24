@@ -7,7 +7,7 @@ import { INDEX, tilesIn } from 'sw/tiles';
 import { loadPublicArea, loading, loadArea } from 'sw/load-terrain';
 import { CHG, applyColour } from 'sw/change';
 import { LAYERS } from 'sw/layers';
-import { SITES, selected, renderSites, goSite, siteHidden } from 'sw/sites-3d';
+import { SITES, selected, renderSites, goSite, siteHidden, siteColor, groupSites, SETS } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
@@ -123,16 +123,17 @@ function mapPad() { const p = $('layers'); return [p && p.offsetWidth ? p.offset
 function drawSitesOnMap() {
   sitesStale = false;
   siteLayer.clearLayers();
-  for (const s of SITES) {
+  const bySet = groupSites();
+  for (const k of [...SETS].reverse()) for (const s of bySet.get(k.id) || []) {           // the top layer is drawn last
     if (siteHidden(s)) continue;
-    const sel = selected === s;
-    const tipTxt = () => esc(s.name) + (s.folder ? ` <span style="opacity:.65">· ${esc(s.folder)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : 'Click to go'} · Right-click to edit</span>`;
+    const sel = selected === s, a = sel ? 1 : k.fade;
+    const tipTxt = () => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : 'Click to go'} · Right-click to edit</span>`;
     for (const g of s.geoms) {
       if (g.type === 'point') continue;
-      const baseC = s.color || (g.type === 'line' ? '#e8603c' : '#4fd1c5');
+      const baseC = siteColor(s) || (g.type === 'line' ? '#e8603c' : '#4fd1c5');
       const look = g.type === 'line'
-        ? { color: sel ? '#e0a43a' : baseC, weight: sel ? 4 : 3 }
-        : { color: sel ? '#e0a43a' : baseC, weight: 2, fillOpacity: 0.12 };
+        ? { color: sel ? '#e0a43a' : baseC, weight: sel ? 4 : 3, opacity: a }
+        : { color: sel ? '#e0a43a' : baseC, weight: 2, opacity: a, fillOpacity: 0.12 * a };
       const lyr = siteShape(g, look);
       lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
         .on('click', ev => siteClick(ev, s))
@@ -140,8 +141,8 @@ function drawSitesOnMap() {
       siteLayer.addLayer(lyr);
     }
     if (s.kind === 'point') {
-      const fillC = sel ? '#e0a43a' : s.color || (s.covered === false ? '#7a8a94' : '#3aa0e0');
-      const m = L.circleMarker(ll(s.E, s.N), { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, fillOpacity: 1, fillColor: fillC });
+      const fillC = sel ? '#e0a43a' : siteColor(s) || (s.covered === false ? '#7a8a94' : '#3aa0e0');
+      const m = L.circleMarker(ll(s.E, s.N), { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, opacity: a, fillOpacity: a, fillColor: fillC });
       m.bindTooltip(tipTxt, { className: 'sw', direction: 'top', offset: [0, -6] })
         .on('click', ev => siteClick(ev, s))
         .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });

@@ -7,6 +7,7 @@ import { truck, groundY } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { PAD } from 'sw/gamepad-touch';
 import { LAYOUT } from 'sw/layout';
+import { LMAP } from 'sw/controls-ui';
 import { MYCREW } from 'sw/tow-crew';
 
 // ======================================================================
@@ -14,11 +15,12 @@ import { MYCREW } from 'sw/tow-crew';
 //  where its altitude is well above the ground). Bubbles bob, drift apart, and get nudged by you.
 //  Click one to open the photo. Files are read in the browser and never uploaded.
 // ======================================================================
+const PHOTO_RE = /\.(jpe?g|png|webp)$/i;
 const PHOTOS = (() => {
   const P = $('p_photos');
   P.insertAdjacentHTML('beforeend', `
     <div class="row"><button class="primary" id="phOpen">Link photo folder</button><button id="phShow" class="hidden">Hide bubbles</button></div>
-    <div class="stat" id="phStat">Geotagged JPEGs. Year and site subfolders are read. Stays on your device.</div>
+    <div class="stat" id="phStat">Geotagged photos. Year and site subfolders are read. Stays on your device.</div>
     <div class="group hidden" id="phYearsG"><label>Years</label><div class="seg" role="group" aria-label="Years shown" id="phYears"></div></div>
     <div class="group" title="Photo altitudes can use a different height datum from the LiDAR. Shift them here if aerial bubbles sit too high or low."><label>Altitude shift</label>
       <input type="range" id="phAlt" min="-40" max="40" step="1" value="0"><span id="phAltV">0 m</span></div>
@@ -95,49 +97,83 @@ const PHOTOS = (() => {
   }
 
   // ---------- load a folder or dropped JPEG files ----------
+  // Photos are added to the ones already there; the same file twice counts once. A photo without a location waits in the
+  // Layers panel until it is dragged onto the ground. Where it was put is remembered on this device.
+  const HOME = 'Geotagged photos. Year and site subfolders are read. Stays on your device.', NOWHERE = 'No location';
+  const keyOf = f => f.name + '|' + f.size + '|' + f.lastModified, located = r => isFinite(r.lat) && isFinite(r.lon);
+  let spots = {}; try { spots = JSON.parse(localStorage.getItem('sw.phSpots')) || {}; } catch (e) {}
+  const keepSpots = () => { const k = Object.keys(spots); for (const x of k.slice(0, Math.max(0, k.length - 3000))) delete spots[x]; try { localStorage.setItem('sw.phSpots', JSON.stringify(spots)); } catch (e) {} };
+  let nextId = 0;
+  // The open photo is known by its place in the list, so that follows every change
+  function setList(L) { const c = cur >= 0 ? list[cur] : null; list = L.sort((a, b) => (a.date || a.name).localeCompare(b.date || b.name)); if (c) { const k = list.indexOf(c); if (k < 0) shutNow(); else cur = k; } }
+  function sayCount() {
+    const n = list.length, no = list.filter(r => !located(r)).length;
+    $('phStat').innerHTML = n ? `<b>${n}</b> photo${n === 1 ? '' : 's'}` + (no ? ` · ${no} without a location` : '') + ' · read in your browser, never uploaded' : HOME;
+    $('phShow').classList.toggle('hidden', !n);
+  }
   async function loadPhotoFiles(rawFiles) {
-    const files = [...rawFiles].filter(f => /\.jpe?g$/i.test(f.name));
-    if (!files.length) { $('phStat').textContent = 'No JPEG photos in that folder.'; return; }
-    clear(); let n = 0, noGps = 0; const run = ++linkGen; reading = true;
-    await pool(files, 6, async f => {                   // a few reads in flight at once: slow storage (phones, synced folders) costs one wait, not one per photo
-      let x = null; try { x = await exif(f); } catch (err) {}
-      if (run !== linkGen) return;
-      if (!x || !isFinite(x.lat) || !isFinite(x.lon) || (x.lat === 0 && x.lon === 0)) { noGps++; return; }
-      list.push({ file: f, name: f.name, ...x, ...where(f, x) }); if (++n % 25 === 0) $('phStat').textContent = `Reading… ${n} of ${files.length}`;
-    });
-    if (run !== linkGen) return;                        // another folder was linked meanwhile
-    reading = false;
-    list.sort((a, b) => (a.date || a.name).localeCompare(b.date || b.name));
-    const nG = new Set(list.map(r => r.grp)).size; hideYears.clear(); open_.clear(); buildYears();
-    $('phStat').innerHTML = `<b>${list.length}</b> photo${list.length === 1 ? '' : 's'} with GPS` + (nG > 1 ? ` in ${nG} folders` : '') + (noGps ? ` · ${noGps} without GPS skipped` : '') + ' · read in your browser, never uploaded';
-    $('phShow').classList.remove('hidden');
-    await place();
-    if (!T && list.length) toast('Photos linked. Load LiDAR around them to see the bubbles (click one in the list).', 4000);
+    const all = [...rawFiles], files = all.filter(f => PHOTO_RE.test(f.name)), heic = all.filter(f => /\.hei[cf]$/i.test(f.name)).length;
+    if (!files.length) { if (heic) toast(`${heic} HEIC photo${heic === 1 ? '' : 's'} skipped: save ${heic === 1 ? 'it' : 'them'} as JPEG first`, 5000); else $('phStat').textContent = 'No photos in that folder.'; return; }
+    const run = linkGen, have = new Set(list.map(r => keyOf(r.file))), added = []; let n = 0; reading++;
+    try {
+      await pool(files, 6, async f => {                 // a few reads in flight at once: slow storage (phones, synced folders) costs one wait, not one per photo
+        const key = keyOf(f); if (have.has(key)) return; have.add(key);
+        let x = null; try { x = await exif(f); } catch (err) {}
+        if (run !== linkGen) return;
+        const r = { id: ++nextId, file: f, name: f.name, alt: NaN, dir: NaN, date: '', orient: 1, ...x };
+        if (!located(r) || (r.lat === 0 && r.lon === 0)) { r.lat = r.lon = NaN; if (spots[key]) { [r.lat, r.lon] = spots[key]; r.alt = NaN; r.hand = true; } }
+        added.push(Object.assign(r, where(f, r))); if (++n % 25 === 0) $('phStat').textContent = `Reading… ${n} of ${files.length}`;
+      });
+    } finally { reading--; }
+    if (run !== linkGen) return;                        // the photos were cleared meanwhile
+    const now = new Set(list.map(r => keyOf(r.file)));  // two drops at once can hold the same file
+    const fresh = added.filter(r => !now.has(keyOf(r.file))), no = fresh.filter(r => !located(r)).length;
+    setList([...list, ...fresh]); buildYears(); sayCount();
+    toast(!fresh.length ? 'Those photos are already here' : `Added ${fresh.length} photo${fresh.length === 1 ? '' : 's'}` + (no ? `. ${no} without a location: ${PHONE ? 'see the list' : 'drag them from the Layers panel onto the ground'}` : !T ? '. Load LiDAR around them to see the bubbles' : '') + (heic ? `. ${heic} HEIC skipped: save as JPEG` : ''), no || heic ? 6500 : 3500);
+    if (fresh.length) await refresh();
+  }
+  // Brings the bubbles up to date: only what changed when the terrain is the same
+  // rev: goes up whenever dots on the 2D map must be drawn again
+  let rev = 0;
+  async function refresh() { rev++; if (document.body.classList.contains('bigmap')) LMAP.photos(); if (T && placedFor === T) { await syncStream(); renderList(); } else await place(); kick(); }
+  const bubble = r => { r.base = null; r.o = new THREE.Vector3(); r.v = new THREE.Vector3(); r.ph = Math.random() * 6.28; r.wob = 0.05; r.hov = 0; r.pop = 0; };
+  function moveTo(r, lat, lon) {                        // null: off the map again
+    const key = keyOf(r.file); delete spots[key];
+    if (lat == null) { r.lat = r.lon = NaN; r.hand = false; } else { r.lat = lat; r.lon = lon; r.hand = true; spots[key] = [+lat.toFixed(7), +lon.toFixed(7)]; }
+    keepSpots(); dropBubbles([r]); r.E = r.N = NaN; r.in = false; r.base = null; Object.assign(r, where(r.file, r));
+    buildYears(); sayCount(); return refresh();
+  }
+  function removePhotos(gone) {                         // returns the way back
+    const out = new Set(gone); dropBubbles(gone); for (const r of gone) r.in = false;
+    setList(list.filter(r => !out.has(r))); buildYears(); sayCount(); refresh();
+    return () => { const now = new Set(list.map(r => keyOf(r.file))); setList([...list, ...gone.filter(r => !now.has(keyOf(r.file)))]); buildYears(); sayCount(); return refresh(); };
   }
   inp.onchange = e => { const fs = [...e.target.files]; e.target.value = ''; loadPhotoFiles(fs); };
   $('phOpen').onclick = e => { e.currentTarget.blur(); inp.click(); };
+  // f._path: the path of a file in a dropped folder. A photo without a location is in a group of its own.
   // top/2024/Site A/IMG.jpg → year 2024, site "Site A". A year folder anywhere in the path counts; otherwise the photo's own date.
   function where(f, x) {
-    const dirs = (f.webkitRelativePath || '').split('/').slice(1, -1), yi = dirs.findIndex(d => /^(19|20)\d\d$/.test(d));
+    if (!located(x)) return { year: '', site: '', grp: NOWHERE };
+    const dirs = (f._path || f.webkitRelativePath || '').split('/').slice(1, -1), yi = dirs.findIndex(d => /^(19|20)\d\d$/.test(d));
     const year = yi >= 0 ? dirs[yi] : (/^\d{4}/.test(x.date || '') ? x.date.slice(0, 4) : 'Undated');
     const site = dirs.filter((d, i) => i !== yi).join(' / ');
     return { year, site, grp: year + (site ? ' · ' + site : '') };
   }
   // years: one chip each (only when there's more than one); a hidden year drops its bubbles but stays in the list
-  const hideYears = new Set(), open_ = new Set();
-  const shows = r => !hideYears.has(r.year);
+  const hideYears = new Set(), hideGroups = new Set(), open_ = new Set();
+  const shows = r => located(r) && !hideYears.has(r.year) && !hideGroups.has(r.grp);
   function buildYears() {
-    const ys = [...new Set(list.map(r => r.year))].sort().reverse();
+    const ys = [...new Set(list.filter(located).map(r => r.year))].sort().reverse();
     $('phYearsG').classList.toggle('hidden', ys.length < 2);
     $('phYears').innerHTML = ys.map(y => `<button type="button" data-y="${esc(y)}" class="${hideYears.has(y) ? '' : 'on'}">${esc(y)}</button>`).join('');
   }
   $('phYears').onclick = e => { const b = e.target.closest('button'); if (!b) return; b.blur(); const y = b.dataset.y;
-    if (hideYears.has(y)) hideYears.delete(y); else hideYears.add(y); buildYears(); place(); };
+    if (hideYears.has(y)) hideYears.delete(y); else hideYears.add(y); buildYears(); refresh(); };
   $('phShow').onclick = e => { e.currentTarget.blur(); shown = !shown; group.visible = shown; e.currentTarget.textContent = shown ? 'Hide bubbles' : 'Show bubbles'; kick(); };
   $('phAlt').oninput = e => { altShift = +e.target.value; $('phAltV').textContent = (altShift > 0 ? '+' : '') + altShift + ' m'; for (const r of list) r.base = null; kick(); };
 
   function clear() {
-    gen++;                                              // cancel any placement still decoding
+    gen++; linkGen++;                                              // cancel any placement still decoding
     dropBubbles(list);
     group.clear(); list = []; $('phList').innerHTML = ''; $('phYearsG').classList.add('hidden');
   }
@@ -147,7 +183,7 @@ const PHOTOS = (() => {
   }
   // bubbles for the photos over the loaded terrain; the list shows all of them
   let placedFor = null;
-  let linkGen = 0, reading = false;                     // folder reads have their own number, so a placement starting meanwhile can't cancel them
+  let linkGen = 0, reading = 0;                         // reading: folders being read now. linkGen changes when the photos are cleared
   let gen = 0;                                          // each placement run has a number; an older run that wakes up late throws its work away
   function zeroTex(tex) {
     if (!tex) return;
@@ -165,8 +201,8 @@ const PHOTOS = (() => {
     placedFor = T;
     dropBubbles(L);
     for (const r of list) {
-      [r.E, r.N] = utm(r.lat, r.lon); r.in = inTerrain(r.E, r.N) && shows(r);
-      r.base = null; r.o = new THREE.Vector3(); r.v = new THREE.Vector3(); r.ph = Math.random() * 6.28; r.wob = 0.05; r.hov = 0; r.pop = 0;
+      if (located(r)) [r.E, r.N] = utm(r.lat, r.lon); r.in = shows(r) && inTerrain(r.E, r.N);
+      bubble(r);
     }
     renderList();
     const nIn = list.filter(r => r.in).length;
@@ -193,7 +229,7 @@ const PHOTOS = (() => {
       if (op) open_.add(k);
       return (one ? '' : `<div class="grp${op ? ' open' : ''}" data-g="${esc(k)}"><span class="ch">›</span><span>${esc(k)}</span><span class="n">${ix.length}${here ? ` · ${here} here` : ''}</span></div>`) +
         (op ? ix.map(i => { const r = list[i]; return `<div class="it${r.in ? '' : ' out'}" data-i="${i}"><canvas width="76" height="76"></canvas><div style="min-width:0"><div class="t">${esc(r.name)}</div>
-      <div class="s">${r.date ? esc(r.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3')) + ' · ' : ''}${r.in ? 'on this terrain' : shows(r) ? 'outside the loaded area' : 'year hidden'}</div></div></div>`; }).join('') : '');
+      <div class="s">${r.date ? esc(r.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3')) + ' · ' : ''}${r.in ? 'on this terrain' : !located(r) ? 'no location' : shows(r) ? 'outside the loaded area' : 'hidden'}</div></div></div>`; }).join('') : '');
     }).join('');
     for (const r of list) if (r.thumb) listThumb(r);
   }
@@ -201,11 +237,13 @@ const PHOTOS = (() => {
   $('phList').addEventListener('click', async e => {
     const g = e.target.closest('.grp'); if (g) { const k = g.dataset.g; if (open_.has(k)) open_.delete(k); else open_.add(k); if (!open_.size) open_.add('\u0000'); renderList(); return; }
     const it = e.target.closest('.it'); if (!it) return; const r = list[+it.dataset.i];
-    LAYOUT.close();
-    if (r.in) { open(list.indexOf(r)); return; }
-    if (!shows(r)) { hideYears.delete(r.year); buildYears(); }
-    if (typeof flyToLL === 'function') await flyToLL(r.lat, r.lon, r.name);
+    LAYOUT.close(); go(r);
   });
+  async function go(r) {                                // shows the photo, or takes you to where it is
+    if (r.in || !located(r)) return open(list.indexOf(r));
+    if (!shows(r)) { hideYears.delete(r.year); hideGroups.delete(r.grp); buildYears(); }
+    if (typeof flyToLL === 'function') await flyToLL(r.lat, r.lon, r.name);
+  }
 
   // ---------- height: on the ground, or in the air when the photo was taken well above it ----------
   function baseY(r) {
@@ -395,7 +433,7 @@ const PHOTOS = (() => {
   function caption(r) {
     const bits = [`<b>${esc(r.name)}</b>`];
     if (r.date) bits.push(`<span class="k">${esc(r.date.replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'))}</span>`);
-    bits.push(`<span class="k">${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}</span>`);
+    bits.push(`<span class="k">${located(r) ? r.lat.toFixed(5) + ', ' + r.lon.toFixed(5) + (r.hand ? ' (placed by hand)' : '') : 'no location'}</span>`);
     if (isFinite(r.alt)) bits.push(`<span class="k">${r.alt.toFixed(0)} m${isFinite(r.agl) ? ` · ${r.agl > 12 ? r.agl.toFixed(0) + ' m above ground' : 'on the ground'}` : ''}</span>`);
     if (isFinite(r.dir)) bits.push(`<span class="k">facing ${r.dir.toFixed(0)}°</span>`);
     if (PAD.idx != null) bits.push('<span class="k">B close · ◀ ▶ photos · X sightline</span>');
@@ -405,16 +443,20 @@ const PHOTOS = (() => {
   let reelList = [], reelT = 0;
   const reelIO = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { reelIO.unobserve(e.target); reelThumb(e.target); } }, { root: $('phReelS'), rootMargin: '0px 200px' });
   function buildReel() {
-    reelList = list.filter(q => q.in);
+    reelList = list[cur] && !list[cur].in ? list.filter(q => !q.in && q.grp === list[cur].grp) : list.filter(q => q.in);
     reelIO.disconnect();
     $('phReelS').innerHTML = reelList.map(q => `<button type="button" data-i="${list.indexOf(q)}" aria-label="${esc(q.name)}" title="${esc(q.name)}">${q.thumbUrl ? `<img src="${q.thumbUrl}" alt="">` : ''}</button>`).join('');
     if (!PHONE) for (const b of $('phReelS').children) if (!b.firstChild) reelIO.observe(b);
   }
   async function reelThumb(b) {
     const q = list[+b.dataset.i]; if (!q || b.firstChild) return;
-    try { if (!q.thumbUrl) { const bm = await createImageBitmap(q.file, { resizeWidth: 160, resizeQuality: 'low', imageOrientation: 'from-image' }); const c = document.createElement('canvas'), m = Math.min(bm.width, bm.height); c.width = c.height = 128;
-      c.getContext('2d').drawImage(bm, (bm.width - m) / 2, (bm.height - m) / 2, m, m, 0, 0, 128, 128); bm.close && bm.close(); q.thumbUrl = c.toDataURL('image/jpeg', 0.72); }
+    try { await thumbOf(q);
       if (b.isConnected && !b.firstChild) b.innerHTML = `<img src="${q.thumbUrl}" alt="">`; } catch (e) {}
+  }
+  async function thumbOf(q) {
+    if (!q.thumbUrl) { const bm = await createImageBitmap(q.file, { resizeWidth: 160, resizeQuality: 'low', imageOrientation: 'from-image' }); const c = document.createElement('canvas'), m = Math.min(bm.width, bm.height); c.width = c.height = 128;
+      c.getContext('2d').drawImage(bm, (bm.width - m) / 2, (bm.height - m) / 2, m, m, 0, 0, 128, 128); bm.close && bm.close(); q.thumbUrl = c.toDataURL('image/jpeg', 0.72); }
+    return q.thumbUrl;
   }
   function markReel() {
     const S = $('phReelS'), k = reelList.indexOf(list[cur]);
@@ -522,6 +564,7 @@ const PHOTOS = (() => {
     if (url) { URL.revokeObjectURL(url); url = null; } $('phImg').removeAttribute('src'); cur = -1; reelList = []; reelIO.disconnect(); $('phReelS').innerHTML = ''; clearTimeout(reelT);
     if (r) { r.pop = 0.6; r.wob = 0.08; }
   }
+  function shutNow() { if (pip) setPip(false); const v = $('phView'); v.classList.remove('on'); v.classList.add('hidden'); if (anim) { anim.cancel(); anim = null; } if (url) { URL.revokeObjectURL(url); url = null; } cur = -1; reelList = []; }   // its photo was removed
   const step = d => { const L = reelList.length ? reelList : list.filter(q => q.in); if (!L.length) return; const k = L.indexOf(list[cur]); open(list.indexOf(L[(k + d + L.length) % L.length])); };
   let sw = null;
   $('phImg').addEventListener('touchstart', e => { sw = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
@@ -549,10 +592,10 @@ const PHOTOS = (() => {
     if (!T || !list.length || reading) return;
     const my = gen, L = list, addList = [], dropList = [];
     for (const r of list) {
-      if (!isFinite(r.E)) [r.E, r.N] = utm(r.lat, r.lon);
-      const want = inTerrain(r.E, r.N) && shows(r);
+      if (!isFinite(r.E) && located(r)) [r.E, r.N] = utm(r.lat, r.lon);
+      const want = shows(r) && inTerrain(r.E, r.N);
       r.in = want;
-      if (want && !r.sp) { r.base = null; r.o = r.o || new THREE.Vector3(); r.v = r.v || new THREE.Vector3(); addList.push(r); }
+      if (want && !r.sp) { if (!r.o) bubble(r); r.base = null; addList.push(r); }
       else if (!want && r.sp) dropList.push(r);
     }
     if (dropList.length) dropBubbles(dropList);
@@ -570,10 +613,12 @@ const PHOTOS = (() => {
       kick();
     });
   }
-  const setVisible = v => { shown = !!v; group.visible = shown; $('phShow').textContent = shown ? 'Hide bubbles' : 'Show bubbles'; kick(); };
-  const clearAll = () => { clear(); $('phShow').classList.add('hidden'); $('phStat').textContent = 'Geotagged JPEGs. Year and site subfolders are read. Stays on your device.'; kick(); toast('Photos cleared', 1200); };
+  const setVisible = v => { shown = !!v; rev++; if (document.body.classList.contains('bigmap')) LMAP.photos(); group.visible = shown; $('phShow').textContent = shown ? 'Hide bubbles' : 'Show bubbles'; kick(); };
+  const clearAll = () => { clear(); rev++; if (document.body.classList.contains('bigmap')) LMAP.photos(); buildYears(); sayCount(); kick(); toast('Photos cleared', 1200); };
   LAYOUT.dots(() => shown ? list.filter(r => r.in).map(r => [r.E, r.N, 4, r.aerial ? '#bfe3ff' : '#ffffff', '#0009']) : []);
-  return { frame, syncStream, loadFiles: loadPhotoFiles, get visible() { return shown; }, setVisible, clear: clearAll, get active() { return performance.now() / 1000 < activeT || (shown && onScreen > 0 && !!T); }, get list() { return list; }, open, exif, aimOpen, padView, camStep, get viewing() { return cur >= 0; } };
+  return { frame, syncStream, loadFiles: loadPhotoFiles, located, moveTo, remove: removePhotos, go, thumb: thumbOf, NOWHERE,
+    hidden: r => !shows(r), yearHidden: y => hideYears.has(y), groupHidden: g => hideGroups.has(g),
+    hideYear: (y, v) => { hideYears[v ? 'add' : 'delete'](y); buildYears(); return refresh(); }, hideGroup: (g, v) => { hideGroups[v ? 'add' : 'delete'](g); return refresh(); }, get visible() { return shown; }, get rev() { return rev; }, setVisible, clear: clearAll, get active() { return performance.now() / 1000 < activeT || (shown && onScreen > 0 && !!T); }, get list() { return list; }, open, exif, aimOpen, padView, camStep, get viewing() { return cur >= 0; } };
 })();
 
-export { PHOTOS };
+export { PHOTOS, PHOTO_RE };

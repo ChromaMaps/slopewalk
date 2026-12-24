@@ -479,12 +479,12 @@ export function createLidar2D(ctx) {
     }
     function photos() {
       const L0 = (PHOTOS && PHOTOS.list) || [];
-      if (phFor === L0 && phL && phL._n === L0.length) return;
+      if (phFor === L0 && phL && phL._n === PHOTOS.rev) return;
       if (phL) { map.removeLayer(phL); phL = null; }
-      phFor = L0; if (!L0.length) return;
-      phL = L.layerGroup(); phL._n = L0.length;
+      phFor = L0; if (!L0.length || !PHOTOS.visible) return;
+      phL = L.layerGroup(); phL._n = PHOTOS.rev;
       L0.forEach((r, i) => {
-        if (!isFinite(r.lat) || !isFinite(r.lon)) return;
+        if (PHOTOS.hidden(r)) return;
         L.circleMarker([r.lat, r.lon], { radius: 4.5, weight: 2, color: '#fff', fillColor: '#ff9f6b', fillOpacity: 1, pane: 'markerPane' })
           .bindTooltip(esc(r.name), { direction: 'top', offset: [0, -6] })
           .on('click', () => { if (r.in) { toggleBig(false); setTimeout(() => PHOTOS.open(i), 120); } else { toggleBig(false); flyToLL(r.lat, r.lon, r.name); } })
