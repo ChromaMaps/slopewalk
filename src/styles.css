@@ -553,7 +553,7 @@
   #mapNav .nbtn.on{background:#4fd1c5;color:#0d1418;border-color:#4fd1c5;font-weight:600}
   #mapNav .nbtn:disabled{opacity:.35;cursor:default}
   /* make map */
-  #mapHead #maker{padding:6px} #mapHead:has(#maker.on) :is(.areaBox,#shapes,#lidTools){display:none!important} body:has(#maker.on) #fpanel{display:none} #mapHead #maker.on{flex-basis:auto;padding:12px 14px 13px;border-radius:18px}
+  #mapHead #maker{padding:6px} #mapHead:has(#maker.on) :is(.mswitch,#mapNav,.mapNav){align-self:flex-start;margin-top:8px} #mapHead:has(#maker.on) :is(.areaBox,#shapes,#lidTools){display:none!important} body:has(#maker.on) #fpanel{display:none} #mapHead #maker.on{flex-basis:auto;padding:12px 14px 13px;border-radius:18px}
   #maker .hidden{display:none!important} #maker :is(button,select,input[type=text]){font:13px/1 inherit;font-family:inherit;min-height:32px;border-radius:10px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#e9eff2;box-sizing:border-box}
   #maker button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;cursor:pointer;white-space:nowrap} #maker button:hover:not(:disabled){background:rgba(255,255,255,.14)} #maker :disabled{opacity:.45;cursor:default}
   #maker .mkForm{display:grid;grid-template-columns:78px 214px;gap:8px 10px;align-items:center;font-size:13px;max-height:calc(100dvh - 210px);overflow:auto} #maker .mkForm>:is(label,span){color:#b9c5cc} #maker :is(select,input[type=text]){width:100%;padding:0 10px;background:rgba(8,13,17,.55);min-width:0} #maker select option{background:#141c22}

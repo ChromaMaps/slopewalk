@@ -1192,6 +1192,24 @@ await check('Make map: a PDF with its place in the world, a preview, and plain w
   await page.keyboard.press('Escape'); assert.ok(await page.locator('#mkOpen').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap'))); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), before);
 });
 
+await check('Dropping files: a folder and loose files together, a site list that mentions a piezometer, and a plain word about files it cannot read', {}, async ({ page, context }) => {
+  const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises'), { join } = await import('node:path'), { tmpdir } = await import('node:os'), dir = await mkdtemp(join(tmpdir(), 'sw-'));
+  for (const y of ['A2021', 'A2022']) { await mkdir(join(dir, y)); for (const f of syntheticFiles().slice(0, 8)) await writeFile(join(dir, y, f.name), f.buffer); }
+  await writeFile(join(dir, 'sites.csv'), 'name,type,desc,lat,lon\nA,Slide,Old piezometer nearby,50.556,-110.99\nB,Slide,12" pipe,50.557,-110.99\nC,Erosion,,50.558,-110.99\n'); await writeFile(join(dir, 'odd.zip'), 'x');
+  const cdp = await context.newCDPSession(page), files = ['A2021', 'A2022', 'sites.csv', 'odd.zip'].map(f => join(dir, f));
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: 500, y: 400, data: { items: [], files, dragOperationsMask: 1 } });
+  await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list.length === 2 && window.__slopeWalk.SITES.length === 3, null, { timeout: 60000 });
+  await page.waitForFunction(() => /Cannot open “odd.zip”/.test(document.getElementById('toast').textContent));
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES[1].desc), '12" pipe');
+  // The map's tool row stays at the top while Make map is open
+  await page.setViewportSize({ width: 1366, height: 680 });
+  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); const top = () => page.evaluate(() => [...document.querySelectorAll('#mapHead button')].find(b => b.textContent.trim() === 'Labels').getBoundingClientRect().top);
+  const was = await top(); await page.click('#mkOpen'); assert.ok(Math.abs(await top() - was) < 12);
+  // and the page lies beside the panel, not under it
+  if (await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#maker [data-a="fit"]'); await page.waitForTimeout(200);
+  const [panel, grip] = await page.evaluate(() => ['#maker', '.mkGrip'].map(q => { const r = document.querySelector(q)?.getBoundingClientRect(); return r && [r.left, r.right]; })); assert.ok(grip[1] < panel[0] - 60 || grip[0] > panel[1] + 60, `${grip} ${panel}`);
+});
+
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });

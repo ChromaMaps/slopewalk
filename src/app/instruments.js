@@ -2,6 +2,8 @@ import 'sw/tape-walks';   // keeps the start-up order: this file runs right afte
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { CREW } from '../crew.js';
+import { numOf } from '../table.js';
+import { readText, readDelimited } from '../read-text.js?v=1';
 import { $, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
 import { INDEX } from 'sw/tiles';
 import { loadArea, heightAt, inTerrain } from 'sw/load-terrain';
@@ -30,20 +32,20 @@ const INSTR = (() => {
     <input type="search" id="inQ" placeholder="Search instruments…" class="hidden"><div id="inList"></div>`;
   ($('p_sites') || document.body).appendChild(sec);
   const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,.txt'; inp.className = 'hidden'; document.body.appendChild(inp);
-  function csvRows(t) {                                     // quotes, doubled quotes, commas inside quotes
-    const rows = []; let row = [], f = '', qd = false;
-    for (let i = 0; i < t.length; i++) { const c = t[i];
-      if (qd) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else qd = false; } else f += c; }
-      else if (c === '"') qd = true; else if (c === ',' || c === '\t' || c === ';') { row.push(f); f = ''; } else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); f = ''; if (row.some(v => v.trim())) rows.push(row); row = []; } else f += c; }
-    row.push(f); if (row.some(v => v.trim())) rows.push(row); return rows;
+  // Whether a table is a list of instruments: most rows are named or typed as one. A note that mentions a piezometer does not count.
+  const IS = /\b(saa|shape\s*accel\w*|inclinometer|standpipe|water\s*level|piezometer|pneumatic|vwp|survey\s*pin|saa[-_\s]?\d+|si[-_\s]?\d+|wl[-_\s]?\d+)\b|^si$/i;
+  const one = (...cells) => cells.some(v => { const t = String(v || '').trim(); return t.length < 40 && IS.test(t); });
+  function fits(txt) {
+    const [h, ...rows] = readDelimited(txt); if (!rows.length) return false; const at = re => h.findIndex(v => re.test(v.toLowerCase())), t = at(/^(type|kind|instrument)/), n = at(/^(name|id|site)/), d = at(/^desc/);
+    return (t >= 0 || d >= 0) && rows.filter(r => one(r[t], r[n], r[d])).length > rows.length / 2;
   }
   function parse(txt) {
-    const rows = csvRows(txt), h = rows.shift().map(v => v.trim().toLowerCase()), col = re => h.findIndex(v => re.test(v));
+    const rows = readDelimited(txt), h = rows.shift().map(v => v.trim().toLowerCase()), col = re => h.findIndex(v => re.test(v));
     const cN = col(/^(name|id|instrument|site)/), cLo = col(/^(lon|lng|long)/), cLa = col(/^lat/), cT = col(/^(desc|type|kind|instrument type)/), cE = col(/^(e|east|easting|x)$/), cNo = col(/^(n|north|northing|y)$/);
     if (!((cLo >= 0 && cLa >= 0) || (cE >= 0 && cNo >= 0))) throw new Error('needs longitude / latitude (or easting / northing) columns');
     const by = new Map();
     for (const r of rows) {
-      let lat = +r[cLa], lon = +r[cLo]; if (!(cLo >= 0 && cLa >= 0)) [lat, lon] = ll(+r[cE], +r[cNo]);
+      let lat = numOf(r[cLa]), lon = numOf(r[cLo]); if (!(cLo >= 0 && cLa >= 0)) [lat, lon] = ll(numOf(r[cE]), numOf(r[cNo]));
       if (!isFinite(lat) || !isFinite(lon)) continue;
       if (cT >= 0 && /vwp|piezo|pneum/i.test(r[cT])) continue;            // VWPs sit in SI casings: left out so they don't double up
       const k = lat.toFixed(5) + ',' + lon.toFixed(5), t = norm(cT >= 0 ? r[cT] : ''), n = (cN >= 0 ? r[cN] : '').trim() || '?', raw = (cT >= 0 ? r[cT] : t).trim();
@@ -65,7 +67,7 @@ const INSTR = (() => {
     try { localStorage.setItem(KEY, JSON.stringify({ name: nm, text })); } catch (e) { }
     place(); render(); if (!quiet) toast(`${st.reduce((a, o) => a + o.items.length, 0)} instruments at ${st.length} stations`, 2200);
   }
-  inp.onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) build(await f.text(), f.name); };
+  inp.onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) build(await readText(f), f.name); };
   $('inLoad').onclick = e => { e.currentTarget.blur(); inp.click(); };
   $('inClr').onclick = e => { e.currentTarget.blur(); clear(); name = ''; try { localStorage.removeItem(KEY); } catch (er) { } render(); kick(); };
   $('inQ').oninput = e => { q = e.target.value.trim().toLowerCase(); render(); };
@@ -152,7 +154,7 @@ const INSTR = (() => {
     kick();
   }
   try { const s0 = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s0 && s0.text) setTimeout(() => build(s0.text, s0.name, true), 0); } catch (e) { }
-  return { frame, build, parse, go, get stations() { return st; }, get name() { return name; }, get source() { return src; }, get visible() { return shown; }, setVisible, refresh: place };
+  return { frame, build, parse, fits, go, get stations() { return st; }, get name() { return name; }, get source() { return src; }, get visible() { return shown; }, setVisible, refresh: place };
 })();
 
 export { INSTR };

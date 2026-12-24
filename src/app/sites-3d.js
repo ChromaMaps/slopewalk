@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SiteLine } from '../site-geom.js?v=3';
+import { kmlDoc } from '../read-text.js?v=1';
 import { $, defineEPSG, WORK_EPSG, set_WORK_EPSG, set_toLL, toast, esc, overlay, kick, T, mode, vex } from 'sw/core';
 import { INDEX, tilesIn, covered } from 'sw/tiles';
 import { loadPublicArea, loadArea, heightAt, toWorld } from 'sw/load-terrain';
@@ -39,7 +40,7 @@ const SET_COLORS = ['', '#f57c00', '#ab47bc', '#2e9e4f', '#f2c300', '#e53935', '
 let setN = 0;
 const freeName = (name, not) => { let n = name || 'Sites', i = 2; while (SETS.some(k => k !== not && k.name === n)) n = `${name} (${i++})`; return n; };
 function addSet(name, items = [], o = {}) {
-  const k = { id: 'a' + ++setN, name: freeName(name), color: o.color ?? SET_COLORS.find(c => !SETS.some(x => x.color === c)) ?? '', fade: o.fade ?? 1, hide: false, off: new Set() };
+  const k = { id: 'a' + ++setN, name: freeName(name), color: o.color ?? SET_COLORS.find(c => !SETS.some(x => x.color === c)) ?? SET_COLORS[setN % SET_COLORS.length], fade: o.fade ?? 1, hide: false, off: new Set() };
   for (const s of items) s.set = k.id;
   if (o.last) SETS.push(k); else SETS.unshift(k);
   byId.set(k.id, k); return k;
@@ -65,7 +66,7 @@ function fadeSet(id) {
   kick();
 }
 $('openKmz').onclick = () => $('kmzIn').click();
-$('kmzIn').onchange = e => { if (e.target.files[0]) loadKmz(e.target.files[0]); e.target.value = ''; };
+$('kmzIn').onchange = async e => { const [first, ...rest] = e.target.files; e.target.value = ''; if (first) await loadKmz(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); };
 $('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []; selected = null; pruneSets(); SITES_UI?.saveSites(); renderSites(); buildOverlay(); drawMini(); $('kmzStat').textContent = 'No sites loaded'; $('clearKmz').classList.add('hidden'); if ($('sitesExpRow')) $('sitesExpRow').classList.add('hidden'); sitesChanged(); };
 // patrol line list follows the KMZ (the dropdown is disabled when empty, so it can't refresh itself on focus)
 function sitesChanged() { apStop(false, 'Autopilot off: sites changed'); if (mode === 'heli') apUI.refresh(); else apUI.invalidate(); }
@@ -90,8 +91,7 @@ function attributesOf(html) {
 
 // `big` holds the long coordinate lists that readKml took out of the text; `hold` returns the sites without showing them.
 function parseKml(text, fname, big = [], hold = false) {
-  const doc = new DOMParser().parseFromString(text, 'text/xml');
-  if (doc.getElementsByTagName('parsererror').length) throw new Error('Not valid KML.');
+  const doc = kmlDoc(text);
   const kids = (el, tag) => [...el.children].filter(c => c.localName === tag);
   const first = (el, tag) => el.getElementsByTagNameNS('*', tag)[0];
   const txt = (el, tag) => { const k = kids(el, tag)[0]; return k ? k.textContent.trim() : ''; };

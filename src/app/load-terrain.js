@@ -1,6 +1,7 @@
 import 'sw/tiles';   // keeps the start-up order: this file runs right after tiles.js
 import * as THREE from 'three';
 import { readKml } from '../site-geom.js?v=3';
+import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from '../table.js';
 import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
 import {
@@ -288,16 +289,14 @@ addEventListener('dragover', e => { if (!hasDropFiles(e)) return; e.preventDefau
 addEventListener('dragleave', e => { if (!hasDropFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('dragging'); }, true);
 const isPhoto = n => PHOTO_RE.test(n) || /\.hei[cf]$/i.test(n);      // HEIC gets a clear message
 async function handleDropSiteOrInstr(file, append) {
-  const isKmz = /\.kmz$/i.test(file.name), isKml = /\.kml$/i.test(file.name), isCsv = /\.(csv|tsv|xls[xm])$/i.test(file.name);
+  const isKmz = /\.kmz$/i.test(file.name), isKml = /\.kml$/i.test(file.name), isCsv = /\.(csv|tsv|txt|xls[xm])$/i.test(file.name);
   const instrRe = /\b(saa|shape\s*accel|inclinometer|standpipe|water\s*level|piezometer|vwp|survey\s*pin|saa[-_\s]?\d|si[-_\s]?\d|wl[-_\s]?\d)\b/i;
   if (isCsv) {
     try {
       let txt;
       if (/\.xls[xm]$/i.test(file.name)) { const b = bestSheet(await readWorkbook(await file.arrayBuffer(), JSZip)); txt = toCsv(b.sheet?.rows || []); }
-      else txt = await file.text();
-      const head = (txt.split(/\r?\n/, 1)[0] || '').toLowerCase();
-      const sample = txt.split(/\r?\n/).slice(1, 35).join('\n');
-      if (/(type|kind|instrument|desc)/.test(head) && instrRe.test(sample) && typeof INSTR !== 'undefined') {
+      else txt = await readText(file);
+      if (INSTR.fits(txt)) {
         INSTR.build(txt, file.name);
         return;
       }
@@ -308,9 +307,9 @@ async function handleDropSiteOrInstr(file, append) {
   if ((isKmz || isKml) && typeof INSTR !== 'undefined') {
     try {
       busy('Reading ' + file.name + '…'); await tick();
-      const { text: kmlTxt } = await readKml(file, JSZip);
+      const { text: kmlTxt } = await readKml(await utf8Kml(file), JSZip);
       if (kmlTxt) {
-        const doc = new DOMParser().parseFromString(kmlTxt, 'text/xml');
+        const doc = kmlDoc(kmlTxt);
         const pms = [...doc.getElementsByTagNameNS('*', 'Placemark')];
         const instrRows = [];
         let nonInstrCount = 0;
@@ -321,7 +320,7 @@ async function handleDropSiteOrInstr(file, append) {
           for (let p = pm.parentElement; p; p = p.parentElement) if (p.localName === 'Folder') { folder += ' ' + (p.children[0]?.localName === 'name' ? p.children[0].textContent : ''); }
           const ptEl = pm.getElementsByTagNameNS('*', 'Point')[0];
           const hasPolyOrLine = !!(pm.getElementsByTagNameNS('*', 'Polygon')[0] || pm.getElementsByTagNameNS('*', 'LineString')[0]);
-          const hay = `${nm} ${desc} ${folder}`;
+          const hay = `${nm} ${desc.length < 40 ? desc : ''} ${folder}`;      // a longer note may only mention one
           if (ptEl && !hasPolyOrLine && instrRe.test(hay)) {
             const c = (ptEl.getElementsByTagNameNS('*', 'coordinates')[0]?.textContent || '').trim().split(/\s+/)[0]?.split(',').map(Number);
             if (c && c.length >= 2 && isFinite(c[0]) && isFinite(c[1])) {
@@ -365,21 +364,11 @@ addEventListener('drop', async e => {
   // 1) Check for dropped directories first (modern FileSystemDirectoryHandle, with webkitGetAsEntry fallback)
   const dirHandles = [];
   const webkitDirs = [], packs = new Map();                    // packages: file name → handle, so that it can be reopened later
-  if (items.length) {
-    for (const it of items) {
-      if (it.kind !== 'file') continue;
-      if (typeof it.getAsFileSystemHandle === 'function') {
-        try {
-          const h = await it.getAsFileSystemHandle();
-          if (h && h.kind === 'directory') { dirHandles.push(h); continue; }
-          if (h && PACK.RE.test(h.name)) packs.set(h.name, h);
-        } catch (_) {}
-      }
-      if (typeof it.webkitGetAsEntry === 'function') {
-        const ent = it.webkitGetAsEntry();
-        if (ent && ent.isDirectory) webkitDirs.push(ent);
-      }
-    }
+  // The browser empties the drop as soon as this function waits for anything, so everything is asked for first
+  const asked = items.filter(it => it.kind === 'file').map(it => ({ entry: it.webkitGetAsEntry?.(), handle: it.getAsFileSystemHandle?.().catch(() => null) }));
+  for (const a of asked) {
+    const h = await a.handle;
+    if (h?.kind === 'directory') dirHandles.push(h); else if (h && PACK.RE.test(h.name)) packs.set(h.name, h); else if (!h && a.entry?.isDirectory) webkitDirs.push(a.entry);
   }
 
   for (const dir of dirHandles) {
@@ -435,11 +424,12 @@ addEventListener('drop', async e => {
       continue;
     }
   }
-  if (dirHandles.length || webkitDirs.length) return;
+  // Files dropped together with a folder are read too. The browser lists the folders among them.
+  for (const d of [...dirHandles, ...webkitDirs]) { const k = plainFiles.findIndex(f => f.name === d.name); if (k >= 0) plainFiles.splice(k, 1); }
 
   for (const f of plainFiles) if (PACK.RE.test(f.name)) await PACK.open(f, packs.get(f.name));
   // 2) Dropped individual/multiple files: KMZ/KML/CSV, GeoTIFFs (1st = Primary, 2nd = auto Change Detection), or JPEGs
-  const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv|xls[xm]?)$/i.test(f.name));
+  const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv|txt|xls[xm]?)$/i.test(f.name));
   if (siteFiles.length) {
     for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], true);
   }
@@ -455,6 +445,8 @@ addEventListener('drop', async e => {
   if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
     await PHOTOS.loadFiles(jpgs);
   }
+  const other = plainFiles.filter(f => !PACK.RE.test(f.name) && !siteFiles.includes(f) && !DEM_RE.test(f.name) && !isPhoto(f.name) && !(tifs.length && /\.(prj|tfw|xml|ovr)$/i.test(f.name)));
+  if (other.length) toast(`Cannot open ${other.length === 1 ? `“${other[0].name}”` : `${other.length} of these files`}. SlopeWalk reads GeoTIFF, ASC, XYZ, KMZ, KML, CSV, Excel, JPEG and .slopewalk files.`, 6000);
 }, true);
 async function loadFiles(files) {
   if (loading) return toast('Still loading — one moment.', 1500);

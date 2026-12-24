@@ -12,7 +12,7 @@ import { SHAPES } from 'sw/shapes';
 import { PACK } from 'sw/package';
 import { hillshade } from '../export-core.js?v=1';
 import { saveBlob } from '../export-run.js?v=1';
-import { Pdf, pdfPen, canvasPen, layout, PAGES, SCALES, PT, nice, textW, fit, wrap } from '../geopdf.js?v=1';
+import { Pdf, pdfPen, canvasPen, layout, PAGES, SCALES, PT, nice, textW, fit, wrap } from '../geopdf.js?v=2';
 
 // ======================================================================
 //  MAKER: a georeferenced PDF from the 2D map. A page frame lies on the map; the panel sets title, page, scale and background.
@@ -51,7 +51,12 @@ const MAKER = (() => {
   const ring = F => [[F.x0, F.y0], [F.x0, F.y1], [F.x1, F.y1], [F.x1, F.y0]].map(p => { const [x, y] = F.f.inverse(p); return [y, x]; });
   function paint() { if (!on) return; const r = ring(frame()); dim.setLatLngs([[[-85, -360], [85, -360], [85, 360], [-85, 360]], r]); edge.setLatLngs(r); grip.setLatLng(at); }
   grip.on('drag', () => { const p = grip.getLatLng(); at = [p.lat, p.lng]; paint(); });
-  const room = () => { const s = map.getSize(), l = box.getBoundingClientRect(), c = map.getContainer().getBoundingClientRect(); return { x0: Math.min(l.right - c.left + 24, s.x * .6), x1: s.x - 24, y0: 90, y1: s.y - 40 }; };
+  // The free part of the map: right of this panel, or left of it in a wide window where the panel stands on the right
+  const room = () => {
+    const s = map.getSize(), c = map.getContainer().getBoundingClientRect(), l = box.getBoundingClientRect(), k = $('layers'), from = k?.offsetWidth ? Math.max(0, k.getBoundingClientRect().right - c.left) : 0;
+    const right = s.x - (l.right - c.left), left = l.left - c.left - from, y = { y0: 120, y1: s.y - 40 };
+    return left > right ? { x0: from + 24, x1: l.left - c.left - 24, ...y } : { x0: Math.min(l.right - c.left + 24, s.x * .6), x1: s.x - 24, ...y };
+  };
   function fitView() {                                         // the page in the middle of the free part of the map, as large as a usual scale allows
     const r = room(), ll = p => map.containerPointToLatLng(p), c = ll([(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2]), a = ll([r.x0, (r.y0 + r.y1) / 2]), b = ll([r.x1, (r.y0 + r.y1) / 2]), pg = layout(O.page, O.wide), px = map.distance(a, b) / (r.x1 - r.x0); at = [c.lat, c.lng];
     const most = Math.min((r.x1 - r.x0) * px / pg.map.w, (r.y1 - r.y0) * px / pg.map.h) / PT * .96; scale = SCALES.filter(s => s <= most).pop() || SCALES[0]; $('mkScale').value = scale; paint();
@@ -256,7 +261,7 @@ const MAKER = (() => {
     const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(cv, -x, -y); return new Uint8Array(await (await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', .9))).arrayBuffer());
   }
   async function save() {
-    if (run) return; const name = ($('mkTitle').value.trim() || 'Map').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 90) + '.pdf'; let handle = null;
+    if (run) return; const name = ($('mkTitle').value.trim() || 'Map').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 90).replace(/[\ud800-\udbff]$/, '') + '.pdf'; let handle = null;
     if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ id: 'slopewalk-map', suggestedName: name, types: [{ description: 'PDF map', accept: { 'application/pdf': ['.pdf'] } }] }); } catch (e) { if (e.name === 'AbortError') return; console.warn('Save picker', e); }
     const R = await make(); if (!R) { PACK.unmade(handle); return; }
     busy('Writing the PDF…'); await tick();

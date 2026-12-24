@@ -2,6 +2,7 @@
 //  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
 import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
+import { readText, readDelimited, utf8Kml } from './read-text.js?v=1';
 import { runExport, saveBlob } from './export-run.js?v=1';
 import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=3';
 
@@ -199,56 +200,6 @@ export function createSitesTool(ctx) {
     return false;
   }
 
-  // ---- RFC-4180 CSV / TSV parser ----
-  function detectDelimiter(text) {
-    const lines = text.split(/\r\n|\n|\r/).filter(l => l.trim()).slice(0, 6);
-    const cands = [',', '\t', ';'];
-    let best = ',', bestScore = -1;
-    for (const d of cands) {
-      const counts = lines.map(l => {
-        let c = 0, q = false;
-        for (let i = 0; i < l.length; i++) {
-          const ch = l[i];
-          if (ch === '"') q = !q;
-          else if (ch === d && !q) c++;
-        }
-        return c;
-      });
-      const min = Math.min(...counts), avg = counts.reduce((a, b) => a + b, 0) / Math.max(1, counts.length);
-      const score = min > 0 ? avg * 2 + min : avg * 0.4;
-      if (score > bestScore && avg > 0) { bestScore = score; best = d; }
-    }
-    return best;
-  }
-
-  function parseDelimited(raw) {
-    const text = String(raw || '').replace(/^\uFEFF/, '');
-    const delim = detectDelimiter(text);
-    const rows = [];
-    let row = [], cell = '', q = false;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (q) {
-        if (ch === '"') {
-          if (text[i + 1] === '"') { cell += '"'; i++; }
-          else q = false;
-        } else cell += ch;
-      } else {
-        if (ch === '"') q = true;
-        else if (ch === delim) { row.push(cell.trim()); cell = ''; }
-        else if (ch === '\r' || ch === '\n') {
-          if (ch === '\r' && text[i + 1] === '\n') i++;
-          row.push(cell.trim());
-          if (row.some(v => v !== '')) rows.push(row);
-          row = []; cell = '';
-        } else cell += ch;
-      }
-    }
-    row.push(cell.trim());
-    if (row.some(v => v !== '')) rows.push(row);
-    return rows;
-  }
-
   function resolveEpsgVal(value, fallback, zoneColumn = false) {
     const s = String(value ?? '').trim().toUpperCase();
     if (!s) return fallback;
@@ -283,7 +234,7 @@ export function createSitesTool(ctx) {
       return fn;
     };
 
-    const out = [];
+    const out = [], idKey = headers.find(h => /^site.?id$|^id$/i.test(h));
     let skipped = 0;
     const coreIdx = new Set([nameCol, xCol, yCol, folderCol, descCol, colorCol].filter(i => i >= 0));
 
@@ -324,7 +275,7 @@ export function createSitesTool(ctx) {
         if (val != null && val !== '') data[headers[c]] = val;
       }
       out.push({
-        i: out.length, name, id: '', desc, data, folder, color,
+        i: out.length, name, id: data[idKey] || '', desc, data, folder, color,
         kind: 'point', geoms: [{ type: 'point', lonlat: [[lon, lat]] }],
       });
     }
@@ -342,9 +293,9 @@ export function createSitesTool(ctx) {
   }
 
   // ---- CSV Column Mapper Modal (for unusual / headerless CSVs or manual override) ----
-  let mapDlg = null;
+  let mapDlg = null, mapDone = null;
   function openCsvMapper(parsed, fname, defaultAppend) {
-    if (mapDlg) mapDlg.remove();
+    mapDone?.();
     const { headers, dataRows } = parsed;
     const opts = (sel, allowNone) =>
       (allowNone ? `<option value="-1"${sel < 0 ? ' selected' : ''}>(none)</option>` : '') +
@@ -390,7 +341,7 @@ export function createSitesTool(ctx) {
     };
     syncCrs();
     mapDlg.querySelector('#cmCrs').onchange = syncCrs;
-    const close = () => { if (mapDlg) { mapDlg.remove(); mapDlg = null; } };
+    let done; const closed = new Promise(r => { done = r; }), me = mapDlg, close = mapDone = () => { me.remove(); if (mapDlg === me) mapDlg = mapDone = null; done(); };
     mapDlg.querySelector('#cmX').onclick = close;
     mapDlg.querySelector('#cmCancel').onclick = close;
     mapDlg.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') close(); });
@@ -413,6 +364,7 @@ export function createSitesTool(ctx) {
       const { out, skipped } = buildSitesFromCsv(parsed, cfg);
       if (applyImportedSites(out, fname, append, skipped)) close();
     };
+    return closed;                                             // the next file waits until this one is settled
   }
 
   // ---- Unified file entry point (.csv, .tsv, .txt, .xlsx, .kml, .kmz) ----
@@ -428,7 +380,7 @@ export function createSitesTool(ctx) {
         if (excel) {
           const best = bestSheet(await readWorkbook(await file.arrayBuffer(), JSZip));
           rows = best.sheet?.rows || []; others = best.others;
-        } else rows = parseDelimited(await file.text());
+        } else rows = readDelimited(await readText(file));
         busy(null);
         if (rows.length < 2) { toast('The table needs a header row and at least 1 row of data.', 3500); return; }
         const parsed = detectColumns(rows);
@@ -444,12 +396,12 @@ export function createSitesTool(ctx) {
             return;
           }
         }
-        openCsvMapper(parsed, file.name, append);
+        await openCsvMapper(parsed, file.name, append);
         return;
       }
 
       // KML / KMZ
-      const { text, big } = await readKml(file, JSZip);
+      const { text, big } = await readKml(await utf8Kml(file), JSZip).catch(e => { throw /central directory|zip file/i.test(e.message) ? new Error('this is not a KMZ file, or it is damaged.') : e; });
       if (append && getSITES().length) {
         addLayer(parseKml(text, file.name, big, true), file.name, true);
       } else {
