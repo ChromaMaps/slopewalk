@@ -113,7 +113,14 @@ function identifyOnMap(at) {
   const [E, N] = utm(at.lat, at.lng);
   AB_INFRA.identifyAt(at, LMAP.sampleAt ? LMAP.sampleAt(E, N) : null);
 }
+// The map redraws at once when it is open, otherwise when it opens next: a large KMZ takes a while.
+let sitesStale = false;
+function sitesChangedOnMap() { sitesStale = true; if (document.body.classList.contains('bigmap')) flushSitesOnMap(); }
+function flushSitesOnMap() { if (sitesStale) drawSitesOnMap(); }
+// Room to leave at the top left when fitting something in view: the bars, and the Layers panel when it is open
+function mapPad() { const p = $('layers'); return [p && p.offsetWidth ? p.offsetLeft + p.offsetWidth + 14 : 24, 68]; }
 function drawSitesOnMap() {
+  sitesStale = false;
   siteLayer.clearLayers();
   for (const s of SITES) {
     if (siteHidden(s)) continue;
@@ -162,7 +169,7 @@ function miniFit(instant = true) {
   const b = L.latLngBounds([]);
   if (INDEX) { const x = INDEX.bounds; b.extend(ll(x.x0, x.y0)); b.extend(ll(x.x1, x.y1)); }
   for (const s of SITES) { b.extend(ll(s.box[0], s.box[1])); b.extend(ll(s.box[2], s.box[3])); }
-  if (b.isValid()) map.fitBounds(b, { paddingTopLeft: [24, 68], paddingBottomRight: [24, 24], animate: !instant });
+  if (b.isValid()) map.fitBounds(b, { paddingTopLeft: mapPad(), paddingBottomRight: [24, 24], animate: !instant });
 }
 function showLoadedOnMap() {
   if (!T) return;
@@ -467,6 +474,6 @@ $('loadHere').onclick = () => {
 export function set_toggleBig(v) { return toggleBig = v; }
 
 export {
-  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, drawSitesOnMap, miniFit, showLoadedOnMap, PIN, toggleBig,
+  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, flushSitesOnMap, mapPad, miniFit, showLoadedOnMap, PIN, toggleBig,
   updateCamMarker, parseGo, flyToLL
 };

@@ -4,8 +4,8 @@ import { INDEX, set_INDEX, EPOCHS } from 'sw/tiles';
 import { ensure3DMesh } from 'sw/load-terrain';
 import { SUN, renderLegend } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
-import { SITES } from 'sw/sites-3d';
-import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, toggleBig, set_toggleBig, updateCamMarker } from 'sw/map';
+import { SITES, siteHidden } from 'sw/sites-3d';
+import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, toggleBig, set_toggleBig, updateCamMarker, flushSitesOnMap, mapPad } from 'sw/map';
 import { set_placeSun, set_toggleMore, sunChanged, setMode, set_setMode } from 'sw/view';
 import { driveKind, truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -176,7 +176,7 @@ const LAYOUT = (() => {
     setTimeout(() => {
       map.invalidateSize(false);
       const b = L.latLngBounds(pts);
-      if (b.isValid()) map.fitBounds(b, { paddingTopLeft: [24, 68], paddingBottomRight: [24, 24], maxZoom: 16 });
+      if (b.isValid()) map.fitBounds(b, { paddingTopLeft: mapPad(), paddingBottomRight: [24, 24], maxZoom: 16 });
     }, 60);
   };
   const clearPrimaryLidar = () => {
@@ -575,6 +575,7 @@ const LAYOUT = (() => {
     const o = body.classList.contains('bigmap'); bM.classList.toggle('open', o); if (o) close();
     if (was && !o) { ensure3DMesh(); try { AB_INFRA.flush3D(); } catch (e) {} }
     if (o && !was) {
+      flushSitesOnMap();
       map.invalidateSize(false);
       if (T) {   // open on the current area (or live streamed position in Explore mode) without a fly-in
         let lb;
@@ -834,7 +835,7 @@ const LAYOUT = (() => {
       cx.strokeStyle = 'rgba(224,164,58,.85)'; cx.lineWidth = 2 / k; cx.strokeRect(T.x0 - E, -(T.y1 - N), T.x1 - T.x0, T.y1 - T.y0);
     }
     const dot = (e, n, r, fill, ring) => { cx.beginPath(); cx.arc(e - E, -(n - N), r / k, 0, 7); cx.fillStyle = fill; cx.fill(); if (ring) { cx.lineWidth = 1.5 / k; cx.strokeStyle = ring; cx.stroke(); } };
-    for (const s of SITES) { if (!s.box) continue; const e = (s.box[0] + s.box[2]) / 2, n = (s.box[1] + s.box[3]) / 2; if (Math.abs(e - E) < R_M() * 1.5 && Math.abs(n - N) < R_M() * 1.5) dot(e, n, 5, '#3aa0e0', '#fff'); }
+    if (sitesVisible) for (const s of SITES) { if (!s.box || siteHidden(s)) continue; const e = (s.box[0] + s.box[2]) / 2, n = (s.box[1] + s.box[3]) / 2; if (Math.abs(e - E) < R_M() * 1.5 && Math.abs(n - N) < R_M() * 1.5) dot(e, n, 5, '#3aa0e0', '#fff'); }
     try { for (const a of MP._avatars) if (a.vis) dot(a.x + T.cx, T.cy - a.z, 6, '#ffffff', '#0009'); } catch (e) {}
     for (const d of extra) for (const q of d()) dot(q[0], q[1], q[2], q[3], q[4]);
     cx.setTransform(1, 0, 0, 1, 0, 0);

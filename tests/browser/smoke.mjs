@@ -1004,6 +1004,22 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await page.locator('#layers .lyName[data-k^="n:ep_"]').first().click();
   assert.equal(await page.locator('#lySel #cmpFolder').isVisible(), true);
   assert.equal(await page.locator('#lySel [data-a=export]').isVisible(), true);
+  // Adding a site keeps hidden folders hidden; a search result brings its site back into view
+  await key('e:f:North').click();
+  await page.evaluate(() => document.getElementById('appendSiteBtn').click());
+  await page.setInputFiles('#kmzIn', { name: 'more.csv', mimeType: 'text/csv', buffer: Buffer.from('name,lat,lon\nDelta,' + await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n).join(','), [AREA.x0 + 480, AREA.y0 + 480])) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4);
+  assert.equal(await key('e:f:North').getAttribute('aria-pressed'), 'false');
+  await page.fill('#lyQ', 'alpha'); await page.locator('#lyList [data-k^="s:"]').click(); await page.fill('#lyQ', '');
+  assert.equal(await key('e:f:North').getAttribute('aria-pressed'), 'true');
+  // Fit leaves room for the panel, and Esc closes the Add menu but not the map
+  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('tMap').click(); });
+  await page.click('#mapFit'); await page.waitForTimeout(1200);
+  const [left, edge] = await page.evaluate(([e, n]) => [window.__testMap.latLngToContainerPoint(window.__slopeWalk.ll(e, n)).x, document.getElementById('layers').getBoundingClientRect().right], [AREA.x0, AREA.y0]);
+  assert.ok(left >= edge, `Fit put the LiDAR at ${left}, under the panel that ends at ${edge}`);
+  await page.click('#lyAdd'); await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#lyMenu').isVisible(), false);
+  assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), true);
   await page.click('#tLidar');
   assert.equal(await visible(), false);
 });

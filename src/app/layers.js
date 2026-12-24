@@ -32,9 +32,12 @@ const LAYERS = (() => {
   $('lyAdd').onclick = e => { e.currentTarget.blur(); menu($('lyMenu').classList.contains('hidden')); };
   $('lyMenu').onclick = e => { const b = e.target.closest('[data-go]'); if (b) { menu(false); $(b.dataset.go).click(); } };
   addEventListener('pointerdown', e => { if (!e.target.closest('#lyMenu,#lyAdd')) menu(false); });
+  addEventListener('keydown', e => {                          // Esc closes the menu, and only the menu
+    if (e.key === 'Escape' && !$('lyMenu').classList.contains('hidden')) { menu(false); e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   for (const k of ['keydown', 'keyup']) $('lyQ').addEventListener(k, e => e.stopPropagation());   // typing is not driving
 
-  let open = false, sel = 'ground', q = '', sig = '', selSig = '', unfolded = false, lastCont = '2';
+  let open = false, sel = 'ground', q = '', sig = '', selSig = '', unfolded = false, lastCont = '2', lastCol = 'hill';
   const base = $('colour'), cont = $('contours'), fades = {};
   const text = s => s.options[s.selectedIndex]?.textContent || '';
   const change = (s, v) => { s.value = v; s.dispatchEvent(new Event('change')); };
@@ -68,13 +71,14 @@ const LAYERS = (() => {
     else if (id === 'water') AB_INFRA.setHydro(v);
     else if (id === 'change') {
       if (v && !T && !document.body.classList.contains('lidarMap')) return toast('Load an area first', 1600);
-      change(base, v ? 'chg' : 'hill');
+      change(base, v ? 'chg' : lastCol);
     }
     else if (id === 'contours') { if (!v) lastCont = cont.value; change(cont, v ? lastCont : '0'); if (v && !T) toast('Contours show once an area is loaded', 1800); }
     else LAYOUT.layers.act(id, 'eye');
   }
   function paint(force) {
     if (!open) return;
+    if (base.value !== 'chg') lastCol = base.value;             // Change off goes back to the colour you had
     const G = groups(), s = JSON.stringify([G, sel, q, unfolded]);
     if (!G.some(g => g[1].some(r => r.id === sel))) sel = 'ground';
     if (force || s !== sig) {
@@ -149,12 +153,13 @@ const LAYERS = (() => {
     setTimeout(() => paint(true), 0);
   });
   $('lyList').addEventListener('click', e => {
-    const k = e.target.closest('button')?.dataset.k; if (!k) return;
+    const b = e.target.closest('button'), k = b?.dataset.k; if (!k) return;
+    if (e.detail) b.blur();                                   // a mouse click gives the keys back to walking and driving
     const id = k.slice(2);
     if (k === 'fold') unfolded = !unfolded;
     else if (k.startsWith('n:')) sel = id;
     else if (k.startsWith('e:')) { const r = groups().flatMap(g => g[1]).find(x => x.id === id); if (r) setEye(id, !r.eye); }
-    else if (k.startsWith('s:')) goSite(SITES[+id]);
+    else if (k.startsWith('s:')) { const x = SITES[+id]; setEye('sites', true); if (siteHidden(x)) setFolderHidden(x.folder || '', false); goSite(x); }
     else if (k.startsWith('g:')) { const rows = groups().find(g => g[0] === id)[1].filter(r => r.eye !== undefined && !r.kid), any = rows.some(r => r.eye); for (const r of rows) setEye(r.id, !any); }
     paint(true);
   });
@@ -188,7 +193,7 @@ const LAYERS = (() => {
   }
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
   setInterval(() => { if (open && !document.hidden) paint(); }, 500);
-  return { get open() { return open; }, toggle, frame, select(id) { sel = id; paint(true); } };
+  return { get open() { return open; }, toggle, frame };
 })();
 
 export { LAYERS };
