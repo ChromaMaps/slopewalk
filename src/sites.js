@@ -840,6 +840,7 @@ export function createSitesTool(ctx) {
     consumeClick: () => performance.now() < ignoreClickUntil,
     replaceAll,
     changed,
+    renamed: () => { renderSites(); buildOverlay(); saveSoon(); },
     moved: () => commitAll(false),
     toPlane: (lat, lon) => utm(lat, lon),
     get rev() { return revision; },

@@ -265,20 +265,20 @@ const LAYOUT = (() => {
       const baseId = CHG.sign > 0 ? cId : pId;
       const optsHtml = selId => EPOCHS.list.map(e => `<option value="${e.id}"${e.id === selId ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
       cmp.innerHTML = `<div class="chgStrip">` +
-        `<div class="chgHd"><span>Change Detection</span><span class="chgCnt">${EPOCHS.list.length} epochs</span></div>` +
+        `<div class="chgHd"><span>Change Detection</span><span class="chgCnt">${EPOCHS.list.length} LiDAR sets</span></div>` +
         `<div class="chgPick">` +
         `<label><span>Newer</span><select id="chgNewer">${optsHtml(newerId)}</select></label>` +
-        `<label><span>Baseline</span><select id="chgBase">${optsHtml(baseId)}</select></label>` +
+        `<label><span>Older</span><select id="chgBase">${optsHtml(baseId)}</select></label>` +
         `</div>` +
         `<div class="row">` +
         `<button type="button" id="cmpToggle" class="${chgOn ? 'on' : ''}">${chgOn ? 'Change ON' : 'Show change'}</button>` +
         `<button type="button" id="cmpSwap" title="Swap newer and baseline">⇄ Swap</button>` +
-        `<button type="button" id="cmpAdd" title="Add another LiDAR epoch folder">+ Epoch</button>` +
+        `<button type="button" id="cmpAdd" title="Add another year of LiDAR">+ LiDAR</button>` +
         `</div></div>`;
       const q = id => cmp.querySelector('#' + id);
       const applySel = async () => {
         const nId = +q('chgNewer').value, bId = +q('chgBase').value;
-        if (nId === bId) { toast('Pick two different epochs', 1600); paintLayers(true); return; }
+        if (nId === bId) { toast('Pick two different LiDAR sets', 1600); paintLayers(true); return; }
         await EPOCHS.setPair(nId, bId);
         paintLayers(true);
       };
@@ -328,7 +328,7 @@ const LAYOUT = (() => {
     } else {
       cmp.innerHTML = `<div class="row"><button type="button" id="cmpFolder">+ 2nd LiDAR folder</button><button type="button" id="cmpFiles">Files</button></div>` +
         (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}”</button></div>` : '') +
-        `<div class="stat">Or drop 2+ LiDAR folders anywhere for Multi-Epoch Change Detection.</div>`;
+        `<div class="stat">To see change, add a second LiDAR folder, or drop it anywhere.</div>`;
       const q = id => cmp.querySelector('#' + id);
       q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
       if (q('cmpAgain')) q('cmpAgain').onclick = e => { e.currentTarget.blur(); CHG.reopen(); };

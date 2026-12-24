@@ -5,7 +5,7 @@ import { createLidar2DHi } from '../lidar2d-hi.js';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=7';
 import { createAlbertaInfra } from '../ab-infra.js?qa=15';
 import { createChg2D } from '../chg2d.js';
-import { createSitesTool } from '../sites.js?table=6';
+import { createSitesTool } from '../sites.js?table=7';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
   CTRL, $, PHONE, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, renderer, scene, camera, overlay, orbit, plc, vw, vh,

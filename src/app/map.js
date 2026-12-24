@@ -122,29 +122,37 @@ function flushSitesOnMap() { if (sitesStale) drawSitesOnMap(); }
 // Room to leave at the top left when fitting something in view: the bars, and the Layers panel when it is open
 function mapPad() { const p = $('layers'); return [p && p.offsetWidth ? p.offsetLeft + p.offsetWidth + 14 : 24, 68]; }
 function mapPadEnd() { const p = $('attr'); return [24, p && p.offsetHeight ? p.offsetHeight + 24 : 24]; }                    // and at the bottom: the attribute table
+// The look of a site on the map. Selecting some only changes their look; drawing them all again takes long with a big list.
+const drawn = new Map();                                      // site → its map layers, with their geometry
+function siteLook(s, g, k) {
+  const sel = sitePicked(s), a = sel ? 1 : k?.fade ?? 1, own = siteColor(s);
+  if (g.type === 'line') return { color: sel ? '#e0a43a' : own || '#e8603c', weight: sel ? 4 : 3, opacity: a };
+  if (g.type !== 'point') return { color: sel ? '#e0a43a' : own || '#4fd1c5', weight: 2, opacity: a, fillOpacity: 0.12 * a };
+  return { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, opacity: a, fillOpacity: a, fillColor: sel ? '#e0a43a' : own || (s.covered === false ? '#7a8a94' : '#3aa0e0') };
+}
+function lightOnMap(list) {
+  if (!document.body.classList.contains('bigmap') || sitesStale) return sitesChangedOnMap();
+  const sets = new Map(SETS.map(k => [k.id, k]));
+  for (const s of list) for (const [lyr, g] of drawn.get(s) || []) { lyr.setStyle(siteLook(s, g, sets.get(s.set))); if (sitePicked(s)) lyr.bringToFront(); }
+}
 function drawSitesOnMap() {
   sitesStale = false;
-  siteLayer.clearLayers();
+  siteLayer.clearLayers(); drawn.clear();
   const bySet = groupSites();
   for (const k of [...SETS].reverse()) for (const s of bySet.get(k.id) || []) {           // the top layer is drawn last
     if (siteHidden(s)) continue;
-    const sel = sitePicked(s), a = sel ? 1 : k.fade;
+    const mine = []; drawn.set(s, mine);
     const tipTxt = () => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : 'Click to go'} · Right-click to edit</span>`;
     for (const g of s.geoms) {
       if (g.type === 'point') continue;
-      const baseC = siteColor(s) || (g.type === 'line' ? '#e8603c' : '#4fd1c5');
-      const look = g.type === 'line'
-        ? { color: sel ? '#e0a43a' : baseC, weight: sel ? 4 : 3, opacity: a }
-        : { color: sel ? '#e0a43a' : baseC, weight: 2, opacity: a, fillOpacity: 0.12 * a };
-      const lyr = siteShape(g, look);
+      const lyr = siteShape(g, siteLook(s, g, k)); mine.push([lyr, g]);
       lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
         .on('click', ev => siteClick(ev, s))
         .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
       siteLayer.addLayer(lyr);
     }
     if (s.kind === 'point') {
-      const fillC = sel ? '#e0a43a' : siteColor(s) || (s.covered === false ? '#7a8a94' : '#3aa0e0');
-      const m = L.circleMarker(ll(s.E, s.N), { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, opacity: a, fillOpacity: a, fillColor: fillC });
+      const m = L.circleMarker(ll(s.E, s.N), siteLook(s, s.geoms[0], k)); mine.push([m, s.geoms[0]]);
       m.bindTooltip(tipTxt, { className: 'sw', direction: 'top', offset: [0, -6] })
         .on('click', ev => siteClick(ev, s))
         .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
@@ -479,6 +487,6 @@ $('loadHere').onclick = () => {
 export function set_toggleBig(v) { return toggleBig = v; }
 
 export {
-  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, toggleBig,
+  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, lightOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, toggleBig,
   updateCamMarker, parseGo, flyToLL
 };

@@ -192,7 +192,7 @@ const EPOCHS = (() => {
   }
 
   function registerCompare(entries, label, dirHandle) {
-    const nm = label || (entries.length === 1 ? entries[0].name : entries.length + ' tiles');
+    const nm = label || nameOfFiles(entries);
     let ep = findSame(nm, entries.length, dirHandle, primaryId);
     if (!ep) {
       ep = { id: nextId++, label: nm, year: parseYear(nm) || parseYear(entries.slice(0, 6).map(e => e.path || e.name).join(' ')), entries, index: null, dirHandle: dirHandle || null };
@@ -232,7 +232,7 @@ const EPOCHS = (() => {
   }
 
   async function setPair(newerId, baseId) {
-    if (newerId === baseId) return toast('Pick two different epochs to compare', 1800);
+    if (newerId === baseId) return toast('Pick two different LiDAR sets to compare', 1800);
     const epN = byId(newerId), epB = byId(baseId);
     if (!epN || !epB) return;
     // Fast path: if either requested epoch is already Primary, never rebuild 3D terrain!
@@ -341,6 +341,15 @@ function tilesIn(x0, y0, x1, y1) {
         if (t.x0 < x1 && t.x1 > x0 && t.y0 < y1 && t.y1 > y0) set.add(t);
   return [...set];
 }
+// A name for a set of files: the folder they came from, or the words their names start with ("2022 LiDAR_AA_77" and its neighbours)
+function nameOfFiles(files) {
+  if (files.length === 1) return files[0].name;
+  const from = new Set(files.map(f => (f.webkitRelativePath || f.path || '').split('/').slice(0, -1).pop() || ''));
+  if (from.size === 1 && !from.has('')) return [...from][0];
+  let a = files[0].name; for (const f of files) while (!f.name.startsWith(a)) a = a.slice(0, -1);
+  a = a.replace(/[^\s_\-.]*$/, '').replace(/[\s_\-.]+$/, '');            // whole words only
+  return a.length > 2 ? a : `${files.length} files`;
+}
 const covered = (E, N) => tilesIn(E - 1, N - 1, E + 1, N + 1).length > 0;
 
 $('openFolder').onclick = async () => {
@@ -390,5 +399,5 @@ export function set_INDEX(v) { return INDEX = v; }
 
 export {
   INDEX, DEM_RE, walkHandle, runPool, readRastersFast, LIDAR_FILES, readHeader, elevationCrs, withPrj, prjCodes,
-  verifiedHeaders, indexEntries, EPOCHS, tilesIn, covered, openDirHandle
+  nameOfFiles, verifiedHeaders, indexEntries, EPOCHS, tilesIn, covered, openDirHandle
 };

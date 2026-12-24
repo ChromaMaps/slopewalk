@@ -121,6 +121,7 @@ export function detectColumns(input) {
 }
 
 // ---- Excel (.xlsx, .xlsm): a zip of XML files ----
+const AT = { r: /\sr="([^"]*)"/, t: /\st="([^"]*)"/, s: /\ss="([^"]*)"/ };
 const isDateFormat = code => /[dmyhs]/i.test(String(code).replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
 function serialDate(v, d1904) {
   const ms = Math.round((v + (d1904 ? 1462 : 0) - 25569) * 864e5), d = new Date(ms);
@@ -133,11 +134,16 @@ export async function readWorkbook(data, JSZip) {
   try { zip = await JSZip.loadAsync(data); } catch (e) { throw new Error('this is not an .xlsx workbook. In Excel, use Save As and pick .xlsx.'); }
   const xml = async p => { const f = zip.file(p); return f ? new DOMParser().parseFromString(await f.async('string'), 'text/xml') : null; };
   const all = (n, t) => [...(n?.getElementsByTagNameNS('*', t) || [])];
-  const text = n => all(n, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('');
   const book = await xml('xl/workbook.xml');
   if (!book) throw new Error('no worksheets found in the workbook.');
   const rels = new Map(all(await xml('xl/_rels/workbook.xml.rels'), 'Relationship').map(r => [r.getAttribute('Id'), r.getAttribute('Target')]));
-  const shared = all(await xml('xl/sharedStrings.xml'), 'si').map(text);
+  // The big parts are read as text: a page full of XML nodes takes many times longer. Long sheets let the page breathe.
+  const raw = async p => { const f = zip.file(p); return f ? (await f.async('string')).replace(/\r\n?/g, '\n') : ''; };
+  const plain = t => t.includes('&') ? t.replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|lt|gt|quot|apos));/gi, (_, d, x, n) => n ? { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[n.toLowerCase()] : String.fromCodePoint(d ? +d : parseInt(x, 16))) : t;
+  const words = t => { let out = ''; for (const m of t.replace(/<(?:\w+:)?rPh\b[\s\S]*?<\/(?:\w+:)?rPh>/g, '').matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([^<]*)<\/(?:\w+:)?t>/g)) out += plain(m[1]); return out; };
+  const breathe = () => new Promise(r => setTimeout(r, 0));
+  const shared = [];
+  for (const m of (await raw('xl/sharedStrings.xml')).matchAll(/<(?:\w+:)?si(?:\s[^>]*)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g)) { shared.push(words(m[1] || '')); if (shared.length % 20000 === 0) await breathe(); }
   const styles = await xml('xl/styles.xml'), custom = new Map(all(styles, 'numFmt').map(f => [+f.getAttribute('numFmtId'), f.getAttribute('formatCode')]));
   const dates = all(all(styles, 'cellXfs')[0], 'xf').map(x => { const id = +x.getAttribute('numFmtId'); return (id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (custom.has(id) && isDateFormat(custom.get(id))); });
   const d1904 = /^(1|true)$/.test(all(book, 'workbookPr')[0]?.getAttribute('date1904') || '');
@@ -145,19 +151,20 @@ export async function readWorkbook(data, JSZip) {
   for (const s of all(book, 'sheet')) {
     const target = rels.get(s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'));
     if (!target) continue;
-    const doc = await xml(target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''));
+    const sheet = await raw(target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''));
     const rows = [];
-    for (const r of all(doc, 'row')) {
+    for (const r of sheet.matchAll(/<(?:\w+:)?row(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
       const row = [];
-      for (const c of all(r, 'c')) {
-        const ref = /^([A-Z]+)/.exec(c.getAttribute('r') || '');
+      for (const [, attrs, body = ''] of (r[1] || '').matchAll(/<(?:\w+:)?c(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
+        const at = k => AT[k].exec(attrs || '')?.[1], ref = /^([A-Z]+)/.exec(at('r') || '');
         const i = ref ? [...ref[1]].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1 : row.length;
-        const type = c.getAttribute('t'), v = all(c, 'v')[0]?.textContent ?? '';
+        const type = at('t'), v = plain(/<(?:\w+:)?v(?:\s[^>]*)?>([^<]*)</.exec(body)?.[1] ?? '');
         while (row.length < i) row.push('');
-        row[i] = type === 's' ? shared[+v] ?? '' : type === 'inlineStr' ? text(c) : type === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : type === 'e' ? ''
-          : type === 'str' || v === '' ? v : dates[+c.getAttribute('s') || 0] ? serialDate(+v, d1904) : String(Number(v));
+        row[i] = type === 's' ? shared[+v] ?? '' : type === 'inlineStr' ? words(body) : type === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : type === 'e' ? ''
+          : type === 'str' || v === '' ? v : dates[+at('s') || 0] ? serialDate(+v, d1904) : String(Number(v));
       }
       rows.push(row.map(v => String(v).trim()));
+      if (rows.length % 2000 === 0) await breathe();
     }
     if (rows.length) sheets.push({ name: s.getAttribute('name') || `Sheet ${sheets.length + 1}`, rows });
   }

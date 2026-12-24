@@ -9,7 +9,7 @@ import {
 } from 'sw/core';
 import {
   INDEX, set_INDEX, DEM_RE, walkHandle, runPool, readRastersFast, readHeader, elevationCrs, withPrj, prjCodes,
-  indexEntries, EPOCHS, tilesIn, openDirHandle
+  nameOfFiles, indexEntries, EPOCHS, tilesIn, openDirHandle
 } from 'sw/tiles';
 import { buildContours, DRAIN, buildMeshAsync } from 'sw/terrain-mesh';
 import { CHG, renderInfo, frameOn } from 'sw/change';
@@ -389,7 +389,7 @@ addEventListener('drop', async e => {
       } else if (typeof CHG !== 'undefined') {
         kv.set('cmpDir', dir).catch(() => {});
         if (!await CHG.openHandle(dir)) continue;
-        toast(EPOCHS.list.length >= 3 ? `Added “${dir.name}” (${EPOCHS.list.length} epochs) · Change ON` : `Loaded “${dir.name}” for Change Detection`, 2600);
+        toast(EPOCHS.list.length >= 3 ? `Added “${dir.name}” (${EPOCHS.list.length} LiDAR sets) · Change ON` : `Loaded “${dir.name}” for Change Detection`, 2600);
       }
       continue;
     }
@@ -423,7 +423,7 @@ addEventListener('drop', async e => {
       }
       else if (typeof CHG !== 'undefined') {
         if (!await CHG.takeEntries(tifs, ent.name)) continue;
-        toast(EPOCHS.list.length >= 3 ? `Added “${ent.name}” (${EPOCHS.list.length} epochs) · Change ON` : `Loaded “${ent.name}” for Change Detection`, 2600);
+        toast(EPOCHS.list.length >= 3 ? `Added “${ent.name}” (${EPOCHS.list.length} LiDAR sets) · Change ON` : `Loaded “${ent.name}” for Change Detection`, 2600);
       }
       continue;
     }
@@ -460,7 +460,7 @@ async function loadFiles(files) {
   if (!files.length) return toast('Choose at least one elevation file.');
   // Too many to open as one area: index them, as with a folder, and open areas from the map
   if (files.length > MAX_TILES) {
-    try { await indexEntries(withPrj(files.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, file: f, getFile: async () => f })), projections), `${files.length} files`); }
+    try { await indexEntries(withPrj(files.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, file: f, getFile: async () => f })), projections), nameOfFiles(files)); }
     catch (err) { busy(null); toast(err.message, 8500); }
     return;
   }
@@ -504,7 +504,7 @@ async function loadFiles(files) {
       }
     TILECACHE.clear();
     if (typeof CHG2D !== 'undefined') CHG2D?.clear();
-    const lbl = files.length === 1 ? files[0].name : `${files.length} files`;
+    const lbl = nameOfFiles(files);
     set_INDEX({ label: lbl, epsg: WORK_EPSG, tiles: idxTiles, bounds: { x0: box[0], y0: box[1], x1: box[2], y1: box[3] }, grid });
     if (typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, idxTiles);
     $('idxStat').innerHTML = `<b>${idxTiles.length.toLocaleString()}</b> tile${idxTiles.length === 1 ? '' : 's'} · ${esc(lbl)} · EPSG:${WORK_EPSG}`;

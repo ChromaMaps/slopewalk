@@ -51,6 +51,9 @@ const LAYERS = (() => {
   const text = s => s.options[s.selectedIndex]?.textContent || '';
   const change = (s, v) => { s.value = v; s.dispatchEvent(new Event('change')); };
 
+  // A long name keeps its end: photos and files often differ only there
+  const nameOf = n => `<span class="nm" title="${esc(n)}">` + (n.length > 24 ? `<span>${esc(n.slice(0, -12))}</span><span>${esc(n.slice(-12))}</span>` : esc(n)) + '</span>';
+
   // ---- rows ----
   function groups() {
     const R = LAYOUT.layers.rows(), by = id => R.find(r => r.id === id), ab = AB_INFRA.state, mine = [], out = [];
@@ -131,7 +134,7 @@ const LAYERS = (() => {
       const held = document.activeElement?.closest?.('#lyList button')?.dataset.k, find = q.trim().toLowerCase(), has = t => t.toLowerCase().includes(find);
       const row = r => r.more ? `<p class="lyNone kid${r.kid}">${r.more}</p>` : `<div class="lyRow${r.id === sel ? ' sel' : ''}${r.eye === false || r.off ? ' off' : ''}${r.kid ? ' kid kid' + r.kid : ''}${r.drag ? ' drag' : ''}">` +
         (r.folds ? `<button type="button" class="lyFold" data-k="o:${esc(r.id)}" aria-expanded="${opened.has(r.id)}" aria-label="Open ${esc(r.name)}">${svg(opened.has(r.id) ? 'M5 8l5 5 5-5' : 'M8 5l5 5-5 5', 1.9)}</button>` : '') +
-        `<button type="button" class="lyName" data-k="n:${esc(r.id)}" aria-pressed="${r.id === sel}"><i style="color:${r.col}">${svg(SYM[r.sym], 1.8)}</i><span class="nm" title="${esc(r.name)}">${esc(r.name)}</span><span class="sb">${esc(r.sub)}</span></button>` +
+        `<button type="button" class="lyName" data-k="n:${esc(r.id)}" aria-pressed="${r.id === sel}"><i style="color:${r.col}">${svg(SYM[r.sym], 1.8)}</i>${nameOf(r.name)}<span class="sb">${esc(r.sub)}</span></button>` +
         (r.eye === undefined ? '' : `<button type="button" class="lyEye" data-k="e:${esc(r.id)}" aria-pressed="${!!r.eye}" aria-label="Show ${esc(r.name)}" title="${r.eye ? 'Hide' : 'Show'}">${r.eye ? EYE : SHUT}</button>`) + '</div>';
       let html = '';
       for (const [name, rows, empty] of G) {
@@ -438,7 +441,8 @@ else if (id.startsWith('ep_')) {
       e.preventDefault(); e.stopImmediatePropagation(); return;
     }
     const f = document.activeElement, here = el.contains(f);
-    if (!open || !(live || here) || e.repeat || f?.closest?.('input,textarea,select') || !(e.key === 'Delete' || e.key === 'F2' || undo && e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey))) return;
+    if (!open || !(here || live && (!f || f === document.body)) || e.repeat || f?.closest?.('input,textarea,select') ||      // the table and dialogs have keys of their own
+      !(e.key === 'Delete' || e.key === 'F2' || undo && e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey))) return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (e.key !== 'Delete' && e.key !== 'F2') return void takeBack();
     const k = here && f.dataset.k, id = k && /^[ne]:/.test(k) ? k.slice(2) : sel;

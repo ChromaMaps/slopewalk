@@ -11,7 +11,7 @@ import { frameOn } from 'sw/change';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { LAYOUT } from 'sw/layout';
-import { ll, utm, drawMini, miniFit, toggleBig, sitesChangedOnMap } from 'sw/map';
+import { ll, utm, drawMini, miniFit, toggleBig, sitesChangedOnMap, lightOnMap } from 'sw/map';
 import { setMode } from 'sw/view';
 import { apStop, apUI } from 'sw/heli';
 import { STREAM } from 'sw/autoload';
@@ -24,7 +24,13 @@ let SITES = [];
 let selected = null;
 const PICKED = new Set();                                      // rows selected in the attribute table
 const sitePicked = s => s === selected || PICKED.has(s);
-function pickSites(list) { if (!list.length && !PICKED.size) return; PICKED.clear(); for (const s of list) PICKED.add(s); if (list.length) selected = null; lightSites(); kick(); sitesChangedOnMap(); }
+function pickSites(list) {
+  if (!list.length && !PICKED.size) return;
+  const was = new Set(PICKED); if (list.length && selected) { was.add(selected); selected = null; }
+  PICKED.clear(); for (const s of list) PICKED.add(s);
+  for (const s of list) if (!was.delete(s)) was.add(s);       // only the ones that changed
+  lightSites(); kick(); lightOnMap(was);
+}
 
 // Every file of sites is a layer of its own: { id, name, color, fade, hide, off }. A site knows its layer by s.set. The first
 // layer in the list is on top on the map. off holds the names of hidden folders. (Used by the Layers panel and src/sites.js.)
@@ -70,6 +76,18 @@ async function loadKmz(file) {
   if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file);
 }
 
+// Global Mapper, ArcGIS and others write the attributes of a feature as text in its description: <b>Name</b> = value, line by
+// line, or a table with two columns. They become columns; what else is there stays the description.
+const OWN = /^(name|folder|kind|type|notes|description|latitude|longitude|easting|northing|epsg|elevation_m|color)$/i;
+const plain = t => t.replace(/<[^>]+>/g, ' ').replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, d, x, n) => d || x ? String.fromCodePoint(Math.min(0x10ffff, d ? +d : parseInt(x, 16))) : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', deg: '°' }[n.toLowerCase()] ?? all).replace(/\s+/g, ' ').trim();
+function attributesOf(html) {
+  for (const form of [/<b>([^<>]{1,80})<\/b>\s*[=:]\s*([\s\S]*?)(?=<br\s*\/?>|<\/?(?:p|div|tr|td|table|ul|li)\b|$)/gi, /<tr[^>]*>\s*<t[dh][^>]*>((?:(?!<\/?t[dhr]\b)[\s\S])*)<\/t[dh]>\s*<t[dh][^>]*>((?:(?!<\/?t[dhr]\b)[\s\S])*)<\/t[dh]>\s*<\/tr>/gi]) {
+    const pairs = [], rest = html.replace(form, (all, k, v) => { k = plain(k); if (!k) return all; pairs.push([k, plain(v).replace(/^(-?\d+)\.0{6,}$/, '$1')]); return ' '; });
+    if (pairs.length > 1) return { pairs, rest: plain(rest) };
+  }
+  return { pairs: [], rest: plain(html) };
+}
+
 // `big` holds the long coordinate lists that readKml took out of the text; `hold` returns the sites without showing them.
 function parseKml(text, fname, big = [], hold = false) {
   const doc = new DOMParser().parseFromString(text, 'text/xml');
@@ -87,11 +105,16 @@ function parseKml(text, fname, big = [], hold = false) {
   const out = [];
   const pms = doc.getElementsByTagNameNS('*', 'Placemark');
   for (const pm of pms) {
-    const name = txt(pm, 'name') || '(unnamed)';
-    let desc = txt(pm, 'description').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     const data = {};
     for (const d of pm.getElementsByTagNameNS('*', 'Data')) { const v = first(d, 'value'); if (v) data[d.getAttribute('name')] = v.textContent.trim(); }
     for (const d of pm.getElementsByTagNameNS('*', 'SimpleData')) data[d.getAttribute('name')] = d.textContent.trim();
+    const told = attributesOf(txt(pm, 'description')), desc = told.rest;
+    let name = txt(pm, 'name');
+    for (const [k, v] of told.pairs) {
+      if (!v && !(k in data) || k in data || v === name && /name$/i.test(k)) { if (!(k in data) && !v) data[k] = ''; continue; }
+      data[OWN.test(k) ? k + ' (file)' : k] = v;            // a column of that name already means something here
+    }
+    if (!name) { const k = told.pairs.find(([k, v]) => v && /name$/i.test(k)); name = k ? k[1] : '(unnamed)'; }
     const idKey = Object.keys(data).find(k => /^site.?id$|^id$/i.test(k));
     let folder = '';
     for (let p = pm.parentElement; p; p = p.parentElement) if (p.localName === 'Folder') { folder = txt(p, 'name'); break; }
@@ -103,8 +126,11 @@ function parseKml(text, fname, big = [], hold = false) {
       if (holes.length) o.holes = holes;
       geoms.push(o);
     } }
-    const keep = geoms.filter(g => g.flat || g.lonlat.length);
+    let keep = geoms.filter(g => g.flat || g.lonlat.length);
     if (!keep.length) continue;
+    // A line or an area often comes with one point, which only says where Google Earth puts its label
+    const shapes = keep.filter(g => g.type !== 'point');
+    if (shapes.length) keep = keep.length - shapes.length === 1 ? shapes : [...shapes, ...keep.filter(g => g.type === 'point')];
     const colRaw = data.color || data.Color || '';
     const color = /^#[0-9a-f]{6}$/i.test(colRaw) ? colRaw : '';
     // label point (set in projectSites): the point itself, the middle vertex of a line, or polygon centroid
@@ -181,20 +207,21 @@ function markCoverage() {
 function renderSites() {
   const q = $('q').value.trim().toLowerCase();
   const list = SITES.filter(s => !q || (s.name + ' ' + s.id + ' ' + s.folder + ' ' + (s.desc || '') + ' ' + (setOf(s)?.name || '')).toLowerCase().includes(q));
-  $('siteList').innerHTML = list.map(s => {
+  // The first ones are enough to scroll; search finds the rest. Tens of thousands of rows would slow the whole page.
+  $('siteList').innerHTML = list.slice(0, 300).map(s => {
     const cov = s.covered === false ? '<span class="badge">no LiDAR</span>' : '';
     const sub = [s.id && s.id !== s.name.split(' ')[0] ? s.id : '', s.folder, SETS.length > 1 ? setOf(s)?.name : '', s.kind !== 'point' ? (s.kind === 'line' ? 'line' : 'polygon') : '']
       .filter(Boolean).join(' · ');
     const col = siteColor(s), dotSty = col ? ` style="background:${esc(col)}"` : '';
     return `<div class="site${selected === s ? ' sel' : ''}${s.covered === false ? ' nocov' : ''}" data-i="${s.i}">
       <span class="dot ${s.kind}"${dotSty}></span><div style="flex:1;min-width:0"><div class="t">${esc(s.name)}${cov}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}</div><button type="button" class="sEd" data-ed="${s.i}" title="Edit site (name, notes, coords, color)">✎</button></div>`;
-  }).join('') || (SITES.length ? '<div class="stat">No matches</div>' : '');
-  for (const el of $('siteList').querySelectorAll('.site')) el.onclick = e => {
-    const eb = e.target.closest('.sEd');
-    if (eb) { e.stopPropagation(); if (SITES_UI) SITES_UI.openEditor(SITES[+eb.dataset.ed]); return; }
-    goSite(SITES[+el.dataset.i]);
-  };
+  }).join('') + (list.length > 300 ? `<div class="stat">${(list.length - 300).toLocaleString()} more. Search to find them.</div>` : '') || (SITES.length ? '<div class="stat">No matches</div>' : '');
 }
+$('siteList').onclick = e => {
+  const el = e.target.closest('.site'); if (!el) return;
+  if (e.target.closest('.sEd')) { if (SITES_UI) SITES_UI.openEditor(SITES[+el.dataset.i]); return; }
+  goSite(SITES[+el.dataset.i]);
+};
 
 async function goSite(s) {
   selected = s; renderSites(); updateLabelSel();

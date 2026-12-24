@@ -1027,6 +1027,50 @@ await check('Layers panel: each sites file is a layer with its own colour, see-t
   assert.equal(await page.locator('.lyCols .on').getAttribute('aria-label'), 'Red');
 });
 
+await check('Layers panel: attributes in a KMZ description become columns, and a line with a label point stays a line', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const at = (x, y) => page.evaluate(([e, n]) => { const [a, b] = window.__slopeWalk.ll(e, n); return `${b},${a}`; }, [AREA.x0 + x, AREA.y0 + y]);
+  const [a, b] = [await at(480, 500), await at(520, 500)], line = `<LineString><coordinates>${a} ${b}</coordinates></LineString>`;
+  const kml = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+    <Placemark><description><![CDATA[Made-up line<BR><B>LineName</B> = Test 1<BR><B>Status</B> = Operating<BR><B>Size</B> = 610.0000000<BR>]]></description>${line}</Placemark>
+    <Placemark><name>Table one</name><description><![CDATA[<table><tr><td>Owner</td><td>A &amp; B</td></tr><tr><td>Name</td><td>Other</td></tr></table>]]></description><Point><coordinates>${a}</coordinates></Point></Placemark>
+    <Placemark><name>With label</name><description>Plain words</description><MultiGeometry><Point><coordinates>${a}</coordinates></Point>${line}</MultiGeometry></Placemark></Document></kml>`;
+  await page.setInputFiles('#kmzIn', { name: 'made-up.kml', mimeType: 'application/xml', buffer: Buffer.from(kml) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  const got = await page.evaluate(() => window.__slopeWalk.SITES.map(s => ({ name: s.name, kind: s.kind, desc: s.desc, data: s.data, shapes: s.geoms.length })));
+  assert.deepEqual(got[0], { name: 'Test 1', kind: 'line', desc: 'Made-up line', data: { LineName: 'Test 1', Status: 'Operating', Size: '610' }, shapes: 1 });
+  assert.equal(got[1].name, 'Table one'); assert.equal(got[1].data.Owner, 'A & B'); assert.equal(got[1].data['Name (file)'], 'Other');
+  assert.deepEqual([got[2].kind, got[2].shapes, got[2].desc], ['line', 1, 'Plain words']);
+});
+
+await check('Layers panel: Delete in a table opened from the panel takes the chosen row, not the layer, and long text keeps its lines', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const [lat, lon] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
+  await page.setInputFiles('#kmzIn', { name: 'rows.csv', mimeType: 'text/csv', buffer: Buffer.from(`name,lat,lon,Weather\nA,${lat},${lon},"First line\nSecond line"\nB,${lat},${lon},x\nC,${lat},${lon},y\n`) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  await page.click('#layers [data-k^="n:k:"]'); await page.click('#lySel [data-a=table]');
+  const names = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => s.name).join());
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Delete');
+  assert.equal(await names(), 'A,C'); assert.ok(await page.locator('#attr').isVisible());
+  await page.keyboard.press('Control+z'); assert.equal(await names(), 'A,B,C');
+  const c = await page.evaluate(() => [...document.querySelectorAll('#attr .atH [data-c] span')].findIndex(e => e.textContent === 'Weather')), cell = page.locator(`#attr .atL[data-r="0"] [data-c="${c}"]`);
+  const value = () => page.evaluate(() => window.__slopeWalk.SITES[0].data.Weather);
+  await cell.dblclick(); assert.equal(await page.locator('#attr textarea').inputValue(), 'First line\nSecond line');
+  await page.keyboard.press('Enter'); assert.equal(await value(), 'First line\nSecond line', 'Opening a cell changes nothing');
+  await cell.dblclick(); await page.keyboard.press('Control+End'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('Third'); await page.keyboard.press('Enter');
+  assert.equal(await value(), 'First line\nSecond line\nThird');
+});
+
+await check('Layers panel: a long list stays quick, with a short list in Sites and search for the rest', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const [lat, lon] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
+  await page.setInputFiles('#kmzIn', { name: 'many.csv', mimeType: 'text/csv', buffer: Buffer.from('name,lat,lon\n' + Array.from({ length: 5000 }, (_, i) => `Spot ${i},${lat + i / 1e4},${lon}`).join('\n')) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 5000);
+  const list = await page.evaluate(() => [document.querySelectorAll('#siteList .site').length, document.getElementById('siteList').lastElementChild.textContent]);
+  assert.deepEqual(list, [300, '4,700 more. Search to find them.']);
+});
+
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });

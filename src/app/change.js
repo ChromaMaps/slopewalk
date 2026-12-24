@@ -1,7 +1,7 @@
 import 'sw/terrain-mesh';   // keeps the start-up order: this file runs right after terrain-mesh.js
 import * as THREE from 'three';
 import { $, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, renderer, camera, orbit, kick, T, mesh, vex } from 'sw/core';
-import { INDEX, DEM_RE, walkHandle, runPool, withPrj, verifiedHeaders, EPOCHS, tilesIn } from 'sw/tiles';
+import { INDEX, DEM_RE, walkHandle, runPool, withPrj, verifiedHeaders, EPOCHS, tilesIn, nameOfFiles } from 'sw/tiles';
 import { TILECACHE, readTileWindow, T_cacheLast, heightAt } from 'sw/load-terrain';
 import {
   SUN, texture, set_texture, texKey, DRAIN, MESH_W, makeDataTexture, makeTexture, renderLegend, colourReq, set_colourReq,
@@ -57,7 +57,7 @@ const CHG = (() => {
       C.idxFor = entries;
       buildCmpGrid();
     }
-    C.name = label || (entries.length === 1 ? entries[0].name : entries.length + ' tiles');
+    C.name = label || nameOfFiles(entries);
     if (!(opts && opts.fromEpochs) && typeof EPOCHS !== 'undefined') EPOCHS.registerCompare(entries, C.name, opts && opts.dirHandle);
     const yr = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
     const yA = yr(INDEX && INDEX.label), yB = yr(C.name) || yr(entries.slice(0, 8).map(pathOf).join(' '));

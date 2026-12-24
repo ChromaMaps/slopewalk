@@ -67,7 +67,7 @@ const ATTR = (() => {
       if (locked(s, c)) { bad++; continue; }
       if (read(s, c) === String(v).trim()) continue;
       const b = write(s, c, v); if (!b) { bad++; continue; }
-      back.push(b); hay.delete(s); kind = Math.max(kind, c.pos ? 2 : c.data ? 0 : 1);
+      back.push(b); hay.delete(s); kind = Math.max(kind, c.pos ? 2 : c.k === 'name' || c.k === 'folder' ? 1 : 0);
       if (c.pos) settle(s);
     }
     if (back.length) { remember(() => { for (const b of back.reverse()) b(); return kind; }); store(kind); }
@@ -75,8 +75,8 @@ const ATTR = (() => {
     return back.length;
   }
   function settle(s) { const [lon, lat] = s.geoms[0].lonlat[0]; [s.E, s.N] = SITES_UI.toPlane(lat, lon); }      // the next cell of the same row needs the new position
-  // 0: an attribute, 1: something shown on the map, 2: a position
-  function store(kind) { if (kind === 2) SITES_UI.moved(); else if (kind === 1) SITES_UI.changed(); else SITES_UI.saveSoon(); rev = SITES_UI.rev; }
+  // 0: an attribute, 1: a name or folder, 2: a position
+  function store(kind) { if (kind === 2) SITES_UI.moved(); else if (kind === 1) { if (layer()?.off.size) SITES_UI.changed(); else SITES_UI.renamed(); } else SITES_UI.saveSoon(); rev = SITES_UI.rev; }
   function remember(back) { stack.push({ id, folder, back }); if (stack.length > 100) stack.shift(); }
   function undo() {
     const u = stack.pop(); if (!u) return;
@@ -131,7 +131,7 @@ const ATTR = (() => {
     for (let i = from; i < to; i++) {
       const s = rows[i];
       h += `<div class="atL${SEL.has(s) ? ' sel' : ''}${siteHidden(s) ? ' off' : ''}" role="row" aria-rowindex="${i + 2}" aria-selected="${SEL.has(s)}" data-r="${i}" style="top:${i * RH}px"><div class="atC num" style="width:${NUM}px" title="Double-click to go there">${i + 1}</div>` +
-        cols.map((c, j) => { const v = read(s, c); return `<div class="atC${locked(s, c) ? ' ro' : ''}${i === act[0] && j === act[1] ? ' act' : ''}" role="gridcell" data-c="${j}" style="width:${width(c)}px">${esc(v.length > 200 ? v.slice(0, 200) : v)}</div>`; }).join('') + '</div>';
+        cols.map((c, j) => { const v = read(s, c); return `<div class="atC${locked(s, c) ? ' ro' : ''}${i === act[0] && j === act[1] ? ' act' : ''}" role="gridcell" data-c="${j}"${v.length > 24 ? ` title="${esc(v.slice(0, 700))}"` : ''} style="width:${width(c)}px">${esc(v.length > 200 ? v.slice(0, 200) : v)}</div>`; }).join('') + '</div>';
     }
     R.innerHTML = h || `<p class="atNone">${list.length ? 'No row has that text.' : layer() ? 'No rows.' : 'This layer was removed.'}</p>`;
   }
@@ -163,11 +163,16 @@ const ATTR = (() => {
     if (locked(s, c)) return toast(c.pos ? 'Only points have one position' : 'This cell cannot be edited', 1800);
     show1(); draw();
     const cell = R.querySelector(`[data-r="${act[0]}"] [data-c="${act[1]}"]`); if (!cell) return;
-    const inp = document.createElement('input'); inp.type = 'text'; inp.className = 'atE'; inp.autocomplete = 'off'; inp.setAttribute('aria-label', c.t); inp.value = first ?? read(s, c);
-    cell.textContent = ''; cell.appendChild(inp); editing = { s, c, inp }; inp.focus(); if (first === undefined) inp.select();
+    const old = read(s, c), long = !c.pos && (old.includes('\n') || old.length > 60);      // long text gets a box of its own, and keeps its lines
+    const inp = document.createElement(long ? 'textarea' : 'input'); inp.className = 'atE' + (long ? ' big' : ''); inp.autocomplete = 'off'; inp.setAttribute('aria-label', c.t); inp.value = first ?? old;
+    if (long) {
+      const a = cell.getBoundingClientRect(), b = el.getBoundingClientRect(), w = Math.min(Math.max(a.width, 420), b.width - 20), h = Math.min(150, b.height - 20);
+      inp.title = 'Enter saves, Shift+Enter starts a new line'; inp.style.cssText = `width:${w}px;height:${h}px;left:${Math.max(8, Math.min(a.left - b.left, b.width - w - 10))}px;top:${Math.max(8, Math.min(a.top - b.top, b.height - h - 10))}px`; el.appendChild(inp);
+    } else { cell.textContent = ''; cell.appendChild(inp); }
+    editing = { s, c, inp, was: first === undefined ? inp.value : null }; inp.focus(); if (first === undefined && !long) inp.select();
     inp.onblur = () => finish(true);
   }
-  function finish(keep) { if (!editing) return false; const { s, c, inp } = editing; editing = null; let ok = true; if (keep && inp.value !== read(s, c)) ok = apply([{ s, c, v: inp.value }]) > 0; head(); draw(); return ok; }
+  function finish(keep) { if (!editing) return false; const { s, c, inp, was } = editing; editing = null; let ok = true; if (inp.classList.contains('big')) inp.remove(); if (keep && inp.value !== was && inp.value !== read(s, c)) ok = apply([{ s, c, v: inp.value }]) > 0; head(); draw(); return ok; }
 
   // ---- columns ----
   function nameBox() {
@@ -256,6 +261,7 @@ const ATTR = (() => {
     if (e.target.id === 'atQ') { if (e.key === 'Escape' && q) { q = e.target.value = ''; view(); } else if (e.key === 'ArrowDown') { e.preventDefault(); G.focus(); if (rows.length) move(0, act[1]); } return; }
     if (editing) {
       const [r, c] = act;
+      if (e.key === 'Enter' && e.shiftKey && editing.inp.tagName === 'TEXTAREA') return;
       if (e.key === 'Enter') { e.preventDefault(); finish(true); G.focus({ preventScroll: true }); move(r + (e.shiftKey ? -1 : 1), c); }
       else if (e.key === 'Tab') { e.preventDefault(); finish(true); G.focus({ preventScroll: true }); move(r, c + (e.shiftKey ? -1 : 1)); }
       else if (e.key === 'Escape') { finish(false); G.focus({ preventScroll: true }); }
