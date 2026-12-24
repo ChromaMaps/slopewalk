@@ -3,6 +3,7 @@
 // ======================================================================
 import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
 import { readText, readDelimited, utf8Kml } from './read-text.js?v=1';
+import { readShp, readDbf, shpFeatures, readDxf, groups } from './vector-files.js?v=1';
 import { runExport, saveBlob } from './export-run.js?v=1';
 import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=3';
 
@@ -367,6 +368,73 @@ export function createSitesTool(ctx) {
     return closed;                                             // the next file waits until this one is settled
   }
 
+  // ---- shapefiles and DXF drawings: any mix of .shp with the files beside it, .dxf, and .zip files that hold them ----
+  const crsName = c => c === 4326 ? 'Latitude / longitude' : c >= 3400 && c <= 3403 ? `Alberta 10TM ${c % 2 ? 'Resource' : 'Forest'}${c > 3401 ? ', CSRS' : ''}` : (d => d?.projName === 'utm' ? `${c >= 26901 && c <= 26923 ? 'NAD83' : c > 32600 && c < 32800 ? 'WGS84' : 'NAD83(CSRS)'} UTM ${d.zone}${d.utmSouth ? 'S' : 'N'}` : 'EPSG:' + c)((defineEPSG(c), proj4.defs('EPSG:' + c)));
+  const toLonLat = def => { const f = proj4(def, 'EPSG:4326'); return p => f.forward([p[0], p[1]]); };
+  const fits = p => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
+  function fromPrj(wkt) {                                      // the .prj file. NAD27 needs a shift: this one is good to about 10 m in western Canada
+    const old = /North_American_1927|NAD_?1927|NAD27/i.test(wkt), key = 'SW:' + wkt.trim();
+    if (!proj4.defs(key)) { proj4.defs(key, wkt.trim()); const d = proj4.defs(key); if (!d) throw new Error('unknown coordinate system'); if (old) { const c = { ...d, nadgrids: undefined, datumCode: undefined, datumName: undefined, datum: undefined, datum_params: ['-7', '162', '188'], a: 6378206.4, b: 6356583.8, ellps: 'clrk66' }; delete c.nadgrids; delete c.datumCode; delete c.datum; proj4.defs(key, c); } }
+    return { to: toLonLat(key), old };
+  }
+  // No .prj: the LiDAR's own system if the file lands on the LiDAR, or else a question. Returns null when it was cancelled.
+  async function askCrs(name, mid, geo) {
+    const work = +getWORK_EPSG(), I = getINDEX?.()?.bounds, b = I ? [I.x0, I.y0, I.x1, I.y1] : null;
+    if (b && mid[0] > b[0] - 2000 && mid[0] < b[2] + 2000 && mid[1] > b[1] - 2000 && mid[1] < b[3] + 2000) { defineEPSG(work); return { to: toLonLat('EPSG:' + work), said: `Placed in ${crsName(work)}, like your LiDAR` }; }
+    if (!geo && Math.abs(mid[1]) < 1e6) throw new Error('its coordinates are local to the drawing, so it has no place on the map. Save it in UTM or 10TM.');
+    const codes = geo ? [4326] : [...new Set([work, ...Array.from({ length: 16 }, (_, i) => 26907 + i), 3400, 3401])];
+    codes.forEach(c => defineEPSG(c)); busy(null); mapDone?.();
+    const me = mapDlg = document.createElement('div'); me.id = 'csvMapDlg'; me.setAttribute('role', 'dialog'); me.setAttribute('aria-label', 'Coordinate system');
+    me.innerHTML = `<form class="card"><div class="hd"><b>${esc(name)}</b><button type="button" data-a="x" title="Cancel (Esc)" aria-label="Cancel">✕</button></div>
+      <div class="stat">This file does not say which coordinate system it uses.</div>
+      <div class="cmGrid"><label for="crsPick">Coordinates</label><select id="crsPick">${codes.map(c => `<option value="${c}">${esc(crsName(c))}</option>`).join('')}</select><span></span><span class="stat" id="crsAt" style="margin:0"></span></div>
+      <div class="ft"><span></span><div class="row" style="gap:6px"><button type="button" data-a="x">Cancel</button><button class="pri">Add to map</button></div></div></form>`;
+    document.body.appendChild(me); const pick = me.querySelector('select'), show = () => { const [lon, lat] = toLonLat('EPSG:' + pick.value)(mid); me.querySelector('#crsAt').textContent = fits([lon, lat]) ? `Its middle lands at ${lat.toFixed(4)}, ${lon.toFixed(4)}` : 'That does not fit this file'; }; show(); pick.onchange = show; pick.focus();
+    const code = await new Promise(done => {
+      const end = v => { me.remove(); if (mapDlg === me) mapDlg = mapDone = null; done(v); }; mapDone = () => end(null);
+      me.querySelectorAll('[data-a=x]').forEach(k => { k.onclick = () => end(null); }); me.querySelector('form').onsubmit = e => { e.preventDefault(); end(+pick.value); };
+      me.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') end(null); }); me.addEventListener('keyup', e => e.stopPropagation());
+    });
+    return code ? { to: toLonLat('EPSG:' + code) } : null;
+  }
+  async function loadVectors(files, opts = {}) {
+    let append = opts.append ?? appendNext, n = 0; appendNext = false; const say = [];
+    const bad = (name, e) => { console.error(name, e); say.push(`Could not read ${name}: ${e.message}`); };
+    try {
+      let list = [...files].filter(f => !/\.zip$/i.test(f.name)), sets = groups(list);
+      for (const z of files) if (/\.zip$/i.test(z.name)) try {
+        busy('Opening ' + z.name + '…'); await tick(); const zip = await JSZip.loadAsync(z).catch(() => { throw new Error('this is not a zip file, or it is damaged.'); }), inside = [];
+        for (const e of Object.values(zip.files)) if (!e.dir && !/(^|\/)(__MACOSX|\.)/.test(e.name) && /\.(shp|dbf|prj|cpg|dxf)$/i.test(e.name)) inside.push(new File([await e.async('blob')], e.name.replace(/^.*\//, '')));
+        const found = groups(inside); if (!found.length) throw new Error('there is no shapefile or DXF in it.'); sets.push(...found);
+      } catch (e) { bad(z.name, e); }
+      if (!sets.length && !say.length) return toast('Pick the .shp file together with the files beside it: .dbf and .prj', 5000);
+      for (const g of sets) try {
+        busy('Reading ' + g.name + '…'); await tick(); const sites = []; let crs = null, asked = false, skipped = 0;
+        for (const p of g.parts) {
+          let feats, left = [];
+          if (p.dxf) { const head = new Uint8Array(await p.dxf.slice(0, 22).arrayBuffer()); ({ feats, left } = await readDxf(/^AutoCAD Binary/.test(new TextDecoder().decode(head)) ? 'AutoCAD Binary DXF' : await readText(p.dxf))); }
+          else feats = shpFeatures(await readShp(await p.shp.arrayBuffer()), p.dbf ? await readDbf(await p.dbf.arrayBuffer(), p.cpg ? await p.cpg.text() : '') : null, p.title);
+          if (left.length) say.push(`Left out of ${g.name}: ${left.join(', ')}`); if (!feats.length) continue;
+          if (p.prj) try { crs = fromPrj(await readText(p.prj)); if (!fits(crs.to(feats[0].geoms[0].xy[0]))) crs = null; else if (crs.old) say.push('NAD27 shapes may be off by up to 15 m'); } catch (e) { console.warn('prj', e); crs = null; }
+          if (!crs) {
+            const xs = feats.map(f => f.geoms[0].xy[0][0]).sort((a, b) => a - b), ys = feats.map(f => f.geoms[0].xy[0][1]).sort((a, b) => a - b), k = feats.length >> 1;
+            crs = await askCrs(g.name, [xs[k], ys[k]], feats.every(f => f.geoms.every(q => q.xy.every(fits)))); if (!crs) { asked = true; break; } busy('Reading ' + g.name + '…'); await tick(); if (crs.said) say.push(crs.said);
+          }
+          for (let i = 0; i < feats.length; i++) {
+            const f = feats[i], geoms = []; if (i % 3000 === 2999) await new Promise(r => setTimeout(r, 0));
+            for (const q of f.geoms) { const lonlat = q.xy.map(crs.to); if (!lonlat.every(fits)) continue; geoms.push(unpackGeom({ type: q.type, lonlat, ...(q.holes && { holes: q.holes.map(h => h.map(crs.to)) }) })); }
+            if (!geoms.length) { skipped++; continue; } const id = Object.keys(f.data).find(k => /^site.?id$|^id$/i.test(k));
+            sites.push({ i: 0, name: f.name, id: id ? f.data[id] : '', desc: f.desc, data: f.data, folder: f.folder, color: '', kind: geoms[0].type, geoms });
+          }
+        }
+        if (asked) continue; if (!sites.length) throw new Error('it has no shapes that can be placed on the map.');
+        addLayer(sites, g.name, append); append = true; n += sites.length; if (skipped) say.push(`${skipped} shapes without a usable place were left out`);
+      } catch (e) { bad(g.name, e); }
+      if (n) say.unshift(`Added ${n.toLocaleString()} ${n === 1 ? 'shape' : 'shapes'}`);
+      if (say.length) toast([...new Set(say)].join('. ').replace(/\.\. /g, '. '), n && say.length === 1 ? 2600 : 7000);
+    } finally { busy(null); }
+  }
+
   // ---- Unified file entry point (.csv, .tsv, .txt, .xlsx, .kml, .kmz) ----
   async function loadFile(file, opts = {}) {
     const append = opts.append ?? appendNext;
@@ -671,7 +739,7 @@ export function createSitesTool(ctx) {
 
   // ---- Exporters: CSV & KMZ ----
   const stamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
-  const slugOf = n => n.replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)(?=( \(\d+\))?$)/i, '').replace(/[^\w.\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'sites';
+  const slugOf = n => n.replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz|shp|dxf)(?=( \(\d+\))?$)/i, '').replace(/[^\w.\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'sites';
   const baseSlug = () => {
     const [first, ...more] = (sourceName() || 'sites').split(' + ');
     return slugOf(first) + (more.length ? `_and_${more.length}_more` : '');
@@ -795,6 +863,7 @@ export function createSitesTool(ctx) {
 
   return {
     loadFile,
+    loadVectors,
     openEditor,
     closeEditor,
     exportCsv,

@@ -34,7 +34,7 @@ const LAYERS = (() => {
     <div id="lyList"></div><div id="lyUndo" class="hidden" role="status"><span></span><button type="button">Undo</button></div><section id="lySel" aria-label="Selected layer"></section>`;
   document.body.appendChild(el);
   $('lyRe').appendChild($('reopen'));                        // "Reopen last folder" shows itself when the browser needs a click
-  const ADD = [['pack', 'SlopeWalk package'], ['openFolder', 'LiDAR folder'], ['openFiles', 'LiDAR files'], ['openKmz', 'Sites: KMZ, CSV or Excel'], ['phOpen', 'Photo folder'], ['inLoad', 'Instruments CSV']];
+  const ADD = [['pack', 'SlopeWalk package'], ['openFolder', 'LiDAR folder'], ['openFiles', 'LiDAR files'], ['openKmz', 'Sites: KMZ, SHP, DXF, Excel'], ['phOpen', 'Photo folder'], ['inLoad', 'Instruments CSV']];
   $('lyMenu').innerHTML = ADD.map(([id, t]) => `<button type="button" data-go="${id}">${t}</button>`).join('') + '<p>Or drop files anywhere. They stay on your device.</p>';
   const menu = v => { $('lyMenu').classList.toggle('hidden', !v); $('lyAdd').setAttribute('aria-expanded', v); };
   $('lyAdd').onclick = e => { e.currentTarget.blur(); menu($('lyMenu').classList.contains('hidden')); };

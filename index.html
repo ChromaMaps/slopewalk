@@ -38,10 +38,10 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
   "sw/core": "./src/app/core.js?v=7818a28d",
   "sw/tiles": "./src/app/tiles.js?v=451d7676",
-  "sw/load-terrain": "./src/app/load-terrain.js?v=b821e7cb",
+  "sw/load-terrain": "./src/app/load-terrain.js?v=5bc52b64",
   "sw/terrain-mesh": "./src/app/terrain-mesh.js?v=9102358c",
   "sw/change": "./src/app/change.js?v=49186e32",
-  "sw/sites-3d": "./src/app/sites-3d.js?v=c2534f6f",
+  "sw/sites-3d": "./src/app/sites-3d.js?v=1b82fbba",
   "sw/map": "./src/app/map.js?v=6a705dc0",
   "sw/imagery": "./src/app/imagery.js?v=4ddf1333",
   "sw/view": "./src/app/view.js?v=e0fe6fc3",
@@ -64,12 +64,12 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "sw/instruments": "./src/app/instruments.js?v=7181c788",
   "sw/map2d": "./src/app/map2d.js?v=e05a6001",
   "sw/sim": "./src/app/sim.js?v=db9b8d5f",
-  "sw/controls-ui": "./src/app/controls-ui.js?v=988b9a0c",
-  "sw/layers": "./src/app/layers.js?v=07ef3092",
+  "sw/controls-ui": "./src/app/controls-ui.js?v=876261f4",
+  "sw/layers": "./src/app/layers.js?v=df5f926d",
   "sw/attr": "./src/app/attr.js?v=28449991",
   "sw/shapes": "./src/app/shapes.js?v=5568c3dd",
   "sw/package": "./src/app/package.js?v=f6a76084",
-  "sw/mapmaker": "./src/app/mapmaker.js?v=4ca9facf",
+  "sw/mapmaker": "./src/app/mapmaker.js?v=28b9210b",
   "sw/start": "./src/app/start.js?v=d4ed999a"
 } }
 </script>
@@ -451,7 +451,7 @@ addEventListener('load', () => setTimeout(() => {
 <div id="busy"><div><canvas id="busyCv" width="440" height="300" aria-hidden="true"></canvas><div id="busyT" role="status">Loading</div></div></div>
 <input type="file" id="fileIn" multiple accept=".tif,.tiff,.asc,.xyz,.prj,image/tiff" class="hidden">
 <input type="file" id="dirIn" webkitdirectory class="hidden">
-<input type="file" id="kmzIn" multiple accept=".xlsx,.xlsm,.xls,.kmz,.kml,.csv,.tsv,.txt" class="hidden">
+<input type="file" id="kmzIn" multiple accept=".xlsx,.xlsm,.xls,.kmz,.kml,.csv,.tsv,.txt,.shp,.dbf,.prj,.cpg,.shx,.dxf,.zip" class="hidden">
 
 <script type="text/plain" id="drainSrc">
 // SlopeWalk drainage worker (v12a)

@@ -197,7 +197,7 @@ const MAKER = (() => {
         const paths = parts.map(path).filter(p => p.length > 1), inn = paths.flat().filter(p => p[0] > M.x + 6 && p[0] < M.x + M.w - 6 && p[1] > M.y + 6 && p[1] < M.y + M.h - 6); if (!paths.length) continue;
         out.push({ kind: g.type === 'line' ? 'line' : 'area', paths, color, name: s.name, at: inn[Math.floor(inn.length / 2)] }); (hit ||= new Map()).set(g.type === 'line' ? 'line' : 'area', color);
       }
-      if (hit) { const c = sets.get(k.id) || sets.set(k.id, { name: k.name.replace(/\.(kmz|kml|csv|xlsx?|tsv)$/i, ''), kinds: new Map() }).get(k.id); for (const [t, color] of hit) if (!c.kinds.has(t)) c.kinds.set(t, color); }
+      if (hit) { const c = sets.get(k.id) || sets.set(k.id, { name: k.name.replace(/\.(kmz|kml|csv|xlsx?|tsv|txt|shp|dxf)$/i, ''), kinds: new Map() }).get(k.id); for (const [t, color] of hit) if (!c.kinds.has(t)) c.kinds.set(t, color); }
     }
     const photos = PHOTOS.list.filter(p => PHOTOS.located(p) && !PHOTOS.hidden(p) && p.lon > b[0] && p.lon < b[2] && p.lat > b[1] && p.lat < b[3]).map(p => to([p.lon, p.lat])).filter(p => p[0] > M.x && p[0] < M.x + M.w && p[1] > M.y && p[1] < M.y + M.h);
     return { out, sets: [...sets.values()].reverse(), photos };

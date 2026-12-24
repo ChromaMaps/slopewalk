@@ -1195,11 +1195,11 @@ await check('Make map: a PDF with its place in the world, a preview, and plain w
 await check('Dropping files: a folder and loose files together, a site list that mentions a piezometer, and a plain word about files it cannot read', {}, async ({ page, context }) => {
   const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises'), { join } = await import('node:path'), { tmpdir } = await import('node:os'), dir = await mkdtemp(join(tmpdir(), 'sw-'));
   for (const y of ['A2021', 'A2022']) { await mkdir(join(dir, y)); for (const f of syntheticFiles().slice(0, 8)) await writeFile(join(dir, y, f.name), f.buffer); }
-  await writeFile(join(dir, 'sites.csv'), 'name,type,desc,lat,lon\nA,Slide,Old piezometer nearby,50.556,-110.99\nB,Slide,12" pipe,50.557,-110.99\nC,Erosion,,50.558,-110.99\n'); await writeFile(join(dir, 'odd.zip'), 'x');
-  const cdp = await context.newCDPSession(page), files = ['A2021', 'A2022', 'sites.csv', 'odd.zip'].map(f => join(dir, f));
+  await writeFile(join(dir, 'sites.csv'), 'name,type,desc,lat,lon\nA,Slide,Old piezometer nearby,50.556,-110.99\nB,Slide,12" pipe,50.557,-110.99\nC,Erosion,,50.558,-110.99\n'); await writeFile(join(dir, 'odd.docx'), 'x');
+  const cdp = await context.newCDPSession(page), files = ['A2021', 'A2022', 'sites.csv', 'odd.docx'].map(f => join(dir, f));
   for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: 500, y: 400, data: { items: [], files, dragOperationsMask: 1 } });
   await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list.length === 2 && window.__slopeWalk.SITES.length === 3, null, { timeout: 60000 });
-  await page.waitForFunction(() => /Cannot open “odd.zip”/.test(document.getElementById('toast').textContent));
+  await page.waitForFunction(() => /Cannot open “odd.docx”/.test(document.getElementById('toast').textContent));
   assert.equal(await page.evaluate(() => window.__slopeWalk.SITES[1].desc), '12" pipe');
   // The map's tool row stays at the top while Make map is open
   await page.setViewportSize({ width: 1366, height: 680 });
@@ -1208,6 +1208,23 @@ await check('Dropping files: a folder and loose files together, a site list that
   // and the page lies beside the panel, not under it
   if (await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#maker [data-a="fit"]'); await page.waitForTimeout(200);
   const [panel, grip] = await page.evaluate(() => ['#maker', '.mkGrip'].map(q => { const r = document.querySelector(q)?.getBoundingClientRect(); return r && [r.left, r.right]; })); assert.ok(grip[1] < panel[0] - 60 || grip[0] > panel[1] + 60, `${grip} ${panel}`);
+});
+
+await check('Shapefile and DXF: what the Layers panel exports opens again in the same place, and a file far from the LiDAR asks for its coordinates once', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const [lat, lon] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]), c = (a, b) => `${lon + a},${lat + b}`;
+  await page.setInputFiles('#kmzIn', { name: 'made-up.kml', mimeType: 'text/xml', buffer: Buffer.from(`<kml><Document><Placemark><name>Alpha</name><Point><coordinates>${c(0, 0)}</coordinates></Point></Placemark><Placemark><name>Bravo</name><LineString><coordinates>${c(0, 0)} ${c(.001, .001)}</coordinates></LineString></Placemark><Placemark><name>Charlie</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${c(0, 0)} ${c(.001, 0)} ${c(.001, .001)} ${c(0, 0)}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>`) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3); if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  const state = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => [s.name, s.kind, s.geoms[0].lonlat[0].map(v => v.toFixed(5)).join()].join(' ')).sort()), was = await state(), { readFile } = await import('node:fs/promises');
+  for (const [menu, name] of [['Shapefile', 'x.zip'], ['DXF, CAD', 'x.dxf']]) {
+    await page.locator('#layers [data-k^="n:k:"]').first().click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Export' }).first().click();
+    const [d] = await Promise.all([page.waitForEvent('download'), page.locator('.lyCtx button', { hasText: menu }).first().click()]), buffer = await readFile(await d.path());
+    await page.evaluate(() => document.getElementById('clearKmz').onclick()); await page.setInputFiles('#kmzIn', { name, mimeType: 'application/octet-stream', buffer });
+    await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3); assert.deepEqual(await state(), was, menu);
+  }
+  const far = Buffer.from(['0', 'SECTION', '2', 'ENTITIES', '0', 'POINT', '8', 'A', '10', '600000', '20', '5700000', '0', 'ENDSEC', '0', 'EOF'].join('\n'));
+  await page.setInputFiles('#kmzIn', { name: 'far.dxf', mimeType: 'application/dxf', buffer: far }); await page.waitForSelector('#crsPick'); await page.selectOption('#crsPick', '26911'); assert.match(await page.locator('#crsAt').textContent(), /-115\./);
+  await page.click('#csvMapDlg .pri'); await page.waitForFunction(() => window.__slopeWalk.SITES.some(s => Math.round(s.geoms[0].lonlat[0][0]) === -116 || Math.round(s.geoms[0].lonlat[0][0]) === -115));
 });
 
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {

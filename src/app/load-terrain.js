@@ -2,6 +2,7 @@ import 'sw/tiles';   // keeps the start-up order: this file runs right after til
 import * as THREE from 'three';
 import { readKml } from '../site-geom.js?v=3';
 import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=1';
+import { VECTOR, BESIDE } from '../vector-files.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from '../table.js';
 import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
 import {
@@ -385,19 +386,21 @@ addEventListener('drop', async e => {
       continue;
     }
     // Check if dropped folder holds JPEG field photos
-    const jpgs = [];
+    const jpgs = [], shapes = [];
     const walkJpg = async (d, at) => {
       for await (const [n, h] of d.entries()) {
         if (h.kind === 'directory') await walkJpg(h, at + n + '/');
         else if (isPhoto(n)) { const f = await h.getFile(); f._path = at + n; jpgs.push(f); }      // the path holds the year and the site
+        else if (/\.(shp|dbf|prj|cpg|dxf)$/i.test(n)) shapes.push(await h.getFile());
       }
     };
     try { await walkJpg(dir, dir.name + '/'); } catch (_) {}
+    if (shapes.some(f => VECTOR.test(f.name))) { await SITES_UI.loadVectors(shapes, { append: true }); if (!jpgs.length) continue; }
     if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
       await PHOTOS.loadFiles(jpgs);
       continue;
     }
-    toast(`No GeoTIFFs or photos found in “${dir.name}”`, 2600);
+    toast(`No GeoTIFFs, shapefiles or photos found in “${dir.name}”`, 2600);
   }
 
   for (const ent of webkitDirs) {
@@ -418,6 +421,7 @@ addEventListener('drop', async e => {
       }
       continue;
     }
+    const shapes = allEnt.map(x => x.file).filter(f => /\.(shp|dbf|prj|cpg|dxf)$/i.test(f.name)); if (shapes.some(f => VECTOR.test(f.name))) await SITES_UI.loadVectors(shapes, { append: true });
     const jpgs = allEnt.filter(x => isPhoto(x.name)).map(x => { x.file._path = x.path; return x.file; });
     if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
       await PHOTOS.loadFiles(jpgs);
@@ -433,6 +437,8 @@ addEventListener('drop', async e => {
   if (siteFiles.length) {
     for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], true);
   }
+  const vec = plainFiles.filter(f => VECTOR.test(f.name)), beside = plainFiles.filter(f => BESIDE.test(f.name) && (vec.length || !/\.prj$/i.test(f.name)));
+  if (vec.length || beside.length) await SITES_UI.loadVectors([...vec, ...beside], { append: true });
   const tifs = withPrj(plainFiles.filter(f => DEM_RE.test(f.name)), plainFiles);
   if (tifs.length) {
     if (!INDEX && !T) await loadFiles(tifs);
@@ -445,8 +451,8 @@ addEventListener('drop', async e => {
   if (jpgs.length && typeof PHOTOS !== 'undefined' && PHOTOS.loadFiles) {
     await PHOTOS.loadFiles(jpgs);
   }
-  const other = plainFiles.filter(f => !PACK.RE.test(f.name) && !siteFiles.includes(f) && !DEM_RE.test(f.name) && !isPhoto(f.name) && !(tifs.length && /\.(prj|tfw|xml|ovr)$/i.test(f.name)));
-  if (other.length) toast(`Cannot open ${other.length === 1 ? `“${other[0].name}”` : `${other.length} of these files`}. SlopeWalk reads GeoTIFF, ASC, XYZ, KMZ, KML, CSV, Excel, JPEG and .slopewalk files.`, 6000);
+  const other = plainFiles.filter(f => !PACK.RE.test(f.name) && !siteFiles.includes(f) && !vec.includes(f) && !beside.includes(f) && !(vec.length && /\.xml$/i.test(f.name)) && !DEM_RE.test(f.name) && !isPhoto(f.name) && !(tifs.length && /\.(prj|tfw|xml|ovr)$/i.test(f.name)));
+  if (other.length) toast(`Cannot open ${other.length === 1 ? `“${other[0].name}”` : `${other.length} of these files`}. SlopeWalk reads GeoTIFF, ASC, XYZ, KMZ, KML, shapefiles, DXF, CSV, Excel, JPEG and .slopewalk files.${other.some(f => /\.dwg$/i.test(f.name)) ? ' Save a DWG as DXF first.' : ''}`, 6000);
 }, true);
 async function loadFiles(files) {
   if (loading) return toast('Still loading — one moment.', 1500);
