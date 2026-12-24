@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=8">
+<link rel="stylesheet" href="./src/styles.css?mobile=9">
 <style>
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
@@ -226,7 +226,7 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
       <option value="30">30 m up</option><option value="60" selected>60 m up</option><option value="100">100 m up</option><option value="150">150 m up</option>
     </select>
     <select id="apSpd" title="Ground speed">
-      <option value="40">40 km/h</option><option value="60" selected>60 km/h</option><option value="80">80 km/h</option><option value="100">100 km/h</option><option value="150">150 km/h</option><option value="200">200 km/h</option>
+      <option value="40">40 km/h</option><option value="60" selected>60 km/h</option><option value="80">80 km/h</option><option value="100">100 km/h</option><option value="150">150 km/h</option><option value="200">200 km/h</option><option value="300">300 km/h</option>
     </select>
     <button id="apGo" title="Start / stop patrol (P)">▶</button>
   </div>
@@ -541,11 +541,12 @@ import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js?public=7';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=7';
-import { createAlbertaInfra } from './src/ab-infra.js?qa=13';
+import { createAlbertaInfra } from './src/ab-infra.js?qa=14';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js?table=4';
 import { chainRoute, flightLine } from './src/patrol.js';
 import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=3';
+import { lineDistance, sitesAt } from './src/site-pick.js';
 import { smoothMap } from './src/map-smooth.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from './src/table.js';
 import { Zip } from './src/zip.js';
@@ -3431,7 +3432,7 @@ function makeLabel(s) {
   const el = document.createElement('div');
   el.className = 'lbl' + (s.kind !== 'point' ? ' ' + s.kind : '') + (selected === s ? ' sel' : '');
   el.textContent = s.name;
-  el.onclick = e => { e.stopPropagation(); goSite(s); };
+  el.onclick = e => { e.stopPropagation(); if (ID3D.armed) ID3D.site(s, e.clientX, e.clientY); else goSite(s); };
   const o = new CSS2DObject(el); o.userData.site = s;
   return o;
 }
@@ -3451,6 +3452,7 @@ function addSitePins(points, pinH) {
   pole.dispose(); head.dispose();
   const pins = new THREE.InstancedMesh(geometry,new THREE.MeshBasicMaterial(),points.length);
   const transform = new THREE.Matrix4();
+  pins.userData.pinH = pinH;
   pins.userData.pinSites = points.map(({base,site},i) => {
     pins.setMatrixAt(i,transform.makeTranslation(base.x,base.y,base.z));
     return site;
@@ -3609,22 +3611,34 @@ function drawCoverage() {
 }
 
 let lineLayer = null;
-function drawSitesOnMap() {
+function siteShape(g, look) {
+  const turn = p => p.map(([lon, lat]) => [lat, lon]);
   lineLayer ||= siteLayers(L);
+  return g.holes?.length ? L.polygon([g.lonlat, ...g.holes].map(turn), look) : g.flat ? lineLayer(g, look) : (g.type === 'line' ? L.polyline : L.polygon)(turn(g.lonlat), look);
+}
+// A click on a feature on the map goes there, or shows its details while Identify is on
+function siteClick(ev, s) {
+  L.DomEvent.stop(ev);
+  if (AB_INFRA.identifyArmed) identifyOnMap(ev.latlng); else goSite(s);
+}
+function identifyOnMap(at) {
+  const [E, N] = utm(at.lat, at.lng);
+  AB_INFRA.identifyAt(at, LMAP.sampleAt ? LMAP.sampleAt(E, N) : null);
+}
+function drawSitesOnMap() {
   siteLayer.clearLayers();
   for (const s of SITES) {
     const sel = selected === s;
-    const tipTxt = esc(s.name) + (s.folder ? ` <span style="opacity:.65">· ${esc(s.folder)}</span>` : '') + '<br><span style="opacity:.6;font-size:10px">Click to go · Right-click to edit</span>';
+    const tipTxt = () => esc(s.name) + (s.folder ? ` <span style="opacity:.65">· ${esc(s.folder)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : 'Click to go'} · Right-click to edit</span>`;
     for (const g of s.geoms) {
       if (g.type === 'point') continue;
       const baseC = s.color || (g.type === 'line' ? '#e8603c' : '#4fd1c5');
       const look = g.type === 'line'
         ? { color: sel ? '#e0a43a' : baseC, weight: sel ? 4 : 3 }
         : { color: sel ? '#e0a43a' : baseC, weight: 2, fillOpacity: 0.12 };
-      const turn = p => p.map(([lon, lat]) => [lat, lon]);
-      const lyr = g.holes?.length ? L.polygon([g.lonlat, ...g.holes].map(turn), look) : g.flat ? lineLayer(g, look) : (g.type === 'line' ? L.polyline : L.polygon)(turn(g.lonlat), look);
+      const lyr = siteShape(g, look);
       lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
-        .on('click', ev => { L.DomEvent.stop(ev); goSite(s); })
+        .on('click', ev => siteClick(ev, s))
         .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
       siteLayer.addLayer(lyr);
     }
@@ -3632,7 +3646,7 @@ function drawSitesOnMap() {
       const fillC = sel ? '#e0a43a' : s.color || (s.covered === false ? '#7a8a94' : '#3aa0e0');
       const m = L.circleMarker(ll(s.E, s.N), { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, fillOpacity: 1, fillColor: fillC });
       m.bindTooltip(tipTxt, { className: 'sw', direction: 'top', offset: [0, -6] })
-        .on('click', ev => { L.DomEvent.stop(ev); goSite(s); })
+        .on('click', ev => siteClick(ev, s))
         .on('contextmenu', ev => { L.DomEvent.stop(ev); if (SITES_UI) SITES_UI.openEditor(s); });
       siteLayer.addLayer(m);
     }
@@ -3806,12 +3820,7 @@ const PIN = (() => {
   map.doubleClickZoom.disable();
   map.on('dblclick', e => {
     if (toolTail) { toolTail = false; return; }
-    if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) {
-    const [E, N] = utm(e.latlng.lat, e.latlng.lng);
-    const sp = typeof LMAP !== 'undefined' && LMAP.sampleAt ? LMAP.sampleAt(E, N) : null;
-    AB_INFRA.identifyAt(e.latlng, sp);
-    return;
-  }
+    if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) { identifyOnMap(e.latlng); return; }
   if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) { MEAS2D.finish(); return; }
     if ((typeof CHG !== 'undefined' && CHG.armed) || (typeof PROF2D !== 'undefined' && PROF2D.armed) || (typeof BOX2D !== 'undefined' && BOX2D.busy) || (typeof ZBOX !== 'undefined' && ZBOX.busy)) return;
     place(e.latlng); if (mk) defaultGo();
@@ -3834,12 +3843,7 @@ map.on('click', e => {
     PROF2D.onMapClick(e.latlng); toolTail = !PROF2D.armed;
     return;
   }
-  if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) {
-    const [E, N] = utm(e.latlng.lat, e.latlng.lng);
-    const sp = typeof LMAP !== 'undefined' && LMAP.sampleAt ? LMAP.sampleAt(E, N) : null;
-    AB_INFRA.identifyAt(e.latlng, sp);
-    return;
-  }
+  if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) { identifyOnMap(e.latlng); return; }
   if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) {
     MEAS2D.onMapClick(e.latlng); toolTail = !MEAS2D.armed;
     return;
@@ -4790,10 +4794,11 @@ function driveReadout() {
 // Body frame like the truck: forward = local −Z, right = +X, up = +Y. Origin ≈ CG, skids HELI.skidH below.
 const HELI = {
   skidH: 1.35, rotorR: 5.1,
-  tiltMax: 0.5, tiltBoost: 0.62,       // rad: ≈ 120 km/h cruise; boost (Shift / LT / RT, analog) adds thrust and trims drag: ≈ 280 km/h flat out
-  climb: 6, vyDamp: 1.2,               // collective → max ≈ 5 m/s climb / sink
+  tiltMax: 0.5, tiltBoost: 0.62,       // rad: ≈ 250 km/h cruise; boost (Shift / LT / RT, analog) adds thrust and trims drag: ≈ 600 km/h flat out
+  power: 1.4,                          // extra thrust once moving (full from 25 m/s), so a hover and a landing stay gentle
+  climb: 6, vyDamp: 1.2,               // collective → max ≈ 5 m/s climb / sink in a hover, ×2 at speed and ×3 with boost
   yawMax: 1.2,                         // rad/s
-  linDrag: 0.08, quadDrag: 0.0025,     // 1/s, 1/m
+  linDrag: 0.08, quadDrag: 0.0015,     // 1/s, 1/m
   ceiling: 500,                        // m above ground
   spool: 2.4,                          // quick rotor spool-up (~1 s to flying rpm)
   slopeMax: 8,                         // ° — steepest ground the skids can sit on (⚙ setting)
@@ -4803,6 +4808,8 @@ const HELI = {
 };
 let heli = null;
 const clamp1 = v => Math.max(-1, Math.min(1, v));
+const heliThrust = (v, bst) => (1 + 0.6 * bst) * (1 + HELI.power * Math.min(1, v / 25));   // × g·tan(tilt)
+const heliDrag = (v, bst) => (HELI.linDrag + HELI.quadDrag * v) * (1 - 0.5 * bst);          // 1/s
 
 // ---------- model (light utility helicopter, ≈ 12 m long, 10.2 m rotor) ----------
 const heliGroup = new THREE.Group(); heliGroup.visible = false; scene.add(heliGroup);
@@ -4891,8 +4898,8 @@ function stepHeli(s, h, inp) {
   s.yaw += s.yawRate * h;
   // tilt accelerates the helicopter (a = g·tanθ), drag slows it
   const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);
-  const thrust = 1 + 0.6 * bst, aF = G * Math.tan(-s.pitch) * thrust, aR = G * Math.tan(s.roll) * thrust;
-  const vh = Math.hypot(s.vel.x, s.vel.z), drag = (HELI.linDrag + HELI.quadDrag * vh) * (1 - 0.5 * bst);
+  const vh = Math.hypot(s.vel.x, s.vel.z), drag = heliDrag(vh, bst);
+  const thrust = heliThrust(vh, bst), aF = G * Math.tan(-s.pitch) * thrust, aR = G * Math.tan(s.roll) * thrust;
   s.vel.x += (fx * aF + rx * aR - s.vel.x * drag) * h;
   s.vel.z += (fz * aF + rz * aR - s.vel.z * drag) * h;
   // collective = climb-rate command (holds height with no input)
@@ -4900,6 +4907,8 @@ function stepHeli(s, h, inp) {
   const ge = Math.max(0, 1 - s.agl / (2 * HELI.rotorR));
   let col = inp.col;
   if (col < 0) col *= (inp.boost ? 1.6 : 1) * (1 - 0.6 * ge);           // Shift + C: faster descent (too fast to land on)
+  // By hand, climb and sink get faster with speed and boost. The extra sink fades out below 60 m, so landings stay the same.
+  if (inp.lively) col *= 1 + (Math.min(1, vh / 25) + bst) * (col > 0 ? 1 : Math.max(0, Math.min(1, (s.agl - 20) / 40)));
   const vyRate = (inp.col === 0 ? 3 : 1 + 2 * ge) * HELI.vyDamp;          // stick centred: settle quickly into a hover
   s.vel.y += (lift ? (col * HELI.climb / HELI.vyDamp - s.vel.y) * vyRate : -G) * h;
   // move; soft wall at the edge of the loaded terrain
@@ -5054,12 +5063,12 @@ function apControl(s, ap) {
     ap.alt += (to - ap.alt) * (1 - Math.exp(-h / (to > ap.alt ? 0.7 : 2.5)));
     col = clamp1((ap.alt - s.pos.y) * 0.35);
   }
-  // past ~120 km/h the autopilot uses boost (more thrust, less drag, more tilt), up to 200 km/h
+  // past ~120 km/h the autopilot uses boost (more thrust, less drag, more tilt)
   const bst = Math.min(1, Math.max(0, (vset - 31) / 22)), tmax = HELI.tiltMax + (HELI.tiltBoost - HELI.tiltMax) * bst;
-  const ff = Math.atan((HELI.linDrag + HELI.quadDrag * vset) * (1 - 0.5 * bst) * vset / (G * (1 + 0.6 * bst))) / tmax;
-  const fwd = clamp1(ff + (vset - vf) * 0.12);
+  const ff = Math.atan(heliDrag(vset, bst) * vset / (G * heliThrust(v, bst))) / tmax, gain = 0.12 / (1 + HELI.power * Math.min(1, v / 25));
+  const fwd = clamp1(ff + (vset - vf) * gain);
   if (remain < 3 && Math.hypot(s.vel.x, s.vel.z) < 1) ap.done = true;
-  return { fwd: ap.done ? 0 : fwd, right: clamp1(-vr * 0.12), col, yaw: clamp1(err * 2 - s.yawRate * 0.3), boost: false, boostAmt: ap.done ? 0 : bst };
+  return { fwd: ap.done ? 0 : fwd, right: clamp1(-vr * gain), col, yaw: clamp1(err * 2 - s.yawRate * 0.3), boost: false, boostAmt: ap.done ? 0 : bst };
 }
 
 // ---------- pose, camera ----------
@@ -5150,9 +5159,9 @@ function heliCamera(s, h, snap) {
   tv.set(s.pos.x - Math.sin(a) * back, s.pos.y + 1.5 + Math.sin(DCAM.pitch) * DCAM.dist, s.pos.z + Math.cos(a) * back);
   const g = groundY(tv.x, tv.z);
   if (isFinite(g)) tv.y = Math.max(tv.y, g + 2);
-  camera.position.lerp(tv, snap ? 1 : 1 - Math.exp(-h * 5));
+  camera.position.lerp(tv, snap ? 1 : 1 - Math.exp(-h * Math.max(5, vh / 14)));   // at speed, no more than 14 m behind its place
   tr.set(s.pos.x, s.pos.y + 0.8, s.pos.z);
-  DCAM.look.lerp(tr, snap ? 1 : 1 - Math.exp(-h * 10));
+  DCAM.look.lerp(tr, snap ? 1 : 1 - Math.exp(-h * Math.max(10, vh / 7)));
   camera.lookAt(DCAM.look);
   if (HEADTRACK && HEADTRACK.streaming) HEADTRACK.applyQuat(camera.quaternion, 0.7);
 }
@@ -5220,6 +5229,7 @@ function heliInput(p) {
     col: clamp1((keys.Space ? 1 : 0) - (keys.KeyC ? 1 : 0) + (p ? -p.ly : 0)),
     yaw: clamp1((keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0) + (p ? p.lx : 0)),
     boost: !!(keys.ShiftLeft || keys.ShiftRight || (p && Math.max(p.lt, p.rt) > 0.5)),
+    lively: true,
     boostAmt: Math.max(keys.ShiftLeft || keys.ShiftRight ? 1 : 0, p ? Math.max(p.lt, p.rt) : 0),
   };
 }
@@ -7979,7 +7989,7 @@ function loop(now) {
     const fast = keys.ShiftLeft || keys.ShiftRight, slow = mode === 'fly' && (keys.ControlLeft || keys.ControlRight);
     const boost = Math.max(fast ? 1 : 0, p ? p.lt : 0);                            // Shift / LT (analog) = sprint
     const speed = mode === 'walk' ? (swimming ? 1.45 + 1.15 * boost : 5 + 7 * boost)                                   // run 5 m/s, sprint 12
-                                  : (slow ? 8 : 38 + 112 * boost);
+                                  : (slow ? 8 : 90 + 260 * boost);
     if (p && (p.rx || p.ry)) {                                                     // right stick look
       euler.setFromQuaternion(camera.quaternion);
       euler.y -= p.rx * dt * 2.2;
@@ -8019,7 +8029,7 @@ function loop(now) {
     let up = 0;
     if (mode === 'fly') { if (keys.Space) up += 1; if (keys.KeyC) up -= 1; if (p) { if (p.down(12)) up += 1; if (p.down(13)) up -= 1; } }
     else if (p && p.pressed(12)) setMode('fly');                                   // D-pad ▲ in walk: take off
-    const vSpd = slow ? 6 : (up < 0 ? (35 + 75 * boost) : (26 + 58 * boost));
+    const vSpd = slow ? 6 : (up < 0 ? (55 + 125 * boost) : (45 + 105 * boost));
     wUp += (up * vSpd - wUp) * (1 - Math.exp(-dt * 6));                            // smooth, controllable climb/dive without rocket-snap
     if (mode === 'fly' && Math.abs(wUp) > 1e-3) camera.position.y += wUp * dt; else if (mode !== 'fly') wUp = 0;
     if (mode === 'walk' && JUMP.air) { JUMP.vy -= 9.81 * dt; camera.position.y += JUMP.vy * dt; }   // real-world 1 m hop at any Vert ×
@@ -8138,7 +8148,7 @@ const LAYOUT = (() => {
   const btn = (id, ico, text, title) => { const b = h('button', { id, class: 'gb', type: 'button', title: title || text, 'aria-label': text }, ICO[ico] + `<span class="t">${text}</span>`); top.appendChild(b); return b; };
   const bL = btn('tLidar', 'folder', 'Layers');
   const bM = btn('tMap', 'map', 'Map', 'Map (M)');
-  const identify3 = btn('tIdentify3', 'identify', 'Identify', 'Identify pipelines and watercourses in 3D (I)');
+  const identify3 = btn('tIdentify3', 'identify', 'Identify', 'Identify pipelines, watercourses and KMZ features in 3D (I)');
   identify3.setAttribute('aria-pressed', 'false');
   identify3.onclick = e => { e.currentTarget.blur(); ID3D.toggle(); };
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Mode' });
@@ -8552,12 +8562,6 @@ const LAYOUT = (() => {
   { const r = h('div', { class: 'prow' }), b = h('button', { type: 'button', class: 'gb' }, ICO.crew + '<span class="t">Crew &amp; vehicles</span>'), b2 = h('button', { type: 'button', class: 'gb' }, ICO.ctrl + '<span class="t">Controls</span>'); r.appendChild(b); r.appendChild(b2); pG.appendChild(r);
     b2.onclick = e => { e.currentTarget.blur(); show('set'); CTRLUI.open(); };
     b.onclick = e => { e.currentTarget.blur(); show('set'); show('crew'); }; }
-  { const r = h('div', { class: 'prow' }), b = h('button', { type: 'button', class: 'gb', id: 'introTog' }), b2 = h('button', { type: 'button', class: 'gb' }, '<span class="t">Open intro</span>');
-    const skip = () => { try { return localStorage.getItem('sw.skipIntro') === '1'; } catch (e) { return false; } };
-    const label = () => { b.innerHTML = `<span class="t">Intro page: ${skip() ? 'off' : 'on'}</span>`; b.setAttribute('aria-pressed', String(!skip())); };
-    b.onclick = () => { b.blur(); try { localStorage.setItem('sw.skipIntro', skip() ? '0' : '1'); } catch (e) {} label(); };
-    b2.onclick = () => { location.href = 'landing.html'; };
-    label(); r.appendChild(b); r.appendChild(b2); pG.appendChild(r); }
   for (const g of [...$('more').children]) if (!['fxRow', 'sunSlot'].includes(g.id)) pG.appendChild(g);
   // things that float under the bar: patrol autopilot (heli)
   const fp = h('div', { id: 'fpanel' }); if (PHONE) pG.insertBefore($('patrolGrp'), pG.children[1]); else fp.appendChild($('patrolGrp')); document.body.appendChild(fp);
@@ -8603,7 +8607,6 @@ const LAYOUT = (() => {
   sBox.appendChild($('goRow')); head.appendChild(sBox); head.appendChild($('goRes'));
   const aBox = h('div', { class: 'box areaBox' }, '<label class="k">Area</label>');
   aBox.appendChild($('radius')); aBox.appendChild($('loadHere')); head.appendChild(aBox);
-  const x = h('button', { class: 'gb', type: 'button', title: 'Close map (M / Esc)', style: 'margin-left:auto' }, '✕'); x.onclick = () => { x.blur(); if (MAP2D.on) MAP2D.exit(); else toggleBig(false); }; head.appendChild(x);
   // the LiDAR map (2D) uses the same header as the satellite map: switch, search, area size, close
   function head2d(v) { if (v) { head.classList.add('in2d'); document.body.appendChild(head); } else { head.classList.remove('in2d'); ov.appendChild(head); } }
   ov.appendChild($('mapWrap')); ov.appendChild(head); document.body.appendChild(ov);
@@ -8659,7 +8662,7 @@ const LAYOUT = (() => {
     '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>' +
     '<button type="button" class="nbtn" id="lidLbl" title="Show or hide place names">Labels</button>' +
     '<button type="button" class="nbtn" id="lidBdr" title="Show or hide province, state and country borders">Borders</button>' +
-    '<button type="button" class="nbtn" id="mapId" title="Identify pipelines &amp; watercourses (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
+    '<button type="button" class="nbtn" id="mapId" title="Identify pipelines, watercourses &amp; KMZ features (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
   head.insertBefore(mapNav, sw1.nextSibling);
   mapNav.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return; b.blur();
@@ -8674,7 +8677,7 @@ const LAYOUT = (() => {
           if (typeof PROF2D !== 'undefined') PROF2D.cancel();
           if (typeof MEAS2D !== 'undefined') MEAS2D.cancel();
           if (typeof PIN !== 'undefined') PIN.hide();
-          toast('Click any pipeline or watercourse to identify (Esc to exit)', 2400);
+          toast('Click any pipeline, watercourse or KMZ feature to identify (Esc to exit)', 2400);
         }
         AB_INFRA.setIdentify(next);
       } catch (er) {}
@@ -11620,7 +11623,14 @@ function infraTerrain() {
   return infraFrame;
 }
 const AB_INFRA = createAlbertaInfra({
-  map, L, THREE, scene, utm, heightAt, esc, kick,
+  map, L, THREE, scene, utm, heightAt, esc, kick, siteShape,
+  getSites(E, N, tol) {
+    if (!map.hasLayer(siteLayer)) return [];
+    const [lat, lon] = ll(E, N);
+    return sitesAt(SITES, E, N, tol, [lon, lat], geoBox(E - tol, N - tol, E + tol, N + tol));
+  },
+  // A feature's shape near the ground in view; long lines only there
+  siteParts: g => g.flat && g.type === 'line' ? g.near(geoBox(...groundBox())).map(([a, b]) => g.slice(a, b)) : [g.pts],
   pipeHeight(E,N) {
     if (STREAM.active) {
       const surface = STREAM.surfaceAt(E,N);
@@ -11655,17 +11665,19 @@ const ID3D = (() => {
     if (!armed) closeCard();
     else {
       const s = AB_INFRA.state;
-      toast(!s.pipes && !s.hydro ? 'Turn on Pipelines or Watercourses in Layers first' : (PHONE ? 'Tap a pipeline or watercourse. Tap Identify again to exit.' : plc.isLocked ? 'Identify on: aim the crosshair and click (I or Esc to exit)' : 'Identify on: click a pipeline or watercourse (I or Esc to exit)'), 2600);
+      toast(!s.pipes && !s.hydro && !SITES.length ? 'Load a KMZ, or turn on Pipelines or Watercourses in Layers first' : (PHONE ? 'Tap a pipeline, watercourse or KMZ feature. Tap Identify again to exit.' : plc.isLocked ? 'Identify on: aim the crosshair and click (I or Esc to exit)' : 'Identify on: click a pipeline, watercourse or KMZ feature (I or Esc to exit)'), 2600);
     }
   }
   function at(sx, sy, cx, cy) {
     if (!T) return;
     const shifted = MYCREW.tpBefore();
-    let hit, d;
+    let hit, d, pin;
     try {
+      pin = pinAt(sx, sy);
       hit = pick(sx, sy);
       if (hit) d = camera.position.distanceTo(hit);
     } finally { if (shifted) MYCREW.tpAfter(); }
+    if (pin) return site(pin, cx, cy);
     if (!hit) { toast('Click on the terrain', 1400); return; }
     const E = hit.x + T.cx, N = T.cy - hit.z, z = heightAt(E, N);
     const gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N), slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
@@ -11673,7 +11685,30 @@ const ID3D = (() => {
     const mpp = 2 * d * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, vh());
     const tolM = Math.max(4, Math.min(250, 14 * mpp));
     const [lat, lng] = ll(E, N);
-    const r = AB_INFRA.identifyAtEN(E, N, tolM, { lat, lng }, { z, slope });
+    show(AB_INFRA.identifyAtEN(E, N, tolM, { lat, lng }, { z, slope }), cx, cy);
+  }
+  // A site pin stands above its ground point, so it is found on screen, within 12 px of the pin
+  function pinAt(sx, sy) {
+    if (!overlay.visible) return null;
+    const x = sx ?? vw() / 2, y = sy ?? vh() / 2, a = new THREE.Vector3(), b = new THREE.Vector3(), m = new THREE.Matrix4();
+    const px = v => { v.project(camera); return [(v.x + 1) / 2 * vw(), (1 - v.y) / 2 * vh()]; };
+    let best = null, low = 12;
+    camera.updateMatrixWorld(); overlay.updateMatrixWorld();
+    for (const o of overlay.children) if (o.isInstancedMesh && o.userData.pinSites) o.userData.pinSites.forEach((s, i) => {
+      o.getMatrixAt(i, m); a.setFromMatrixPosition(m); b.copy(a); b.y += o.userData.pinH;
+      a.applyMatrix4(o.matrixWorld); b.applyMatrix4(o.matrixWorld);
+      const p = px(a), q = px(b);
+      if (a.z > 1 || b.z > 1) return;
+      const d = lineDistance(x, y, [p, q]);
+      if (d < low) { low = d; best = s; }
+    });
+    return best;
+  }
+  function site(s, cx, cy) {
+    const g = s.geoms[0], [lat, lng] = ll(s.E, s.N);
+    show(AB_INFRA.identifyAtEN(s.E, s.N, 4, { lat, lng }, { z: heightAt(s.E, s.N) }, [{ s, g, d: 0 }]), cx, cy);
+  }
+  function show(r, cx, cy) {
     if (!r.count) { card.classList.add('hidden'); return; }   // nothing here: stay quiet
     body.innerHTML = r.html;
     card.classList.remove('hidden');
@@ -11730,7 +11765,7 @@ const ID3D = (() => {
   });
   // leaving the 3D view for the 2D map drops the 3D identify
   setInterval(() => { if (armed && inMap()) set(false); }, 500);
-  return { get armed() { return armed; }, set, toggle() { set(!armed); }, close: closeCard };
+  return { get armed() { return armed; }, set, site, toggle() { set(!armed); }, close: closeCard };
 })();
 
 // 2D LiDAR Map Suite (LMAP, PROF2D, BOX2D, MEAS2D, ZBOX) -> src/lidar2d.js

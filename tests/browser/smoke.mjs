@@ -898,6 +898,68 @@ await check('A patrol follows an AER licence across tiles, from pieces, without 
   assert.ok(Math.abs(km / all - 1) < 0.02, `${km} km to fly, the licence is ${all.toFixed(1)} km`);
 });
 
+await check('Identify shows the details of KMZ lines, polygons and points on the map and in 3D', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  const at = await page.evaluate(async ([x, y]) => {
+    const w = window.__slopeWalk, c = (...p) => p.map(([e, n]) => w.ll(x + e, y + n).reverse().join(',')).join(' ');
+    const long = Array.from({ length: 6000 }, (_, i) => [300 + i / 20, 560]);   // long enough for the compact line form
+    await w.loadKmz(new File([`<kml><Document><Folder><name>Lines</name>
+      <Placemark><name>Test main</name><ExtendedData><Data name="Diameter"><value>NPS 20 &lt;i&gt;</value></Data></ExtendedData><LineString><coordinates>${c([300, 500], [600, 500])}</coordinates></LineString></Placemark>
+      <Placemark><name>Dense line</name><LineString><coordinates>${c(...long)}</coordinates></LineString></Placemark></Folder>
+      <Placemark><name>Work area</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${c([300, 400], [600, 400], [600, 460], [300, 460], [300, 400])}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
+      <Placemark><name>Valve 7</name><description>Closed</description><Point><coordinates>${c([450, 620])}</coordinates></Point></Placemark></Document></kml>`], 'f.kml'));
+    window.__went = 0;
+    return { line: w.ll(x + 400, y + 500), dense: w.ll(x + 400, y + 560), poly: w.ll(x + 350, y + 430), point: w.ll(x + 450, y + 620), none: w.ll(x + 200, y + 300) };
+  }, [AREA.x0, AREA.y0]);
+  await page.evaluate(() => document.getElementById('bigBtn').click());
+  await page.evaluate(p => __testMap.setView(p, 17, { animate: false }), at.line);
+  assert.equal(await page.locator('#mapHead > button').count(), 0, 'The map needs no close button of its own');
+  await page.locator('#mapId').click();
+  const click = async p => { await page.evaluate(() => __testMap.closePopup()); await page.waitForTimeout(400); const [x, y] = await page.evaluate(p => { __testMap.setView(p, 17, { animate: false }); const q = __testMap.latLngToContainerPoint(p), r = document.getElementById('map').getBoundingClientRect(); return [q.x + r.x, q.y + r.y]; }, p); await page.mouse.click(x, y); await page.waitForTimeout(250); return page.evaluate(() => [...document.querySelectorAll('.idPop .idWrap')].at(-1)?.innerText || ''); };
+  const line = await click(at.line);
+  assert.match(line, /Test main[\s\S]*Folder: Lines[\s\S]*Diameter: NPS 20 <i>/);
+  assert.match(await click(at.dense), /Dense line/);
+  assert.match(await click(at.poly), /Work area[\s\S]*Polygon/);
+  assert.match(await click(at.point), /Valve 7[\s\S]*Closed/);
+  assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap') && window.__slopeWalk.AB_INFRA.identifyArmed), 'An identify click must not leave the map');
+  await page.locator('#tMap').click();     // the Map button closes the map
+  await page.waitForFunction(() => !document.body.classList.contains('bigmap'));
+  // 3D: look straight down at each feature and click it
+  await page.evaluate(() => window.__slopeWalk.setMode('orbit'));
+  await page.locator('#tIdentify3').click();
+  const in3D = async (dx, dy) => {
+    const [x, y] = await page.evaluate(([e, n]) => {
+      const w = window.__slopeWalk, { cam, T, orbit } = w, X = e - T.cx, Z = T.cy - n, Y = w.heightAt(e, n) - T.z0;
+      orbit.target.set(X, Y, Z); cam.position.set(X, Y + 120, Z + 60); orbit.update(); cam.updateMatrixWorld();
+      const v = orbit.target.clone().project(cam);
+      return [innerWidth * (v.x + 1) / 2, innerHeight * (1 - v.y) / 2];
+    }, [AREA.x0 + dx, AREA.y0 + dy]);
+    await page.waitForTimeout(400); await page.mouse.click(x, y); await page.waitForTimeout(300);
+    return page.evaluate(() => { const c = document.getElementById('id3d'); return c.classList.contains('hidden') ? '' : c.innerText; });
+  };
+  assert.match(await in3D(400, 500), /Test main[\s\S]*Diameter: NPS 20/);
+  assert.match(await in3D(420, 560), /Dense line/);
+  assert.match(await in3D(350, 430), /Work area/);
+  assert.match(await in3D(450, 620), /Valve 7/);
+  assert.equal(await in3D(550, 370), '');
+});
+
+await check('Settings has no intro buttons, and the helicopter and fly mode are fast', { stream: true }, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  await app.streamed(page);
+  assert.equal(await page.evaluate(() => /intro/i.test(document.getElementById('p_set').textContent)), false);
+  // Physics alone, so the result does not depend on the frame rate of the test machine
+  const v = await page.evaluate(() => {
+    const w = window.__slopeWalk; w.setMode('heli');
+    const top = boostAmt => { const s = w.heli; Object.assign(s, { landed: false, rpm: 1, agl: 100 }); s.vel.set(0, 0, 0); const at = s.pos.clone(); at.y += 100;
+      for (let i = 0; i < 120 * 30; i++) { s.pos.copy(at); w.stepHeli(s, 1 / 120, { fwd: 1, right: 0, col: 0, yaw: 0, boost: !!boostAmt, boostAmt }); } return Math.hypot(s.vel.x, s.vel.z) * 3.6; };
+    return [top(0), top(1)];
+  });
+  assert.ok(v[0] > 230 && v[0] < 270 && v[1] > 550 && v[1] < 650, v.map(Math.round).join(' and ') + ' km/h');
+});
+
 await app.stop();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);
 process.exit(results.every(Boolean) ? 0 : 1);

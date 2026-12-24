@@ -75,7 +75,7 @@ class TileLine {
   get coords() { return this.geom.lonlat; }
 }
 
-export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getVex, ll }) {
+export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getVex, ll, getSites = () => [], siteParts, siteShape }) {
   const ensurePane = (name, z) => {
     let p = map.getPane(name);
     if (!p) { p = map.createPane(name); p.style.zIndex = String(z); }
@@ -1194,8 +1194,18 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   }
 
   // Popup rows shared by the 2D map and the 3D game view
-  function buildSections(pipeHits, waterHits) {
+  function buildSections(pipeHits, waterHits, siteHits = []) {
     const sections = [];
+    for (const { s, g } of siteHits.slice(0, 6)) {
+      const kind = g.type === 'line' ? 'Line' : g.type === 'poly' ? 'Polygon' : 'Point';
+      const rows = [
+        s.id && s.id !== s.name && !Object.values(s.data || {}).includes(s.id) && `<b>ID:</b> ${esc(s.id)}`,
+        s.folder && `<b>Folder:</b> ${esc(s.folder)}`,
+        ...Object.entries(s.data || {}).filter(([k, v]) => String(v ?? '').trim() && !/^color$/i.test(k)).slice(0, 40).map(([k, v]) => `<b>${esc(k)}:</b> ${esc(String(v).slice(0, 300))}`),
+        s.desc && esc(s.desc.length > 600 ? s.desc.slice(0, 600) + '…' : s.desc),
+      ].filter(Boolean).join('<br>');
+      sections.push(`<div class="idItem"><div class="idHd"><i style="background:${esc(s.color || (g.type === 'line' ? '#e8603c' : g.type === 'poly' ? '#4fd1c5' : '#3aa0e0'))}"></i><b>${esc(s.name)}</b></div><div class="idMeta" style="overflow-wrap:anywhere">${kind}${rows ? '<br>' + rows : ''}</div></div>`);
+    }
     for (const { p } of pipeHits.slice(0, 6)) {
       const pr = p.props || {};
       const col = pipeColorHex(pr);
@@ -1264,7 +1274,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   }
 
   // 3D game-view Identify: E/N is the ground point hit by the click ray, tolM the search radius in metres
-  function identifyAtEN(E, N, tolM, latlng, extraInfo) {
+  function identifyAtEN(E, N, tolM, latlng, extraInfo, siteHits = getSites(E, N, tolM)) {
     clearIdentify3D();
     const pipeHits = [], seenPipe = new Set();
     if (state.pipes) {
@@ -1298,6 +1308,12 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     }
     waterHits.sort((a, b) => a.d - b.d);
 
+    for (const { s, g } of siteHits.slice(0, 6)) {
+      if (g.type === 'point') {
+        const r = Math.max(3, tolM * 0.6), [e, n] = g.pts[0];
+        drapeHi(Array.from({ length: 33 }, (_, i) => [e + r * Math.cos(i * Math.PI / 16), n + r * Math.sin(i * Math.PI / 16)]), 0xffd24a, 0.9);
+      } else for (const pts of siteParts(g)) drapeHi(g.type === 'poly' ? [...pts, pts[0]] : pts, 0xffd24a, 0.9);
+    }
     for (const h of pipeHits.slice(0, 6)) drapeHi(enOf(h.p), 0xffd24a, 0.9);
     for (const h of waterHits.slice(0, 4)) {
       if (h.kind === 'line') drapeHi(snapCache.get(h.s)?.snapped || enOf(h.s), 0x7ce8ff, 0.8);
@@ -1305,11 +1321,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     }
     kick?.();
 
-    const sections = buildSections(pipeHits, waterHits);
+    const sections = buildSections(pipeHits, waterHits, siteHits);
     const elevLine = extraInfo && isFinite(extraInfo.z) ? ` · Elev ${extraInfo.z.toFixed(1)} m${isFinite(extraInfo.slope) ? ` · ${extraInfo.slope.toFixed(1)}°` : ''}` : '';
     const llTxt = latlng ? `${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}° · ` : '';
     const foot = `<div class="idFoot">${llTxt}E ${E.toFixed(0)} N ${N.toFixed(0)}${elevLine}</div>`;
-    return { count: pipeHits.length + waterHits.length, html: `<div class="idWrap">${sections.join('')}${foot}</div>` };
+    return { count: siteHits.length + pipeHits.length + waterHits.length, html: `<div class="idWrap">${sections.join('')}${foot}</div>` };
   }
 
   function identifyAt(latlng, extraInfo) {
@@ -1349,7 +1365,16 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     }
     waterHits.sort((a, b) => a.d - b.d);
 
+    // The same 14 px in metres, for the loaded KMZ / CSV features
+    const [E, N] = utm(latlng.lat, latlng.lng), side = map.containerPointToLatLng([pt.x + tol, pt.y]), [E1, N1] = utm(side.lat, side.lng);
+    const siteHits = getSites(E, N, Math.hypot(E1 - E, N1 - N));
+
     // Highlight matched features in bright gold
+    for (const { s, g } of siteHits.slice(0, 6)) {
+      const look = { color: '#ffd24a', weight: 5, opacity: 0.95, interactive: false };
+      if (g.type === 'point') L.circleMarker([g.lonlat[0][1], g.lonlat[0][0]], { ...look, radius: 10, weight: 3, fill: false }).addTo(hiGroup);
+      else siteShape(g, g.type === 'poly' ? { ...look, weight: 3, fillColor: '#ffd24a', fillOpacity: 0.15 } : look).addTo(hiGroup);
+    }
     for (const h of pipeHits.slice(0, 6)) {
       L.polyline(h.p.coords.map(([lo, la]) => [la, lo]), { pane: 'abPipePane', color: '#ffd24a', weight: 5, opacity: 0.95, interactive: false }).addTo(hiGroup);
     }
@@ -1358,16 +1383,15 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       else L.polygon(h.poly.rings.map(r => r.map(([lo, la]) => [la, lo])), { pane: 'abHydroPane', color: '#7ce8ff', weight: 2.5, fillColor: '#7ce8ff', fillOpacity: 0.25, interactive: false }).addTo(hiGroup);
     }
 
-    const [E, N] = utm(latlng.lat, latlng.lng);
-    if (!pipeHits.length && !waterHits.length) { map.closePopup(); return 0; }   // nothing here: stay quiet
-    const sections = buildSections(pipeHits, waterHits);
+    if (!siteHits.length && !pipeHits.length && !waterHits.length) { map.closePopup(); return 0; }   // nothing here: stay quiet
+    const sections = buildSections(pipeHits, waterHits, siteHits);
     const elevLine = extraInfo && isFinite(extraInfo.z) ? ` · Elev ${extraInfo.z.toFixed(1)} m${isFinite(extraInfo.slope) ? ` · ${extraInfo.slope.toFixed(1)}°` : ''}` : '';
     const foot = `<div class="idFoot">${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}° · E ${E.toFixed(0)} N ${N.toFixed(0)}${elevLine}</div>`;
     L.popup({ className: 'idPop', maxWidth: 320, closeButton: true })
       .setLatLng(latlng)
       .setContent(`<div class="idWrap">${sections.join('')}${foot}</div>`)
       .openOn(map);
-    return pipeHits.length + waterHits.length;
+    return siteHits.length + pipeHits.length + waterHits.length;
   }
 
   return {
