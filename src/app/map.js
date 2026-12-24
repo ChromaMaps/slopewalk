@@ -2,10 +2,11 @@ import 'sw/sites-3d';   // keeps the start-up order: this file runs right after 
 import { siteLayers } from '../site-geom.js?v=3';
 import { smoothMap } from '../map-smooth.js?v=1';
 import { prefetchPublicDem } from '../hrdem.js?v=3';
-import { CTRL, $, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc, T, mode } from 'sw/core';
+import { CTRL, $, PHONE, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc, T, mode } from 'sw/core';
 import { INDEX, tilesIn } from 'sw/tiles';
 import { loadPublicArea, loading, loadArea } from 'sw/load-terrain';
 import { CHG, applyColour } from 'sw/change';
+import { LAYERS } from 'sw/layers';
 import { SITES, selected, renderSites, goSite, siteHidden } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -268,7 +269,8 @@ const PIN = (() => {
       ? await loadArea(E, N, +$('radius').value, false, null, null, stay2d ? { fast2D: true } : undefined)
       : await loadPublicArea(lat, lng, +$('radius').value, false);
     if (!loadedOk) return;
-    if (change) {
+    if (change && !CHG.files.length && !PHONE) LAYERS.compare();
+    else if (change) {
       $('colour').value = 'chg';
       if (!CHG.files.length) { toast('Choose a comparison LiDAR folder for Change Detection', 3200); CHG.pick('dir'); }
       else if (stay2d || !wasChg) await applyColour('chg');

@@ -437,7 +437,7 @@ addEventListener('drop', async e => {
   // 2) Dropped individual/multiple files: KMZ/KML/CSV, GeoTIFFs (1st = Primary, 2nd = auto Change Detection), or JPEGs
   const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv|xls[xm]?)$/i.test(f.name));
   if (siteFiles.length) {
-    for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], i > 0);
+    for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], true);
   }
   const tifs = withPrj(plainFiles.filter(f => DEM_RE.test(f.name)), plainFiles);
   if (tifs.length) {

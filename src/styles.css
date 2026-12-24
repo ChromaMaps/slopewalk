@@ -652,6 +652,7 @@
   .stabs button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 6px;border:0;border-radius:999px;background:transparent;color:#c9d4da;font:500 12.5px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
   .stabs button.on{background:#2a363d;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
   .stabs .n{font-size:10.5px;color:var(--mute)} .stabs .n:empty{display:none}
+  .pnl .stabs button{padding:0 5px!important;min-width:0}
   #p_sites #pinList{max-height:46vh;overflow:auto}
   #inList .pn{cursor:pointer;display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:8px;font-size:12px}
   #inList .pn:hover{background:rgba(255,255,255,.05)} #inList .pn i{width:10px;height:10px;border-radius:50%;flex:none} #inList .pn .t{flex:1;min-width:0} #inList .pn .s{color:var(--mute);font-size:11px}
@@ -1005,6 +1006,20 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   #lySel .abCard{padding:0;border:0;background:none;box-shadow:none} #lySel .abHd,#lySel #abPipesBtn,#lySel #abHydroBtn{display:none} #lySel [data-for=pipes] .abBtns{display:none} #lySel .abFilt{margin-top:0}
   #lySel [data-for=water] .abFilt,#lySel [data-for=water] .abCoRow,#lySel [data-for=water] .abLeg,#lySel [data-for=pipes] #abFillBtn{display:none}
   #lySel .abLeg{font-size:12px} #lySel .abFilt select{max-width:none;font-size:12.5px;padding:6px 8px}
+  .lyNote{margin:0;font-size:12.5px;color:#aebbc3}
+  #lyNew{flex:1;min-width:0;height:28px;margin:3px 8px 3px 30px;padding:0 10px;border-radius:9px;border:1px solid #4fd1c5;background:rgba(0,0,0,.4);color:#fff;font:inherit}
+  #lyUndo{display:flex;align-items:center;gap:10px;margin:0 10px 10px;padding:6px 6px 6px 13px;border-radius:14px;background:rgba(0,0,0,.36);border:1px solid rgba(255,255,255,.12)} #lyUndo.hidden{display:none}
+  #lyUndo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#d3dce1}
+  #lyUndo button{height:30px;padding:0 14px;border:0;border-radius:999px;background:#4fd1c5;color:#06211e;font:600 12.5px system-ui,Segoe UI,Roboto,sans-serif;cursor:pointer}
+  .lyCtx{position:fixed;z-index:720;min-width:196px;max-height:calc(100vh - 16px);overflow-y:auto;padding:6px;border-radius:16px;color:#eef2f4;font:13.5px/1.35 system-ui,Segoe UI,Roboto,sans-serif;background:rgba(18,25,30,.97);border:1px solid rgba(255,255,255,.16);box-shadow:0 20px 40px -16px #000}
+  .lyCtx button{display:flex;align-items:center;gap:14px;width:100%;min-height:34px;padding:0 11px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+  .lyCtx button span{flex:1} .lyCtx kbd{font:12px system-ui,Segoe UI,Roboto,sans-serif;color:#aebbc3;display:inline-flex}
+  .lyCtx button:hover,.lyCtx button:focus-visible,.lyCtx button.open{background:rgba(255,255,255,.12);outline:0} .lyCtx button:disabled{opacity:.45;cursor:default;background:none}
+  .lyCtx .red{color:#ffb3a3} .lyCtx .on{color:#7fe3d9} .lyCtx hr{border:0;border-top:1px solid rgba(255,255,255,.12);margin:5px 8px} .lyCtx p{margin:4px 11px 5px;font-size:12px;color:#aebbc3}
+  #lySel #cmpFolder.ask{animation:lyAsk 1.1s ease 2} @keyframes lyAsk{50%{box-shadow:0 0 0 4px rgba(79,209,197,.55)}} @media(prefers-reduced-motion:reduce){#lySel #cmpFolder.ask{animation:none;box-shadow:0 0 0 3px rgba(79,209,197,.55)}}
+  /* a computer adds, exports and removes in the Layers panel; phones keep these buttons */
+  html:not(.phone) :is(#openKmz,#clearKmz,#sitesExpRow,#inLoad,#inClr,#pinsSec > .row),html.phone #sitesAdd{display:none!important}
+  body.lyOpen #lidBgW{display:none!important}
   /* what sits at the left edge makes room for the panel */
   body.lyOpen:not(.presenter):not(.mp-guest) :is(#mapHead,#mapHead.in2d){left:344px}
   body.lyOpen:not(.presenter):not(.mp-guest) :is(#lidScale,#chgProg,#profBox,#tapeBox,#fpanel,#m2d,#feed){left:344px}

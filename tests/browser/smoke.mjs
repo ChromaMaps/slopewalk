@@ -960,6 +960,46 @@ await check('Settings has no intro buttons, and the helicopter and fly mode are 
   assert.ok(v[0] > 230 && v[0] < 270 && v[1] > 550 && v[1] < 650, v.map(Math.round).join(' and ') + ' km/h');
 });
 
+await check('Layers panel: right-click exports one folder, Delete and Undo, rename, Outside, and no change pop-up without a second set', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const kml = await page.evaluate(([e, n]) => { const p = (x, y, t) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `<Placemark><name>${t}</name><Point><coordinates>${lo},${la},0</coordinates></Point></Placemark>`; };
+    return `<kml><Document><Folder><name>North</name>${p(450, 550, 'Alpha')}${p(520, 560, 'Bravo')}</Folder><Folder><name>South</name>${p(500, 450, 'Charlie')}</Folder></Document></kml>`; }, [AREA.x0, AREA.y0]);
+  await page.setInputFiles('#kmzIn', { name: 'sites.kml', mimeType: 'text/xml', buffer: Buffer.from(kml) });
+  const count = n => page.waitForFunction(v => window.__slopeWalk.SITES.length === v, n), key = k => page.locator(`#layers [data-k="${k}"]`), W = 'window.__slopeWalk';
+  await count(3);
+  assert.equal(await page.locator('#expSiteCsv').isVisible(), false, 'Exports live in the Layers panel');
+  await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
+  await page.click('#tLidar'); await key('fold').click();
+  // Right-click, Export, CSV: only the folder's own sites
+  await key('n:f:North').click({ button: 'right' });
+  await page.locator('.lyCtx button', { hasText: 'Export' }).click();
+  const [d] = await Promise.all([page.waitForEvent('download'), page.locator('.lyCtx').nth(1).locator('button', { hasText: 'CSV' }).click()]);
+  const text = readFileSync(await d.path(), 'utf8');
+  assert.match(text, /Alpha/); assert.match(text, /Bravo/); assert.doesNotMatch(text, /Charlie/);
+  // Delete and Undo, and a hidden folder comes back hidden
+  await key('e:f:South').click(); await key('n:sites').click(); await page.keyboard.press('Delete'); await count(0);
+  await page.click('#lyUndo button'); await count(3);
+  assert.equal(await key('e:f:South').getAttribute('aria-pressed'), 'false');
+  await page.locator('#view canvas').first().dispatchEvent('pointerdown'); await page.keyboard.press('Delete'); await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), 3, 'Delete belongs to the panel only while it is in use');
+  await key('n:f:North').click(); await page.keyboard.press('F2'); await page.keyboard.type('Creek'); await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.filter(s => s.folder === 'Creek').length), 2);
+  // Outside, and Change without a second set
+  await key('e:outside').click(); assert.equal(await page.evaluate(() => document.getElementById('lidBg').value), 'none');
+  await key('e:outside').click(); assert.equal(await page.evaluate(() => document.getElementById('lidBg').value), 'hrdem');
+  await key('n:ground').click(); await page.selectOption('#lyCol', 'chg');
+  await page.waitForFunction(() => document.querySelector('#lySel #cmpFolder'));
+  assert.equal(await page.locator('#legend').isVisible(), false);
+  assert.equal(await page.evaluate(() => document.getElementById('colour').value), 'hill');
+  // Two LiDAR sets: removing the main one keeps the other, and Undo gives both their roles back
+  const [ch] = await Promise.all([page.waitForEvent('filechooser'), page.click('#lySel #cmpFiles')]); await ch.setFiles(syntheticFiles());
+  const roles = (a, b) => page.waitForFunction(([x, y]) => window.__slopeWalk.EPOCHS.primaryId === x && window.__slopeWalk.EPOCHS.compareId === y, [a, b], { timeout: 20000 });
+  await roles(1, 2);
+  await page.locator('#layers [data-k="n:ep_1"]').click(); await page.keyboard.press('Delete'); await roles(2, null);
+  await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list[0].entries.length > 0);
+  await page.click('#lyUndo button'); await roles(1, 2);
+});
+
 await check('The Layers panel starts hidden, lists every layer, and shows and hides them', {}, async ({ page }) => {
   await app.openFiles(page);
   await app.loadArea(page);

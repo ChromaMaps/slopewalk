@@ -23,7 +23,7 @@ const INSTR = (() => {
   const RANK = ['SAA', 'SI', 'Water level', 'Survey Pin'];
   const norm = t => { const x = String(t || '').toLowerCase(); return x.startsWith('saa') ? 'SAA' : x === 'si' || x.includes('inclin') ? 'SI' : x.includes('water') || x.includes('standpipe') ? 'Water level' : x.includes('vwp') || x.includes('piezo') || x.includes('pneum') ? 'VWP' : x.includes('survey') ? 'Survey Pin' : 'SI'; };
   const KEY = 'sw.instr', group = new THREE.Group(); scene.add(group);
-  let st = [], name = '', filt = 'all', q = '', shown = true;
+  let st = [], src = '', name = '', filt = 'all', q = '', shown = true;
   const sec = document.createElement('div'); sec.className = 'sec'; sec.id = 'instrSec';
   sec.innerHTML = `<h3>Instruments</h3><div class="row"><button id="inLoad">Load CSV</button><button id="inClr" class="hidden">Clear</button></div>
     <div class="stat" id="inStat">CSV: name, longitude, latitude, type.</div><div class="ichips" id="inChips"></div>
@@ -55,7 +55,7 @@ const INSTR = (() => {
   function clear() { for (const o of st) { if (o.m) { group.remove(o.m.root); CREW.disposeObj(o.m.root); } if (o.lbl) o.lbl.element.remove(); if (o.mk) map.removeLayer(o.mk); } st = []; }
   function build(text, nm, quiet) {
     let list; try { list = parse(text); } catch (e) { return toast('Instruments: ' + e.message, 3500); }
-    clear(); name = nm; st = list;
+    clear(); name = nm; src = text; st = list;
     for (const o of st) {
       [o.E, o.N] = utm(o.lat, o.lon);
       o.mk = L.circleMarker([o.lat, o.lon], { radius: 4.5, color: '#0f1418', weight: 1, fillColor: COL[o.main], fillOpacity: 1 }).bindTooltip(() => esc(o.items.map(x => `${x.n} · ${x.raw}`).join('\n')).replace(/\n/g, '<br>'));
@@ -152,7 +152,7 @@ const INSTR = (() => {
     kick();
   }
   try { const s0 = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s0 && s0.text) setTimeout(() => build(s0.text, s0.name, true), 0); } catch (e) { }
-  return { frame, build, parse, go, get stations() { return st; }, get name() { return name; }, get visible() { return shown; }, setVisible, refresh: place };
+  return { frame, build, parse, go, get stations() { return st; }, get name() { return name; }, get source() { return src; }, get visible() { return shown; }, setVisible, refresh: place };
 })();
 
 export { INSTR };

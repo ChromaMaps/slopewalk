@@ -8,6 +8,8 @@ import { INDEX, tilesIn, covered } from 'sw/tiles';
 import { loadPublicArea, loadArea, heightAt, toWorld } from 'sw/load-terrain';
 import { dropCPU } from 'sw/terrain-mesh';
 import { frameOn } from 'sw/change';
+import { LAYERS } from 'sw/layers';
+import { LAYOUT } from 'sw/layout';
 import { ll, utm, drawMini, miniFit, toggleBig, sitesChangedOnMap } from 'sw/map';
 import { setMode } from 'sw/view';
 import { apStop, apUI } from 'sw/heli';
@@ -25,6 +27,7 @@ $('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []
 // patrol line list follows the KMZ (the dropdown is disabled when empty, so it can't refresh itself on focus)
 function sitesChanged() { apStop(false, 'Autopilot off: sites changed'); if (mode === 'heli') apUI.refresh(); else apUI.invalidate(); }
 $('q').oninput = renderSites;
+$('sitesAdd').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); LAYERS.toggle(true); LAYERS.add(); };
 
 async function loadKmz(file) {
   if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file);
@@ -199,6 +202,7 @@ function siteHidden(s) {
   }
   return hiddenFolders.names.has(s.folder || '');
 }
+const foldersHidden = () => { siteHidden({}); return [...hiddenFolders?.names || []]; };
 function setFolderHidden(name, hide) {
   siteHidden({});
   hiddenFolders ||= { of: SITES, names: new Set() };
@@ -360,5 +364,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, setFolderHidden
+  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, setFolderHidden, foldersHidden
 };

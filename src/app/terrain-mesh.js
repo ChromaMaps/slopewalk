@@ -1,6 +1,6 @@
 import 'sw/load-terrain';   // keeps the start-up order: this file runs right after load-terrain.js
 import * as THREE from 'three';
-import { $, AUTO_VERTS, busy, toast, renderer, scene, kick, T, mesh, set_mesh, vex } from 'sw/core';
+import { $, PHONE, AUTO_VERTS, busy, toast, renderer, scene, kick, T, mesh, set_mesh, vex } from 'sw/core';
 import { CHG, SNOWMAT, applyColour } from 'sw/change';
 import { imageryUVs, imgFor } from 'sw/imagery';
 import { STREAM } from 'sw/autoload';
@@ -379,6 +379,8 @@ function renderLegend(kind) {
       <div class="lr"><i style="background:rgb(50,105,200)"></i>Pond ≥ ${POND_MIN} m deep (${d.ponds})</div>
       <div class="k" style="font-size:11px;margin-top:4px;max-width:200px">Screening: where water goes and gathers. Not flow rates. Berms without culverts show as false ponds.</div>`;
     L.style.display = 'block';
+  } else if (kind === 'chg' && !CHG.files.length && !PHONE) {
+    L.innerHTML = ''; L.style.display = 'none';
   } else if (kind === 'chg') {
     L.innerHTML = CHG.legend(); L.style.display = 'block'; CHG.wire();
   } else if (kind === 'img') {

@@ -85,7 +85,7 @@ export function createConverter(ctx) {
   async function run(o, write = (blob, name) => { saveBlob(blob, name); return name; }) {
     const made = []; made.skipped = [];
     const job = async j => { for (const f of await runExport(j, { proj4, JSZip, defineEPSG })) made.push(await write(f.blob, f.name)); };
-    if (o.what === 'sites') { await job(sites.job(o.fmt, FIXED[o.fmt] ? 4326 : o.epsg)); return made; }
+    if (o.what === 'sites') { await job(sites.job(o.fmt, FIXED[o.fmt] ? 4326 : o.epsg, o.list, o.name)); return made; }
     const grid = (g, name) => job({ grid: g, name, fmt: o.fmt, epsg: o.fmt === 'kmz' ? 4326 : +o.epsg || g.epsg, cell: +o.cell || 0, sun: getSun() });
     if (o.what === 'area') {
       const T = getT(); if (!T) throw new Error('load an area first');

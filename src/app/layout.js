@@ -165,7 +165,7 @@ const LAYOUT = (() => {
   pL.appendChild(cmp);
   const abSec = h('div', { class: 'sec', id: 'abSec' });
   pL.appendChild(abSec);
-  const cmpGo = kind => { if (!T && !INDEX) return toast('Load or drop a primary LiDAR first, then compare', 1800); LAYOUT.close?.(); $('colour').value = 'chg'; CHG.pick(kind); };
+  const cmpGo = kind => { if (!T && !INDEX) return toast('Load or drop a primary LiDAR first, then compare', 1800); LAYOUT.close?.(); CHG.pick(kind); };
   const L_EYE = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="10" r="2.3" fill="currentColor"/></svg>';
   const L_EYEOFF = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".45"/><path d="M3 3l14 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   const L_ZOOM = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><circle cx="10" cy="10" r="5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
@@ -242,7 +242,7 @@ const LAYOUT = (() => {
       abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, s.mbVisible, s.mbSource].join(',');
     } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
-    const sig = [abSig, epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
+    const sig = [abSig, epSig, CHG.savedName || '', EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
     if (!force && sig === lastLyrSig) return;
     lastLyrSig = sig;
     const rows = layerRows();
@@ -327,9 +327,11 @@ const LAYOUT = (() => {
       };
     } else {
       cmp.innerHTML = `<div class="row"><button type="button" id="cmpFolder">+ 2nd LiDAR folder</button><button type="button" id="cmpFiles">Files</button></div>` +
+        (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}”</button></div>` : '') +
         `<div class="stat">Or drop 2+ LiDAR folders anywhere for Multi-Epoch Change Detection.</div>`;
       const q = id => cmp.querySelector('#' + id);
       q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
+      if (q('cmpAgain')) q('cmpAgain').onclick = e => { e.currentTarget.blur(); CHG.reopen(); };
       q('cmpFiles').onclick = e => { e.currentTarget.blur(); cmpGo('files'); };
     }
     // Alberta Public Infrastructure (AER Pipelines + AB Watercourses & Filled Channels)
@@ -412,7 +414,7 @@ const LAYOUT = (() => {
       if (epId) await EPOCHS.remove(epId);
       else if (id === 'pri') clearPrimaryLidar();
       else if (id === 'cmp') {
-        CHG.files.length = 0; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
+        CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
         if (T) T.CH = null;
         if ($('colour').value === 'chg') { $('colour').value = 'hill'; $('colour').dispatchEvent(new Event('change')); }
         toast('Comparison LiDAR removed', 1200);
@@ -701,6 +703,7 @@ const LAYOUT = (() => {
     if (lb) {
       lb.blur();
       const k = lb.dataset.c;
+      if (k === 'chg' && !CHG.files.length && !PHONE) { LAYERS.compare(); return; }   // asks for the second set in the Layers panel
       $('colour').value = k;
       if (k === 'chg' && !CHG.files.length) {
         renderLegend('chg');

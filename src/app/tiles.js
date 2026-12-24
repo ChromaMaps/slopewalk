@@ -174,8 +174,8 @@ const EPOCHS = (() => {
   let nextId = 1, primaryId = null, compareId = null;
   const parseYear = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
   const byId = id => list.find(e => e.id === id) || null;
-  const findSame = (label, count, handle, exclude = null) => list.find(e =>
-    e.id !== exclude && e.label === label &&
+  const findSame = (label, count, handle, exclude = null) => list.find(e =>       // src: the name before a rename
+    e.id !== exclude && (e.src ?? e.label) === label &&
     ((handle && e.dirHandle === handle) || e.entries.length === count)) || null;
 
   function registerPrimary(idx, entries, dirHandle) {
@@ -272,7 +272,7 @@ const EPOCHS = (() => {
         compareId = alt.id;
         CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true });
       } else {
-        CHG.files.length = 0; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
+        CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
         if (T) T.CH = null;
         if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
         if ($('colour').value === 'chg') { $('colour').value = 'hill'; $('colour').dispatchEvent(new Event('change')); }
@@ -283,7 +283,7 @@ const EPOCHS = (() => {
       if (nextPri) {
         if (nextPri.id === compareId) {
           compareId = null;
-          CHG.files.length = 0; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
+          CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
           if (T) T.CH = null;
           if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
           if ($('colour').value === 'chg') { $('colour').value = 'hill'; $('colour').dispatchEvent(new Event('change')); }
@@ -301,8 +301,32 @@ const EPOCHS = (() => {
     toast(`Removed “${removed.label}”`, 1400);
   }
 
+  // Puts back a set that remove() took out: at = its place in the list, was = the main and compared sets before
+  async function restore(ep, at, was) {
+    if (byId(ep.id)) return;
+    list.splice(Math.min(at, list.length), 0, ep);
+    const isMain = was.primary === ep.id, other = byId(was.compare), col = $('colour').value;
+    if (isMain) {
+      if (!await activatePrimary(ep, false)) return;
+      if (ep.dirHandle) kv.set('dir', ep.dirHandle).catch(() => {});
+      if (compareId === ep.id) compareId = null;
+    }
+    const cmp = isMain ? other : ep;
+    if (cmp && was.compare === cmp.id && await CHG.takeEntries(cmp.entries, cmp.label, { fromEpochs: true, epoch: cmp, signOverride: was.sign })) {
+      compareId = cmp.id;
+      if (!was.chg && col !== 'chg') { $('colour').value = col; $('colour').dispatchEvent(new Event('change')); }
+    }
+  }
+  function rename(id, name) {
+    const ep = byId(id); if (!ep) return;
+    ep.src ??= ep.label; ep.label = name;
+    if (id === primaryId && INDEX) INDEX.label = name;
+    if (id === compareId) CHG.name = name;
+    if ($('colour').value === 'chg') renderLegend('chg');
+  }
+
   return {
-    list, byId, registerPrimary, registerCompare, activatePrimary, setPair, remove,
+    list, byId, registerPrimary, registerCompare, activatePrimary, setPair, remove, restore, rename,
     get primaryId() { return primaryId; },
     get compareId() { return compareId; },
   };

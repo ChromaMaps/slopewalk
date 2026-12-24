@@ -695,7 +695,7 @@ const CHG = (() => {
   const crs = e => e ? `EPSG ${e}${CRSN[e] ? ' · ' + CRSN[e] : ''}` : 'unknown';
   const fm = v => v >= 1e4 ? Math.round(v).toLocaleString() : v.toFixed(v < 10 ? 1 : 0);
   function legend() {
-    if (!C.files.length) {
+    if (!C.files.length) {                               // phones only: a computer asks for the second set in the Layers panel
       return `<div class="k" style="margin-bottom:4px">Change detection</div><div style="max-width:230px;font-size:12px">Pick the other year's LiDAR folder to compare across the corridor.</div>
         <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" id="chD">Choose folder</button>${savedDir ? `<button type="button" id="chRe">Reopen “${esc(savedDir.name)}”</button>` : ''}<button type="button" id="chF" class="lnk">or files</button></div>`;
     }
@@ -845,7 +845,8 @@ const CHG = (() => {
   }
   // the crosshair / cursor readout: change at that spot
   function at(E, N) { if (!T || !T.CH || $('colour').value !== 'chg') return NaN; const c = Math.floor((E - T.x0) / T.cell), r = Math.floor((T.y1 - N) / T.cell); if (c < 0 || r < 0 || c >= T.nx || r >= T.ny) return NaN; return view()[r * T.nx + c] * C.sign; }
-  return Object.assign(C, { compute, ensureIndexed: indexCmpFiles, hitsIn, prepareView, coregAsync, runViewAsync, runViewRgbaAsync, fileOf, pathOf, legend, wire, at, stats, view, probe, probeAt, arm, clearProbe, get armed() { return armed; }, pick: k => (k === 'dir' ? pickDir() : inF.click()), reopenSaved, openHandle: openCmpHandle, loadFiles: take, takeEntries });
+  Object.defineProperty(C, 'savedName', { get: () => savedDir?.name || '' });      // the second set of last time, to reopen
+  return Object.assign(C, { reopen: reopenSaved, compute, ensureIndexed: indexCmpFiles, hitsIn, prepareView, coregAsync, runViewAsync, runViewRgbaAsync, fileOf, pathOf, legend, wire, at, stats, view, probe, probeAt, arm, clearProbe, get armed() { return armed; }, pick: k => (k === 'dir' ? pickDir() : inF.click()), reopenSaved, openHandle: openCmpHandle, loadFiles: take, takeEntries });
 })();
 // snow cover on the terrain: settles where the ground is gentle (from the true, unexaggerated normal), thins out on
 // steep faces, with a broken edge; it covers the colour map but the lighting still shows the relief

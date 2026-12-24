@@ -107,6 +107,7 @@ export function createSitesTool(ctx) {
         : 'No sites loaded';
     }
     const show = list.length > 0;
+    $('sitesAdd')?.classList.toggle('hidden', show);
     for (const id of ['clearKmz', 'sitesExpRow']) {
       const el = $(id);
       if (el) el.classList.toggle('hidden', !show);
@@ -714,9 +715,10 @@ export function createSitesTool(ctx) {
 
   // ---- Exporters: CSV & KMZ ----
   const stamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
+  const slugOf = n => n.replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)$/i, '').replace(/[^\w.\-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'sites';
   const baseSlug = () => {
-    const [first, ...more] = (sourceName || 'sites').split(' + ').map(n => n.replace(/\.(csv|tsv|txt|xls[xm]?|kml|kmz)$/i, '').replace(/[^\w.\-]+/g, '_').replace(/^_+|_+$/g, ''));
-    return (first.slice(0, 48) || 'sites') + (more.length ? `_and_${more.length}_more` : '');
+    const [first, ...more] = (sourceName || 'sites').split(' + ');
+    return slugOf(first) + (more.length ? `_and_${more.length}_more` : '');
   };
 
   function sampleElev(E, N) {
@@ -729,8 +731,7 @@ export function createSitesTool(ctx) {
   }
 
   // Rows for CSV and Excel. Easting and northing follow the chosen coordinate system.
-  function siteTable(epsg = getWORK_EPSG()) {
-    const list = getSITES();
+  function siteTable(epsg = getWORK_EPSG(), list = getSITES()) {
     const core = ['Name', 'Folder', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color'];
     const coreLow = new Set(core.map(k => k.toLowerCase()));
     const extraKeys = [];
@@ -773,10 +774,11 @@ export function createSitesTool(ctx) {
   }
   const flat = p => Float64Array.from({ length: p.length * 2 }, (_, i) => p[i >> 1][i & 1]);
   // Everything the export worker needs, as plain data
-  function exportJob(fmt, epsg = getWORK_EPSG()) {
-    const job = { fmt, epsg, workEpsg: getWORK_EPSG(), name: `${baseSlug()}_${stamp()}`, title: sourceName || 'SlopeWalk Sites' };
-    if (fmt === 'csv' || fmt === 'xlsx') { const { rows, numeric } = siteTable(epsg); return { ...job, rows, numeric: [...numeric] }; }
-    job.feats = getSITES().map(s => ({
+  // list and name: a part of the sites, such as one folder. Without them, all sites.
+  function exportJob(fmt, epsg = getWORK_EPSG(), list = getSITES(), name = '') {
+    const job = { fmt, epsg, workEpsg: getWORK_EPSG(), name: `${name ? slugOf(name) : baseSlug()}_${stamp()}`, title: name || sourceName || 'SlopeWalk Sites' };
+    if (fmt === 'csv' || fmt === 'xlsx') { const { rows, numeric } = siteTable(epsg, list); return { ...job, rows, numeric: [...numeric] }; }
+    job.feats = list.map(s => ({
       name: s.name || '', folder: s.folder || '', desc: s.desc || '', color: s.color || '', kind: s.kind || 'point', data: s.data || {}, E: s.E, N: s.N, z: elevOf(s),
       geoms: s.geoms.filter(g => g.flat ? g.count : g.lonlat.length).map(g => ({ type: g.type === 'point' || g.type === 'line' ? g.type : 'poly', flat: g.flat || flat(g.lonlat), holes: (g.holes || []).map(flat) })),
     })).filter(f => f.geoms.length);
@@ -794,6 +796,15 @@ export function createSitesTool(ctx) {
     finally { busy(null); }
   }
   const exportCsv = () => exportSites('csv'), exportKmz = () => exportSites('kmz');
+
+  // Used by the Layers panel: put another list in place (removing and undoing), and rename the list
+  function replaceAll(list, name) {
+    closeEditor(); stopPlace();
+    setSITES(list); setSelected(null);
+    sourceName = name || sourceName;
+    renderSites(); commitAll(false);
+  }
+  function rename(name) { sourceName = name; syncStat(); saveSites(); }
 
   // ---- Wire up Sites panel buttons ----
   if ($('addSiteBtn')) $('addSiteBtn').onclick = e => { e.currentTarget.blur(); startNewSite(); };
@@ -822,6 +833,9 @@ export function createSitesTool(ctx) {
     onMapClick,
     cancelModes: () => { stopPlace(); stopMove(); },
     consumeClick: () => performance.now() < ignoreClickUntil,
+    replaceAll,
+    rename,
+    get name() { return sourceName; },
     get busy() { return placing || !!movingSite; },
     get editing() { return !!cur; },
   };

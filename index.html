@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=10">
+<link rel="stylesheet" href="./src/styles.css?mobile=11">
 <style>
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
@@ -37,12 +37,12 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
   "sw/core": "./src/app/core.js?v=7818a28d",
-  "sw/tiles": "./src/app/tiles.js?v=bfe5b42b",
-  "sw/load-terrain": "./src/app/load-terrain.js?v=6b261e9f",
-  "sw/terrain-mesh": "./src/app/terrain-mesh.js?v=340fabb6",
-  "sw/change": "./src/app/change.js?v=bfba8e1d",
-  "sw/sites-3d": "./src/app/sites-3d.js?v=e9002375",
-  "sw/map": "./src/app/map.js?v=e1c9a9bf",
+  "sw/tiles": "./src/app/tiles.js?v=5044f4c2",
+  "sw/load-terrain": "./src/app/load-terrain.js?v=d73bb1f4",
+  "sw/terrain-mesh": "./src/app/terrain-mesh.js?v=9102358c",
+  "sw/change": "./src/app/change.js?v=1262ea35",
+  "sw/sites-3d": "./src/app/sites-3d.js?v=1c68c738",
+  "sw/map": "./src/app/map.js?v=42ff64b2",
   "sw/imagery": "./src/app/imagery.js?v=4ddf1333",
   "sw/view": "./src/app/view.js?v=e0fe6fc3",
   "sw/truck": "./src/app/truck.js?v=7696db7f",
@@ -56,17 +56,17 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "sw/water": "./src/app/water.js?v=9feea3fd",
   "sw/weather": "./src/app/weather.js?v=cbcedeea",
   "sw/loop": "./src/app/loop.js?v=c0e38f45",
-  "sw/layout": "./src/app/layout.js?v=ba706d32",
+  "sw/layout": "./src/app/layout.js?v=6d5cef9e",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9191ecb0",
-  "sw/pins": "./src/app/pins.js?v=0a166c1f",
+  "sw/pins": "./src/app/pins.js?v=cb1039e9",
   "sw/photos": "./src/app/photos.js?v=c64d311c",
   "sw/tape-walks": "./src/app/tape-walks.js?v=1a3bb182",
-  "sw/instruments": "./src/app/instruments.js?v=428913d8",
+  "sw/instruments": "./src/app/instruments.js?v=264bbcc9",
   "sw/map2d": "./src/app/map2d.js?v=e05a6001",
   "sw/sim": "./src/app/sim.js?v=db9b8d5f",
   "sw/controls-ui": "./src/app/controls-ui.js?v=e028ddd2",
-  "sw/layers": "./src/app/layers.js?v=a7335f8e",
-  "sw/start": "./src/app/start.js?v=dc3a7f6b"
+  "sw/layers": "./src/app/layers.js?v=83dd563b",
+  "sw/start": "./src/app/start.js?v=a8bc945c"
 } }
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
@@ -192,6 +192,7 @@ addEventListener('load', () => setTimeout(() => {
     <h3>Sites</h3>
     <div class="row">
       <button id="openKmz" title="Import any CSV, Excel, KMZ or KML of sites. Columns can be in any order.">Load CSV / Excel / KMZ</button>
+      <button id="sitesAdd" title="Add a KMZ, CSV or Excel file in the Layers panel">Add files</button>
       <button id="addSiteBtn" title="Place a new site on the map or 3D view">+ New</button>
       <button id="clearKmz" class="hidden" title="Remove sites">Clear</button>
     </div>

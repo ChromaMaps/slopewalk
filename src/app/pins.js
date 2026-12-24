@@ -73,6 +73,17 @@ const PINS = (() => {
     p.type = type; p.note = nt; restyle(p); render(); kick();
   }
   function remove(p) { if (cur === p) closeCard(); setPhoto(p, null); group.remove(p.obj); p.obj.children[1].material.dispose(); map.removeLayer(p.mk); list.splice(list.indexOf(p), 1); render(); kick(); }
+  // Removes every pin and returns the way back (Layers panel). Pins keep their markers and photos until then.
+  function removeAll() {
+    closeCard(); const was = list.splice(0);
+    for (const p of was) { group.remove(p.obj); map.removeLayer(p.mk); }
+    render(); kick();
+    return () => {
+      const back = was.filter(p => !list.some(q => q.key === p.key));
+      for (const p of back) { group.add(p.obj); if (shown) p.mk.addTo(map); }
+      list.unshift(...back); render(); kick();
+    };
+  }
   function render() {
     $('pinN').textContent = list.length ? `(${list.length})` : '';
     for (const id of ['pinCsv', 'pinKmz', 'pinClr']) $(id).disabled = !list.length;
@@ -204,7 +215,7 @@ const PINS = (() => {
       p.obj.scale.setScalar(Math.max(1, camera.position.distanceTo(p.obj.position) / 40));   // stays visible from orbit height
     }
   }
-  return { get visible() { return shown; }, setVisible, frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
+  return { get visible() { return shown; }, setVisible, removeAll, frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
 })();
 
 export { PINS };
