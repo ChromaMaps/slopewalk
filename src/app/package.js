@@ -8,7 +8,7 @@ import { PHOTOS } from 'sw/photos';
 import { SITES_UI } from 'sw/controls-ui';
 import { cropShapes, inside } from '../shape-ops.js';
 import { runExport, saveBlob } from '../export-run.js?v=1';
-import { FORMAT, VERSION, MANIFEST, Writer, openZip, safe, makeTile, place } from '../package-core.js?v=1';
+import { FORMAT, VERSION, MANIFEST, Writer, openZip, safe, makeTile, place } from '../package-core.js?v=2';
 
 // ======================================================================
 //  PACK: LiDAR, sites and photos in one .slopewalk file. Saving is in the menu of a LiDAR layer; dropping the file anywhere
@@ -68,7 +68,7 @@ const PACK = (() => {
   // Tiles are made by a few workers; where a worker cannot run, on the page.
   let pool = null;
   async function tile(job) {
-    pool ||= workerPool('./src/package-worker.js?v=1', Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)));
+    pool ||= workerPool('./src/package-worker.js?v=2', Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)));
     if (pool.ok) try { return (await pool.ask({ job })).tile; } catch (err) { if (!/Worker unavailable/.test(err.message)) throw err; }
     return makeTile(job, { GeoTIFF, rasterOf: async (img, f, win) => (await img.readRasters({ ...(win && { window: win }), interleave: false }))[0] });
   }
