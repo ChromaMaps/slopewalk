@@ -51,7 +51,7 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "sw/gamepad-touch": "./src/app/gamepad-touch.js?v=dc9f78b0",
   "sw/area-package": "./src/app/area-package.js?v=eeb95b3e",
   "sw/honk": "./src/app/honk.js?v=4d1b6884",
-  "sw/multiplayer": "./src/app/multiplayer.js?v=5595df86",
+  "sw/multiplayer": "./src/app/multiplayer.js?v=6b272b9c",
   "sw/sky": "./src/app/sky.js?v=11d0eef3",
   "sw/water": "./src/app/water.js?v=9feea3fd",
   "sw/weather": "./src/app/weather.js?v=cbcedeea",
@@ -79,6 +79,20 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 <script defer src="./src/dem-ascii.js"></script>
 </head>
 <body>
+<script>
+// If the app cannot start (no 3D graphics, a blocked library, an error), say so instead of leaving an empty page.
+addEventListener('load', () => setTimeout(() => {
+  if (window.__slopeWalk) return;
+  let gl = false; try { const c = document.createElement('canvas'); gl = !!c.getContext('webgl2'); } catch (e) {}
+  const why = !gl ? '<p>This browser has no 3D graphics (WebGL) right now, and SlopeWalk needs it.</p><p>In Chrome or Edge, open Settings, System, and turn on graphics acceleration. Then restart the browser. On a remote desktop, open SlopeWalk on your own computer instead.</p>'
+    : !(window.L && window.proj4 && window.JSZip) ? '<p>Some parts did not download from cdn.jsdelivr.net. The network may be blocking it.</p><p>Reload the page, or try another network such as a phone hotspot.</p>'
+    : '<p>Something went wrong while starting.</p><p>Reload the page. If it happens again, try another browser.</p>';
+  const d = document.createElement('div'); d.id = 'noStart'; d.setAttribute('role', 'alert');
+  d.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:24px;background:#0f1418;color:#e6ecef;font:16px/1.5 system-ui,Segoe UI,Roboto,sans-serif';
+  d.innerHTML = '<div style="max-width:460px"><h1 style="font-size:24px;margin:0 0 12px">SlopeWalk could not start</h1>' + why + '<p><a href="" style="color:#8fd8ff">Reload</a></p></div>';
+  document.body.appendChild(d);
+}, 500));
+</script>
 <aside id="side">
   <header>
     <div class="brand">SlopeWalk</div>

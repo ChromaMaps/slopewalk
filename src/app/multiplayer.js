@@ -31,6 +31,8 @@ const MP = (() => {
   const rid = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => ALPH[b % ALPH.length]).join('');
   let myId = null; try { myId = sessionStorage.getItem('sw.mpid'); } catch (e) {}
   if (!myId) { myId = rid(10); try { sessionStorage.setItem('sw.mpid', myId); } catch (e) {} }
+  let myKey = null; try { myKey = sessionStorage.getItem('sw.mpkey'); } catch (e) {}   // private: others see my id, never this
+  if (!myKey) { myKey = rid(24); try { sessionStorage.setItem('sw.mpkey', myKey); } catch (e) {} }
   const st = { ws: null, code: '', role: null, want: false, tries: 0, color: '#e0a43a', hostId: null, hostOnline: false,
                players: new Map(), expect: null, sentFor: null, lastCheck: 0, ready: false, last: null, lastHb: 0, pingArmed: false,
                queue: null, placed: false, lastPing: null, env: null, envSent: '', envT: 0, following: false, followAt: null, areaSig: '', locked: false, kickArm: null, presenter: false };
@@ -74,7 +76,7 @@ const MP = (() => {
       if (st.ws !== ws || st.ready) return;
       disconnect(); net(false); status('Relay timed out — reconnecting…'); retry();
     }, 15000);
-    ws.onopen = () => { if (st.ws !== ws || !st.want) return; send({ t: 'hello', id: myId, name: myName(), role: st.role, ver: 1, have: T && T === st.areaT ? st.areaSig : '' }); };
+    ws.onopen = () => { if (st.ws !== ws || !st.want) return; send({ t: 'hello', id: myId, key: myKey, name: myName(), role: st.role, ver: 1, have: T && T === st.areaT ? st.areaSig : '' }); };
     ws.onmessage = e => { if (st.ws !== ws || !st.want) return; try { onMsg(e.data); } catch (err) { console.error('mp', err); } };
     ws.onclose = e => { if (st.ws === ws) { disconnect();
       if (st.want && e.code === 4000) { leave(true); toast('You joined this room from another tab or device, so this one left', 5000); return; }   // the relay handed my seat to a newer connection with my id

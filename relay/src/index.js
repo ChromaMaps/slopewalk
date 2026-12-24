@@ -3,7 +3,8 @@
 // area package (forwarded to late joiners) and everyone's latest position. Nothing is written to storage.
 //
 // Protocol (JSON text frames, plus one binary frame for an area package):
-//   client → server   hello {id, name, role:'host'|'guest', ver}       first message
+//   client → server   hello {id, key, name, role:'host'|'guest', ver}  first message. Everyone sees ids; the key is private
+//                                                                     and proves that a returning id is the same person
 //                     area  {name, size}  + next frame = binary package  host only
 //                     s     {m, E, N, z, y, p, ...}                     my state (≈6 Hz while moving)
 //                     ping  {E, N, z}                                   drop a beacon for everyone
@@ -78,6 +79,7 @@ export class Room {
     this.locked = false;
     this.known = new Set();          // ids that have been in the room (they may come back while it's locked)
     this.banned = new Set();         // ids the host removed
+    this.keys = new Map();           // id → private key from their first hello
   }
 
   async fetch(req) {
@@ -135,10 +137,13 @@ export class Room {
         const id = String(m.id || '').slice(0, 32).replace(/[^\w-]/g, '');
         if (!id) return this.send(info, { t: 'err', msg: 'missing id' });
         if (this.banned.has(id)) { this.send(info, { t: 'kicked' }); return info.ws.close(4003, 'removed'); }
+        const key = String(m.key || '').slice(0, 64), seat = this.keys.get(id);
+        if (seat !== undefined && seat !== key) { this.send(info, { t: 'err', msg: 'That place in the room belongs to someone else', fatal: true }); return info.ws.close(4005, 'not yours'); }
         const isHostBack = id === this.hostId;
         if (this.locked && !this.known.has(id) && !isHostBack) { this.send(info, { t: 'err', msg: 'This room is locked', fatal: true }); return info.ws.close(4004, 'locked'); }
         if (this.roster().length >= MAX_PLAYERS && ![...this.peers].some(p => p.id === id)) { this.send(info, { t: 'err', msg: 'Room is full', fatal: true }); return info.ws.close(4001, 'full'); }
         for (const p of this.peers) if (p !== info && p.id === id) { p.id = null; try { p.ws.close(4000, 'replaced'); } catch (e) {} }   // same player reconnecting
+        this.keys.set(id, key);
         info.id = id;
         info.name = String(m.name || 'Guest').replace(/[<>]/g, '').trim().slice(0, 24) || 'Guest';
         info.role = m.role === 'host' ? 'host' : 'guest';
@@ -239,6 +244,6 @@ export class Room {
       delete this.pending[info.id]; delete this.out[info.id];
       this.broadcast({ t: 'roster', players: this.roster(), host: this.hostId, hostOnline: this.hostOnline(), left: info.id });
     }
-    if (!this.roster().length) { this.area = null; this.env = null; this.follow = null; this.locked = false; this.known.clear(); this.banned.clear(); this.colorOf?.clear(); this.pending = {}; this.out = {}; this.hostId = null; this.colorNext = 0; }   // empty room: forget everything
+    if (!this.roster().length) { this.area = null; this.env = null; this.follow = null; this.locked = false; this.known.clear(); this.banned.clear(); this.keys.clear(); this.colorOf?.clear(); this.pending = {}; this.out = {}; this.hostId = null; this.colorNext = 0; }   // empty room: forget everything
   }
 }

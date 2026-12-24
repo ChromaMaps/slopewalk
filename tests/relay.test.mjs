@@ -60,3 +60,40 @@ test('IPv6 addresses on one network count together', () => {
   assert.notEqual(key('2001:db8:1:3::1'), key('2001:db8:1:2::1'));
   assert.equal(key('203.0.113.7'), '203.0.113.7');
 });
+
+// ---- seats in a room ----
+async function room() {
+  const { Room } = await import('../relay/src/index.js');
+  const r = new Room({}, {}), WSP = globalThis.WebSocketPair;
+  const enter = async hello => {
+    const got = [], on = {}; let shut = null;
+    globalThis.WebSocketPair = class { constructor() { this[0] = {}; this[1] = { accept() {}, send: s => got.push(JSON.parse(s)), close: code => { shut ??= code; }, addEventListener: (k, f) => { on[k] = f; } }; } };
+    await r.fetch({}); globalThis.WebSocketPair = WSP;
+    const say = async m => { on.message({ data: JSON.stringify(m) }); await new Promise(f => setTimeout(f, 5)); };
+    await say({ t: 'hello', ...hello });
+    return { got, say, get shut() { return shut; }, leave: () => on.close() };
+  };
+  return { r, enter };
+}
+
+test('a guest cannot take the place of the host or of another guest', async () => {
+  const { r, enter } = await room();
+  const host = await enter({ id: 'H', key: 'hk', role: 'host', name: 'Host' }), guest = await enter({ id: 'G', key: 'gk', role: 'guest' });
+  assert.ok(!JSON.stringify([host.got, guest.got]).includes('hk'), 'the private key must never be sent out');
+  for (const key of ['wrong', undefined]) {
+    const fake = await enter({ id: 'H', key, role: 'host' });
+    assert.equal(fake.shut, 4005); assert.ok(!fake.got.some(m => m.t === 'welcome'));
+    await fake.say({ t: 'lock', on: true }); assert.equal(r.locked, false);
+  }
+  assert.equal(host.shut, null); assert.equal(r.hostOnline(), true);
+  // The host away for a moment: still nobody else, and the host gets the room back
+  host.leave(); assert.equal((await enter({ id: 'H', key: 'wrong', role: 'host' })).shut, 4005);
+  const back = await enter({ id: 'H', key: 'hk', role: 'host' });
+  assert.equal(back.got[0].t, 'welcome'); assert.equal(back.got[0].host, 'H');
+});
+
+test('a page from before keys existed can still join and reconnect', async () => {
+  const { enter } = await room();
+  await enter({ id: 'A', role: 'host' });
+  assert.equal((await enter({ id: 'A', role: 'host' })).got[0].t, 'welcome');
+});
