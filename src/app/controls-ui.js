@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { createLidar2D } from '../lidar2d.js?public=7';
 import { createLidar2DHi } from '../lidar2d-hi.js';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=7';
-import { createAlbertaInfra } from '../ab-infra.js?qa=14';
+import { createAlbertaInfra } from '../ab-infra.js?qa=15';
 import { createChg2D } from '../chg2d.js';
 import { createSitesTool } from '../sites.js?table=4';
 import { lineDistance, sitesAt } from '../site-pick.js';
@@ -17,7 +17,8 @@ import { SUN, makeTexture, CHG_GAIN, CHG_LOSS, CHG_RGB, chgClass } from 'sw/terr
 import { CHG, applyColour } from 'sw/change';
 import {
   SITES, set_SITES, selected, set_selected, sitesChanged, parseKml, projectSites, markCoverage, renderSites, goSite,
-  geoBox, groundBox, buildOverlay
+  geoBox, groundBox, buildOverlay,
+  siteHidden
 } from 'sw/sites-3d';
 import { ll, utm, map, LIDAR_BG, covLayer, siteLayer, siteShape, drawMini, miniFit, PIN, toggleBig, flyToLL } from 'sw/map';
 import { pick } from 'sw/view';
@@ -145,7 +146,7 @@ const AB_INFRA = createAlbertaInfra({
   getSites(E, N, tol) {
     if (!map.hasLayer(siteLayer)) return [];
     const [lat, lon] = ll(E, N);
-    return sitesAt(SITES, E, N, tol, [lon, lat], geoBox(E - tol, N - tol, E + tol, N + tol));
+    return sitesAt(SITES.filter(s => !siteHidden(s)), E, N, tol, [lon, lat], geoBox(E - tol, N - tol, E + tol, N + tol));
   },
   // A feature's shape near the ground in view; long lines only there
   siteParts: g => g.flat && g.type === 'line' ? g.near(geoBox(...groundBox())).map(([a, b]) => g.slice(a, b)) : [g.pts],

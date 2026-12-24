@@ -20,6 +20,7 @@ import { INSTR } from 'sw/instruments';
 import { MAP2D } from 'sw/map2d';
 import { CTRLUI, PUB_LIDAR, AB_INFRA, ID3D, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 import { CONVERT } from 'sw/start';
+import { LAYERS } from 'sw/layers';
 
 // ======================================================================
 //  v16 LAYOUT: one glass bar on top. Every control keeps its id and handlers; this only moves them into
@@ -73,6 +74,7 @@ const LAYOUT = (() => {
   const body = document.body, h = (tag, attrs = {}, html = '') => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.innerHTML = html; return e; };
   const ICO = {
     identify: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6.4"/><path d="M13 13l5 5M8.5 8v4M8.5 5v1.5"/></svg>',
+    layers: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l7.5 4-7.5 4-7.5-4z M2.5 10.5l7.5 4 7.5-4 M2.5 14l7.5 4 7.5-4"/></svg>',
     folder: '<svg viewBox="0 0 20 20"><path d="M2 5h6l2 2h8v9H2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
     map: '<svg viewBox="0 0 20 20"><path d="M2 5l5-2 6 2 5-2v12l-5 2-6-2-5 2z M7 3v12 M13 5v12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
     view: '<svg viewBox="0 0 20 20"><path d="M2 15l5-7 4 5 3-4 4 6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="14" cy="5" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
@@ -89,7 +91,7 @@ const LAYOUT = (() => {
   brand.onclick = e => { if (MP.active && !confirm('Leave the room and go to the landing page?')) e.preventDefault(); };
   top.appendChild(brand);
   const btn = (id, ico, text, title) => { const b = h('button', { id, class: 'gb', type: 'button', title: title || text, 'aria-label': text }, ICO[ico] + `<span class="t">${text}</span>`); top.appendChild(b); return b; };
-  const bL = btn('tLidar', 'folder', 'Layers');
+  const bL = btn('tLidar', 'layers', 'Layers', 'Show or hide the layers panel');
   const bM = btn('tMap', 'map', 'Map', 'Map (M)');
   const identify3 = btn('tIdentify3', 'identify', 'Identify', 'Identify pipelines, watercourses and KMZ features in 3D (I)');
   identify3.setAttribute('aria-pressed', 'false');
@@ -186,22 +188,12 @@ const LAYOUT = (() => {
     if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh();
     toast('Primary LiDAR folder removed', 1400);
   };
-  let lastLyrSig = '';
-  const paintLayers = (force = false) => {
+  // What is loaded, one row per layer: shown by the panel under the bar (phones) and by the panel on the left (layers.js)
+  const layerRows = () => {
     const chgHas = !!(CHG.files && CHG.files.length);
-    const chgOn = $('colour').value === 'chg';
     let phN = 0, phVis = true, inN = 0, inVis = true;
     try { phN = PHOTOS.list.length; phVis = PHOTOS.visible; } catch (e) {}
     try { inN = INSTR.stations.length; inVis = INSTR.visible; } catch (e) {}
-    let abSig = '';
-    try {
-      const s = AB_INFRA.state;
-      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, s.mbVisible, s.mbSource].join(',');
-    } catch (e) {}
-    const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
-    const sig = [abSig, epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
-    if (!force && sig === lastLyrSig) return;
-    lastLyrSig = sig;
     const rows = [];
     if (EPOCHS.list.length) {
       for (const ep of EPOCHS.list) {
@@ -235,6 +227,25 @@ const LAYOUT = (() => {
     if (phN) {
       rows.push({ id: 'photos', col: '#f6c453', name: 'Photos', sub: `${phN} geotagged JPEG${phN === 1 ? '' : 's'}`, eye: phVis, zoom: true, rm: true });
     }
+    return rows;
+  };
+  let lastLyrSig = '';
+  const paintLayers = (force = false) => {
+    const chgHas = !!(CHG.files && CHG.files.length);
+    const chgOn = $('colour').value === 'chg';
+    let phN = 0, phVis = true, inN = 0, inVis = true;
+    try { phN = PHOTOS.list.length; phVis = PHOTOS.visible; } catch (e) {}
+    try { inN = INSTR.stations.length; inVis = INSTR.visible; } catch (e) {}
+    let abSig = '';
+    try {
+      const s = AB_INFRA.state;
+      abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, s.mbVisible, s.mbSource].join(',');
+    } catch (e) {}
+    const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
+    const sig = [abSig, epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
+    if (!force && sig === lastLyrSig) return;
+    lastLyrSig = sig;
+    const rows = layerRows();
     const listEl = lyrSec.querySelector('#layerList');
     listEl.innerHTML = rows.map(r => {
       const off = r.eye === false || r.muted;
@@ -359,10 +370,11 @@ const LAYOUT = (() => {
       }
     }
   };
-  lyrSec.addEventListener('click', async e => {
+  lyrSec.addEventListener('click', e => {
     const b = e.target.closest('button[data-act]'); if (!b) return;
-    b.blur();
-    const id = b.closest('.lyrRow')?.dataset.lyr, act = b.dataset.act;
+    b.blur(); layerAct(b.closest('.lyrRow')?.dataset.lyr, b.dataset.act);
+  });
+  async function layerAct(id, act) {
     const epId = id && id.startsWith('ep_') ? +id.slice(3) : null;
     if (act === 'use' && epId) {
       const ep = EPOCHS.byId(epId);
@@ -409,10 +421,10 @@ const LAYOUT = (() => {
       else if (id === 'photos' && typeof PHOTOS !== 'undefined') PHOTOS.clear();
       paintLayers(true);
     }
-  });
+  }
   setTimeout(() => paintLayers(true), 0);
   bL.addEventListener('click', () => paintLayers(true));
-  setInterval(() => { if (!document.hidden && pL.classList.contains('on')) paintLayers(); }, 700);
+  setInterval(() => { if (!document.hidden && (pL.classList.contains('on') || body.classList.contains('lyOpen'))) paintLayers(); }, 700);
   const pV = pnl('view', bV, 'View');
   pV.appendChild($('colour').parentElement); pV.appendChild($('sunGrp'));
   for (const id of ['contours', 'vex', 'detail']) pV.appendChild($(id).closest('.group'));
@@ -536,7 +548,7 @@ const LAYOUT = (() => {
   const qrWatch = new MutationObserver(m => placeQR(m.at(-1).target));
   for (const el of [$('mpQR'), ...Object.values(panels).map(x => x.p)]) qrWatch.observe(el, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => placeQR(null));
-  for (const k in panels) panels[k].b.onclick = e => { e.currentTarget.blur(); show(k); };
+  for (const k in panels) panels[k].b.onclick = e => { e.currentTarget.blur(); if (k === 'lidar' && !PHONE) { close(); LAYERS.toggle(); } else show(k); };
   panels.crew.b0 = panels.crew.b;
   const crewAnchor = () => { panels.crew.b = body.classList.contains('mp-guest') ? panels.crew.b0 : bG; };
   const show0 = show; show = k => { if (k === 'crew') crewAnchor(); show0(k); };
@@ -831,7 +843,7 @@ const LAYOUT = (() => {
     cx.fillStyle = '#e0a43a'; cx.strokeStyle = '#fff'; cx.lineWidth = 3; cx.fill(); cx.stroke(); cx.setTransform(1, 0, 0, 1, 0, 0);
     nEl.style.transformOrigin = `50% ${mini.clientHeight / 2 - 5}px`; nEl.style.transform = `translateX(-50%) rotate(${-hd}rad)`;
   }
-  return { draw, head2d: v => head2d(v), show: k => show(k), close, dots: f => extra.push(f), openMap: k => openMap(k), sw: () => sw() };
+  return { layers: { rows: layerRows, act: layerAct, paint: paintLayers, fit: fitLatLngs, change: cmp, infra: abSec }, draw, head2d: v => head2d(v), show: k => show(k), close, dots: f => extra.push(f), openMap: k => openMap(k), sw: () => sw() };
 })();
 
 

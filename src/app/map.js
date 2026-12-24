@@ -6,7 +6,7 @@ import { CTRL, $, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc,
 import { INDEX, tilesIn } from 'sw/tiles';
 import { loadPublicArea, loading, loadArea } from 'sw/load-terrain';
 import { CHG, applyColour } from 'sw/change';
-import { SITES, selected, renderSites, goSite } from 'sw/sites-3d';
+import { SITES, selected, renderSites, goSite, siteHidden } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
@@ -116,6 +116,7 @@ function identifyOnMap(at) {
 function drawSitesOnMap() {
   siteLayer.clearLayers();
   for (const s of SITES) {
+    if (siteHidden(s)) continue;
     const sel = selected === s;
     const tipTxt = () => esc(s.name) + (s.folder ? ` <span style="opacity:.65">· ${esc(s.folder)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : 'Click to go'} · Right-click to edit</span>`;
     for (const g of s.geoms) {
@@ -466,6 +467,6 @@ $('loadHere').onclick = () => {
 export function set_toggleBig(v) { return toggleBig = v; }
 
 export {
-  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, miniFit, showLoadedOnMap, PIN, toggleBig,
+  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, drawSitesOnMap, miniFit, showLoadedOnMap, PIN, toggleBig,
   updateCamMarker, parseGo, flyToLL
 };

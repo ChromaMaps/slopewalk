@@ -24,7 +24,7 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=9">
+<link rel="stylesheet" href="./src/styles.css?mobile=10">
 <style>
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
@@ -41,8 +41,8 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "sw/load-terrain": "./src/app/load-terrain.js?v=6b261e9f",
   "sw/terrain-mesh": "./src/app/terrain-mesh.js?v=340fabb6",
   "sw/change": "./src/app/change.js?v=bfba8e1d",
-  "sw/sites-3d": "./src/app/sites-3d.js?v=24c5ee26",
-  "sw/map": "./src/app/map.js?v=8b213502",
+  "sw/sites-3d": "./src/app/sites-3d.js?v=dc2ebfc7",
+  "sw/map": "./src/app/map.js?v=44ab5898",
   "sw/imagery": "./src/app/imagery.js?v=4ddf1333",
   "sw/view": "./src/app/view.js?v=e0fe6fc3",
   "sw/truck": "./src/app/truck.js?v=7696db7f",
@@ -55,17 +55,18 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "sw/sky": "./src/app/sky.js?v=11d0eef3",
   "sw/water": "./src/app/water.js?v=9feea3fd",
   "sw/weather": "./src/app/weather.js?v=cbcedeea",
-  "sw/loop": "./src/app/loop.js?v=35e3630b",
-  "sw/layout": "./src/app/layout.js?v=307e03f5",
+  "sw/loop": "./src/app/loop.js?v=c0e38f45",
+  "sw/layout": "./src/app/layout.js?v=7237e9ef",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9191ecb0",
-  "sw/pins": "./src/app/pins.js?v=8e728b5a",
+  "sw/pins": "./src/app/pins.js?v=0a166c1f",
   "sw/photos": "./src/app/photos.js?v=c64d311c",
   "sw/tape-walks": "./src/app/tape-walks.js?v=1a3bb182",
   "sw/instruments": "./src/app/instruments.js?v=428913d8",
   "sw/map2d": "./src/app/map2d.js?v=e05a6001",
   "sw/sim": "./src/app/sim.js?v=db9b8d5f",
-  "sw/controls-ui": "./src/app/controls-ui.js?v=116ae607",
-  "sw/start": "./src/app/start.js?v=a93328e8"
+  "sw/controls-ui": "./src/app/controls-ui.js?v=e028ddd2",
+  "sw/layers": "./src/app/layers.js?v=1dd9a608",
+  "sw/start": "./src/app/start.js?v=dc3a7f6b"
 } }
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
@@ -593,6 +594,7 @@ import 'sw/instruments';
 import 'sw/map2d';
 import 'sw/sim';
 import 'sw/controls-ui';
+import 'sw/layers';
 </script>
 </body>
 </html>

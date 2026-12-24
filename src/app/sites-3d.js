@@ -8,7 +8,7 @@ import { INDEX, tilesIn, covered } from 'sw/tiles';
 import { loadPublicArea, loadArea, heightAt, toWorld } from 'sw/load-terrain';
 import { dropCPU } from 'sw/terrain-mesh';
 import { frameOn } from 'sw/change';
-import { ll, utm, drawMini, miniFit, toggleBig } from 'sw/map';
+import { ll, utm, drawMini, miniFit, toggleBig, drawSitesOnMap } from 'sw/map';
 import { setMode } from 'sw/view';
 import { apStop, apUI } from 'sw/heli';
 import { STREAM } from 'sw/autoload';
@@ -187,6 +187,14 @@ async function goSite(s) {
 }
 
 // ---------- 3D overlay (pins, lines, polygons, labels) ----------
+// Folders of a KMZ can be hidden one by one from the Layers panel. A newly loaded file always starts with everything showing.
+var hiddenFolders = null;
+function siteHidden(s) { return !!hiddenFolders && hiddenFolders.of === SITES && hiddenFolders.names.has(s.folder || ''); }
+function setFolderHidden(name, hide) {
+  if (hiddenFolders?.of !== SITES) hiddenFolders = { of: SITES, names: new Set() };
+  hiddenFolders.names[hide ? 'add' : 'delete'](name);
+  buildOverlay(); drawSitesOnMap();
+}
 function clearOverlay() {
   for (const o of [...overlay.children]) {
     overlay.remove(o);
@@ -278,6 +286,7 @@ function buildOverlay() {
   const pins = [], lineRuns = [], box = groundBox(), geo = geoBox(...box);
   let vertexCount = 0;
   for (const s of SITES) {
+    if (siteHidden(s)) continue;
     for (const g of s.geoms) {
       if (g.type === 'point') {
         const [E,N] = g.pts[0], z = heightAt(E,N);
@@ -340,5 +349,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay
+  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, setFolderHidden
 };

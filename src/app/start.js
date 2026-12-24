@@ -1,4 +1,4 @@
-import 'sw/controls-ui';   // keeps the start-up order: this file runs right after controls-ui.js
+import 'sw/layers';   // keeps the start-up order: this file runs right after layers.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { createConverter } from '../convert.js?v=3';

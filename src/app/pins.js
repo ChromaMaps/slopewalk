@@ -41,7 +41,13 @@ const PINS = (() => {
     const g = new THREE.Group(); g.add(new THREE.Mesh(stakeG, CREW.bodyMat), new THREE.Mesh(flagG, new THREE.MeshLambertMaterial({ color: colorOf(p) }))); group.add(g); p.obj = g;
     p.mk = L.circleMarker([p.lat, p.lon], { radius: 5.5, color: '#0f1418', weight: 1.5, fillColor: colorOf(p), fillOpacity: 1 }).bindTooltip(() => esc(label(p) + ' · ' + p.by)).addTo(map);
     p.mk.on('click', () => openCard(p));
-    list.push(p); render(); kick(); return p;
+    list.push(p); if (!shown) setVisible(true); render(); kick(); return p;
+  }
+  let shown = true;
+  function setVisible(v) {
+    shown = !!v; group.visible = shown;
+    for (const p of list) { if (shown) p.mk.addTo(map); else p.mk.remove(); }
+    kick();
   }
   function restyle(p) { const c = colorOf(p); p.obj.children[1].material.color.set(c); p.mk.setStyle({ fillColor: c }); }
   function dropMine() {
@@ -198,7 +204,7 @@ const PINS = (() => {
       p.obj.scale.setScalar(Math.max(1, camera.position.distanceTo(p.obj.position) / 40));   // stays visible from orbit height
     }
   }
-  return { frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
+  return { get visible() { return shown; }, setVisible, frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
 })();
 
 export { PINS };

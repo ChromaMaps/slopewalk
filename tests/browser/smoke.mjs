@@ -960,6 +960,54 @@ await check('Settings has no intro buttons, and the helicopter and fly mode are 
   assert.ok(v[0] > 230 && v[0] < 270 && v[1] > 550 && v[1] < 650, v.map(Math.round).join(' and ') + ' km/h');
 });
 
+await check('The Layers panel starts hidden, lists every layer, and shows and hides them', {}, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  const visible = () => page.locator('#layers').isVisible(), W = 'window.__slopeWalk';
+  assert.equal(await visible(), false);
+  await page.setInputFiles('#kmzIn', { name: 'sites.kml', mimeType: 'text/xml', buffer: Buffer.from(await page.evaluate(([e, n]) => {
+    const at = (x, y) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `<Point><coordinates>${lo},${la},0</coordinates></Point>`; };
+    return `<kml><Document><Folder><name>North</name><Placemark><name>Alpha</name>${at(450, 550)}</Placemark><Placemark><name>Bravo</name>${at(520, 560)}</Placemark></Folder>
+      <Folder><name>South</name><Placemark><name>Charlie</name>${at(500, 450)}</Placemark></Folder></Document></kml>`;
+  }, [AREA.x0, AREA.y0])) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
+  const labels = () => page.evaluate(() => window.__slopeWalk.scene.children.flatMap(o => o.children).filter(o => o.isCSS2DObject && /Alpha|Bravo|Charlie/.test(o.element.textContent)).length);
+  const key = k => page.locator(`#layers [data-k="${k}"]`);
+  await page.click('#tLidar');
+  assert.equal(await visible(), true);
+  assert.equal(await labels(), 3);
+  await key('fold').click(); await key('e:f:North').click();
+  assert.equal(await labels(), 1);
+  await key('e:f:North').click();
+  assert.equal(await labels(), 3);
+  // Contours: on with the eye, then a new interval from the settings under the list
+  await key('e:contours').click();
+  await page.waitForFunction(() => document.getElementById('contours').value === '2');
+  await key('n:contours').click(); await page.selectOption('#lyCont', '5');
+  assert.equal(await page.evaluate(() => document.getElementById('contours').value), '5');
+  await key('n:ground').click(); await page.selectOption('#lyCol', 'slope');
+  assert.equal(await page.evaluate(() => document.getElementById('colour').value), 'slope');
+  // See-through stays on when the sites are drawn again
+  await key('n:sites').click();
+  await page.evaluate(() => { const f = document.getElementById('lyFade'); f.value = '50'; f.dispatchEvent(new Event('input', { bubbles: true })); });
+  await key('e:f:South').click(); await page.waitForTimeout(500);
+  const faded = await page.evaluate(() => window.__slopeWalk.scene.children.flatMap(o => o.children).filter(o => o.isCSS2DObject && /Alpha|Bravo/.test(o.element.textContent)).map(o => +o.element.style.opacity));
+  assert.deepEqual(faded, [.5, .5]);
+  // Search finds a site, and typing does not drive
+  await page.fill('#lyQ', 'char');
+  assert.equal(await page.locator('#lyList .lyRow').count(), 1);
+  await page.fill('#lyQ', '');
+  // Pipelines and change detection keep their own settings here
+  await key('e:pipes').click(); await key('n:pipes').click();
+  assert.equal(await page.locator('#lySel #abSt').isVisible(), true);
+  await page.locator('#layers .lyName[data-k^="n:ep_"]').first().click();
+  assert.equal(await page.locator('#lySel #cmpFolder').isVisible(), true);
+  assert.equal(await page.locator('#lySel [data-a=export]').isVisible(), true);
+  await page.click('#tLidar');
+  assert.equal(await visible(), false);
+});
+
 await app.stop();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);
 process.exit(results.every(Boolean) ? 0 : 1);

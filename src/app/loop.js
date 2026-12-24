@@ -24,6 +24,7 @@ import { INSTR } from 'sw/instruments';
 import { MAP2D } from 'sw/map2d';
 import { SIM } from 'sw/sim';
 import { HEADTRACK, MIRRORS, RADIO } from 'sw/start';
+import { LAYERS } from 'sw/layers';
 
 // ---------- adaptive motion budget & 2-tier motion index (Performance Pack 1) ----------
 const RENDER_BUDGET = (() => {
@@ -93,7 +94,7 @@ let wUp = 0, walkDt = 0.016;
 function loop(now) {
   requestAnimationFrame(loop);
   if (isBusy) { clock.getDelta(); return; }   // don't compete with tile decoding
-  LAYOUT.draw(now || 0);
+  LAYOUT.draw(now || 0); LAYERS.frame();
   const dt = Math.min(clock.getDelta(), 0.1);
   let p = mergePads(readPad(), readTouch());
   PHOTOS.camStep();

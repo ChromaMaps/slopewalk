@@ -1396,6 +1396,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
 
   return {
     state,
+    groups: { pipes: [pipes3D], water: [water3D, channels3D] },
     setMbSource(value) {
       if (!['both', 'ref', 'osm'].includes(value)) return;
       state.mbSource = value;
