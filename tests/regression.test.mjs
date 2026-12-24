@@ -7,7 +7,9 @@ import { Text, shapefile, geojson, kml } from '../src/export-core.js';
 import { packGeom, unpackGeom, validGeom, parseFlat, splitKml, SiteLine } from '../src/site-geom.js';
 
 const read = path => readFileSync(new URL('../'+path, import.meta.url), 'utf8');
-const html = read('index.html');
+// The app's own code: every src/app file in start-up order, without its import and export lines.
+const html = [...read('index.html').matchAll(/"\.\/(src\/app\/[\w-]+\.js)\?v=\w+"/g)]
+  .map(m => read(m[1]).replace(/^(?:import|export \{)[^;]*;.*\n/gm, '').replace(/^export /gm, '')).join('\n');
 const infra = read('src/ab-infra.js');
 const sites = read('src/sites.js');
 const worker = read('src/stream-worker.js');

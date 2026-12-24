@@ -41,7 +41,7 @@ function solidPng(r, g, b, size = 256) {
     chunk('IDAT', deflateSync(Buffer.concat(Array(size).fill(row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-// A 4 x 4 block of 250 m tiles at 1 m cells in UTM zone 12N (EPSG:26912). MAX_TILES in index.html is 16.
+// A 4 x 4 block of 250 m tiles at 1 m cells in UTM zone 12N (EPSG:26912). MAX_TILES in src/app is 16.
 export const AREA = { x0: 500000, y0: 5600000, size: 1000, tile: 250 };
 const PRJ = 'PROJCS["NAD83 / UTM zone 12N",GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",-111],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","26912"]]';
 const height = (e, n) => 1000 + 30 * Math.sin((e - AREA.x0) / 90) + 25 * Math.cos((n - AREA.y0) / 70) + 0.05 * (e - AREA.x0);

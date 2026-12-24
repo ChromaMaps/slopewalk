@@ -12,3 +12,36 @@ When you finish, update the command center as `HANDOFF.md` describes. Never comm
 
 - Tests: `node --test tests/*.test.mjs`, and the browser tests in `tests/browser/README.md`.
 - Every push to `main` redeploys the multiplayer relay and briefly drops open rooms. Do not push during a live session.
+
+## Where the code is
+
+`index.html` holds the page markup and the import map. The app is in `src/app`, one file per feature. Read only the files a task needs.
+
+| To work on | Open |
+| --- | --- |
+| Shared state, scene, helpers | `core.js` |
+| LiDAR folders, survey years | `tiles.js` |
+| Loading an area, tile cache | `load-terrain.js` |
+| Ground colours, drainage, mesh | `terrain-mesh.js` |
+| Change detection | `change.js` |
+| Sites from KMZ and CSV | `sites-3d.js`, `../sites.js` |
+| Map, basemaps, Go to | `map.js`, `imagery.js` |
+| Camera, modes, picking | `view.js`, `loop.js` |
+| Truck, Argo, trailer, crew | `truck.js`, `tow-crew.js`, `../crew.js` |
+| Helicopter and patrol | `heli.js` |
+| Next area while moving | `autoload.js` |
+| Controller, phone, key settings | `gamepad-touch.js`, `controls-ui.js` |
+| Rooms | `multiplayer.js`, `area-package.js`, `honk.js` |
+| Day and night, water, rain, snow | `sky.js`, `water.js`, `weather.js` |
+| Top bar and its panels | `layout.js` |
+| Pins, photos, tape, walks, instruments | `pins.js`, `photos.js`, `tape-walks.js`, `instruments.js` |
+| 2D map | `map2d.js` |
+| Field work animations | `sim.js` |
+| Start-up and wiring | `start.js` |
+
+Rules for `src/app`:
+
+- After changing a file there, run `node tools/stamp.mjs`. It updates that file's version in `index.html`, so browsers do not run an old copy.
+- The files start in the order of the import map. Each file's first import is the file before it, which keeps that order. A new file needs a line in the import map and its place in the chain.
+- An imported name is read-only. To change a value that another file owns, use its setter, such as `set_loading(true)`.
+- `tests/app-files.test.mjs` checks all of this.
