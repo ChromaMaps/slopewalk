@@ -219,9 +219,9 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   <button id="pingBtn" aria-label="Drop a ping beacon" title="Ping: drop a beacon everyone in the room sees (G)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.4"/></svg></button>
   <button id="sayBtn" aria-label="React or send a message" title="React or send a short message (Enter)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
   <button id="waterBtn" class="hidden" aria-hidden="true">💧</button>
-  <div class="group hidden" id="patrolGrp" title="Patrol autopilot: fly a KMZ line (e.g. a pipeline centreline) hands-free. Any flight input takes over. Key P / D-pad ▲">
+  <div class="group hidden" id="patrolGrp" title="Patrol autopilot: fly a KMZ line or an AER pipeline hands-free. With Streaming terrain on, it flies the whole line. Any flight input takes over. Key P / D-pad ▲">
     <label>Patrol</label>
-    <select id="apLine"><option value="">No KMZ lines over this area</option></select>
+    <select id="apLine"><option value="">No KMZ lines or AER pipelines here</option></select>
     <select id="apAgl" title="How high the autopilot flies above the ground">
       <option value="30">30 m up</option><option value="60" selected>60 m up</option><option value="100">100 m up</option><option value="150">150 m up</option>
     </select>
@@ -541,9 +541,10 @@ import { swimPose } from './src/swim.js';
 import { createLidar2D } from './src/lidar2d.js?public=7';
 import { createLidar2DHi } from './src/lidar2d-hi.js';
 import { createPublicLidar2D } from './src/public-lidar2d.js?mobile=7';
-import { createAlbertaInfra } from './src/ab-infra.js?qa=12';
+import { createAlbertaInfra } from './src/ab-infra.js?qa=13';
 import { createChg2D } from './src/chg2d.js';
 import { createSitesTool } from './src/sites.js?table=4';
+import { chainRoute, flightLine } from './src/patrol.js';
 import { SiteLine, readKml, siteLayers } from './src/site-geom.js?v=3';
 import { smoothMap } from './src/map-smooth.js?v=1';
 import { readWorkbook, bestSheet, toCsv } from './src/table.js';
@@ -3395,8 +3396,8 @@ function geoBox(x0, y0, x1, y1) {
 }
 // Where the ground can have a height: the loaded area, plus the chunks around it when streaming
 function groundBox() {
-  const m = typeof STREAM !== 'undefined' && STREAM.active ? 6000 : 0;
-  return [T.x0 - m, T.y0 - m, T.x1 + m, T.y1 + m];
+  const e = STREAM.active && STREAM.extent;   // moves along with the camera
+  return e ? [e.x0, e.y0, e.x1, e.y1] : [T.x0, T.y0, T.x1, T.y1];
 }
 function drapedPoints(pts, closed, box) {
   const out = [], step = Math.max(2, T.cell * 2);
@@ -4904,9 +4905,11 @@ function stepHeli(s, h, inp) {
   // move; soft wall at the edge of the loaded terrain
   let nx = s.pos.x + s.vel.x * h, nz = s.pos.z + s.vel.z * h;
   const vh2 = Math.hypot(s.vel.x, s.vel.z), ahead = 1.5 + vh2 * 0.6;
-  s.edge = vh2 > 0.1 && !isFinite(groundY(nx + s.vel.x / vh2 * ahead, nz + s.vel.z / vh2 * ahead));
+  // A hole in ground that has loaded (no data under a river) is no edge for a helicopter well above it
+  const open = (x, z) => isFinite(groundY(x, z)) || (s.agl > 15 && STREAM.active && STREAM.hasPoint(x + T.cx, T.cy - z));
+  s.edge = vh2 > 0.1 && !open(nx + s.vel.x / vh2 * ahead, nz + s.vel.z / vh2 * ahead);
   if (s.edge) { const k = Math.exp(-h * 5); s.vel.x *= k; s.vel.z *= k; }
-  if (!isFinite(groundY(nx, nz))) { nx = s.pos.x; nz = s.pos.z; s.vel.x = 0; s.vel.z = 0; }
+  if (!open(nx, nz)) { nx = s.pos.x; nz = s.pos.z; s.vel.x = 0; s.vel.z = 0; }
   s.pos.x = nx; s.pos.z = nz; s.pos.y += s.vel.y * h;
   // ground contact and ceiling
   const g = skidHeights(s, s.pos.x, s.pos.z);
@@ -4939,26 +4942,25 @@ function stepHeli(s, h, inp) {
 }
 
 // ---------- patrol autopilot (logic) ----------
-// Flies a KMZ line at a set height above ground and speed. Pure pursuit on the path (look-ahead ∝ speed), speed eased
+// Flies a KMZ line or an AER pipeline at a set height above ground and speed. Pure pursuit on the path (look-ahead ∝ speed), speed eased
 // for sharp turns, rising terrain ahead (climb ≤ 4 m/s) and the end of the line. Any flight input hands control back.
 const wrapPI = a => Math.atan2(Math.sin(a), Math.cos(a));
-// world points [[x,z],…] → densified path clipped to the longest stretch over loaded ground, or null if < 50 m
-function apBuildPath(raw) {
-  const pts = [];
-  for (let i = 0; i < raw.length; i++) {
-    const [x0, z0] = raw[i];
-    if (i === raw.length - 1) { pts.push([x0, z0]); break; }
-    const [x1, z1] = raw[i + 1], n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 5));
-    for (let k = 0; k < n; k++) pts.push([x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n]);
+// [[E,N],…] → a line to fly in the current world frame, or null if < 50 m. With streaming on, that is the whole line, since
+// the ground loads on the way. Otherwise it is the longest stretch over loaded ground.
+function apBuildPath(en) {
+  const f = flightLine(en); if (!f) return null;
+  let a = 0, b = f.x.length;
+  const x = f.x.map(E => E - T.cx), z = f.y.map(N => T.cy - N);
+  if (!STREAM.streaming) {
+    let best = 0;
+    for (let i = 0, from = -1; i <= x.length; i++) {
+      if (i < x.length && isFinite(groundY(x[i], z[i]))) { if (from < 0) from = i; }
+      else if (from >= 0) { if (i - from > best) { best = i - from; a = from; b = i; } from = -1; }
+    }
+    if (!best) return null;
   }
-  let best = null, cur = [];
-  const flush = () => { if (cur.length > 1 && (!best || cur.length > best.length)) best = cur; cur = []; };
-  for (const p of pts) { if (isFinite(groundY(p[0], p[1]))) cur.push(p); else flush(); }
-  flush();
-  if (!best) return null;
-  const n = best.length, x = new Float64Array(n), z = new Float64Array(n), cum = new Float64Array(n);
-  for (let i = 0; i < n; i++) { x[i] = best[i][0]; z[i] = best[i][1]; if (i) cum[i] = cum[i - 1] + Math.hypot(x[i] - x[i - 1], z[i] - z[i - 1]); }
-  return cum[n - 1] >= 50 ? { x, z, cum, len: cum[n - 1] } : null;
+  const cum = f.cum.slice(a, b).map(v => v - f.cum[a]), len = cum[cum.length - 1];
+  return len >= 50 ? { x: x.slice(a, b), z: z.slice(a, b), cum, len } : null;
 }
 function apReverse(p) {
   const n = p.x.length, x = new Float64Array(n), z = new Float64Array(n), cum = new Float64Array(n);
@@ -4994,6 +4996,34 @@ function apStart(s, path, agl, kmh) {
   if (path.len - pr.s < 30) { path = apReverse(path); pr = apProject(path, s.pos.x, s.pos.z); }   // at the far end: fly back
   return { path, s: pr.s, cross: Math.sqrt(pr.d2), agl, vset: kmh / 3.6, done: false };
 }
+// ap.vmax: fastest safe speed for bends, climbs and ground that has not loaded yet. ap.top: highest ground just ahead.
+function apLook(s, ap, v) {
+  const p = ap.path;
+  let vmax = Infinity, top = groundY(s.pos.x, s.pos.z);
+  // slow for bends ahead, early enough to brake gently: at most 5 m/s² sideways, and within the turn rate
+  for (let d = 0; d <= Math.max(60, v * 7); d += 20) {
+    const q = apPoint(p, ap.s + d), r = apPoint(p, ap.s + d + 60);
+    const bend = Math.abs(wrapPI(Math.atan2(r.dx, -r.dz) - Math.atan2(q.dx, -q.dz))) / 60;
+    if (bend < 1e-4) continue;
+    const vb = Math.max(6, Math.min(Math.sqrt(5 / bend), HELI.yawMax * 0.6 / bend));
+    vmax = Math.min(vmax, Math.sqrt(vb * vb + 2 * 2.5 * d));
+  }
+  // slow only where a climb of 4 m/s would not keep half the set height over rising ground
+  const far = Math.max(150, v * 8), lead = Math.max(40, v * 4);
+  for (let d = 10; d <= far; d += 10) {
+    const q = apPoint(p, ap.s + d), g = groundY(q.x, q.z);
+    if (!isFinite(g)) continue;
+    const rise = g + HELI.skidH + ap.agl * 0.5 - s.pos.y;
+    if (rise > 0) vmax = Math.min(vmax, Math.max(3, 4 * d / rise));
+    if (d <= lead && !(top >= g)) top = g;
+  }
+  // streaming: ease off early when the ground ahead is late, rather than stop at its edge
+  if (STREAM.streaming) for (let d = 0; d <= v * 14; d += 40) {
+    const q = apPoint(p, ap.s + d);
+    if (!STREAM.hasPoint(q.x + T.cx, T.cy - q.z)) { vmax = Math.min(vmax, Math.sqrt(2 * 3 * Math.max(0, d - 60))); break; }
+  }
+  ap.vmax = vmax; ap.top = top;
+}
 function apControl(s, ap) {
   const p = ap.path;
   const pr = apProject(p, s.pos.x, s.pos.z, ap.s - 20, ap.s + 250);
@@ -5003,28 +5033,27 @@ function apControl(s, ap) {
   const vf = s.vel.x * fx + s.vel.z * fz, vr = s.vel.x * rx + s.vel.z * rz, v = Math.max(0, vf);
   const remain = p.len - ap.s;
   // heading: pure pursuit
-  const tgt = apPoint(p, ap.s + Math.max(25, Math.min(120, v * 2.5)));
+  // Far off the line, aim further along it, to merge at a shallow angle
+  const tgt = apPoint(p, ap.s + Math.max(25, Math.min(120, v * 2.5), Math.min(900, 2.5 * Math.abs(ap.cross))));
   const err = wrapPI(Math.atan2(tgt.x - s.pos.x, -(tgt.z - s.pos.z)) - s.yaw);
-  // speed: set speed, eased for heading error, the end of the line, and climbs over 4 m/s
-  let vset = ap.vset * Math.max(0.25, Math.cos(Math.min(Math.abs(err), 1.4)));
-  vset = Math.min(vset, Math.sqrt(2 * 1.2 * Math.max(0, remain - 2)) * (ap.vset > 34 ? 1.6 : 1));
-  // slow for bends ahead: turn rate at yawMax needs v ≤ yawMax·R; approximate the bend over the next stretch
-  const d0 = apPoint(p, ap.s), span = Math.max(40, v * 4);
-  for (let d = 20; d <= span; d += 20) {
-    const q = apPoint(p, ap.s + d), turn = Math.abs(wrapPI(Math.atan2(q.dx, -q.dz) - Math.atan2(d0.dx, -d0.dz)));
-    if (turn > 0.15) vset = Math.min(vset, Math.max(6, HELI.yawMax * 0.6 * d / turn));
+  // Look at the line ahead ten times a second, not on each of the 120 physics steps
+  const h = 1 / HELI.hz;
+  ap.look = (ap.look || 0) - h;
+  if (ap.look <= 0) { ap.look = 0.1; apLook(s, ap, v); }
+  // speed: the set speed, eased for heading error, the end of the line and what lies ahead. The command itself changes gradually.
+  let want = Math.min(ap.vset * Math.max(0.25, Math.cos(Math.min(Math.abs(err), 1.4))), ap.vmax);
+  want = Math.min(want, Math.sqrt(2 * 1.2 * Math.max(0, remain - 2)) * (ap.vset > 34 ? 1.6 : 1));
+  ap.vcmd ??= v;
+  ap.vcmd += Math.max(-4 * h, Math.min(2.5 * h, want - ap.vcmd));
+  const vset = ap.vcmd;
+  // height: AGL over the highest ground just ahead, eased so that single bumps do not jerk the machine
+  let col = 0;
+  if (isFinite(ap.top)) {
+    const to = ap.top + HELI.skidH + ap.agl;
+    ap.alt ??= s.pos.y;
+    ap.alt += (to - ap.alt) * (1 - Math.exp(-h / (to > ap.alt ? 0.7 : 2.5)));
+    col = clamp1((ap.alt - s.pos.y) * 0.35);
   }
-  let gMax = groundY(s.pos.x, s.pos.z);
-  const look = Math.max(150, v * 8);
-  for (let d = 10; d <= look; d += 10) {
-    const q = apPoint(p, ap.s + d), g = groundY(q.x, q.z);
-    if (!isFinite(g)) continue;
-    const rise = g + HELI.skidH + ap.agl - s.pos.y;
-    if (rise > 0) vset = Math.min(vset, Math.max(3, 4 * d / rise));
-    if (d <= Math.max(40, v * 3) && g > gMax) gMax = g;
-  }
-  // height: hold AGL over the highest ground just ahead
-  const col = isFinite(gMax) ? clamp1(((gMax + HELI.skidH + ap.agl) - s.pos.y) * 0.35) : 0;
   // past ~120 km/h the autopilot uses boost (more thrust, less drag, more tilt), up to 200 km/h
   const bst = Math.min(1, Math.max(0, (vset - 31) / 22)), tmax = HELI.tiltMax + (HELI.tiltBoost - HELI.tiltMax) * bst;
   const ff = Math.atan((HELI.linDrag + HELI.quadDrag * vset) * (1 - 0.5 * bst) * vset / (G * (1 + 0.6 * bst))) / tmax;
@@ -5203,6 +5232,7 @@ function heliFrame(dt, p) {
   while (heliAcc >= h) { stepHeli(s, h, AP ? apControl(s, AP) : user); heliAcc -= h; }
   if (s.event) { toast('⚠ ' + s.event + ' — reset to a hover', 3500); s.event = ''; apStop(true); }
   if (AP && AP.done) apStop(false, 'Patrol complete: hovering at the end of the line');
+  apUI.frame(performance.now());
   poseHeli(s);
   heliCamera(s, dt, false);
   HELIFX.frame(s, dt);
@@ -5222,7 +5252,7 @@ function heliReadout() {
   const skid = isFinite(sl) && (s.landed || s.agl < 15) ? `${s.landed ? 'Landed · ' : ''}<span style="color:${sl > lim ? '#ff6b5a' : 'inherit'}">skid slope ${sl.toFixed(1)}° / ${lim}°</span>` : '';
   const flags = [skid, s.edge ? 'Area edge' : '', s.ceiling ? `Ceiling ${HELI.ceiling} m` : ''].filter(Boolean).join(' · ');
   $('rSlope').textContent = `${vh.toFixed(0)} km/h`;
-  const apTxt = AP ? `<br><span style="color:#ff9f43">AP ${esc(AP.name)} · ${((AP.path.len - AP.s) / 1000).toFixed(2)} km to go · ${AP.agl} m AGL · off line ${Math.abs(AP.cross).toFixed(0)} m</span>` : '';
+  const apTxt = AP ? `<br><span style="color:#ff9f43">AP ${esc(AP.short)} · ${((AP.path.len - AP.s) / 1000).toFixed(2)} km to go · ${AP.agl} m AGL · off line ${Math.abs(AP.cross).toFixed(0)} m</span>` : '';
   $('rRest').innerHTML = `Elev ${(s.pos.y / vex + T.z0).toFixed(0)} m · ${s.agl.toFixed(0)} m up<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}` + (flags ? `<br><span style="color:var(--acc)">${flags}</span>` : '') + apTxt;
   $('rMore').innerHTML = `Climb ${s.vel.y >= 0 ? '+' : ''}${s.vel.y.toFixed(1)} m/s · Heading ${hdg.toFixed(0)}°<br>Ground below ${isFinite(ge) ? ge.toFixed(1) + ' m' : '–'} · slope ${isFinite(slope) ? slope.toFixed(1) + '°' : '–'}`;
 }
@@ -5314,41 +5344,91 @@ function apStop(quiet, msg) {
   AP = null; $('apGo').textContent = '▶'; $('apGo').classList.remove('on');
   if (!quiet && msg) toast(msg, 2500);
 }
-function apLines() {                                   // KMZ lines with ≥ 50 m over the loaded terrain
+// Lines to patrol: KMZ lines, then AER pipelines by licence. With streaming on, those near the helicopter; the ground
+// loads on the way. Otherwise KMZ lines with ≥ 50 m over the loaded terrain.
+const AP_REACH = 3000;
+function apLines() {
   const out = [];
   if (!T) return out;
-  SITES.forEach(site => site.geoms.forEach((g, gi) => {
-    if (g.type !== 'line' || !g.pts || g.pts.length < 2) return;
-    const b = site.box; if (b[2] < T.x0 || b[0] > T.x1 || b[3] < T.y0 || b[1] > T.y1) return;
-    const path = apBuildPath(g.pts.map(([E, N]) => [E - T.cx, T.cy - N]));
-    if (path) out.push({ key: site.i + ':' + gi, name: site.name + (site.geoms.length > 1 ? ` #${gi + 1}` : ''), path });
-  }));
+  const live = STREAM.streaming, at = heli ? heli.pos : orbit.target, E = at.x + T.cx, N = T.cy - at.z;
+  const [x0, y0, x1, y1] = live ? [E - AP_REACH, N - AP_REACH, E + AP_REACH, N + AP_REACH] : [T.x0, T.y0, T.x1, T.y1];
+  SITES.forEach(site => {
+    const b = site.box; if (!b || b[2] < x0 || b[0] > x1 || b[3] < y0 || b[1] > y1) return;
+    site.geoms.forEach((g, gi) => {
+      if (g.type !== 'line' || !g.pts || g.pts.length < 2) return;
+      const en = g.pts;
+      let len = 0;
+      if (live) {
+        let near = false;
+        for (let i = 1; i < en.length; i++) {
+          const [ax, ay] = en[i - 1], [bx, by] = en[i];
+          len += Math.hypot(bx - ax, by - ay);
+          near ||= !((ax < x0 && bx < x0) || (ax > x1 && bx > x1) || (ay < y0 && by < y0) || (ay > y1 && by > y1));
+        }
+        if (!near || len < 50) return;
+      } else {
+        if (g.apT !== T) { g.apT = T; g.apLen = apBuildPath(en)?.len || 0; }   // checked once per loaded area
+        if (!(len = g.apLen)) return;
+      }
+      out.push({ key: site.i + ':' + gi, name: site.name + (site.geoms.length > 1 ? ` #${gi + 1}` : ''), len, en });
+    });
+  });
+  if (heli) for (const l of AB_INFRA.patrolLines(E, N, live ? AP_REACH / 2 : 300).slice(0, 12))
+    out.push({ key: 'aer:' + l.key, name: `Licence ${l.lic} · ${l.sub || 'Pipeline'} · ${l.co}`, short: `licence ${l.lic}`, aer: l });
   return out;
 }
 const apUI = (() => {
-  let list = [], forT = null, forSites = null;
-  // forget the cached line list (and the terrain it was built for) — called on new terrain / new KMZ
-  function invalidate() { list = []; forT = null; forSites = null; }
+  let list = [], html = '', job = 0, nextList = 0;
+  function invalidate() { list = []; job++; }
   function refresh() {
-    if (forT === T && forSites === SITES) return;
-    forT = T; forSites = SITES; list = apLines();
+    list = apLines();
     const sel = $('apLine'), keep = sel.value;
-    sel.innerHTML = list.length ? list.map(l => `<option value="${l.key}">${esc(l.name)} (${(l.path.len / 1000).toFixed(1)} km)</option>`).join('')
-                                : '<option value="">No KMZ lines over this area</option>';
-    if (list.some(l => l.key === keep)) sel.value = keep;
-    sel.disabled = !list.length; $('apGo').disabled = !list.length;
+    const opt = l => `<option value="${esc(l.key)}">${esc(l.name)}${l.len ? ` (${(l.len / 1000).toFixed(1)} km)` : ''}</option>`;
+    const kmz = list.filter(l => !l.aer), aer = list.filter(l => l.aer);
+    const now = !list.length ? '<option value="">No KMZ lines or AER pipelines here</option>'
+      : (kmz.length ? `<optgroup label="KMZ lines">${kmz.map(opt).join('')}</optgroup>` : '') + (aer.length ? `<optgroup label="AER pipelines, nearest first">${aer.map(opt).join('')}</optgroup>` : '');
+    if (now !== html) {
+      sel.innerHTML = html = now;
+      if (list.some(l => l.key === keep)) sel.value = keep;
+    }
+    sel.disabled = !list.length; $('apGo').disabled = !list.length && !AP;
   }
-  function toggle() {
+  // The list follows the helicopter. It is left alone while you are choosing or on patrol.
+  function frame(t) {
+    if (t < nextList) return;
+    nextList = t + 2000;
+    if (!AP && document.activeElement !== $('apLine')) refresh();
+  }
+  function begin(l, agl, kmh, quiet) {
+    const path = apBuildPath(l.en);
+    if (!path) return false;
+    AP = apStart(heli, path, agl, kmh);
+    AP.name = l.name; AP.short = l.short || (l.name.length > 26 ? l.name.slice(0, 25) + '…' : l.name); AP.key = l.key; AP.en = l.en;
+    $('apGo').textContent = '■'; $('apGo').classList.add('on');
+    if (!quiet) {
+      const off = AP.cross;
+      toast(`Autopilot: ${l.name}, ${((path.len - AP.s) / 1000).toFixed(1)} km at ${agl} m AGL, ${kmh} km/h${off > 30 ? ` (joining the line ${off.toFixed(0)} m away)` : ''}. ${STREAM.streaming ? '' : 'Turn on Streaming terrain to fly the whole line without stops to load. '}Any flight input takes over.`, 5000);
+    }
+    return true;
+  }
+  async function toggle() {
     if (AP) return apStop(false, 'Autopilot off');
     if (!heli || mode !== 'heli') return;
+    const want = $('apLine').value;
     refresh();
-    const l = list.find(x => x.key === $('apLine').value);
-    if (!l) return toast('Load a KMZ with a line (e.g. a pipeline centreline) over this area', 3500);
-    AP = apStart(heli, l.path, +$('apAgl').value, +$('apSpd').value);
-    AP.name = l.name; AP.key = l.key;
-    $('apGo').textContent = '■'; $('apGo').classList.add('on');
-    const off = AP.cross;
-    toast(`Autopilot: ${l.name} at ${AP.agl} m AGL, ${$('apSpd').value} km/h${off > 30 ? ` (joining the line ${off.toFixed(0)} m away)` : ''}. Any flight input takes over.`, 4000);
+    const l = list.find(x => x.key === want) || list[0];
+    if (!l) return toast('Load a KMZ with a line, or turn on Pipelines in Layers, near the helicopter', 3500);
+    if (l.aer) {
+      const mine = ++job, E = heli.pos.x + T.cx, N = T.cy - heli.pos.z, [lat, lon] = ll(E, N);
+      toast(`Finding the whole route of licence ${l.aer.lic}…`, 8000);
+      let got;
+      try { got = await AB_INFRA.patrolPieces(l.aer.lic, l.aer.co, [lon, lat]); }
+      catch (err) { console.warn('patrol route', err); if (mine === job) toast('The pipeline route could not be loaded. Try again.', 3500); return; }
+      if (mine !== job || AP || !heli || mode !== 'heli') return;
+      l.en = chainRoute(got.pieces, [E, N]);
+      if (got.missing) l.name += ' (some parts did not load)';
+    }
+    if (!begin(l, +$('apAgl').value, +$('apSpd').value)) toast('This line has no loaded ground to fly over', 3000);
   }
   $('apGo').onclick = e => { e.currentTarget.blur(); toggle(); };
   $('apLine').onfocus = refresh;
@@ -5359,13 +5439,11 @@ const apUI = (() => {
   $('apLine').onchange = e => { e.currentTarget.blur(); if (AP) { apStop(true); toggle(); } };
   function resume(a) {
     refresh();
-    const l = list.find(x => x.key === a.key);
-    if (!l || !heli) return toast('Autopilot off: the patrol line ends in this area', 2500);
-    AP = apStart(heli, l.path, a.agl, a.vset * 3.6); AP.name = l.name; AP.key = l.key;
-    $('apLine').value = l.key; $('apAgl').value = String(a.agl);
-    $('apGo').textContent = '■'; $('apGo').classList.add('on');
+    if (!heli || !begin(a, a.agl, a.vset * 3.6, true)) return toast('Autopilot off: the patrol line ends in this area', 2500);
+    if (list.some(l => l.key === a.key)) $('apLine').value = a.key;
+    $('apAgl').value = String(a.agl);
   }
-  return { refresh, toggle, invalidate, resume };
+  return { refresh, toggle, invalidate, resume, frame };
 })();
 // helicopter slope limit (⚙), remembered between sessions
 {
@@ -5399,7 +5477,7 @@ function carryOut() {
     const g = kind === 'heli' ? heliGround(s, s.pos.x, s.pos.z) : groundY(s.pos.x, s.pos.z);
     list.push({ kind, s, E: s.pos.x + T.cx, N: T.cy - s.pos.z, above: isFinite(g) ? s.pos.y - g : NaN, elev: s.pos.y + T.z0, old: s.pos.clone() });
   }
-  return { list, ap: AP && AP.key != null ? { key: AP.key, agl: AP.agl, vset: AP.vset } : null };
+  return { list, ap: AP && AP.key != null ? { key: AP.key, name: AP.name, short: AP.short, en: AP.en, agl: AP.agl, vset: AP.vset } : null };
 }
 // returns the world-space shift of the vehicle you are in (to move the camera with it), or null
 function carryIn(c) {

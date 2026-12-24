@@ -77,7 +77,51 @@ export function pipeTiles(manifest) {
     const pm = new PMTiles(src);
     return { pm, maxZoom: (await pm.getHeader()).maxZoom || 14 };
   });
+  // Every line of a tile, cut at its edges: [points in tile units, properties]
+  async function linesOf(z, x, y, visit) {
+    const [{ pm }, { VectorTile, Pbf }] = await Promise.all([open(), loadDeps()]);
+    const r = await pm.getZxy(z, x, y);
+    if (r?.data) for (const layer of Object.values(new VectorTile(new Pbf(new Uint8Array(r.data))).layers)) {
+      for (let k = 0; k < layer.length; k++) {
+        const f = layer.feature(k);
+        if (f.type !== 2) continue;
+        for (const line of f.loadGeometry()) for (const run of clipLine(line, f.extent)) visit(run, f);
+      }
+    }
+  }
+  const lonlat = (p, x, y, size, z) => {
+    const world = size * 2 ** z;
+    return [(p.x + size * x) * 360 / world - 180, 360 / Math.PI * Math.atan(Math.exp((1 - (p.y + size * y) * 2 / world) * Math.PI)) - 90];
+  };
   return {
+    // All pieces of one licence, followed from tile to tile out of the place [lon, lat]. About 3 m accurate.
+    async route(lic, co, [lon, lat]) {
+      const z = Math.min(11, (await open()).maxZoom), n = 2 ** z, r = lat * Math.PI / 180;
+      const seen = new Set(), pts = [], ends = [];
+      let next = [[Math.floor((lon + 180) / 360 * n), Math.floor((1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * n)]], missing = 0;
+      seen.add(next[0].join('/'));
+      while (next.length && seen.size < 800) {
+        const found = [];
+        await Promise.all(next.map(async ([x, y]) => {
+          const read = () => linesOf(z, x, y, (run, f) => {
+            const p = f.properties;
+            if (String(p.lic) !== lic || p.co !== co) return;
+            for (const q of run) pts.push(...lonlat(q, x, y, f.extent, z));
+            ends.push(pts.length);
+            // The licence goes on in the next tile, or stops just short of the edge (a station) and may
+            const near = f.extent * 0.05;
+            for (const q of [run[0], run[run.length - 1]]) {
+              const dx = q.x <= near ? -1 : q.x >= f.extent - near ? 1 : 0, dy = q.y <= near ? -1 : q.y >= f.extent - near ? 1 : 0;
+              if (dx) found.push([x + dx, y]);
+              if (dy) found.push([x, y + dy]);
+            }
+          });
+          await read().catch(read).catch(() => { missing++; });
+        }));
+        next = found.filter(t => { const k = t.join('/'); return !seen.has(k) && seen.add(k); });
+      }
+      return { flat: Float64Array.from(pts), ends, tiles: seen.size, missing };
+    },
     async info() { return { maxZoom: (await open()).maxZoom }; },
     // Only fills the filter choices
     async filters() {
@@ -87,19 +131,11 @@ export function pipeTiles(manifest) {
     },
     // One array holds the coordinates of every line in the tile; `ends` says where each line stops.
     async tile(z, x, y) {
-      const [{ pm }, { VectorTile, Pbf }] = await Promise.all([open(), loadDeps()]);
-      const r = await pm.getZxy(z, x, y), pts = [], ends = [], props = [];
-      if (r?.data) for (const layer of Object.values(new VectorTile(new Pbf(new Uint8Array(r.data))).layers)) {
-        for (let k = 0; k < layer.length; k++) {
-          const f = layer.feature(k);
-          if (f.type !== 2) continue;
-          const world = f.extent * 2 ** z, x0 = f.extent * x, y0 = f.extent * y;
-          for (const line of f.loadGeometry()) for (const run of clipLine(line, f.extent)) {
-            for (const p of run) pts.push((p.x + x0) * 360 / world - 180, 360 / Math.PI * Math.atan(Math.exp((1 - (p.y + y0) * 2 / world) * Math.PI)) - 90);
-            ends.push(pts.length); props.push(f.properties || {});
-          }
-        }
-      }
+      const pts = [], ends = [], props = [];
+      await linesOf(z, x, y, (run, f) => {
+        for (const p of run) pts.push(...lonlat(p, x, y, f.extent, z));
+        ends.push(pts.length); props.push(f.properties || {});
+      });
       const flat = Float64Array.from(pts), merc = mercator(flat), rank = new Float32Array(flat.length / 2);
       let a = 0; for (const b of ends) { rank.set(rankVertices(merc.subarray(a, b)), a / 2); a = b; }
       return { flat, merc, rank, ends, props };

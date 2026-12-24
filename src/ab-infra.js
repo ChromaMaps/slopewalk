@@ -54,9 +54,9 @@ function pipeColorInt(p) {
 function pipeReader() {
   let worker = null, here = null, n = 0;
   const jobs = new Map();
-  const local = () => here ||= import('./pipe-tiles.js?v=3').then(m => m.pipeTiles(PIPELINES_MANIFEST));
+  const local = () => here ||= import('./pipe-tiles.js?v=4').then(m => m.pipeTiles(PIPELINES_MANIFEST));
   try {
-    worker = new Worker(new URL('./pipe-worker.js?v=3', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./pipe-worker.js?v=4', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j.fail(Error(data.error)) : j.done(data.out); };
     worker.onerror = () => {
       worker = null;
@@ -1392,6 +1392,38 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     identifyAt,
     identifyAtEN,
     waterHeight,
+    // AER licences drawn within `reach` metres of a place, nearest first, for the patrol list
+    patrolLines(E, N, reach) {
+      if (!state.pipes) return [];
+      const found = new Map();
+      for (const p of lastPipes) {
+        const { lic, co, sub } = p.props || {};
+        if (!lic || !co || !matchesFilter(p.props)) continue;
+        const b = bbOf(p);
+        if (b[0] > E + reach || b[2] < E - reach || b[1] > N + reach || b[3] < N - reach) continue;
+        const en = enOf(p), key = lic + '|' + co;
+        let d = Infinity;
+        for (let i = 1; i < en.length; i++) {
+          const [ax, ay] = en[i - 1], dx = en[i][0] - ax, dy = en[i][1] - ay;
+          const t = Math.max(0, Math.min(1, ((E - ax) * dx + (N - ay) * dy) / (dx * dx + dy * dy || 1)));
+          d = Math.min(d, Math.hypot(E - ax - t * dx, N - ay - t * dy));
+        }
+        if (d <= reach && !(found.get(key)?.d <= d)) found.set(key, { key, lic: String(lic), co, sub, d });
+      }
+      return [...found.values()].sort((a, b) => a.d - b.d);
+    },
+    // Every piece of one licence near [lon, lat], as [[E, N], …] lists
+    async patrolPieces(lic, co, at) {
+      await openPipes();
+      const { flat, ends, missing } = await ask('route', lic, co, at), out = [];
+      let a = 0;
+      for (const b of ends) {
+        const piece = [];
+        for (; a < b; a += 2) piece.push(utm(flat[a + 1], flat[a]));
+        out.push(piece);
+      }
+      return { pieces: out, missing };
+    },
     onCoverage() {
       if ((!state.pipes && !state.hydro) || document.body.classList.contains('bigmap')) return;
       terrainGen++;

@@ -839,6 +839,65 @@ await check('A big lake is split into triangles once, in a worker, however often
   assert.equal(await page.evaluate(() => window.__sent), 1);
 });
 
+const patrolOn = page => page.waitForFunction(() => document.getElementById('apGo').classList.contains('on'), null, { timeout: 20000 });
+const heliAt = page => page.evaluate(() => { const { heli, T } = window.__slopeWalk; return { E: heli.pos.x + T.cx, N: T.cy - heli.pos.z, agl: heli.agl, v: Math.hypot(heli.vel.x, heli.vel.z) }; });
+
+await check('A patrol flies a long KMZ line past the ground that was loaded at the start, with the line drawn all the way', { stream: true }, async ({ page }) => {
+  await app.openFiles(page);
+  await app.loadArea(page);
+  await app.streamed(page);
+  const [x, y] = [AREA.x0 + 500, AREA.y0 + 500];
+  await page.evaluate(async ([x, y]) => {
+    const p = [[x - 100, y], [x + 40000, y]].map(([e, n]) => window.__slopeWalk.ll(e, n).reverse().join(',')).join(' ');
+    await window.__slopeWalk.loadKmz(new File([`<kml><Document><Placemark><name>Long line</name><LineString><coordinates>${p}</coordinates></LineString></Placemark></Document></kml>`], 'long.kml'));
+    window.__slopeWalk.setMode('heli');
+  }, [x, y]);
+  await page.waitForFunction(() => /Long line \(40\.1 km\)/.test(document.getElementById('apLine').textContent), null, { timeout: 15000 });
+  // Continue 9 km down the line, where nothing was loaded when the line list was made
+  await page.evaluate(e => { const { heli, T } = window.__slopeWalk; heli.pos.x = e - T.cx; heli.pos.y += 60; heli.landed = false; heli.agl = 60; heli.yaw = Math.PI / 2; }, x + 9000);
+  await page.waitForFunction(() => { const s = window.__slopeWalk.STREAM.stats; return s.ready > 20 && s.ready === s.total; }, null, { timeout: 60000 });
+  await page.evaluate(() => { document.getElementById('apSpd').value = '200'; document.getElementById('apGo').click(); });
+  await patrolOn(page);
+  const a = await heliAt(page);
+  await page.waitForFunction(e => { const { heli, T } = window.__slopeWalk; return heli.pos.x + T.cx > e; }, a.E + 150, { timeout: 60000 });
+  const b = await heliAt(page);
+  assert.ok(Math.abs(b.N - y) < 30, `${Math.round(b.N - y)} m off the line`);
+  assert.ok(b.agl > 40 && b.agl < 90, `${Math.round(b.agl)} m up`);
+  await patrolOn(page);
+  // The KMZ line is drawn on the ground around the helicopter
+  await page.waitForFunction(() => {
+    const { heli, scene } = window.__slopeWalk; let hit = false;
+    scene.traverse(o => { const b = o.isLineSegments && o.geometry.attributes.color && o.geometry.boundingSphere; if (b && b.radius > 300 && Math.hypot(b.center.x - heli.pos.x, b.center.z - heli.pos.z) < 1000) hit = true; });
+    return hit;
+  }, null, { timeout: 15000 });
+  await page.keyboard.press('KeyA', { delay: 200 });
+  assert.equal(await page.evaluate(() => document.getElementById('apGo').classList.contains('on')), false, 'A flight key must take over');
+});
+
+await check('A patrol follows an AER licence across tiles, from pieces, without the lines of other licences', { stream: true }, async ({ page, context }) => {
+  // One licence in three pieces over 40 tiles at zoom 11, another licence beside it
+  const [lat, lon] = await page.evaluate(([e, n]) => { const w = proj4('+proj=utm +zone=12 +datum=NAD83 +units=m +no_defs', 'EPSG:4326', [e, n]); return [w[1], w[0]]; }, [AREA.x0 + 500, AREA.y0 + 500]);
+  const X = (lon + 180) / 360, Y = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2, wide = 40 / 2048;
+  const props = (lic, sub) => ({ lic, line: '1', co: 'Test Pipelines Inc.', st: 'Operating', sub });
+  const lines = [[0, 0.3], [0.3, 0.7], [0.7, 1]].map(([a, b]) => ({ p: props('500', 'Crude Oil'), a: X - 0.0002 + a * wide, b: X - 0.0002 + b * wide, y: Y })).concat({ p: props('900', 'Natural Gas'), a: X - 0.0002, b: X + 0.0005, y: Y + 0.000004 });
+  const js = body => r => r.fulfill({ status: 200, contentType: 'text/javascript', headers: CORS, body });
+  await context.route(/npm\/pmtiles@/, js(`const all = ${JSON.stringify(lines)}; export class PMTiles { constructor(s) {} async getHeader() { return { maxZoom: 13 }; } async getMetadata() { return {}; }
+    async getZxy(z, x, y) { const n = 2 ** z, u = v => Math.round(v * 4096), on = all.filter(l => l.y * n >= y && l.y * n < y + 1 && l.b * n > x && l.a * n < x + 1);
+      return { data: new TextEncoder().encode(JSON.stringify(on.map(l => ({ properties: l.p, g: [{ x: Math.max(-80, u(l.a * n - x)), y: u(l.y * n - y) }, { x: Math.min(4176, u(l.b * n - x)), y: u(l.y * n - y) }] })))) }; } }`));
+  await context.route(/npm\/pbf@/, js('export default class { constructor(b) { this.b = b; } }'));
+  await context.route(/npm\/@mapbox\/vector-tile@/, js(`export class VectorTile { constructor(p) { const a = JSON.parse(new TextDecoder().decode(p.b)); this.layers = { x: { length: a.length, feature: i => ({ type: 2, extent: 4096, properties: a[i].properties, loadGeometry: () => [a[i].g] }) } }; } }`));
+  await context.route(/terraform\/data\/pipelines\.json/, r => r.fulfill({ status: 200, contentType: 'application/json', headers: CORS, body: '{"parts":[{"url":"a","size":9}]}' }));
+  await app.openFiles(page);
+  await app.loadArea(page);
+  await app.streamed(page);
+  await page.evaluate(() => { window.__slopeWalk.AB_INFRA.setPipes(true); window.__slopeWalk.setMode('heli'); });
+  await page.waitForFunction(() => /Licence 500/.test(document.getElementById('apLine').textContent) && /Licence 900/.test(document.getElementById('apLine').textContent), null, { timeout: 20000 });
+  await page.evaluate(() => { const s = document.getElementById('apLine'); s.value = [...s.options].find(o => /Licence 500/.test(o.textContent)).value; document.getElementById('apGo').click(); });
+  await patrolOn(page);
+  const km = +(await page.evaluate(() => document.getElementById('toast').textContent)).match(/([\d.]+) km at/)[1], all = wide * 40075.017 * Math.cos(lat * Math.PI / 180);
+  assert.ok(Math.abs(km / all - 1) < 0.02, `${km} km to fly, the licence is ${all.toFixed(1)} km`);
+});
+
 await app.stop();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);
 process.exit(results.every(Boolean) ? 0 : 1);
