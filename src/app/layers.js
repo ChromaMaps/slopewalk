@@ -417,7 +417,7 @@ else if (id.startsWith('ep_')) {
     if (id === 'contours') m.push({ t: 'Every', sub: () => radio(cont, v => change(cont, v)) });
     if (id === 'outside') m.push({ t: 'Show', sub: () => radio(bg, v => change(bg, v)) });
     if (can.color) m.push({ hr: 1 }, { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([k, t]) => ({ t, go: () => SHAPES.start(k, id.slice(2)) })) }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id.slice(2)) });
-    if (id.startsWith('ep_')) m.push({ hr: 1 }, { t: 'Save as package', go: () => PACK.ask(+id.slice(3)) });
+    if (id.startsWith('ep_')) m.push({ hr: 1 }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id) }, { t: 'Save as package', go: () => PACK.ask(+id.slice(3)) });
     if (can.formats) m.push({ hr: 1 }, { t: 'Export', sub: () => formats(id) });
     if (can.rm) m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
     return m[0]?.hr ? m.slice(1) : m;

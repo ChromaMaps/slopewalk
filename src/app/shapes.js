@@ -1,10 +1,12 @@
 import 'sw/attr';   // keeps the start-up order: this file runs right after attr.js
-import { $, PHONE, toast, busy, tick } from 'sw/core';
+import { $, PHONE, T, toast, busy, tick } from 'sw/core';
 import { map, toggleBig, PIN } from 'sw/map';
 import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
 import { AB_INFRA, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
+import { EPOCHS } from 'sw/tiles';
+import { PACK } from 'sw/package';
 import { unpackGeom } from '../site-geom.js?v=3';
 import { splitLine, splitArea, joinAreas, joinLines, cropShapes, size } from '../shape-ops.js';
 
@@ -72,7 +74,7 @@ const SHAPES = (() => {
     if (!on) return;
     const n = picks().length, h = words(); if (h !== last) hint.textContent = last = h;
     for (const b of bar.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === tool);
-    btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = btn('crop').disabled = !SITES.length;
+    btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
   }
   btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
   openB.onclick = e => { e.currentTarget.blur(); toggle(true); };
@@ -144,18 +146,19 @@ const SHAPES = (() => {
     });
     if (undo.length > 30) undo.shift();
   }
-  function takeBack() {
+  async function takeBack() {
     if (pts.length) { pts.pop(); if (!pts.length) cursor = null; return show(); }
     const u = undo.pop(); if (!u) return;
-    arm(''); clear(); u(); toast('Undone', 1000); paint();
+    arm(''); clear(); if (working) return undo.push(u); working = true; try { await u(); } finally { working = false; } toast('Undone', 1000); paint();
   }
   const like = (s, geoms, name = s.name) => { const g = geoms.map(unpackGeom); return { ...s, name, data: { ...s.data }, kind: g[0].type, geoms: g }; };
   const origin = new WeakMap();                                // a piece knows the site it came from, so that all of them together get its name back
   // Long work shows the busy sign first. The polygon library can refuse a badly broken shape: then nothing changes.
+  let working = false;
   async function work(f) {
-    busy('Working…'); await tick();
-    try { f(); } catch (e) { console.error(e); toast('This did not work: one of the shapes is broken, for example it crosses itself.', 4500); }
-    finally { busy(null); paint(); }
+    if (working) return; working = true; busy('Working…'); await tick();
+    try { await f(); } catch (e) { console.error(e); toast('This did not work: one of the shapes is broken, for example it crosses itself.', 4500); }
+    finally { working = false; busy(null); paint(); }
   }
   function remove() {
     const p = picks(); if (!p.length) return;
@@ -194,10 +197,15 @@ const SHAPES = (() => {
   }
   // ---- crop: first which layer, then the area: the selected one, or a new one ----
   function askCrop(at) {
-    const p = picks(), area = p.length === 1 && p[0].kind === 'poly' ? p[0] : null, sets = SETS.filter(k => !k.hide && SITES.some(s => s.set === k.id && s !== area && !siteHidden(s))), go = (name, sites) => startCrop({ name, sites }, area);
-    const items = sets.slice(0, 14).map(k => ({ t: short(k.name), go: () => go(`“${short(k.name)}”`, () => SITES.filter(s => s.set === k.id && !siteHidden(s))) }));
-    if (sets.length > 1) items.push({ hr: 1 }, { t: 'All layers shown', go: () => go('all layers shown', () => SITES.filter(s => !siteHidden(s))) });
-    if (!items.length) return toast('No other shapes to crop', 1800);
+    const p = picks(), area = p.length === 1 && p[0].kind === 'poly' ? p[0] : null, sets = SETS.filter(k => !k.hide && SITES.some(s => s.set === k.id && s !== area && !siteHidden(s))), eps = [...EPOCHS.list], shown = () => SITES.filter(s => !siteHidden(s)), go = (name, sites, lidar) => startCrop({ name, sites, lidar }, area);
+    const items = [], many = sets.length && eps.length; if (many) items.push({ note: 'LiDAR' });
+    items.push(...eps.slice(0, 8).map(e => ({ t: short(e.label), go: () => go(`“${short(e.label)}”`, null, [e]) })));
+    if (eps.length > 1) items.push({ t: 'All LiDAR', go: () => go('the LiDAR', null, eps) });
+    if (many) items.push({ note: 'Sites and drawings' });
+    items.push(...sets.slice(0, 14).map(k => ({ t: short(k.name), go: () => go(`“${short(k.name)}”`, () => SITES.filter(s => s.set === k.id && !siteHidden(s))) })));
+    if (sets.length > 1) items.push({ t: 'All sites shown', go: () => go('the sites', shown) });
+    if (many) items.push({ hr: 1 }, { t: 'Everything', go: () => go('everything', shown, eps) });
+    if (!items.length) return toast('Nothing to crop yet', 1800);
     LAYERS.menu([{ note: area ? `Keep what is inside “${short(area.name)}”, of:` : 'Crop which layer?' }, ...items], { left: at.left, top: at.bottom + 6, right: at.right });
   }
   function startCrop(what, area) {
@@ -205,6 +213,7 @@ const SHAPES = (() => {
     crop = what; arm('crop');
   }
   function cropTo(area, what, self) {
+    if (what.lidar) return cropLidar(area, what, self);
     return work(() => {
       const list = what.sites().filter(s => s !== self), out = new Map(); let gone = 0, cut = 0;
       for (const s of list) {
@@ -214,6 +223,24 @@ const SHAPES = (() => {
       if (gone === list.length) return toast(`Nothing of ${what.name} is inside that polygon, so nothing changed`, 3200);
       if (!out.size) return toast(`All of ${what.name} is already inside`, 2400);
       clear(); swap(out); toast(`Kept ${(list.length - gone).toLocaleString()} of ${list.length.toLocaleString()}${cut ? `, ${cut.toLocaleString()} cut at the edge` : ''}. Undo brings the rest back`, 4000);
+    });
+  }
+
+  // LiDAR, and the sites with it when everything is cropped: one step for Undo
+  function cropLidar(area, what, self) {
+    return work(async () => {
+      const plan = [], said = [], win = T && !T.isPublic ? [T.x0, T.y0, T.x1, T.y1] : undefined;
+      for (const ep of what.lidar) {
+        busy(`Cropping ${ep.label}…`); const c = await PACK.crop(ep, area, (n, all) => busy(`Cropping ${ep.label}: ${n} of ${all}`)); if (c.all) continue;
+        if (!c.entries.length) { if (what.lidar.length === 1) return toast(`There is no LiDAR of ${what.name} inside that polygon, so nothing changed`, 3200); said.push(`${short(ep.label)} is not in the polygon and stays whole`); continue; }
+        plan.push([ep, { entries: ep.entries, dirHandle: ep.dirHandle, pack: ep.pack, win }, { entries: c.entries, dirHandle: null, pack: null }]); said.push(`${short(ep.label)}: ${c.entries.length} of ${c.was} tiles left`);
+      }
+      const out = new Map(); if (what.sites) for (const s of what.sites()) if (s !== self) { const g = cropShapes(s.geoms, area); if (g !== s.geoms) out.set(s, g.length ? [like(s, g)] : []); }
+      if (!plan.length && !out.size) return toast(said[0] || `All of ${what.name} is already inside`, 2600);
+      clear(); let sites = null; if (out.size) { swap(out); sites = undo.pop(); }
+      const run = async k => { for (const p of plan) await EPOCHS.swap(p[0], p[k]); };
+      await run(2); undo.push(async () => { busy('Putting it back…'); try { sites?.(); await run(1); } finally { busy(null); } }); if (undo.length > 30) undo.shift();
+      toast(`${said.join('. ') || 'Cropped'}. Your files are not changed`, 4500);
     });
   }
 
@@ -247,6 +274,7 @@ const SHAPES = (() => {
   // From the menu of a layer in the Layers panel
   function start(t, id) {
     toggle(true); if (!on) return;
+    if (id.startsWith('ep_')) { const ep = EPOCHS.byId(+id.slice(3)), p = picks(), a = p.length === 1 && p[0].kind === 'poly' ? p[0] : null; return ep && startCrop({ name: `“${short(ep.label)}”`, lidar: [ep] }, a); }
     const k = SETS.find(x => x.id === id); goal = id;
     if (t === 'crop') startCrop({ name: `“${short(k.name)}”`, sites: () => SITES.filter(s => s.set === id && !siteHidden(s)) }); else arm(t);
   }

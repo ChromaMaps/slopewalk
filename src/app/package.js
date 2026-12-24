@@ -8,7 +8,7 @@ import { PHOTOS } from 'sw/photos';
 import { SITES_UI } from 'sw/controls-ui';
 import { cropShapes, inside } from '../shape-ops.js';
 import { runExport, saveBlob } from '../export-run.js?v=1';
-import { FORMAT, VERSION, MANIFEST, Writer, openZip, safe, makeTile } from '../package-core.js?v=1';
+import { FORMAT, VERSION, MANIFEST, Writer, openZip, safe, makeTile, place } from '../package-core.js?v=1';
 
 // ======================================================================
 //  PACK: LiDAR, sites and photos in one .slopewalk file. Saving is in the menu of a LiDAR layer; dropping the file anywhere
@@ -91,7 +91,7 @@ const PACK = (() => {
         if (!h) return; const code = +(h.epsg || epsg || WORK_EPSG); let r = null;
         if (area) {
           r = cache.get(code) || cache.set(code, project(area, code)).get(code);
-          const xs = r[0].map(p => p[0]), ys = r[0].map(p => p[1]); if (Math.min(...xs) >= h.x1 || Math.max(...xs) <= h.x0 || Math.min(...ys) >= h.y1 || Math.max(...ys) <= h.y0) return;
+          const w = place(h, r); if (w === 'out') return; if (w === 'in') r = null;
         }
         jobs.push({ set, entry: ep.entries[i], rings: r, epsg: code });
       });
@@ -121,6 +121,25 @@ const PACK = (() => {
     }
     step('Finishing…', .99); await w.add('How to open.txt', `Drop this file onto SlopeWalk to open it.\r\nIn other programs: change the end of its name to .zip and unpack it. Inside are GeoTIFFs${man.sites.length ? ', a KMZ' : ''}${man.photos.length ? ' and photos' : ''}.\r\n`);
     await w.add(MANIFEST, JSON.stringify(man), { squeeze: true }); await w.end(); return { size: w.at, tiles: man.lidar.reduce((n, s) => n + s.tiles.length, 0) };
+  }
+
+  // ---- crop: a LiDAR set with only what lies inside an area ----
+  // Tiles inside stay the files they are. Tiles on the edge become trimmed copies, in memory; the files never change.
+  let crops = 0;
+  async function crop(ep, area, step) {
+    const { headers, epsg } = await verifiedHeaders(ep.entries, ep.src ?? ep.label), ring = rings(area), cache = new Map(), out = [], jobs = [], tag = `crop${++crops}/`, now = Date.now(); let all = true;
+    headers.forEach((h, i) => {
+      if (!h) return; const e = ep.entries[i], code = +(h.epsg || epsg || WORK_EPSG), r = cache.get(code) || cache.set(code, project(ring, code)).get(code), w = place(h, r);
+      if (w !== 'in') all = false; if (w === 'out') return;
+      const k = out.push(w === 'in' ? e : null) - 1; if (w === 'edge') jobs.push({ e, k, r, code });
+    });
+    let n = 0;
+    await runPool(jobs, pool?.size || 3, async ({ e, k, r, code }) => {
+      const file = await e.getFile(), asc = DEM_ASCII.isAsciiDem(e.name), t = await tile({ file: asc ? null : file, raster: asc ? await DEM_ASCII.readRaster(file, e.name) : null, rings: r, small: false, epsg: code });
+      step?.(++n, jobs.length); if (!t) return; const name = e.name.replace(/\.[^.]+$/, '') + '.tif', f = new File([t.blob], name, { type: 'image/tiff', lastModified: now });
+      out[k] = { name, path: tag + (e.path || e.name), getFile: async () => f };
+    });
+    return { entries: out.filter(Boolean), was: ep.entries.length, all };
   }
 
   // ---- the window ----
@@ -176,7 +195,7 @@ const PACK = (() => {
       catch (err) { if (err.name === 'AbortError') return; console.warn('Open picker', err); }
     inp.click();
   }
-  return { RE, open, ask, pick, get busy() { return opening || !!dlg; } };
+  return { RE, open, ask, pick, crop, get busy() { return opening || !!dlg; } };
 })();
 
 export { PACK };

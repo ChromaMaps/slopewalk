@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { geotiff, mask, heights, makeTile, Writer, openZip, safe, ND } from '../src/package-core.js';
+import { geotiff, mask, heights, makeTile, place, Writer, openZip, safe, ND } from '../src/package-core.js';
 
 let GeoTIFF = null, JSZip = null;
 try { const r = createRequire(new URL('./browser/package.json', import.meta.url)); GeoTIFF = r('geotiff'); JSZip = r('jszip'); } catch { /* the libraries come with the browser tests */ }
@@ -57,4 +57,8 @@ test('A crop trims the tile to the area, for GeoTIFF and for text grids, and dro
     const z = (await (await (await lib.GeoTIFF.fromBlob(t.blob)).getImage()).readRasters())[0]; assert.equal(z.length, 40 * 60); assert.equal(z[0], Math.fround(100 + 20 + 20 / 1000));
     assert.equal(await makeTile({ ...job, rings: [ring.map(([x, y]) => [x + 9000, y])], epsg: 2956 }, lib), null);
   }
+});
+test('A tile is inside, outside, or on the edge of an area with a hole', () => {
+  const sq = (a, b, c, d) => [[a, b], [c, b], [c, d], [a, d]], r = [sq(0, 0, 100, 100), sq(40, 40, 60, 60)], at = (a, b, c, d) => place({ x0: a, y0: b, x1: c, y1: d }, r);
+  assert.deepEqual([at(5, 5, 20, 20), at(200, 0, 210, 10), at(-5, 5, 5, 20), at(45, 45, 55, 55), at(35, 35, 45, 45), at(-10, -10, 200, 200), at(-20, 5, -5, 20), at(110, 110, 120, 120)], ['in', 'out', 'edge', 'out', 'edge', 'edge', 'out', 'out']);
 });

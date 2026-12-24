@@ -28,6 +28,18 @@ export function mask(g, rings) {
   }
   return { out, left };
 }
+// Where a tile lies: 'in' or 'out' of the rings, or 'edge' when a ring runs through it. h: { x0, y0, x1, y1 }
+export function place(h, rings) {
+  let odd = false; const X = (h.x0 + h.x1) / 2, Y = (h.y0 + h.y1) / 2;
+  for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [ax, ay] = r[j], [bx, by] = r[i];
+    if (ay > Y !== by > Y && X < (bx - ax) * (Y - ay) / (by - ay) + ax) odd = !odd;
+    if (Math.max(ax, bx) < h.x0 || Math.min(ax, bx) > h.x1 || Math.max(ay, by) < h.y0 || Math.min(ay, by) > h.y1) continue;
+    const side = (x, y) => Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax)), s = side(h.x0, h.y0);
+    if (!s || side(h.x1, h.y0) !== s || side(h.x0, h.y1) !== s || side(h.x1, h.y1) !== s) return 'edge';
+  }
+  return odd ? 'in' : 'out';
+}
 // Any raster as 32-bit heights with one value for "nothing here"
 export function heights(src, nodata) {
   const out = new Float32Array(src.length);

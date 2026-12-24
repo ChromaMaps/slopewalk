@@ -4,7 +4,7 @@ import { TILECACHE, loadArea } from 'sw/load-terrain';
 import { renderLegend } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
 import { setWorkCRS, markCoverage } from 'sw/sites-3d';
-import { utm, drawCoverage, drawMini, miniFit, toggleBig } from 'sw/map';
+import { map, utm, drawCoverage, drawMini, miniFit, toggleBig } from 'sw/map';
 import { CHG2D, LMAP } from 'sw/controls-ui';
 import { PACK } from 'sw/package';
 
@@ -321,6 +321,29 @@ const EPOCHS = (() => {
       if (!was.chg && col !== 'chg') { $('colour').value = col; $('colour').dispatchEvent(new Event('change')); }
     }
   }
+  // Other tiles for a set, such as a cropped one, or the ones it had before. Shows them wherever the set is in use.
+  // win: the area to load again; without it, the part of the loaded area that still has LiDAR. The map stays where it is.
+  async function swap(ep, { win, ...to }) {
+    if (!byId(ep.id)) return false;
+    Object.assign(ep, to, { index: null }); const col = $('colour').value, at = map.getCenter(), zoom = map.getZoom();
+    try {
+      if (ep.id === primaryId) {
+        const old = T && !T.isPublic && [T.x0, T.y0, T.x1, T.y1];
+        if (!await activatePrimary(ep, false)) return false;
+        if (old) {
+          const cut = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])], b = INDEX.bounds, all = [b.x0, b.y0, b.x1, b.y1]; win ||= cut(old, all);
+          if (!(win[2] - win[0] > 20 && win[3] - win[1] > 20) || !tilesIn(...win).length) {          // none of it is left: the tile nearest the middle of the rest
+            const X = (b.x0 + b.x1) / 2, Y = (b.y0 + b.y1) / 2, d = t => Math.hypot((t.x0 + t.x1) / 2 - X, (t.y0 + t.y1) / 2 - Y), t = INDEX.tiles.reduce((m, t) => d(t) < d(m) ? t : m); win = [t.x0, t.y0, t.x1, t.y1];
+          }
+          await loadArea(0, 0, 0, false, null, win); if (col === 'chg' && mesh) await applyColour('chg');
+        }
+      } else if (ep.id === compareId) {
+        await CHG.takeEntries(ep.entries, ep.label, { fromEpochs: true, epoch: ep, signOverride: CHG.sign });
+        if ($('colour').value !== col) { $('colour').value = col; $('colour').dispatchEvent(new Event('change')); }
+      }
+    } finally { map.setView(at, zoom, { animate: false }); }
+    return true;
+  }
   function rename(id, name) {
     const ep = byId(id); if (!ep) return;
     ep.src ??= ep.label; ep.label = name;
@@ -330,7 +353,7 @@ const EPOCHS = (() => {
   }
 
   return {
-    list, byId, add, registerPrimary, registerCompare, activatePrimary, setPair, remove, restore, rename,
+    list, byId, add, registerPrimary, registerCompare, activatePrimary, setPair, remove, restore, swap, rename,
     get primaryId() { return primaryId; },
     get compareId() { return compareId; },
   };

@@ -1143,6 +1143,23 @@ await check('Package: LiDAR inside a polygon, sites and photos go into one file,
   assert.deepEqual(next.errors, []); await next.context.close();
 });
 
+await check('Crop LiDAR: only the ground inside a polygon stays, on the map and in 3D, and Undo brings the rest back', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const at = (x, y) => page.evaluate(([e, n]) => { const [a, b] = window.__slopeWalk.ll(e, n); return `${b},${a}`; }, [AREA.x0 + x, AREA.y0 + y]);
+  const ring = [await at(420, 420), await at(580, 420), await at(580, 580), await at(420, 580), await at(420, 420)].join(' ');
+  await page.setInputFiles('#kmzIn', { name: 'made-up.kml', mimeType: 'application/xml', buffer: Buffer.from(`<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Inner</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>`) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 1); await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#shOpen');
+  const state = () => page.evaluate(([X, Y]) => { const s = window.__slopeWalk, t = s.T, v = (e, n) => { const c = Math.round((e - t.x0) / t.cell), r = Math.round((t.y1 - n) / t.cell); return c < 0 || r < 0 || c >= t.nx || r >= t.ny ? null : t.H[r * t.nx + c]; }; return { sets: s.EPOCHS.list.map(e => e.entries.length), box: [t.x0, t.y0, t.x1, t.y1], mid: v(X + 500, Y + 500), corner: Number.isFinite(v(X + 330, Y + 330)) && v(X + 330, Y + 330) !== null, z: s.map.getZoom() }; }, [AREA.x0, AREA.y0]);
+  const before = await state(); assert.deepEqual([before.sets, before.corner], [[16], true]);
+  const mid = await page.evaluate(([e, n]) => { const s = window.__slopeWalk, p = s.map.latLngToContainerPoint(s.ll(e, n)), r = s.map.getContainer().getBoundingClientRect(); return [p.x + r.x, p.y + r.y]; }, [AREA.x0 + 560, AREA.y0 + 440]);
+  await page.mouse.click(...mid); await page.waitForFunction(() => /“Inner” is selected/.test(document.querySelector('.shHint').textContent));
+  await page.locator('#layers [data-k^="n:ep_"]').first().click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Crop to a polygon' }).click();
+  await page.waitForFunction(() => /4 of 16 tiles left/.test(document.getElementById('toast').textContent), null, { timeout: 60000 });
+  const cut = await state(); assert.deepEqual([cut.sets, cut.corner, cut.mid, cut.z], [[4], false, before.mid, before.z]); assert.ok(cut.box[2] - cut.box[0] < 175 && cut.box[0] >= AREA.x0 + 415, String(cut.box));
+  await page.click('#shapes [data-t="undo"]'); await page.waitForFunction(() => document.getElementById('toast').textContent === 'Undone', null, { timeout: 60000 }); assert.deepEqual(await state(), before);
+});
+
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
