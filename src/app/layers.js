@@ -35,6 +35,8 @@ const LAYERS = (() => {
   addEventListener('keydown', e => {                          // Esc closes the menu, and only the menu
     if (e.key === 'Escape' && !$('lyMenu').classList.contains('hidden')) { menu(false); e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
+  // Tab moves through the panel here (elsewhere it opens the top-down map), and Space or Enter press a button without also making you jump
+  el.addEventListener('keydown', e => { if (e.key === 'Tab' || e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) e.stopPropagation(); });
   for (const k of ['keydown', 'keyup']) $('lyQ').addEventListener(k, e => e.stopPropagation());   // typing is not driving
 
   let open = false, sel = 'ground', q = '', sig = '', selSig = '', unfolded = false, lastCont = '2', lastCol = 'hill';

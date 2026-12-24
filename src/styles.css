@@ -1002,7 +1002,7 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   #lySel button{min-height:32px;padding:5px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(180deg,#36424a,#28323a);color:#eef2f4;font:500 12.5px system-ui,Segoe UI,Roboto,sans-serif;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
   #lySel button:hover{background:linear-gradient(180deg,#44525b,#323e46)}
   #lySel .sec{margin:0;padding:0;border:0}
-  #lySel .abCard{padding:0;border:0;background:none;box-shadow:none} #lySel .abHd,#lySel #abPipesBtn,#lySel #abHydroBtn{display:none}
+  #lySel .abCard{padding:0;border:0;background:none;box-shadow:none} #lySel .abHd,#lySel #abPipesBtn,#lySel #abHydroBtn{display:none} #lySel [data-for=pipes] .abBtns{display:none} #lySel .abFilt{margin-top:0}
   #lySel [data-for=water] .abFilt,#lySel [data-for=water] .abCoRow,#lySel [data-for=water] .abLeg,#lySel [data-for=pipes] #abFillBtn{display:none}
   #lySel .abLeg{font-size:12px} #lySel .abFilt select{max-width:none;font-size:12.5px;padding:6px 8px}
   /* what sits at the left edge makes room for the panel */

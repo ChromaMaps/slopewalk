@@ -998,6 +998,15 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await page.fill('#lyQ', 'char');
   assert.equal(await page.locator('#lyList .lyRow').count(), 1);
   await page.fill('#lyQ', '');
+  // Keys: Tab walks through the panel without opening the top-down map; Space presses a button without making you jump
+  await page.focus('#lyAdd'); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.closest('#lyList') !== null), true);
+  assert.equal(await page.evaluate(() => window.__slopeWalk.MAP2D?.on ?? false), false);
+  await page.evaluate(() => { window.__sp = 0; addEventListener('keydown', e => { if (e.code === 'Space') window.__sp++; }); });
+  await key('e:sites').focus(); await page.keyboard.press('Space');
+  assert.equal(await page.evaluate(() => window.__sp), 0);
+  assert.equal(await key('e:sites').getAttribute('aria-pressed'), 'false');
+  await key('e:sites').press('Space');
   // Pipelines and change detection keep their own settings here
   await key('e:pipes').click(); await key('n:pipes').click();
   assert.equal(await page.locator('#lySel #abSt').isVisible(), true);
