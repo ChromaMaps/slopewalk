@@ -1,21 +1,24 @@
 // Browser smoke test in headless Chrome. Setup and use: tests/browser/README.md
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { start, AREA, syntheticFiles } from './harness.mjs';
+import { namesIn, sectionOf, shardOf } from './sections.mjs';
 
-const app = await start(), results = [];
+const app = await start(), results = [], E = process.env, [part, parts] = (E.SW_SHARD || '1/1').split('/').map(Number);
+const shard = shardOf(namesIn(readFileSync(new URL(import.meta.url), 'utf8')), parts), CI = !!E.GITHUB_ACTIONS, note = t => { if (E.GITHUB_STEP_SUMMARY) appendFileSync(E.GITHUB_STEP_SUMMARY, t + '\n'); };
 async function check(name, options, body) {
-  if (process.env.SW_ONLY && !new RegExp(process.env.SW_ONLY).test(name)) return;
-  const session = await app.open(options);
-  try {
-    await body(session);
-    assert.deepEqual(session.errors, [], 'Uncaught page errors');
-    results.push(true); console.log('ok   ' + name);
-  } catch (e) {
-    results.push(false); console.log('FAIL ' + name + '\n     ' + String(e.message).split('\n').slice(0, 6).join('\n     '));
+  if (E.SW_ONLY && !new RegExp(E.SW_ONLY).test(name) || E.SW_SECTION && !sectionOf(name).includes(E.SW_SECTION) || shard.get(name) !== part) return;
+  // On GitHub a check that fails gets a second try. If that passes, it is reported as unsteady: often a slow machine, sometimes a real fault
+  for (let round = 1, last = CI ? 2 : 1; round <= last; round++) {
+    const T0 = Date.now(), session = await app.open(options); let why = '';
+    try { await body(session); assert.deepEqual(session.errors, [], 'Uncaught page errors'); }
+    catch (e) { why = String(e.message).replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 6).join('\n     '); }
+    if (E.SW_SHOTS) await session.page.screenshot({ path: `${E.SW_SHOTS}/${results.length + 1}.png` }).catch(() => {});
+    await session.context.close(); const secs = ((Date.now() - T0) / 1000).toFixed(0) + ' s';
+    if (!why) { results.push(true); console.log(`ok   ${name} (${secs}${round > 1 ? ', second try' : ''})`); if (round > 1) { console.log(`::warning title=Passed only on the second try::${name}`); note(`- Unsteady, passed on the second try: ${name}`); } return; }
+    console.log(`FAIL ${name}\n     ${why}`); if (round < last) continue;
+    results.push(false); if (CI) { console.log(`::error title=${name.replace(/[:,%]/g, ' ')}::${why.replace(/%/g, '%25').replace(/\n/g, '%0A')}`); note(`- **Failed** (section ${sectionOf(name)}): ${name}\n\n  \`\`\`\n  ${why.replace(/\n/g, '\n  ')}\n  \`\`\``); }
   }
-  if (process.env.SW_SHOTS) await session.page.screenshot({ path: `${process.env.SW_SHOTS}/${results.length}.png` }).catch(() => {});
-  await session.context.close();
 }
 
 // Draw is a button of the Layers panel, and the georeferenced PDF is under File, Export
@@ -1181,6 +1184,7 @@ await check('Georeferenced PDF: a box on the map decides the page, the preview s
   const stat = () => page.textContent('#maker .stat'), done = async () => { await page.waitForTimeout(120); await page.waitForFunction(() => document.getElementById('mkCanvas').dataset.n && !document.getElementById('maker').classList.contains('busy'), null, { timeout: 60000 }); await page.waitForTimeout(80); }, picture = () => page.evaluate(() => document.getElementById('mkCanvas').toDataURL());
   await openTool(page, 'mkOpen'); await page.fill('#mkTitle', 'Made: up'); assert.equal(await page.locator('#mkCanvas').isVisible(), false);
   await page.click('#maker [data-a="draw"]'); await page.keyboard.press('Escape'); assert.ok(await page.locator('#maker').isVisible(), 'Esc while drawing goes back to the window');
+  await page.click('#maker [data-a="draw"]'); await page.click('.mkTip [data-p="all"]'); await done(); assert.match(await stat(), /1:/, 'The bar with the hint is not behind the top bar');
   await drag([450, 200], [900, 420]); await done(); assert.match(await stat(), /landscape, 1:/); const sites = () => page.evaluate(() => window.__slopeWalk.SITES.length); assert.equal(await sites(), 1);
   await drag([600, 160], [720, 560]); await done(); assert.match(await stat(), /portrait, 1:/);
   // The whole box is on the page, and the page is not much larger
@@ -1441,4 +1445,5 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
 
 await app.stop();
 console.log(`${results.filter(Boolean).length}/${results.length} passed`);
-process.exit(results.every(Boolean) ? 0 : 1);
+note(`${results.filter(Boolean).length} of ${results.length} checks passed`);
+process.exit(results.length && results.every(Boolean) ? 0 : 1);

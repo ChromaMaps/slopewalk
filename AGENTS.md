@@ -11,6 +11,7 @@ When you finish, update the command center as `HANDOFF.md` describes. Never comm
 ## This app
 
 - Tests: `node --test tests/*.test.mjs`, and the browser tests in `tests/browser/README.md`.
+- Review in sections: `REVIEW.md` lists the five sections with their files. Before a push, run the unit tests and the browser checks of the sections you touched. After it, GitHub runs all checks and compares the speed.
 - Every push to `main` redeploys the multiplayer relay and briefly drops open rooms. Do not push during a live session.
 
 ## Where the code is
@@ -36,9 +37,10 @@ When you finish, update the command center as `HANDOFF.md` describes. Never comm
 | Top bar and its panels | `layout.js` |
 | Layers panel on the left | `layers.js` (phones: `layout.js`) |
 | Attribute table of a sites layer | `attr.js` |
+| Two-way sync with a CSV or Excel file | `sync.js`, `../site-file.js` |
 | Draw, split, combine, crop on the 2D map | `shapes.js`, `../shape-ops.js` |
 | One-file packages (.slopewalk) | `package.js`, `../package-core.js`, `../package-worker.js` |
-| Make map: a georeferenced PDF | `mapmaker.js`, `../geopdf.js` |
+| Georeferenced PDF | `mapmaker.js`, `../geopdf.js` |
 | Pins, photos, tape, walks, instruments | `pins.js`, `photos.js`, `tape-walks.js`, `instruments.js` |
 | 2D map | `map2d.js` |
 | Field work animations | `sim.js` |
