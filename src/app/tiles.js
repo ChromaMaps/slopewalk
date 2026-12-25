@@ -52,7 +52,7 @@ function workerPool(url, size) {
   return { ask, size, get ok() { return ok; } };
 }
 // Decodes one image of a GeoTIFF in a worker, or here if that fails
-const TIFF_POOL = workerPool('./src/tiff-worker.js?v=1', TILE_CONCURRENCY);
+const TIFF_POOL = workerPool('./src/tiff-worker.js?v=2', TILE_CONCURRENCY);
 async function readRastersFast(file, level, img, opts) {
   if (TIFF_POOL.ok) {
     try { return [await TIFF_POOL.ask({ file, level, opts })]; }
@@ -132,7 +132,7 @@ async function verifiedHeaders(entries, label) {
   let prior = new Map();
   try { prior = new Map((await kv.get(key)) || []); }
   catch { /* Corrupt cache. Rebuild from the files. */ }
-  const saved = [], headers = new Array(entries.length); let why = null;
+  const saved = [], headers = new Array(entries.length); let why = null, anyMiss = false;
   const codes = await prjCodes(entries);
   let count = 0;
   const useWorkerCheck = typeof LIDAR_FILES !== 'undefined' && LIDAR_FILES.ok;
@@ -144,7 +144,7 @@ async function verifiedHeaders(entries, label) {
       const valid = h => h && [h.x0,h.y0,h.x1,h.y1].every(Number.isFinite) && h.x1 > h.x0 && h.y1 > h.y0;
       const hit = prev && file.lastModified && file.size === prev.size &&
         file.lastModified === prev.modified && valid(prev.header);
-      if (!hit && !useWorkerCheck) await isElevation(file);
+      if (!hit) { anyMiss = true; if (!useWorkerCheck) await isElevation(file); }
       const h = hit ? prev.header : await readHeader({name: entry.name, getFile: async () => file});
       if (!valid(h)) throw Error('Invalid bounds');
       headers[i] = h;
@@ -160,7 +160,7 @@ async function verifiedHeaders(entries, label) {
   const epsg = elevationCrs(codes);
   if (saved.length !== entries.length) toast('Skipped ' + (entries.length - saved.length) + ' unreadable elevation tiles.', 6000);
   if (!epsg) toast('No CRS found. Assuming EPSG:' + WORK_EPSG + '. Verify the coordinates before use.', 7000);
-  kv.set(key, saved);
+  if (anyMiss || saved.length !== prior.size) kv.set(key, saved);
   return {headers, epsg};
 }
 async function indexEntries(entries, label, opts) {

@@ -37,10 +37,10 @@ const RENDER_BUDGET = (() => {
     renderer.setPixelRatio(cur); // Three also resizes its drawing buffer.
   };
   const setMotionIdx = on => {
-    if (!mesh || !mesh.userData.motionIdx || !mesh.userData.fullIdx) { motionIdxOn = false; return; }
+    if (!mesh || !mesh.userData?.hasMotion || !mesh.userData.setMotionIdx) { motionIdxOn = false; return; }
     if (on === motionIdxOn) return;
     motionIdxOn = on;
-    mesh.geometry.setIndex(on ? mesh.userData.motionIdx : mesh.userData.fullIdx);
+    mesh.userData.setMotionIdx(on);
   };
   return {
     onResize() {

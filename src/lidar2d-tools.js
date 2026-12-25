@@ -26,7 +26,13 @@ export function createLidar2DTools(ctx, LMAP) {
       if (stopDrag) { stopDrag(); stopDrag = null; }
       if (box) { box.remove(); box = null; }
     }
-    function setCursor(c) { if (map.getContainer) map.getContainer().style.cursor = c; }
+    function setCursor(c) {
+      if (map.getContainer) map.getContainer().style.cursor = c;
+      if (map.doubleClickZoom) {
+        if (c) map.doubleClickZoom.disable();
+        else if (!document.body.classList.contains('open3dMode')) map.doubleClickZoom.enable();
+      }
+    }
     function cancel() {
       armed = false; setCursor(''); savedPos = null;
       clearMap(); closeBox(); pts = [];
@@ -413,7 +419,13 @@ export function createLidar2DTools(ctx, LMAP) {
       curWin = null;
       if (PIN && PIN.clearBox) PIN.clearBox();
     }
-    function setCursor(c) { if (map.getContainer) map.getContainer().style.cursor = c; }
+    function setCursor(c) {
+      if (map.getContainer) map.getContainer().style.cursor = c;
+      if (map.doubleClickZoom) {
+        if (c) map.doubleClickZoom.disable();
+        else if (!document.body.classList.contains('open3dMode')) map.doubleClickZoom.enable();
+      }
+    }
     function cancel() {
       armed = false; drawing = false; startLL = null;
       if (!map.dragging.enabled()) map.dragging.enable();
@@ -521,7 +533,13 @@ export function createLidar2DTools(ctx, LMAP) {
     let armed = false, path = false, verts = [], poly = null, rubber = null, rubTip = null, box = null;
     const grp = L.layerGroup();
 
-    function setCursor(c) { if (map.getContainer) map.getContainer().style.cursor = c; }
+    function setCursor(c) {
+      if (map.getContainer) map.getContainer().style.cursor = c;
+      if (map.doubleClickZoom) {
+        if (c) map.doubleClickZoom.disable();
+        else if (!document.body.classList.contains('open3dMode')) map.doubleClickZoom.enable();
+      }
+    }
     function closeBox() { if (box) { box.remove(); box = null; } }
     function clearMap() {
       grp.clearLayers();

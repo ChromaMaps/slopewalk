@@ -2,7 +2,7 @@ import 'sw/change';   // keeps the start-up order: this file runs right after ch
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SiteLine } from '../site-geom.js?v=4';
+import { SiteLine } from '../site-geom.js?v=5';
 import { kmlDoc } from '../read-text.js?v=2';
 const VECTOR = /\.(shp|dxf|zip)$/i, BESIDE = /\.(dbf|shx|cpg|prj|sbn|sbx|qix|qmd|qpj)$/i;
 const openZips = async (files, z, known) => files.some(f => /\.zip$/i.test(f.name) && !/\.slopewalk\.zip$/i.test(f.name)) ? (await import('../vector-files.js?v=2')).openZips(files, z, known) : files;
@@ -44,7 +44,16 @@ const SET_COLORS = ['', '#f57c00', '#ab47bc', '#2e9e4f', '#f2c300', '#e53935', '
 let setN = 0;
 const freeName = (name, not) => { let n = name || 'Sites', i = 2; while (SETS.some(k => k !== not && k.name === n)) n = `${name} (${i++})`; return n; };
 function addSet(name, items = [], o = {}) {
-  const k = { id: 'a' + ++setN, name: freeName(name), color: o.color ?? SET_COLORS.find(c => !SETS.some(x => x.color === c)) ?? SET_COLORS[setN % SET_COLORS.length], fade: o.fade ?? 1, hide: false, off: new Set(), by: o.by ?? (items.some(s => s.folder) ? 'folder' : ''), dir: o.dir || '' }; if (o.file) k.file = o.file;
+  const k = {
+    id: 'a' + ++setN, name: freeName(name),
+    color: o.color ?? SET_COLORS.find(c => !SETS.some(x => x.color === c)) ?? SET_COLORS[setN % SET_COLORS.length],
+    fade: o.fade ?? 1, hide: false, off: new Set(),
+    by: o.by ?? (items.some(s => s.folder) ? 'folder' : ''),
+    dir: o.dir || '',
+    labels: typeof o.labels === 'string' ? o.labels : '',
+    groupOrder: Array.isArray(o.groupOrder) && o.groupOrder.length ? o.groupOrder.map(String) : null,
+  };
+  if (o.file) k.file = o.file;
   for (const s of items) s.set = k.id;
   if (o.last) SETS.push(k); else SETS.unshift(k);
   byId.set(k.id, k); return k;
@@ -58,7 +67,7 @@ function pruneSets() {                                         // a layer goes w
 const siteColor = s => s.color || setOf(s)?.color || '';
 function siteHidden(s) { const k = setOf(s); return !!k && (k.hide || k.off.size > 0 && k.off.has(groupOf(s, k))); }
 const groupOf = (s, k = setOf(s)) => { const by = k?.by; return !by ? '' : by === 'folder' ? s.folder || '' : String(s.data?.[by.slice(2)] ?? '').trim(); };
-function groupBy(k, by) { if (k.by === by) return; k.by = by; if (k.off.size) { k.off.clear(); sitesRedrawn(); } }
+function groupBy(k, by) { if (k.by === by) return; k.by = by; k.groupOrder = null; if (k.off.size) { k.off.clear(); sitesRedrawn(); } }
 const sitesRedrawn = () => { buildOverlay(); sitesChangedOnMap(); };
 function hideSets(ids, hide) { for (const id of ids) { const k = byId.get(id); if (k) k.hide = hide; } sitesRedrawn(); }
 function hideFolder(id, folder, hide) { byId.get(id)?.off[hide ? 'add' : 'delete'](folder); sitesRedrawn(); }
@@ -446,5 +455,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet, recolorSet
+  clearOverlay, geoBox, groundBox, buildOverlay, updateLabelSel, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet, recolorSet
 };

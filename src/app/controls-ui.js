@@ -1,14 +1,14 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=8';
-import { createLidar2DHi } from '../lidar2d-hi.js';
-import { createPublicLidar2D } from '../public-lidar2d.js?mobile=9';
+import { createLidar2D } from '../lidar2d.js?public=9';
+import { createLidar2DHi } from '../lidar2d-hi.js?v=2';
+import { createPublicLidar2D } from '../public-lidar2d.js?mobile=10';
 import { createAlbertaInfra } from '../ab-infra.js?qa=15';
-import { createChg2D } from '../chg2d.js';
-import { createSitesTool } from '../sites.js?table=13';
+import { createChg2D } from '../chg2d.js?v=2';
+import { createSitesTool } from '../sites.js?table=14';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
-  CTRL, $, PHONE, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, renderer, scene, camera, overlay, orbit, plc, vw, vh,
+  CTRL, $, PHONE, defineEPSG, sameCrs, WORK_EPSG, busy, tick, toast, esc, kv, renderer, scene, camera, overlay, orbit, plc, vw, vh,
   kick, T, mesh, mode, vex
 } from 'sw/core';
 import { INDEX, tilesIn } from 'sw/tiles';
@@ -124,7 +124,7 @@ var HI2D = createLidar2DHi({
 
 // Tile-by-Tile 2D Change Detection (CHG2D) -> src/chg2d.js
 var CHG2D = createChg2D({
-  PHONE, proj4, defineEPSG, getWORK_EPSG: () => WORK_EPSG, getINDEX: () => INDEX, tilesIn,
+  PHONE, proj4, defineEPSG, sameCrs, getWORK_EPSG: () => WORK_EPSG, getINDEX: () => INDEX, tilesIn,
   readTileWindow, CHG, SUN, CHG_GAIN, CHG_LOSS, CHG_RGB, chgClass,
 });
 

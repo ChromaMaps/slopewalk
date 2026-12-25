@@ -442,3 +442,63 @@ test('site exports keep parts, holes and number columns, and drop stale coordina
   assert.equal(v.getInt32(148,true),200005);
   assert.deepEqual([d[32+11],d[64+11]],[78,67],'A number column and a text column');
 });
+
+test('sameCrs treats equivalent NAD83(CSRS) UTM codes as identical and keeps distinct datums or zones separate', () => {
+  const store = new Map();
+  const parseDef = s => {
+    const d = {};
+    for (const tok of s.trim().split(/\s+/)) {
+      const m = /^\+([^=]+)(?:=(.*))?$/.exec(tok);
+      if (!m) continue;
+      const [, k, v] = m;
+      if (k === 'proj') d.projName = v;
+      else if (k === 'zone') d.zone = +v;
+      else if (k === 'south') d.utmSouth = true;
+      else if (k === 'datum') {
+        d.datumCode = v.toLowerCase();
+        if (d.datumCode === 'wgs84') { d.a = 6378137; d.rf = 298.257223563; }
+        else if (d.datumCode === 'nad83') { d.a = 6378137; d.rf = 298.257222101; d.datum_params = [0, 0, 0]; }
+      } else if (k === 'ellps' && v === 'GRS80') { d.a = 6378137; d.rf = 298.257222101; }
+      else if (k === 'towgs84') d.datum_params = v.split(',').map(Number);
+      else if (k === 'k') d.k0 = +v;
+      else if (k === 'x_0') d.x0 = +v;
+      else if (k === 'y_0') d.y0 = +v;
+      else if (k === 'lon_0') d.long0 = +v;
+      else if (k === 'lat_0') d.lat0 = +v;
+    }
+    return d;
+  };
+  const proj4 = { defs(k, def) { if (def !== undefined) store.set(k, parseDef(def)); return store.get(k); } };
+  const src = section(html, 'const DEFAULT_EPSG =', 'defineEPSG(DEFAULT_EPSG);');
+  const { defineEPSG, sameCrs } = fixture(src, 'defineEPSG,sameCrs', { proj4 });
+  defineEPSG(2956); defineEPSG(22812); defineEPSG(26912); defineEPSG(2955); defineEPSG(32612);
+  assert.equal(sameCrs(2956, 22812), true);
+  assert.equal(sameCrs('2956', 22812), true);
+  assert.equal(sameCrs(2956, 26912), false);
+  assert.equal(sameCrs(2956, 2955), false);
+  assert.equal(sameCrs(2956, 32612), false);
+  assert.equal(sameCrs(null, 22812), false);
+});
+
+test('mesh-worker partitions large grids into 4x4 culled tiles and computes curvature and contours off-thread', () => {
+  const mwSrc = read('src/mesh-worker.js');
+  let last = null;
+  const self = { postMessage(data, transfer) { last = structuredClone(data, { transfer }); } };
+  new Function('self', mwSrc)(self);
+  const nx = 80, ny = 80, cell = 1, N = nx * ny;
+  const H = new Float32Array(N), GX = new Float32Array(N), GY = new Float32Array(N);
+  for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
+    const i = r * nx + c;
+    H[i] = 100 + c * 0.2 + Math.sin(c * 0.15) * 4 + Math.cos(r * 0.15) * 4;
+    GX[i] = 0.2 + Math.cos(c * 0.15) * 0.6;
+    GY[i] = -Math.sin(r * 0.15) * 0.6;
+  }
+  self.onmessage({ data: { op: 'setGrid', gridId: 1, nx, ny, cell, x0: 0, y1: 80, cx: 40, cy: 40, z0: 90, zmin: 90, zmax: 130, H, GX, GY } });
+  self.onmessage({ data: { op: 'mesh', reqId: 1, gridId: 1, step: 1, texKind: 'curv', sun: { az: 315, alt: 45, multi: false }, curvScale: 4 } });
+  assert.equal(last.tiles.length, 16, '80x80 grid should split into 4x4 culled tiles');
+  const triCount = last.tiles.reduce((a, t) => a + t.idx.length / 3, 0);
+  assert.equal(triCount, (nx - 1) * (ny - 1) * 2, 'Total triangles must match unpartitioned mesh exactly');
+  assert.ok(last.curvLim > 0 && last.curvC?.length === N, 'Curvature array and limit returned off-thread');
+  self.onmessage({ data: { op: 'contours', reqId: 2, gridId: 1, iv: 2, lift: 0.1 } });
+  assert.ok(last.minor.length > 0 && last.major.length > 0, 'Both minor and major 3D contour segments generated off-thread');
+});

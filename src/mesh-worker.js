@@ -16,7 +16,96 @@ const T10 = Math.tan(10 * Math.PI / 180) ** 2;
 const T20 = Math.tan(20 * Math.PI / 180) ** 2;
 const T30 = Math.tan(30 * Math.PI / 180) ** 2;
 
-let G = null;   // { gridId, nx, ny, cell, x0, y1, cx, cy, z0, zmin, zmax, H, GX, GY, HS, hsKey }
+let G = null;   // { gridId, nx, ny, cell, x0, y1, cx, cy, z0, zmin, zmax, H, GX, GY, HS, hsKey, curv }
+
+function smoothGrid(H, nx, ny, rad) {
+  if (rad < 1) return H;
+  const tmp = new Float32Array(nx * ny), out = new Float32Array(nx * ny);
+  let src = H;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let r = 0; r < ny; r++) {
+      let sum = 0, cnt = 0; const o = r * nx;
+      for (let c = -rad; c < nx; c++) {
+        const add = c + rad; if (add < nx) { const v = src[o + add]; if (v === v) { sum += v; cnt++; } }
+        const rem = c - rad - 1; if (rem >= 0) { const v = src[o + rem]; if (v === v) { sum -= v; cnt--; } }
+        if (c >= 0) tmp[o + c] = cnt ? sum / cnt : NaN;
+      }
+    }
+    for (let c = 0; c < nx; c++) {
+      let sum = 0, cnt = 0;
+      for (let r = -rad; r < ny; r++) {
+        const add = r + rad; if (add < ny) { const v = tmp[add * nx + c]; if (v === v) { sum += v; cnt++; } }
+        const rem = r - rad - 1; if (rem >= 0) { const v = tmp[rem * nx + c]; if (v === v) { sum -= v; cnt--; } }
+        if (r >= 0) out[r * nx + c] = cnt ? sum / cnt : NaN;
+      }
+    }
+    src = out;
+  }
+  for (let i = 0; i < out.length; i++) if (H[i] !== H[i]) out[i] = NaN;
+  return out;
+}
+
+function ensureCurv(scaleM) {
+  if (G.curv && G.curv.scale === scaleM) return { ...G.curv, fresh: false };
+  const { nx, ny, cell, H } = G;
+  const rad = Math.max(1, Math.round(scaleM / cell / 2));
+  const B = smoothGrid(H, nx, ny, rad), C = new Float32Array(nx * ny);
+  const st = Math.max(1, Math.round(scaleM / cell / 2)), k = -100 / (st * cell) ** 2;
+  for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
+    const i = r * nx + c, z = B[i];
+    if (z !== z || r < st || c < st || r >= ny - st || c >= nx - st) { C[i] = NaN; continue; }
+    const l = B[i - st], rr = B[i + st], u = B[i - st * nx], d = B[i + st * nx];
+    C[i] = (l === l && rr === rr && u === u && d === d) ? (l + rr + u + d - 4 * z) * k : NaN;
+  }
+  const samp = [];
+  const stride = Math.max(1, Math.floor(C.length / 50000));
+  for (let i = 0; i < C.length; i += stride) if (C[i] === C[i]) samp.push(Math.abs(C[i]));
+  samp.sort((a, b) => a - b);
+  const lim = samp.length ? Math.max(1e-3, samp[Math.floor(samp.length * 0.98)]) : 1;
+  G.curv = { scale: scaleM, C, lim };
+  return { ...G.curv, fresh: true };
+}
+
+function buildContourBuffers(iv, lift) {
+  const { nx, ny, cell, x0, y1, cx, cy, z0, H } = G;
+  const step = Math.max(1, Math.ceil(Math.max(nx, ny) / 1400));
+  const B = smoothGrid(H, nx, ny, Math.max(1, Math.round(0.5 / cell)));
+  const gx = Math.floor((nx - 1) / step) + 1, gy = Math.floor((ny - 1) / step) + 1;
+  const gr = new Float32Array(gx * gy);
+  for (let j = 0; j < gy; j++) {
+    const rr = Math.min(ny - 1, j * step) * nx;
+    for (let i = 0; i < gx; i++) gr[j * gx + i] = B[rr + Math.min(nx - 1, i * step)];
+  }
+  const grow = () => ({ a: new Float32Array(1 << 16), n: 0 });
+  const put = (buf, v0, v1, v2, v3, v4, v5) => {
+    if (buf.n + 6 > buf.a.length) { const b = new Float32Array(buf.a.length * 2); b.set(buf.a); buf.a = b; }
+    const a = buf.a; let n = buf.n; a[n++] = v0; a[n++] = v1; a[n++] = v2; a[n++] = v3; a[n++] = v4; a[n++] = v5; buf.n = n;
+  };
+  const minor = grow(), major = grow(), majorEvery = iv * 5;
+  const X = i => x0 + (i * step + 0.5) * cell - cx, Z = j => -(y1 - (j * step + 0.5) * cell - cy);
+  let segs = 0, truncated = false;
+  outer: for (let j = 0; j < gy - 1; j++) for (let i = 0; i < gx - 1; i++) {
+    const a = gr[j * gx + i], b = gr[j * gx + i + 1], c = gr[(j + 1) * gx + i + 1], d = gr[(j + 1) * gx + i];
+    if (a !== a || b !== b || c !== c || d !== d) continue;
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+    for (let L = Math.ceil(lo / iv) * iv; L <= hi; L += iv) {
+      const pts = [];
+      const cross = (z1, z2, x1, y1c, x2, y2c) => {
+        if ((z1 < L) !== (z2 < L)) { const t = (L - z1) / (z2 - z1); pts.push([x1 + (x2 - x1) * t, y1c + (y2c - y1c) * t]); }
+      };
+      cross(a, b, i, j, i + 1, j); cross(b, c, i + 1, j, i + 1, j + 1);
+      cross(c, d, i + 1, j + 1, i, j + 1); cross(d, a, i, j + 1, i, j);
+      if (pts.length < 2) continue;
+      const arr = Math.abs(L / majorEvery - Math.round(L / majorEvery)) < 1e-6 ? major : minor;
+      const y = L - z0 + lift;
+      const push = (p, q) => { put(arr, X(p[0]), y, Z(p[1]), X(q[0]), y, Z(q[1])); segs++; };
+      if (pts.length === 2) push(pts[0], pts[1]);
+      else { push(pts[0], pts[1]); push(pts[2], pts[3]); }
+    }
+    if (segs > 3e6) { truncated = true; break outer; }
+  }
+  return { minor: minor.a.slice(0, minor.n), major: major.a.slice(0, major.n), truncated };
+}
 
 function ensureHS(sun) {
   const key = `${sun.az}|${sun.alt}|${sun.multi}`;
@@ -53,11 +142,12 @@ function ensureHS(sun) {
   G.hsKey = key;
 }
 
-function rasterizeTex(kind, sun) {
+function rasterizeTex(kind, sun, curvScale) {
   ensureHS(sun);
   const { nx, ny, H, GX, GY, HS, zmin, zmax } = G;
   const n = nx * ny, px = new Uint8Array(n * 4);
   const span = Math.max(1e-6, zmax - zmin), invSpan255 = 255 / span;
+  let curvInfo = null;
   if (kind === 'hill') {
     for (let i = 0; i < n; i++) {
       const z = H[i], o = i * 4;
@@ -78,6 +168,24 @@ function rasterizeTex(kind, sun) {
       const r = c[0] * k, g = c[1] * k, b = c[2] * k;
       px[o] = r > 255 ? 255 : r; px[o + 1] = g > 255 ? 255 : g; px[o + 2] = b > 255 ? 255 : b; px[o + 3] = 255;
     }
+  } else if (kind === 'curv') {
+    curvInfo = ensureCurv(curvScale || 5);
+    const C = curvInfo.C, invLim = 1 / curvInfo.lim;
+    for (let i = 0; i < n; i++) {
+      const z = H[i], o = i * 4;
+      if (z !== z) continue;
+      const v = C[i];
+      let t = v === v ? v * invLim : 0;
+      if (t > 1) t = 1; else if (t < -1) t = -1;
+      const k = 0.62 + 0.5 * (HS[i] / 255);
+      const r = (t >= 0 ? 236 - 30 * t : 236 + 180 * t) * k;
+      const g = (t >= 0 ? 228 - 150 * t : 228 + 90 * t) * k;
+      const b = (t >= 0 ? 214 - 170 * t : 214 + 10 * t) * k;
+      px[o] = r > 255 ? 255 : r < 0 ? 0 : r;
+      px[o + 1] = g > 255 ? 255 : g < 0 ? 0 : g;
+      px[o + 2] = b > 255 ? 255 : b < 0 ? 0 : b;
+      px[o + 3] = 255;
+    }
   } else { // slope
     for (let i = 0; i < n; i++) {
       const z = H[i], o = i * 4;
@@ -89,7 +197,7 @@ function rasterizeTex(kind, sun) {
       px[o] = r > 255 ? 255 : r; px[o + 1] = g > 255 ? 255 : g; px[o + 2] = b > 255 ? 255 : b; px[o + 3] = 255;
     }
   }
-  return px;
+  return { px, curvInfo };
 }
 
 function buildMeshBuffers(step) {
@@ -123,33 +231,80 @@ function buildMeshBuffers(step) {
   }
   if (!isFinite(minX)) { minX = minY = minZ = 0; maxX = maxY = maxZ = 0; }
 
-  const rawIdx = new Uint32Array((vx - 1) * (vy - 1) * 6);
-  let n = 0;
-  for (let j = 0; j < vy - 1; j++) {
-    const row = j * vx;
-    for (let i = 0; i < vx - 1; i++) {
-      const a = row + i, b = a + 1, c = a + vx, e = c + 1;
-      if (ok[a] && ok[b] && ok[c] && ok[e]) {
-        rawIdx[n++] = a; rawIdx[n++] = c; rawIdx[n++] = b;
-        rawIdx[n++] = b; rawIdx[n++] = c; rawIdx[n++] = e;
-      }
-    }
-  }
-  const idx = n === rawIdx.length ? rawIdx : rawIdx.slice(0, n);
+  // Partition large grids into a 4x4 set of frustum-culled sub-tiles sharing one vertex buffer (zero extra vertex VRAM, seamless shared edges)
+  const quads = (vx - 1) * (vy - 1);
+  const mStep = quads > 75000 ? Math.max(2, Math.ceil(Math.sqrt(quads / 55000))) : 0;
+  const tx = vx >= 64 ? 4 : 1, ty = vy >= 64 ? 4 : 1;
+  const tiles = [];
 
-  // Exact area-weighted smooth vertex normals (matches THREE.BufferGeometry.computeVertexNormals)
+  // Exact area-weighted smooth vertex normals across the whole terrain (matches THREE.BufferGeometry.computeVertexNormals)
   const norm = new Float32Array(vCount * 3);
-  for (let t = 0; t < n; t += 3) {
-    const ia = idx[t] * 3, ib = idx[t + 1] * 3, ic = idx[t + 2] * 3;
-    const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2];
-    const abx = pos[ib] - ax, aby = pos[ib + 1] - ay, abz = pos[ib + 2] - az;
-    const acx = pos[ic] - ax, acy = pos[ic + 1] - ay, acz = pos[ic + 2] - az;
-    const nxv = aby * acz - abz * acy;
-    const nyv = abz * acx - abx * acz;
-    const nzv = abx * acy - aby * acx;
-    norm[ia] += nxv; norm[ia + 1] += nyv; norm[ia + 2] += nzv;
-    norm[ib] += nxv; norm[ib + 1] += nyv; norm[ib + 2] += nzv;
-    norm[ic] += nxv; norm[ic + 1] += nyv; norm[ic + 2] += nzv;
+  for (let tj = 0; tj < ty; tj++) {
+    const j0 = Math.floor(tj * (vy - 1) / ty), j1 = Math.floor((tj + 1) * (vy - 1) / ty);
+    for (let ti = 0; ti < tx; ti++) {
+      const i0 = Math.floor(ti * (vx - 1) / tx), i1 = Math.floor((ti + 1) * (vx - 1) / tx);
+      const tRaw = new Uint32Array((i1 - i0) * (j1 - j0) * 6);
+      let tn = 0;
+      let tMinX = Infinity, tMinY = Infinity, tMinZ = Infinity;
+      let tMaxX = -Infinity, tMaxY = -Infinity, tMaxZ = -Infinity;
+      for (let j = j0; j < j1; j++) {
+        const row = j * vx;
+        for (let i = i0; i < i1; i++) {
+          const a = row + i, b = a + 1, c = a + vx, e = c + 1;
+          if (ok[a] && ok[b] && ok[c] && ok[e]) {
+            tRaw[tn++] = a; tRaw[tn++] = c; tRaw[tn++] = b;
+            tRaw[tn++] = b; tRaw[tn++] = c; tRaw[tn++] = e;
+          }
+        }
+      }
+      if (!tn) continue;
+      const tIdx = tn === tRaw.length ? tRaw : tRaw.slice(0, tn);
+      // Accumulate smooth normals & tight tile AABB from this tile's triangles
+      for (let t = 0; t < tn; t += 3) {
+        const ia = tIdx[t] * 3, ib = tIdx[t + 1] * 3, ic = tIdx[t + 2] * 3;
+        const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2];
+        const bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2];
+        const cxv = pos[ic], cyv = pos[ic + 1], czv = pos[ic + 2];
+        const abx = bx - ax, aby = by - ay, abz = bz - az;
+        const acx = cxv - ax, acy = cyv - ay, acz = czv - az;
+        const nxv = aby * acz - abz * acy;
+        const nyv = abz * acx - abx * acz;
+        const nzv = abx * acy - aby * acx;
+        norm[ia] += nxv; norm[ia + 1] += nyv; norm[ia + 2] += nzv;
+        norm[ib] += nxv; norm[ib + 1] += nyv; norm[ib + 2] += nzv;
+        norm[ic] += nxv; norm[ic + 1] += nyv; norm[ic + 2] += nzv;
+      }
+      for (let j = j0; j <= j1; j++) {
+        const row = j * vx;
+        for (let i = i0; i <= i1; i++) {
+          const k = row + i; if (!ok[k]) continue;
+          const o3 = k * 3, px = pos[o3], py = pos[o3 + 1], pz = pos[o3 + 2];
+          if (px < tMinX) tMinX = px; if (px > tMaxX) tMaxX = px;
+          if (py < tMinY) tMinY = py; if (py > tMaxY) tMaxY = py;
+          if (pz < tMinZ) tMinZ = pz; if (pz > tMaxZ) tMaxZ = pz;
+        }
+      }
+      let tMotion = null;
+      if (mStep) {
+        const mRaw = new Uint32Array(6 * Math.ceil((i1 - i0) / mStep) * Math.ceil((j1 - j0) / mStep));
+        let mn = 0;
+        for (let j = j0; j < j1; j += mStep) {
+          const endJ = Math.min(j1, j + mStep);
+          col: for (let i = i0; i < i1; i += mStep) {
+            const endI = Math.min(i1, i + mStep);
+            for (let jj = j; jj <= endJ; jj++) {
+              const rOff = jj * vx;
+              for (let ii = i; ii <= endI; ii++) if (!ok[rOff + ii]) continue col;
+            }
+            const a = j * vx + i, b = j * vx + endI, c = endJ * vx + i, e = endJ * vx + endI;
+            mRaw[mn++] = a; mRaw[mn++] = c; mRaw[mn++] = b;
+            mRaw[mn++] = b; mRaw[mn++] = c; mRaw[mn++] = e;
+          }
+        }
+        if (mn > 0 && mn < tn * 0.7) tMotion = mn === mRaw.length ? mRaw : mRaw.slice(0, mn);
+      }
+      tiles.push({ idx: tIdx, motionIdx: tMotion, box: [tMinX, tMinY, tMinZ, tMaxX, tMaxY, tMaxZ] });
+    }
   }
   for (let k = 0; k < vCount * 3; k += 3) {
     const x = norm[k], y = norm[k + 1], z = norm[k + 2];
@@ -157,31 +312,9 @@ function buildMeshBuffers(step) {
     if (len > 1e-8) { const inv = 1 / len; norm[k] = x * inv; norm[k + 1] = y * inv; norm[k + 2] = z * inv; }
     else { norm[k] = 0; norm[k + 1] = 1; norm[k + 2] = 0; }
   }
+  if (!tiles.length) tiles.push({ idx: new Uint32Array(0), motionIdx: null, box: [minX, minY, minZ, maxX, maxY, maxZ] });
 
-  // Optional coarse motion index buffer for large meshes (> 75k quads), reusing the exact same vertices
-  let motionIdx = null;
-  const quads = (vx - 1) * (vy - 1);
-  if (quads > 75000) {
-    const mStep = Math.max(2, Math.ceil(Math.sqrt(quads / 55000)));
-    const mRaw = new Uint32Array(6 * Math.ceil((vx - 1) / mStep) * Math.ceil((vy - 1) / mStep));
-    let mn = 0;
-    for (let j = 0; j < vy - 1; j += mStep) {
-      const endJ = Math.min(vy - 1, j + mStep);
-      col: for (let i = 0; i < vx - 1; i += mStep) {
-        const endI = Math.min(vx - 1, i + mStep);
-        for (let jj = j; jj <= endJ; jj++) {
-          const rOff = jj * vx;
-          for (let ii = i; ii <= endI; ii++) if (!ok[rOff + ii]) continue col;
-        }
-        const a = j * vx + i, b = j * vx + endI, c = endJ * vx + i, e = endJ * vx + endI;
-        mRaw[mn++] = a; mRaw[mn++] = c; mRaw[mn++] = b;
-        mRaw[mn++] = b; mRaw[mn++] = c; mRaw[mn++] = e;
-      }
-    }
-    if (mn > 0 && mn < n * 0.7) motionIdx = mn === mRaw.length ? mRaw : mRaw.slice(0, mn);
-  }
-
-  return { vx, vy, step, pos, uv, norm, idx, motionIdx, box: [minX, minY, minZ, maxX, maxY, maxZ] };
+  return { vx, vy, step, pos, uv, norm, tiles, box: [minX, minY, minZ, maxX, maxY, maxZ] };
 }
 
 self.onmessage = e => {
@@ -192,7 +325,7 @@ self.onmessage = e => {
         gridId: m.gridId, nx: m.nx, ny: m.ny, cell: m.cell,
         x0: m.x0, y1: m.y1, cx: m.cx, cy: m.cy, z0: m.z0, zmin: m.zmin, zmax: m.zmax,
         H: m.H, GX: m.GX, GY: m.GY,
-        HS: new Uint8Array(m.nx * m.ny), hsKey: '',
+        HS: new Uint8Array(m.nx * m.ny), hsKey: '', curv: null,
       };
       return;
     }
@@ -203,24 +336,43 @@ self.onmessage = e => {
     }
     if (m.op === 'mesh') {
       const res = buildMeshBuffers(m.step);
-      const transfers = [res.pos.buffer, res.uv.buffer, res.norm.buffer, res.idx.buffer];
-      if (res.motionIdx) transfers.push(res.motionIdx.buffer);
-      let rgba = null;
+      const transfers = [res.pos.buffer, res.uv.buffer, res.norm.buffer];
+      for (const t of res.tiles) {
+        transfers.push(t.idx.buffer);
+        if (t.motionIdx) transfers.push(t.motionIdx.buffer);
+      }
+      let rgba = null, curvLim = null, curvC = null;
       if (m.texKind && m.sun) {
-        rgba = rasterizeTex(m.texKind, m.sun);
+        const tr = rasterizeTex(m.texKind, m.sun, m.curvScale);
+        rgba = tr.px;
         transfers.push(rgba.buffer);
+        if (tr.curvInfo) {
+          curvLim = tr.curvInfo.lim;
+          if (tr.curvInfo.fresh) { curvC = tr.curvInfo.C.slice(); transfers.push(curvC.buffer); }
+        }
       }
       self.postMessage({
         reqId: m.reqId, gridId: m.gridId,
         vx: res.vx, vy: res.vy, step: res.step,
-        pos: res.pos, uv: res.uv, norm: res.norm, idx: res.idx, motionIdx: res.motionIdx, box: res.box,
-        rgba, texKind: m.texKind || null, nx: G.nx, ny: G.ny,
+        pos: res.pos, uv: res.uv, norm: res.norm, tiles: res.tiles, box: res.box,
+        rgba, texKind: m.texKind || null, curvLim, curvC, nx: G.nx, ny: G.ny,
       }, transfers);
       return;
     }
     if (m.op === 'tex') {
-      const rgba = rasterizeTex(m.kind, m.sun);
-      self.postMessage({ reqId: m.reqId, gridId: m.gridId, rgba, nx: G.nx, ny: G.ny }, [rgba.buffer]);
+      const tr = rasterizeTex(m.kind, m.sun, m.curvScale);
+      const transfers = [tr.px.buffer];
+      let curvLim = null, curvC = null;
+      if (tr.curvInfo) {
+        curvLim = tr.curvInfo.lim;
+        if (tr.curvInfo.fresh) { curvC = tr.curvInfo.C.slice(); transfers.push(curvC.buffer); }
+      }
+      self.postMessage({ reqId: m.reqId, gridId: m.gridId, rgba: tr.px, curvLim, curvC, nx: G.nx, ny: G.ny }, transfers);
+      return;
+    }
+    if (m.op === 'contours') {
+      const c = buildContourBuffers(m.iv, m.lift);
+      self.postMessage({ reqId: m.reqId, gridId: m.gridId, minor: c.minor, major: c.major, truncated: c.truncated }, [c.minor.buffer, c.major.buffer]);
       return;
     }
   } catch (err) {

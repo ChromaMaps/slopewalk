@@ -542,11 +542,20 @@
   #mapHead .mswitch button.on{background:#4fd1c5;color:#0d1418;font-weight:600}
   #mapHead .mswitch{background:rgba(14,20,25,.85);align-self:center}
   #mapNav{display:inline-flex;gap:4px;align-items:center;padding:3px 5px;border-radius:999px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12);align-self:center}
-  #mapNav .nbtn{display:inline-flex;align-items:center;gap:4px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e6ecef;border-radius:999px;padding:4px 9px;font:12px system-ui;cursor:pointer;white-space:nowrap}
+  #mapNav .nbtn{display:inline-flex;align-items:center;gap:4px;min-height:26px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e6ecef;border-radius:999px;padding:4px 9px;font:12px system-ui;cursor:pointer;white-space:nowrap}
   #mapNav .nbtn svg{width:13px;height:13px;flex:none}
   #mapNav .nbtn:hover:not(:disabled){background:rgba(255,255,255,.13)}
+  #mapNav .nbtn:focus-visible,#lidTools button:focus-visible,#mapAct button:focus-visible{outline:2px solid #76e4da;outline-offset:1px}
   #mapNav .nbtn.on{background:#4fd1c5;color:#0d1418;border-color:#4fd1c5;font-weight:600}
+  #mapNav .nbtn.pri3d.on{background:#ff9f6b;color:#140e0a;border-color:#ff9f6b}
   #mapNav .nbtn:disabled{opacity:.35;cursor:default}
+  #mapNav .nsep{width:1px;height:16px;margin:0 2px;background:rgba(255,255,255,.18);flex:none}
+  #lidLblPop{position:fixed;z-index:42;min-width:196px;padding:9px 11px;border-radius:14px;background:rgba(14,20,25,.96);border:1px solid rgba(255,255,255,.16);color:#e6ecef;font:12.5px/1.35 system-ui;box-shadow:0 14px 32px rgba(0,0,0,.5);display:grid;gap:6px}
+  #lidLblPop.hidden,body:not(.bigmap) #lidLblPop{display:none!important}
+  #lidLblPop .lchk{display:flex;align-items:center;gap:8px;min-height:26px;cursor:pointer;user-select:none}
+  #lidLblPop .lchk input{width:15px;height:15px;margin:0;accent-color:#4fd1c5;cursor:pointer}
+  #lidLblPop .lchk:has(input:disabled){opacity:.48;cursor:default}
+  #lidLblPop .lnote{margin:2px 0 0;padding-top:6px;border-top:1px solid rgba(255,255,255,.1);font:11px/1.35 system-ui;color:#9fb0ba}
   /* make map */
   #mapHead #shapes:not(.on){display:none}
   /* georeferenced PDF: first a small window with the basics, then the box on the map, then the page beside its settings */
@@ -607,16 +616,21 @@
   #lidSunPop .sdirs button{flex:1;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#d7e1e7;border-radius:8px;padding:3px 0;font:600 11px system-ui;cursor:pointer}
   #lidSunPop .sdirs button:hover{background:rgba(255,255,255,.14);color:#fff}
   #lidSunPop .sdirs button.on{background:#4fd1c5;color:#0b1318;border-color:#4fd1c5}
+#lidSunPop .snote{margin:8px 0 0;padding-top:7px;border-top:1px solid rgba(255,255,255,.1);font:11px/1.38 system-ui;color:#9fb0ba}
+#lidSunPop .snote.hidden{display:none}
   .swDot{background:none;border:0}
   .swDot i{display:block;width:16px;height:16px;border-radius:50%;border:2px solid #4fd1c5;background:rgba(79,209,197,.22);box-shadow:0 0 0 2px rgba(10,16,20,.65),0 0 12px rgba(79,209,197,.55);position:relative;cursor:grab}
   .swDot i::after{content:'';position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:#fff}
   .swDot.chg i{border-color:#ff9f6b;background:rgba(255,159,107,.24);box-shadow:0 0 0 2px rgba(10,16,20,.65),0 0 12px rgba(255,159,107,.55)}
   #mapAct{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:34;display:inline-flex;align-items:center;gap:6px;padding:5px 7px 5px 11px;border-radius:999px;background:rgba(14,20,25,.94);border:1px solid rgba(255,255,255,.15);color:#e6ecef;font:12px system-ui;box-shadow:0 10px 28px rgba(0,0,0,.45);white-space:nowrap}
   #mapAct.hidden,body:not(.bigmap) #mapAct{display:none!important}
-  #mapAct .maMeta{color:#9fb2bd;font:500 11.5px/1 system-ui;font-variant-numeric:tabular-nums;padding-right:2px}
+  #mapAct .maMeta{color:#e6ecef;font:600 12px/1 system-ui;font-variant-numeric:tabular-nums;padding-right:4px;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+  #mapAct .maMeta small{color:#9fb2bd;font-weight:400}
   #mapAct .maPri{border:0;border-radius:999px;padding:5px 13px;background:#4fd1c5;color:#0b1318;font:600 12px system-ui;cursor:pointer}
   #mapAct .maPri:hover{filter:brightness(1.08)}
   #mapAct .maPri.chg{background:#ff9f6b;color:#140e0a}
+  #mapAct .maSec{border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:4px 10px;background:rgba(255,255,255,.07);color:#e6ecef;font:500 12px system-ui;cursor:pointer}
+  #mapAct .maSec:hover{background:rgba(255,255,255,.15)}
 
 
   #mapAct .maSz{background:rgba(255,255,255,.07);color:#e6ecef;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:4px 8px;font:12px system-ui;cursor:pointer}
@@ -1026,7 +1040,7 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   #lySel [data-for=water] .abFilt,#lySel [data-for=water] .abCoRow,#lySel [data-for=water] .abLeg,#lySel [data-for=pipes] #abFillBtn{display:none}
   #lySel .abLeg{font-size:12px} #lySel .abFilt select{max-width:none;font-size:12.5px;padding:6px 8px}
   .lyRow.kid2,.lyNone.kid2{margin-left:40px} .lyRow.kid3,.lyNone.kid3{margin-left:58px}
-  .lyRow.drag .lyName{cursor:grab} body.lyCarry,body.lyCarry *{cursor:grabbing!important}
+  .lyRow.drag .lyName{cursor:grab} .lyRow .lyGrip{flex:none;width:16px;padding-left:4px;font:700 12px/1 system-ui;letter-spacing:-2px;color:rgba(195,210,218,.42);cursor:grab;user-select:none;touch-action:none;text-align:center} .lyRow:hover .lyGrip,.lyRow.sel .lyGrip,html.touch .lyRow .lyGrip{color:rgba(218,232,238,.85)} body.lyCarry,body.lyCarry *{cursor:grabbing!important}
   .lyGhost{position:fixed;left:0;top:0;z-index:730;max-width:240px;padding:6px 12px;border-radius:999px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;background:#4fd1c5;color:#06211e;font:600 12.5px system-ui,Segoe UI,Roboto,sans-serif;box-shadow:0 10px 24px -8px #000}
   .lyRow.into{background:rgba(79,209,197,.22);box-shadow:inset 0 0 0 1.5px #4fd1c5} .lyMark.in{margin-left:30px} .lyDl{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);gap:5px 12px;margin:0;max-height:176px;overflow:auto;scrollbar-width:thin;font-size:12.5px} .lyDl dt{color:#aebbc3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .lyDl dd{margin:0;overflow-wrap:anywhere}
   .lyMark{height:2px;margin:-1px 8px;border-radius:2px;background:#4fd1c5;pointer-events:none}

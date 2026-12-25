@@ -2,7 +2,7 @@ import 'sw/map';   // keeps the start-up order: this file runs right after map.j
 import * as THREE from 'three';
 import { $, PERF, toast, renderer, kick, T, mesh } from 'sw/core';
 import { runPool } from 'sw/tiles';
-import { dropCPU, dropImage, setMap } from 'sw/terrain-mesh';
+import { dropCPU, dropImage, setMeshUv1, setMap } from 'sw/terrain-mesh';
 import { renderInfo } from 'sw/change';
 import { ll } from 'sw/map';
 
@@ -137,7 +137,7 @@ async function ensureImagery() {
     myT.imgZ = img.z;
     myT.imgMeta = { z: img.z, ox: img.ox, oy: img.oy, canvas: { width: img.canvas.width, height: img.canvas.height } };
     if (mesh && T === myT) {
-      mesh.geometry.setAttribute('uv1', new THREE.BufferAttribute(imageryUVs(myT.imgMeta), 2).onUpload(dropCPU));
+      setMeshUv1(new THREE.BufferAttribute(imageryUVs(myT.imgMeta), 2).onUpload(dropCPU));
       if ($('colour').value === 'img') setMap(imgTex);
     }
     if (isFinal && img.failed) toast(`${img.failed} of ${img.n} imagery tiles failed to load.`);

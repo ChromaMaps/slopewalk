@@ -5,7 +5,7 @@ const open = new Map();                                   // the last few files,
 function image(file, level) {
   const key = `${file.name}|${file.size}|${file.lastModified}`;
   let tiff = open.get(key);
-  if (!tiff) { open.set(key, tiff = GeoTIFF.fromBlob(file)); if (open.size > 6) open.delete(open.keys().next().value); }
+  if (!tiff) { open.set(key, tiff = GeoTIFF.fromBlob(file)); if (open.size > 16) open.delete(open.keys().next().value); }
   return tiff.then(t => t.getImage(level));
 }
 onmessage = async ({ data: { id, file, level, opts } }) => {

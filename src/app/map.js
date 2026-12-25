@@ -1,5 +1,5 @@
 import 'sw/sites-3d';   // keeps the start-up order: this file runs right after sites-3d.js
-import { siteLayers, pointBatch, mercPoint } from '../site-geom.js?v=4';
+import { siteLayers, pointBatch, labelBatch, mercPoint } from '../site-geom.js?v=5';
 import { smoothMap } from '../map-smooth.js?v=1';
 import { prefetchPublicDem } from '../hrdem.js?v=3';
 import { CTRL, $, PHONE, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc, T, mode } from 'sw/core';
@@ -10,7 +10,7 @@ import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { SHAPES } from 'sw/shapes';
 import { MAKER } from 'sw/mapmaker';
-import { SITES, renderSites, goSite, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
+import { SITES, set_selected, renderSites, goSite, updateLabelSel, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
@@ -107,11 +107,76 @@ function siteShape(g, look) {
   lineLayer ||= siteLayers(L);
   return g.holes?.length ? L.polygon([g.lonlat, ...g.holes].map(turn), look) : g.flat ? lineLayer(g, look) : (g.type === 'line' ? L.polyline : L.polygon)(turn(g.lonlat), look);
 }
-// A click on a feature on the map goes there, or shows its details while Identify is on
+// 2D map pointer tool: 'pan' (default — drag pans, double-click zooms, click site selects with Open in 3D button)
+// or 'open3d' (explicit tool — click drops 3D area pin, double-click or click site opens 3D immediately).
+const MAP_TOOL = (() => {
+  let cur = 'pan';
+  const listeners = [];
+  function sync() {
+    const is3d = cur === 'open3d';
+    document.body.classList.toggle('open3dMode', is3d);
+    if (map.doubleClickZoom) { if (is3d) map.doubleClickZoom.disable(); else map.doubleClickZoom.enable(); }
+    const c = map.getContainer();
+    if (c && !AB_INFRA?.identifyArmed && !(typeof ZBOX !== 'undefined' && ZBOX?.armed) && !(typeof PROF2D !== 'undefined' && PROF2D?.armed) && !(typeof MEAS2D !== 'undefined' && MEAS2D?.armed) && !(typeof SITES_UI !== 'undefined' && SITES_UI?.busy)) {
+      c.style.cursor = is3d ? 'crosshair' : '';
+    }
+    for (const fn of listeners) try { fn(cur); } catch (e) {}
+  }
+  function set(next, quiet) {
+    const m = next === 'open3d' ? 'open3d' : 'pan';
+    if (m === 'open3d') {
+      try { AB_INFRA.setIdentify(false); } catch (e) {}
+      if (typeof ZBOX !== 'undefined' && ZBOX.armed) ZBOX.cancel();
+      if (typeof PROF2D !== 'undefined' && PROF2D.armed) PROF2D.cancel();
+      if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) MEAS2D.cancel();
+      if (typeof CHG !== 'undefined' && CHG.armed) CHG.arm(false);
+    }
+    cur = m;
+    sync();
+    if (!quiet && cur === 'open3d') toast('Open 3D tool: click anywhere to place a 3D area pin, or double-click to open 3D', 2400);
+  }
+  return {
+    set,
+    onChange(fn) { listeners.push(fn); },
+    get mode() { return cur; },
+    get isOpen3D() { return cur === 'open3d'; },
+  };
+})();
+
+// Global site-labels master toggle (works with per-layer k.labels: '' | 'name' | 'folder' | 'd:<col>')
+let siteLabelsOn = true;
+try { const v = localStorage.getItem('sw.siteLabels'); if (v === '0') siteLabelsOn = false; } catch (e) {}
+function labelTextOf(s, mode) {
+  if (!mode) return '';
+  if (mode === 'name') return s.name || '';
+  if (mode === 'folder') return s.folder || '';
+  if (mode.startsWith('d:')) return String(s.data?.[mode.slice(2)] ?? '').trim();
+  return '';
+}
+function siteLabelsActive() {
+  return siteLabelsOn && SETS.some(k => !k.hide && !!k.labels);
+}
+function setSiteLabelsOn(v) {
+  siteLabelsOn = !!v;
+  try { localStorage.setItem('sw.siteLabels', siteLabelsOn ? '1' : '0'); } catch (e) {}
+  if (siteLabelsOn && SITES.length && !SETS.some(k => !!k.labels)) {
+    for (const k of SETS) k.labels = 'name';
+    SITES_UI?.metaChanged?.(false);
+  }
+  refreshSiteLabelsOnMap();
+}
+
+// A click on a feature on the map selects it in Pan mode (with an Open in 3D button), opens 3D in Open 3D mode, or shows details while Identify is on
 function siteClick(ev, s) {
   L.DomEvent.stop(ev);
   if (MAKER.on || SHAPES.siteClick(ev, s)) return;
-  if (AB_INFRA.identifyArmed) identifyOnMap(ev.latlng); else if (!ATTR.take(s, ev.originalEvent)) goSite(s);
+  if (AB_INFRA.identifyArmed) { identifyOnMap(ev.latlng); return; }
+  if (ATTR.take(s, ev.originalEvent)) return;
+  if (MAP_TOOL.isOpen3D) { goSite(s); return; }
+  set_selected(s);
+  updateLabelSel();
+  renderSites();
+  PIN.showSite(s);
 }
 function siteMenu(ev, s) { L.DomEvent.stop(ev); if (!SHAPES.menu() && SITES_UI) SITES_UI.openEditor(s); }
 function identifyOnMap(at) {
@@ -129,7 +194,8 @@ function mapPadEnd() { const p = $('attr'); return [24, p && p.offsetHeight ? p.
 const drawn = new Map();                                      // non-point site → its map layers, with their geometry
 const drawnSet = new Map();                                   // setId → [[lyr, g, s], ...] for non-point shapes
 const pointBatches = new Map();                               // setId → single batched Canvas layer for all point sites in that set
-let ptBatchMaker = null;
+const shapeLabelBatches = new Map();                          // setId → single batched Canvas label layer for line/poly sites
+let ptBatchMaker = null, lblBatchMaker = null;
 const pointFill = s => siteColor(s) || (s.covered === false ? '#7a8a94' : '#3aa0e0');
 function pointMerc(s) {
   const ll0 = s.geoms?.[0]?.lonlat?.[0];
@@ -149,6 +215,36 @@ function siteLook(s, g, k) {
   if (g.type !== 'point') return { color: sel ? '#e0a43a' : own || '#4fd1c5', weight: 2, opacity: a, fillOpacity: 0.12 * a };
   return { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, opacity: a, fillOpacity: a, fillColor: sel ? '#e0a43a' : own || (s.covered === false ? '#7a8a94' : '#3aa0e0') };
 }
+function refreshSiteLabelsOnMap(setId = null) {
+  if (!document.body.classList.contains('bigmap') || sitesStale) return sitesChangedOnMap();
+  const targets = setId ? SETS.filter(x => x.id === setId) : SETS;
+  for (const k of targets) {
+    const show = siteLabelsOn && !k.hide && !!k.labels;
+    const batch = pointBatches.get(k.id);
+    if (batch) batch.setLabels(show, show ? s => labelTextOf(s, k.labels) : null);
+    const prevLbl = shapeLabelBatches.get(k.id);
+    if (prevLbl) { siteLayer.removeLayer(prevLbl); shapeLabelBatches.delete(k.id); }
+    const shapes = drawnSet.get(k.id);
+    if (show && shapes && shapes.length) {
+      lblBatchMaker ||= labelBatch(L);
+      const seen = new Set(), items = [];
+      for (const [, , s] of shapes) {
+        if (seen.has(s) || siteHidden(s)) continue;
+        seen.add(s);
+        const lbl = labelTextOf(s, k.labels);
+        if (!lbl || !isFinite(s.E) || !isFinite(s.N)) continue;
+        const [lat, lon] = ll(s.E, s.N), [mx, my] = mercPoint(lon, lat);
+        items.push({ s, mx, my, picked: sitePicked(s), lbl });
+      }
+      if (items.length) {
+        const lb = lblBatchMaker({ opacity: k.fade ?? 1 });
+        lb.setItems(items);
+        shapeLabelBatches.set(k.id, lb);
+        siteLayer.addLayer(lb);
+      }
+    }
+  }
+}
 function styleSetOnMap(setId) {
   if (!document.body.classList.contains('bigmap') || sitesStale) return sitesChangedOnMap();
   const k = SETS.find(x => x.id === setId);
@@ -159,36 +255,45 @@ function styleSetOnMap(setId) {
     batch.options.opacity = a; batch.options.fillOpacity = a;
     batch.restyle(it => { it.fill = pointFill(it.s); it.picked = sitePicked(it.s); });
   }
+  const lb = shapeLabelBatches.get(setId);
+  if (lb) { lb.options.opacity = a; lb.redraw(); }
   for (const [lyr, g, s] of drawnSet.get(setId) || []) lyr.setStyle(siteLook(s, g, k));
 }
 function lightOnMap(list) {
   if (!document.body.classList.contains('bigmap') || sitesStale) return sitesChangedOnMap();
-  const sets = new Map(SETS.map(k => [k.id, k])), dirtyBatches = new Set();
+  const sets = new Map(SETS.map(k => [k.id, k])), dirtyBatches = new Set(), dirtyLabels = new Set();
   for (const s of list) {
     if (s.kind === 'point' && pointBatches.has(s.set)) dirtyBatches.add(s.set);
+    if (shapeLabelBatches.has(s.set)) dirtyLabels.add(s.set);
     for (const [lyr, g] of drawn.get(s) || []) { lyr.setStyle(siteLook(s, g, sets.get(s.set))); if (sitePicked(s)) lyr.bringToFront(); }
   }
   for (const id of dirtyBatches) {
     const b = pointBatches.get(id);
     if (b) b.restyle(it => { it.picked = sitePicked(it.s); });
   }
+  for (const id of dirtyLabels) {
+    const lb = shapeLabelBatches.get(id);
+    if (lb) { for (const it of lb._items) it.picked = sitePicked(it.s); lb.redraw(); }
+  }
 }
 function drawSitesOnMap() {
   sitesStale = false;
-  siteLayer.clearLayers(); drawn.clear(); drawnSet.clear(); pointBatches.clear();
+  siteLayer.clearLayers(); drawn.clear(); drawnSet.clear(); pointBatches.clear(); shapeLabelBatches.clear();
   ptBatchMaker ||= pointBatch(L);
+  lblBatchMaker ||= labelBatch(L);
   const bySet = groupSites();
-  const tipFor = (s, k) => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : SHAPES.on ? 'Click to select' : 'Click to go'} · Right-click to edit</span>`;
+  const tipFor = (s, k) => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : SHAPES.on ? 'Click to select' : MAP_TOOL.isOpen3D ? 'Click to open in 3D' : 'Click to select'} · Right-click to edit</span>`;
   for (const k of [...SETS].reverse()) {           // the top layer is drawn last
     const list = bySet.get(k.id);
     if (!list || k.hide) continue;
-    const pts = [], setShapes = [];
+    const pts = [], setShapes = [], shapeLblItems = [];
+    const showLbl = siteLabelsOn && !!k.labels;
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
       if (siteHidden(s)) continue;
       if (s.kind === 'point' && s.geoms.length === 1) {
         const [mx, my] = pointMerc(s);
-        pts.push({ s, mx, my, fill: pointFill(s), picked: sitePicked(s) });
+        pts.push({ s, mx, my, fill: pointFill(s), picked: sitePicked(s), lbl: showLbl ? labelTextOf(s, k.labels) : '' });
         continue;
       }
       const mine = []; drawn.set(s, mine);
@@ -201,15 +306,28 @@ function drawSitesOnMap() {
           .on('contextmenu', ev => siteMenu(ev, s));
         siteLayer.addLayer(lyr);
       }
+      if (showLbl && s.kind !== 'point' && isFinite(s.E) && isFinite(s.N)) {
+        const lbl = labelTextOf(s, k.labels);
+        if (lbl) {
+          const [lat, lon] = ll(s.E, s.N), [mx, my] = mercPoint(lon, lat);
+          shapeLblItems.push({ s, mx, my, picked: sitePicked(s), lbl });
+        }
+      }
       if (s.kind === 'point') {
         const [mx, my] = pointMerc(s);
-        pts.push({ s, mx, my, fill: pointFill(s), picked: sitePicked(s) });
+        pts.push({ s, mx, my, fill: pointFill(s), picked: sitePicked(s), lbl: showLbl ? labelTextOf(s, k.labels) : '' });
       }
     }
     if (setShapes.length) drawnSet.set(k.id, setShapes);
+    if (shapeLblItems.length) {
+      const lb = lblBatchMaker({ opacity: k.fade ?? 1 });
+      lb.setItems(shapeLblItems);
+      shapeLabelBatches.set(k.id, lb);
+      siteLayer.addLayer(lb);
+    }
     if (pts.length) {
       const a = k.fade ?? 1;
-      const batch = ptBatchMaker({ opacity: a, fillOpacity: a }, s => tipFor(s, k));
+      const batch = ptBatchMaker({ opacity: a, fillOpacity: a, showLabels: showLbl }, s => tipFor(s, k));
       batch.setItems(pts);
       batch.on('click', ev => { if (batch.hit) siteClick(ev, batch.hit.s); });
       batch.on('contextmenu', ev => { if (batch.hit) siteMenu(ev, batch.hit.s); });
@@ -264,7 +382,7 @@ const PIN = (() => {
   const bar = document.createElement('div');
   bar.id = 'mapAct'; bar.className = 'hidden';
   document.body.appendChild(bar);
-  let mk = null, dragging = false, hovering = false, dragged = 0, szTimer = 0, boxHooks = null;
+  let mk = null, dragging = false, hovering = false, dragged = 0, szTimer = 0, boxHooks = null, pickedSite = null;
   const covered = (E, N) => { if (!INDEX) return false; const R = +$('radius').value; return tilesIn(E - R, N - R, E + R, N + R).length > 0; };
   const pos = () => { const { lat, lng } = mk.getLatLng(); return utm(lat, lng); };
   const llBox = (lat, lng, R) => {
@@ -288,6 +406,17 @@ const PIN = (() => {
     if (boxHooks) {
       bar.innerHTML = `<span class="maMeta">${esc(boxHooks.label)}</span>` +
         `<button type="button" class="maPri" data-a="3d">Open in 3D</button>` +
+        `<button type="button" class="maX" data-a="x" title="Dismiss (Esc)">✕</button>`;
+      bar.classList.remove('hidden');
+      return;
+    }
+    if (pickedSite) {
+      const s = pickedSite, k = SETS.find(x => x.id === s.set);
+      const sub = s.folder || (SETS.length > 1 && k ? k.name : '');
+      bar.innerHTML = `<span class="maMeta" title="${esc(s.name)}">${esc(s.name)}${sub ? ` <small>· ${esc(sub)}</small>` : ''}</span>` +
+        `<button type="button" class="maPri" data-a="site3d">Open in 3D</button>` +
+        `<button type="button" class="maSec" data-a="siteEd">Edit</button>` +
+        (!PHONE ? `<button type="button" class="maSec" data-a="siteTbl">Table</button>` : '') +
         `<button type="button" class="maX" data-a="x" title="Dismiss (Esc)">✕</button>`;
       bar.classList.remove('hidden');
       return;
@@ -320,13 +449,21 @@ const PIN = (() => {
       else if (a === 'x') h.onClear();
       return;
     }
+    if (pickedSite) {
+      const s = pickedSite;
+      if (a === 'site3d') { hide(); goSite(s); }
+      else if (a === 'siteEd') { SITES_UI?.openEditor?.(s); }
+      else if (a === 'siteTbl') { ATTR.find(s); }
+      else if (a === 'x') hide();
+      return;
+    }
     if (a === '3d') go();
     else if (a === 'chg') go({ stay2d: true, change: true });
     else if (a === 'x') hide();
   });
 
   function refresh() {
-    if (boxHooks) { renderBar(); return; }
+    if (boxHooks || pickedSite) { renderBar(); return; }
     if (!mk) return;
     mk.setIcon(mkIcon(false));
     renderBar();
@@ -354,12 +491,23 @@ const PIN = (() => {
     if (stay2d && typeof LMAP !== 'undefined' && LMAP.on) { LMAP.refresh(); drawMini(); hide(); }
   }
   const defaultGo = () => go();
+  function openAt(latlng) {
+    place(latlng);
+    if (mk) defaultGo();
+  }
+  function showSite(s) {
+    if (mk) { map.removeLayer(mk); mk = null; }
+    if (map.hasLayer(sq)) map.removeLayer(sq);
+    boxHooks = null;
+    pickedSite = s || null;
+    renderBar();
+  }
   function place(latlng, isHere) {
     if (goMarker) { map.removeLayer(goMarker); goMarker = null; }
     if (isHere) { hide(); return; }
     if (typeof BOX2D !== 'undefined' && BOX2D.hasBox) BOX2D.cancel();
     if (typeof MEAS2D !== 'undefined' && MEAS2D.open) MEAS2D.cancel();
-    boxHooks = null;
+    boxHooks = null; pickedSite = null;
     if (!mk) {
       mk = L.marker(latlng, { icon: mkIcon(false), draggable: true, autoPan: true, keyboard: false }).addTo(map);
       mk.on('dragstart', () => { dragging = true; dragged = performance.now(); syncFootprint(); });
@@ -377,30 +525,31 @@ const PIN = (() => {
   function showBox(w, h, on3D, onChg, onClear) {
     if (mk) { map.removeLayer(mk); mk = null; }
     if (map.hasLayer(sq)) map.removeLayer(sq);
+    pickedSite = null;
     boxHooks = { label: `${Math.round(w)} × ${Math.round(h)} m`, on3D, onChg, onClear };
     renderBar();
   }
   function clearBox() {
     if (!boxHooks) return;
     boxHooks = null;
-    if (!mk) bar.classList.add('hidden'); else renderBar();
+    if (!mk && !pickedSite) bar.classList.add('hidden'); else renderBar();
   }
   function hide() {
-    clearTimeout(szTimer); szTimer = 0; dragging = false; hovering = false; boxHooks = null;
+    clearTimeout(szTimer); szTimer = 0; dragging = false; hovering = false; boxHooks = null; pickedSite = null;
     if (mk) { map.removeLayer(mk); mk = null; }
     if (map.hasLayer(sq)) map.removeLayer(sq);
     bar.classList.add('hidden');
   }
-  map.doubleClickZoom.disable();
+  // In default Pan mode Leaflet handles double-click zoom; in Open 3D mode double-click opens 3D right at that spot.
   map.on('dblclick', e => {
     if (toolTail) { toolTail = false; return; }
     if (MAKER.on || SHAPES.doubleClick()) return;
     if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) { identifyOnMap(e.latlng); return; }
-  if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) { MEAS2D.finish(); return; }
+    if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) { MEAS2D.finish(); return; }
     if ((typeof CHG !== 'undefined' && CHG.armed) || (typeof PROF2D !== 'undefined' && PROF2D.armed) || (typeof BOX2D !== 'undefined' && BOX2D.busy) || (typeof ZBOX !== 'undefined' && ZBOX.busy)) return;
-    place(e.latlng); if (mk) defaultGo();
+    if (MAP_TOOL.isOpen3D) openAt(e.latlng);
   });
-  return { place, hide, refresh, showBox, clearBox, here: () => { hide(); }, get active() { return !!(mk || boxHooks); } };
+  return { place, openAt, showSite, hide, refresh, showBox, clearBox, here: () => { hide(); }, get active() { return !!(mk || boxHooks || pickedSite); } };
 })();
 let toolTail = false;   // a click just finished a measurement or profile: the rest of a double-click must not reach the map
 map.on('click', e => {
@@ -424,9 +573,35 @@ map.on('click', e => {
     MEAS2D.onMapClick(e.latlng); toolTail = !MEAS2D.armed;
     return;
   }
-  PIN.place(e.latlng);
+  if (MAP_TOOL.isOpen3D) PIN.place(e.latlng);
+  else if (PIN.active) PIN.hide();
 });
-map.on('contextmenu', () => SHAPES.menu());                // a right-click ends the line or area
+map.on('contextmenu', e => {
+  if (SHAPES.menu() || MAKER.on || !document.body.classList.contains('bigmap')) return;
+  const ev = e.originalEvent;
+  if (ev) ev.preventDefault();
+  const ll0 = e.latlng;
+  const items = [
+    { t: 'Open here in 3D', go: () => PIN.openAt(ll0) },
+    { t: 'Drop 3D area pin here', go: () => PIN.place(ll0) },
+  ];
+  if (typeof LMAP !== 'undefined' && LMAP.on) {
+    items.push({ hr: 1 });
+    if (typeof MEAS2D !== 'undefined') items.push({ t: 'Measure from here', go: () => { MAP_TOOL.set('pan', true); if (!MEAS2D.armed) MEAS2D.toggle(); MEAS2D.onMapClick(ll0); } });
+    if (typeof PROF2D !== 'undefined') items.push({ t: 'Elevation profile from here', go: () => { MAP_TOOL.set('pan', true); if (!PROF2D.armed) PROF2D.toggle(); PROF2D.onMapClick(ll0); } });
+  }
+  if (!document.body.classList.contains('mp')) {
+    items.push({ hr: 1 }, { t: 'Identify here', go: () => identifyOnMap(ll0) });
+  }
+  items.push({ hr: 1 }, {
+    t: 'Copy coordinates',
+    go: () => {
+      const txt = `${ll0.lat.toFixed(6)}, ${ll0.lng.toFixed(6)}`;
+      navigator.clipboard?.writeText(txt).then(() => toast('Copied ' + txt, 1600), () => toast(txt, 2400));
+    },
+  });
+  LAYERS.menu(items, { left: ev ? ev.clientX : innerWidth / 2, top: ev ? ev.clientY : innerHeight / 2 });
+});
 $('radius').onchange = () => { PIN.refresh(); try { localStorage.setItem('sw.radius', $('radius').value); } catch (e) { } };
 try { const r0 = localStorage.getItem('sw.radius'); if (r0 && [...$('radius').options].some(o => o.value === r0)) $('radius').value = r0; } catch (e) { }
 
@@ -553,6 +728,6 @@ $('loadHere').onclick = () => {
 export function set_toggleBig(v) { return toggleBig = v; }
 
 export {
-  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, lightOnMap, styleSetOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, toggleBig,
+  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, lightOnMap, styleSetOnMap, refreshSiteLabelsOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, MAP_TOOL, siteLabelsActive, setSiteLabelsOn, toggleBig,
   updateCamMarker, parseGo, flyToLL
 };

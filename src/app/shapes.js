@@ -1,6 +1,6 @@
 import 'sw/sync';   // keeps the start-up order: this file runs right after sync.js
 import { $, PHONE, T, toast, busy, tick } from 'sw/core';
-import { map, toggleBig, PIN } from 'sw/map';
+import { map, toggleBig, PIN, MAP_TOOL } from 'sw/map';
 import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
 import { AB_INFRA, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
@@ -8,7 +8,7 @@ import { ATTR } from 'sw/attr';
 import { EPOCHS } from 'sw/tiles';
 import { PACK } from 'sw/package';
 import { MAKER } from 'sw/mapmaker';
-import { unpackGeom } from '../site-geom.js?v=4';
+import { unpackGeom } from '../site-geom.js?v=5';
 
 // ======================================================================
 //  SHAPES: draw points, lines and areas on the 2D map, and split, combine or crop the ones there are. The Draw button
@@ -42,6 +42,7 @@ const SHAPES = (() => {
   // ---- the bar ----
   const others = () => AB_INFRA.identifyArmed || MEAS2D.armed || PROF2D.armed || BOX2D.busy;
   function quiet() {                                           // one tool at a time
+    MAP_TOOL.set('pan', true);
     if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false);
     for (const t of [MEAS2D, PROF2D, ZBOX, BOX2D]) if (t.armed || t.open || t.hasBox) t.cancel();
     SITES_UI.cancelModes(); PIN.hide();
@@ -55,6 +56,7 @@ const SHAPES = (() => {
   function arm(t) {
     tool = t; pts = []; cursor = null; if (t !== 'crop') crop = null;
     pane.classList.toggle('shDraw', !!t); map.removeLayer(draft); draft.clearLayers();
+    if (map.doubleClickZoom) { if (t) map.doubleClickZoom.disable(); else if (!MAP_TOOL.isOpen3D) map.doubleClickZoom.enable(); }
     if (t) { quiet(); if (SITES_UI.editing) SITES_UI.closeEditor(); draft.addTo(map); for (const l of [fill, path, next]) { l.setLatLngs([]); draft.addLayer(l); } }
     paint();
   }

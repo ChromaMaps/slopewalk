@@ -25,9 +25,11 @@ export function createStream(ctx) {
   const sel = $('streamMode'), note = $('streamNote');
   if (sel) sel.value = enabled ? '1' : '0';
 
-  const chunks = new Map(), workerKeys = new Set();
-  const workerMB = mb => (mb > 0 ? Math.max(64, Math.round(mb * 0.5)) : 0);
-  let worker = null, epoch = 0, jobSeq = 0, inflight = null, rev = 0, covTimer = 0;
+  const POOL_N = PHONE ? 1 : 2;
+  const chunks = new Map(), workerKeys = Array.from({ length: POOL_N }, () => new Set());
+  const workerMB = mb => (mb > 0 ? Math.max(64, Math.round(mb * 0.5 / POOL_N)) : 0);
+  const workers = new Array(POOL_N).fill(null), inflight = new Array(POOL_N).fill(null);
+  let epoch = 0, jobSeq = 0, rev = 0, covTimer = 0;
   let S = 250, cell = 0.5, step = 2, coarseStep = 4, farStep = 10, gridR = PHONE ? 1 : 3;
   let gZmin = 0, gZmax = 100, readyCount = 0, fading = false;
   let lastE = NaN, lastN = NaN, velE = 0, velN = 0, lastScan = 0, lastIx = NaN, lastIy = NaN, nudgeAt = -1e9;
@@ -50,22 +52,28 @@ export function createStream(ctx) {
     else note.classList.add('hidden');
   }
 
-  function ensureWorker() {
-    if (worker) return worker;
-    workerKeys.clear();
-    worker = new Worker(new URL('./stream-worker.js?geometry=7', import.meta.url));
-    worker.postMessage({ op: 'budget', mb: workerMB(Math.round(TILECACHE.budget / 2 ** 20)) });
-    const owner = worker;
-    worker.onmessage = e => { if (worker === owner) onWorkerMsg(e.data); };
-    worker.onerror = err => {
-      if (owner !== worker) return;
+  function ensureWorker(wi = 0) {
+    if (workers[wi]) return workers[wi];
+    workerKeys[wi].clear();
+    const w = new Worker(new URL('./stream-worker.js?geometry=8', import.meta.url));
+    workers[wi] = w;
+    w.postMessage({ op: 'budget', mb: workerMB(Math.round(TILECACHE.budget / 2 ** 20)) });
+    w.onmessage = e => { if (workers[wi] === w) onWorkerMsg(wi, e.data); };
+    w.onerror = err => {
+      if (workers[wi] !== w) return;
       console.warn('stream worker error', err);
-      killWorker();
-      const job = inflight; inflight = null;
+      killWorker(wi);
+      const job = inflight[wi]; inflight[wi] = null;
       if (job && chunks.get(job.key) === job.chunk) failChunk(job.chunk);
       pump();
     };
-    return worker;
+    return w;
+  }
+  function postAllWorkers(msg) {
+    for (let i = 0; i < POOL_N; i++) if (workers[i]) workers[i].postMessage(msg);
+  }
+  function clearWorkerKeys() {
+    for (let i = 0; i < POOL_N; i++) workerKeys[i].clear();
   }
 
   function pickCellAndStep() {
@@ -142,7 +150,7 @@ export function createStream(ctx) {
   function clearChunks(keepMeshVisible = true) {
     epoch++;
     downloads = 0;
-    inflight = null;
+    inflight.fill(null);
     clearTimeout(covTimer);
     clearTimeout(statsTimer); statsTimer = 0;
     clearTimeout(elevTimer); elevTimer = 0;
@@ -182,9 +190,12 @@ export function createStream(ctx) {
     if (perim > 0) {
       let sv = baseV;
       const copyEdge = indices => { for (let t = 0; t < indices.length; t++) { const src = indices[t], dst = sv++; uv[dst * 2] = uv[src * 2]; uv[dst * 2 + 1] = uv[src * 2 + 1]; } };
+      // Match stream-worker.js outward skirt edge order (top reversed, rgt reversed)
       const top = [], bot = [], lft = [], rgt = [];
-      for (let i = 0; i < ch.vx; i++) { top.push(i); bot.push((ch.vy - 1) * ch.vx + i); }
-      for (let j = 0; j < ch.vy; j++) { lft.push(j * ch.vx); rgt.push(j * ch.vx + (ch.vx - 1)); }
+      for (let i = ch.vx - 1; i >= 0; i--) top.push(i);
+      for (let i = 0; i < ch.vx; i++) bot.push((ch.vy - 1) * ch.vx + i);
+      for (let j = 0; j < ch.vy; j++) lft.push(j * ch.vx);
+      for (let j = ch.vy - 1; j >= 0; j--) rgt.push(j * ch.vx + (ch.vx - 1));
       copyEdge(top); copyEdge(bot); copyEdge(lft); copyEdge(rgt);
     }
     return uv;
@@ -360,9 +371,30 @@ export function createStream(ctx) {
     const k = $('colour').value;
     return [k === 'img' ? 'hill' : k, SUN.az, SUN.alt, SUN.multi, k === 'curv' ? $('curvScale').value : ''].join('/');
   }
-  function onWorkerMsg(d) {
-    if (!inflight || inflight.id !== d.id) return;
-    const job = inflight; inflight = null;
+  function syncBaseMeshVisibility() {
+    const mesh = getMesh();
+    if (!mesh) return;
+    const f = focusEN();
+    if (!f) return;
+    const curIx = Math.floor(f[0] / S), curIy = Math.floor(f[1] / S);
+    const cur = chunks.get(`${curIx},${curIy}`);
+    let innerReady = !!(cur && cur.state === 'ready' && cur.opacity >= 0.99);
+    if (innerReady) {
+      for (let dy = -1; dy <= 1 && innerReady; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const c = chunks.get(`${curIx + dx},${curIy + dy}`);
+          if (c && c.state !== 'ready' && c.state !== 'empty') { innerReady = false; break; }
+        }
+      }
+    }
+    if (innerReady && mesh.visible) { mesh.visible = false; kick(); }
+    else if (!innerReady && !mesh.visible && readyCount === 0) { mesh.visible = true; kick(); }
+  }
+
+  function onWorkerMsg(wi, d) {
+    const job = inflight[wi];
+    if (!job || job.id !== d.id) return;
+    inflight[wi] = null;
     if (job.epoch !== epoch || !streaming()) { pump(); return; }
     const ch = chunks.get(d.key);
     if (!ch || ch !== job.chunk || ch.epoch !== epoch) { pump(); return; }
@@ -371,6 +403,7 @@ export function createStream(ctx) {
       if (d.error || job.isPub) failChunk(ch);
       else if (ch.mesh) ch.lodPending = false;
       else ch.state = ch.refill ? 'queued' : 'empty';   // nothing in the folder here, but public heights have arrived
+      syncBaseMeshVisibility();
       pump(); return;
     }
     clearTimeout(ch.retry); ch.failures = 0;
@@ -416,8 +449,8 @@ export function createStream(ctx) {
     tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     tex.needsUpdate = true;
 
-    // 100% opaque chunks (zero transparency sorting glitches); distant horizon chunks gently settle up out of atmospheric fog
-    const mat = SNOWMAT(new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide }));
+    // 100% opaque chunks with outward-facing skirts (FrontSide backface culling); distant chunks gently settle up out of fog
+    const mat = SNOWMAT(new THREE.MeshLambertMaterial({ map: tex, side: THREE.FrontSide }));
     const m = new THREE.Mesh(g, mat);
     const isFar = !old && (d.lod || 0) >= 1;
     const settleStart = isFar ? 1 : 0;
@@ -453,6 +486,7 @@ export function createStream(ctx) {
     if ($('colour').value === 'img') loadChunkImagery(ch);
     scheduleOverlaySync();
     scheduleStats();
+    syncBaseMeshVisibility();
     kick();
     pump();
   }
@@ -525,50 +559,14 @@ export function createStream(ctx) {
     const key = `pub|${getWORK_EPSG()}|${ch.key}|${cell}`;
     return { cached: true, cacheKey: key, baseKey: key, w: pub.w, h: pub.h, x0: pub.x0, x1: pub.x1, y0: pub.y0, y1: pub.y1, rx: pub.rx, ry: pub.ry, nd: null, data: pub.data };
   }
-  async function pump() {
-    if (inflight || !streaming()) return;
-    const f = focusEN(); if (!f) return;
-    const [E, N] = f, curIx = Math.floor(E / S), curIy = Math.floor(N / S);
-    let best = null, bestScore = Infinity, isUpgrade = false;
-    for (const ch of chunks.values()) {
-      const wantLoad = ch.state === 'queued' && (!ch.pub || ch.public);
-      const wantFill = ch.state === 'ready' && ch.refill;
-      const wantUp = !wantFill && ch.state === 'ready' && ch.lodPending;
-      if (!wantLoad && !wantUp && !wantFill) continue;
-      const cheb = Math.max(Math.abs(ch.ix - curIx), Math.abs(ch.iy - curIy));
-      if (wantUp && ch.lod <= (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2)) {
-        ch.lodPending = false;
-        continue;
-      }
-      const sc = cheb === 0 && wantLoad ? -1e9 : score(ch, f, !wantUp) + (wantUp ? 4000 : 0);
-      if (sc < bestScore) { bestScore = sc; best = ch; isUpgrade = wantUp; }
-    }
-    if (!best) return;
-    const cheb = Math.max(Math.abs(best.ix - curIx), Math.abs(best.iy - curIy));
-    const jobLod = isUpgrade ? (cheb <= 1 ? 0 : 1) : (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2);
-    const jobStep = jobLod === 0 ? step : jobLod === 1 ? coarseStep : farStep;
-    const x0 = best.ix * S, y0 = best.iy * S;
-    const padWin = [x0 - cell * 2, y0 - cell * 2, x0 + S + cell * 2, y0 + S + cell * 2];
-    const T0 = getT();
-    const isPub = !!best.pub;
-    const hitTiles = isPub || isUpgrade ? [] : tilesIn(...padWin);
-    if (!isPub && !isUpgrade && !hitTiles.length) { best.state = 'empty'; pump(); return; }
-    if (hitTiles.length && loadPublicChunk && !best.edgeSeen) {
-      best.edgeSeen = true;
-      if (hasGap(x0, y0, hitTiles)) { best.net = 'want'; fetchPublic(); }
-    }
-    const pub = best.public;
-    if (!isUpgrade) best.refill = false;
-    if (!isUpgrade && !best.mesh) best.state = 'loading';
-
-    const jobEpoch = epoch, jobId = ++jobSeq;
-    inflight = { id: jobId, key: best.key, chunk: best, isPub, epoch: jobEpoch };
+  async function dispatchChunkJob(wi, job, best, isUpgrade, jobLod, jobStep, x0, y0, hitTiles) {
+    const jobEpoch = job.epoch, jobId = job.id, T0 = getT(), isPub = job.isPub, pub = best.public;
     try {
       if (isUpgrade) {
         // Clone, never transfer, the live grids. Walking and picking need them during the build.
-        ensureWorker().postMessage({
-          op:'chunk', id:jobId, key:best.key, x0,y0, size:S, cell, step:jobStep, lod:jobLod,
-          z0:T0.z0, reuse:{H:best.H,GX:best.GX,GY:best.GY}
+        ensureWorker(wi).postMessage({
+          op: 'chunk', id: jobId, key: best.key, x0, y0, size: S, cell, step: jobStep, lod: jobLod,
+          z0: T0.z0, reuse: { H: best.H, GX: best.GX, GY: best.GY },
         });
         return;
       }
@@ -580,27 +578,27 @@ export function createStream(ctx) {
         if (pub) tileSpecs.push(pubSpec(best, pub));
         // Overlap independent file reads, preserving mosaic order.
         for (let i = 0; i < hitTiles.length; i += 6) {
-          const batch = hitTiles.slice(i, i+6);
+          const batch = hitTiles.slice(i, i + 6);
           const files = await Promise.all(batch.map(e => e.getFile()));
-          if (jobEpoch !== epoch || !streaming()) { if (inflight && inflight.id === jobId) inflight = null; return; }
-          if (chunks.get(best.key) !== best) { inflight = null; pump(); return; }
+          if (jobEpoch !== epoch || !streaming()) { if (inflight[wi] && inflight[wi].id === jobId) inflight[wi] = null; return; }
+          if (chunks.get(best.key) !== best) { if (inflight[wi] && inflight[wi].id === jobId) inflight[wi] = null; pump(); return; }
           for (let j = 0; j < batch.length; j++) {
             const e = batch[j], file = files[j];
             const baseKey = `${e.path || e.name}|${file.size}|${file.lastModified}`;
             const hit = TILECACHE.findTile(baseKey, cell);
             if (hit) {
               const wKey = baseKey + '|c' + hit.rx;
-              if (workerKeys.has(wKey)) tileSpecs.push({ cached: false, cacheKey: wKey, baseKey, name: e.name, file });
-              else { workerKeys.add(wKey); tileSpecs.push({ cached: true, cacheKey: wKey, baseKey, w: hit.w, h: hit.h, x0: hit.x0, x1: hit.x1, y0: hit.y0, y1: hit.y1, rx: hit.rx, ry: hit.ry, nd: hit.nd, data: hit.data }); }
+              if (workerKeys[wi].has(wKey)) tileSpecs.push({ cached: false, cacheKey: wKey, baseKey, name: e.name, file });
+              else { workerKeys[wi].add(wKey); tileSpecs.push({ cached: true, cacheKey: wKey, baseKey, w: hit.w, h: hit.h, x0: hit.x0, x1: hit.x1, y0: hit.y0, y1: hit.y1, rx: hit.rx, ry: hit.ry, nd: hit.nd, data: hit.data }); }
             } else tileSpecs.push({ cached: false, cacheKey: baseKey + '|0', baseKey, name: e.name, file });
           }
         }
       }
       const T = getT();
-      const w = ensureWorker();
+      const w = ensureWorker(wi);
       const kind = $('colour').value;
       const curvLim = (T && T.curv && T.curv[+$('curvScale').value]?.lim) || 5;
-      inflight.style = paintStyle(); inflight.elevKey = elevKey(); inflight.curvScale = +$('curvScale').value;
+      job.style = paintStyle(); job.elevKey = elevKey(); job.curvScale = +$('curvScale').value;
       w.postMessage({
         op: 'chunk', id: jobId, key: best.key, ix: best.ix, iy: best.iy, x0, y0, size: S, cell, step: jobStep, lod: jobLod,
         z0: T.z0, zmin: gZmin, zmax: gZmax, kind, sun: { az: SUN.az, alt: SUN.alt, multi: SUN.multi },
@@ -608,9 +606,64 @@ export function createStream(ctx) {
       });
     } catch (err) {
       console.warn('stream prepare', err);
-      if (inflight && inflight.id === jobId) inflight = null;
+      if (inflight[wi] && inflight[wi].id === jobId) inflight[wi] = null;
       if (chunks.get(best.key) === best) failChunk(best);
       pump();
+    }
+  }
+
+  function pump() {
+    if (!streaming()) return;
+    const free = [];
+    for (let i = 0; i < POOL_N; i++) if (!inflight[i]) free.push(i);
+    if (!free.length) return;
+    const f = focusEN(); if (!f) return;
+    const [E, N] = f, curIx = Math.floor(E / S), curIy = Math.floor(N / S);
+
+    while (free.length && streaming()) {
+      let best = null, bestScore = Infinity, isUpgrade = false;
+      for (const ch of chunks.values()) {
+        if (inflight.some(j => j && j.chunk === ch)) continue;
+        const wantLoad = ch.state === 'queued' && (!ch.pub || ch.public);
+        const wantFill = ch.state === 'ready' && ch.refill;
+        const wantUp = !wantFill && ch.state === 'ready' && ch.lodPending;
+        if (!wantLoad && !wantUp && !wantFill) continue;
+        const cheb = Math.max(Math.abs(ch.ix - curIx), Math.abs(ch.iy - curIy));
+        if (wantUp && ch.lod <= (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2)) {
+          ch.lodPending = false;
+          continue;
+        }
+        const sc = cheb === 0 && wantLoad ? -1e9 : score(ch, f, !wantUp) + (wantUp ? 4000 : 0);
+        if (sc < bestScore) { bestScore = sc; best = ch; isUpgrade = wantUp; }
+      }
+      if (!best) return;
+      const cheb = Math.max(Math.abs(best.ix - curIx), Math.abs(best.iy - curIy));
+      const jobLod = isUpgrade ? (cheb <= 1 ? 0 : 1) : (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2);
+      const jobStep = jobLod === 0 ? step : jobLod === 1 ? coarseStep : farStep;
+      const x0 = best.ix * S, y0 = best.iy * S;
+      const padWin = [x0 - cell * 2, y0 - cell * 2, x0 + S + cell * 2, y0 + S + cell * 2];
+      const isPub = !!best.pub;
+      const hitTiles = isPub || isUpgrade ? [] : tilesIn(...padWin);
+      if (!isPub && !isUpgrade && !hitTiles.length) {
+        best.state = 'empty';
+        syncBaseMeshVisibility();
+        continue;
+      }
+      if (hitTiles.length && loadPublicChunk && !best.edgeSeen) {
+        best.edgeSeen = true;
+        if (hasGap(x0, y0, hitTiles)) { best.net = 'want'; fetchPublic(); }
+      }
+      if (!isUpgrade) best.refill = false;
+      if (!isUpgrade && !best.mesh) best.state = 'loading';
+
+      // Spatial 1 km affinity keeps adjacent chunks over the same GeoTIFF hitting the same worker's cache
+      const pref = POOL_N > 1 ? ((Math.floor(best.ix / 4) + Math.floor(best.iy / 4)) & 1) : 0;
+      const wi = free.includes(pref) ? pref : free[0];
+      free.splice(free.indexOf(wi), 1);
+
+      const job = { id: ++jobSeq, key: best.key, chunk: best, isPub, epoch };
+      inflight[wi] = job;
+      dispatchChunkJob(wi, job, best, isUpgrade, jobLod, jobStep, x0, y0, hitTiles);
     }
   }
 
@@ -650,13 +703,7 @@ export function createStream(ctx) {
       }
     }
     if (changed && extent) coverageChanged();
-    const mesh = getMesh();
-    if (mesh) {
-      const cur = chunks.get(`${curIx},${curIy}`);
-      const readyHere = cur && cur.state === 'ready' && cur.opacity >= 0.99;
-      if (readyHere && mesh.visible) { mesh.visible = false; kick(); }
-      else if (!readyHere && !mesh.visible && readyCount === 0) { mesh.visible = true; kick(); }
-    }
+    syncBaseMeshVisibility();
     if (changed || force) { fetchPublic(); pump(); if (changed) { scheduleOverlaySync(); renderInfo(); } }
   }
 
@@ -732,8 +779,8 @@ export function createStream(ctx) {
         wasLocked = true;
         const hadChunks = readyCount > 0;
         clearChunks(true);
-        workerKeys.clear();
-        if (worker) worker.postMessage({ op: 'clear' });
+        clearWorkerKeys();
+        postAllWorkers({ op: 'clear' });
         if (announce) toast(`Streaming paused for ${r} (fixed area)`, 2400);
         if (hadChunks) ensureFixedAreaCentered();
       }
@@ -765,9 +812,17 @@ export function createStream(ctx) {
     renderInfo();
   }
 
-  function killWorker() {
-    workerKeys.clear();
-    if (worker) { worker.terminate(); worker = null; }
+  function killWorker(wi) {
+    if (wi != null) {
+      workerKeys[wi].clear();
+      if (workers[wi]) { workers[wi].terminate(); workers[wi] = null; }
+      return;
+    }
+    for (let i = 0; i < POOL_N; i++) {
+      workerKeys[i].clear();
+      if (workers[i]) { workers[i].terminate(); workers[i] = null; }
+      inflight[i] = null;
+    }
   }
   function setEnabled(v) {
     enabled = !!v;
@@ -893,8 +948,8 @@ export function createStream(ctx) {
     onDetail() { if (streaming()) onTerrainLoaded(); },
     onVex() { group.scale.y = getVex(); },
     onMPChange() { syncLock(false); },
-    syncCacheBudget(mb) { if (worker) worker.postMessage({ op: 'budget', mb: workerMB(mb) }); },
-    clearCache() { clearChunks(true); workerKeys.clear(); if (worker) worker.postMessage({ op: 'clear' }); },
+    syncCacheBudget(mb) { postAllWorkers({ op: 'budget', mb: workerMB(mb) }); },
+    clearCache() { clearChunks(true); clearWorkerKeys(); postAllWorkers({ op: 'clear' }); },
     nudge(E, N) {
       scanGrid(true);
       const t = performance.now();

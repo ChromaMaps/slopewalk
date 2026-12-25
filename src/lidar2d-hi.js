@@ -40,6 +40,7 @@ export function createLidar2DHi(ctx) {
     if (!rec) return;
     if (rec.cv) { rec.cv.width = 0; rec.cv.height = 0; rec.cv = null; }
     if (rec.slopeCv) { rec.slopeCv.width = 0; rec.slopeCv.height = 0; rec.slopeCv = null; }
+    if (rec.elevCv) { rec.elevCv.width = 0; rec.elevCv.height = 0; rec.elevCv = null; }
     rec.q = null; rec.d = null;
   }
 
@@ -169,32 +170,39 @@ export function createLidar2DHi(ctx) {
       tier, isNative, sw, sh, cx, cy, nd: packed.q ? NaN : nd,
       q: packed.q, d: packed.d, z0: packed.z0,
       x0: tile.x0, y0: tile.y0, x1: tile.x1, y1: tile.y1,
-      cv: null, sunKey: '', slopeCv: null, slopeSunKey: '',
+      cv: null, sunKey: '', slopeCv: null, slopeSunKey: '', elevCv: null, elevKey: '',
     };
     putCache(tier, tile, rec);
     return rec;
   }
 
-  async function shadeRec(rec, wantSlope) {
+  const normMode = m => m === true ? 'slope' : m === false ? 'hill' : (m === 'slope' || m === 'elev' ? m : 'hill');
+
+  async function shadeRec(rec, mode, zRange) {
     if (!rec || (!rec.q && !rec.d)) return null;
+    const m = normMode(mode);
     const sk = MAP2D.sunKey ? MAP2D.sunKey() : '';
-    if (wantSlope) {
+    const ek = m === 'elev' ? `${sk}|${zRange ? zRange[0] : 0}|${zRange ? zRange[1] : 1000}` : sk;
+    if (m === 'slope') {
       if (rec.slopeCv && rec.slopeCv.width === rec.sw && rec.slopeSunKey === sk) return rec.slopeCv;
+    } else if (m === 'elev') {
+      if (rec.elevCv && rec.elevCv.width === rec.sw && rec.elevKey === ek) return rec.elevCv;
     } else {
       if (rec.cv && rec.cv.width === rec.sw && rec.sunKey === sk) return rec.cv;
     }
     const { arr, owned } = unpackHeights(rec);
     if (!arr) return null;
     const buf = MAP2D.shadeInWorker
-      ? await MAP2D.shadeInWorker({ mode: wantSlope ? 'slope' : 'hill', d: arr, sw: rec.sw, sh: rec.sh, cx: rec.cx, cy: rec.cy, nd: rec.nd }, owned)
+      ? await MAP2D.shadeInWorker({ mode: m, d: arr, sw: rec.sw, sh: rec.sh, cx: rec.cx, cy: rec.cy, nd: rec.nd, zRange }, owned)
       : null;
     if (!rec.q && !rec.d) return null; // evicted while shading
     if (!buf) return null;
-    const prev = wantSlope ? rec.slopeCv : rec.cv;
+    const prev = m === 'slope' ? rec.slopeCv : m === 'elev' ? rec.elevCv : rec.cv;
     const cv = prev && prev.width === rec.sw && prev.height === rec.sh ? prev : document.createElement('canvas');
     if (cv.width !== rec.sw || cv.height !== rec.sh) { cv.width = rec.sw; cv.height = rec.sh; }
     cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(buf), rec.sw, rec.sh), 0, 0);
-    if (wantSlope) { rec.slopeCv = cv; rec.slopeSunKey = sk; }
+    if (m === 'slope') { rec.slopeCv = cv; rec.slopeSunKey = sk; }
+    else if (m === 'elev') { rec.elevCv = cv; rec.elevKey = ek; }
     else { rec.cv = cv; rec.sunKey = sk; }
     return cv;
   }
@@ -208,42 +216,59 @@ export function createLidar2DHi(ctx) {
     return null;
   }
 
-  async function ensureTile(tile, tier, wantSlope) {
+  async function ensureTile(tile, tier, mode, zRange) {
     syncIndex();
     if (!tier || !TIERS[tier]) return null;
     const hit = findSatisfying(tile, tier);
     if (hit) {
       caches[hit.t].delete(tile); caches[hit.t].set(tile, hit.rec);
-      return await shadeRec(hit.rec, wantSlope);
+      return await shadeRec(hit.rec, mode, zRange);
     }
     if (inflight[tier].has(tile)) {
       const rec = await inflight[tier].get(tile);
-      return rec ? await shadeRec(rec, wantSlope) : null;
+      return rec ? await shadeRec(rec, mode, zRange) : null;
     }
     const p = decodeTile(tile, tier).finally(() => inflight[tier].delete(tile));
     inflight[tier].set(tile, p);
     const rec = await p;
-    return rec ? await shadeRec(rec, wantSlope) : null;
+    return rec ? await shadeRec(rec, mode, zRange) : null;
   }
 
-  function needsWork(tile, tier, wantSlope) {
+  function needsWork(tile, tier, mode, zRange) {
     syncIndex();
     if (!tier || !TIERS[tier]) return false;
     const hit = findSatisfying(tile, tier);
     if (!hit) return true;
-    const rec = hit.rec;
+    const rec = hit.rec, m = normMode(mode);
     const sk = MAP2D.sunKey ? MAP2D.sunKey() : '';
-    if (wantSlope) return !(rec.slopeCv && rec.slopeCv.width > 0 && rec.slopeSunKey === sk);
+    if (m === 'slope') return !(rec.slopeCv && rec.slopeCv.width > 0 && rec.slopeSunKey === sk);
+    if (m === 'elev') {
+      const ek = `${sk}|${zRange ? zRange[0] : 0}|${zRange ? zRange[1] : 1000}`;
+      return !(rec.elevCv && rec.elevCv.width > 0 && rec.elevKey === ek);
+    }
     return !(rec.cv && rec.cv.width > 0 && rec.sunKey === sk);
   }
 
-  function getCanvas(tile, wantSlope) {
+  function getCanvas(tile, mode, zRange) {
+    const m = normMode(mode);
+    const ek = m === 'elev' && zRange ? `${MAP2D.sunKey ? MAP2D.sunKey() : ''}|${zRange[0]}|${zRange[1]}` : '';
     // Prefer sharpest ready cached canvas (tier 3 -> tier 2 -> tier 1 -> null for overview fallback)
     for (const t of TIER_DESC) {
       const rec = caches[t].get(tile);
       if (!rec) continue;
-      const cv = wantSlope ? rec.slopeCv : rec.cv;
+      if (m === 'elev' && ek && rec.elevKey !== ek) continue;
+      const cv = m === 'slope' ? rec.slopeCv : m === 'elev' ? rec.elevCv : rec.cv;
       if (cv && cv.width > 0) return cv;
+    }
+    return null;
+  }
+
+  function getHeights(tile) {
+    for (const t of TIER_DESC) {
+      const rec = caches[t].get(tile);
+      if (!rec || (!rec.q && !rec.d)) continue;
+      const { arr } = unpackHeights(rec);
+      return { d: arr, sw: rec.sw, sh: rec.sh, nd: rec.nd, tier: t, x0: rec.x0, y0: rec.y0, x1: rec.x1, y1: rec.y1 };
     }
     return null;
   }
@@ -293,5 +318,5 @@ export function createLidar2DHi(ctx) {
 
   addEventListener('pagehide', e => { if (!e.persisted) clear(); });
 
-  return { tierForMpp, tierForZoom, capForTier, labelForTier, ensureTile, needsWork, getCanvas, sampleAt, clear, syncIndex };
+  return { tierForMpp, tierForZoom, capForTier, labelForTier, ensureTile, needsWork, getCanvas, getHeights, sampleAt, clear, syncIndex };
 }

@@ -85,6 +85,23 @@ function defineEPSG(code) {
   return true;
 }
 const zoneOf = code => { const d = proj4.defs('EPSG:' + code); return d && d.projName === 'utm' ? d.zone : null; };
+function crsSig(code) {
+  code = +code;
+  if (!Number.isInteger(code) || code <= 0 || !defineEPSG(code)) return null;
+  const d = proj4.defs('EPSG:' + code);
+  if (!d) return null;
+  return [
+    d.projName || '', d.zone || '', d.utmSouth ? 'S' : 'N', d.datumCode || '',
+    d.a || '', d.rf || d.b || '', d.k0 ?? '', d.x0 ?? '', d.y0 ?? '', d.long0 ?? '', d.lat0 ?? '',
+    (d.datum_params || []).map(Number).join(','),
+  ].join('|');
+}
+function sameCrs(a, b) {
+  if (a == null || b == null) return false;
+  if (String(a) === String(b)) return true;
+  const sa = crsSig(a), sb = crsSig(b);
+  return !!sa && sa === sb;
+}
 defineEPSG(DEFAULT_EPSG);
 let WORK_EPSG = DEFAULT_EPSG;
 let toLL = proj4('EPSG:' + DEFAULT_EPSG, 'EPSG:4326');
@@ -271,6 +288,6 @@ export function set_vex(v) { return vex = v; }
 
 export {
   CTRL, $, Q, PHONE, TOUCH, TILE_CONCURRENCY, PERF, MAX_TILES, MAX_AREA_TILES, MAX_GRID, AUTO_VERTS, EYE, JUMP_V, swimming,
-  JUMP, CSRS, defineEPSG, zoneOf, WORK_EPSG, toLL, isBusy, busy, tick, toast, esc, kv, renderer, labels, scene, DARK_BG,
+  JUMP, CSRS, defineEPSG, zoneOf, sameCrs, WORK_EPSG, toLL, isBusy, busy, tick, toast, esc, kv, renderer, labels, scene, DARK_BG,
   SKY, camera, hemi, sun, overlay, orbit, plc, vw, vh, resize, queueResize, dirty, lastDraw, kick, T, mesh, mode, vex
 };

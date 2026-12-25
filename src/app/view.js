@@ -28,7 +28,7 @@ import { HEADTRACK, MIRRORS, SLING, RADIO } from 'sw/start';
 // ======================================================================
 if ($('hideSide')) $('hideSide').onclick = () => { document.body.classList.add('noside'); $('showSide')?.classList.remove('hidden'); resize(); };
 if ($('showSide')) $('showSide').onclick = () => { document.body.classList.remove('noside'); $('showSide')?.classList.add('hidden'); resize(); };
-$('curvScale').onchange = () => { if (mesh && $('colour').value === 'curv') { busy('Computing curvature…'); setTimeout(() => { applyColour('curv'); if (typeof STREAM !== 'undefined') STREAM.recolorAll(); busy(null); }, 0); } };
+$('curvScale').onchange = async () => { if (mesh && $('colour').value === 'curv') { busy('Computing curvature…'); try { await applyColour('curv'); if (typeof STREAM !== 'undefined') STREAM.recolorAll(); } finally { busy(null); } } };
 // Top bar: View + Colour always; Sun sits in the bar for Hillshade, otherwise inside ⚙ (it still shades the other colour modes)
 function placeSun() {
   if (PHONE) { $('sunSlot').appendChild($('sunGrp')); return; }
@@ -43,14 +43,14 @@ $('gearBtn').onclick = e => { e.stopPropagation(); e.currentTarget.blur(); toggl
 $('gearBtn').parentElement.addEventListener('pointerdown', e => e.stopPropagation());   // button + panel
 addEventListener('pointerdown', () => { if (!$('more').classList.contains('hidden')) toggleMore(false); });
 placeSun();
-$('colour').onchange = () => {
+$('colour').onchange = async () => {
   readoutStale = true;
   $('curvScale').classList.toggle('hidden', $('colour').value !== 'curv');
   placeSun();
   if (!T) { renderLegend($('colour').value); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); return; }
   const k = $('colour').value;
   if (k === 'img') return applyColour(k);
-  busy('Recolouring…'); setTimeout(() => { applyColour(k); busy(null); }, 0);
+  busy('Recolouring…'); try { await applyColour(k); } finally { busy(null); }
 };
 // Sun: sliders update live (debounced); 3D light follows so imagery mode shades the same way
 function syncSunLight() {

@@ -5,7 +5,7 @@ import { ensure3DMesh } from 'sw/load-terrain';
 import { SUN, renderLegend } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
 import { SITES, siteHidden, siteColor } from 'sw/sites-3d';
-import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, toggleBig, set_toggleBig, updateCamMarker, flushSitesOnMap, mapPad, mapPadEnd } from 'sw/map';
+import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, MAP_TOOL, siteLabelsActive, setSiteLabelsOn, toggleBig, set_toggleBig, updateCamMarker, flushSitesOnMap, mapPad, mapPadEnd } from 'sw/map';
 import { set_placeSun, set_toggleMore, sunChanged, setMode, set_setMode } from 'sw/view';
 import { driveKind, truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -580,22 +580,75 @@ const LAYOUT = (() => {
   bM.onclick = e => { e.currentTarget.blur(); if (body.classList.contains('bigmap')) toggleBig(false); else openMap(); };
   const swHtml = '<button type="button" data-k="sat">Satellite</button><button type="button" data-k="lidar">LiDAR</button>';
   const sw1 = h('div', { class: 'mswitch', title: 'Satellite map or the LiDAR from above' }, swHtml); head.insertBefore(sw1, head.firstChild);
-  // Global Mapper-style map navigation tools (visible in both Satellite & 2D LiDAR): Zoom Box, Fit Full Extent, Previous View
-  const mapNav = h('div', { id: 'mapNav', title: 'Map zoom & view navigation' },
-    '<button type="button" class="nbtn" id="mapZBox" title="Drag a box to zoom in (Z · hold Shift to keep armed)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8L17 17M8.5 6v5M6 8.5h5"/></svg>Zoom</button>' +
+  // Global Mapper-style map navigation & pointer toolbar (visible in both Satellite & 2D LiDAR)
+  const mapNav = h('div', { id: 'mapNav', role: 'toolbar', 'aria-label': 'Map tools', title: 'Map pointer, zoom & view tools' },
+    '<button type="button" class="nbtn on" id="mapPan" aria-pressed="true" title="Pan map &amp; select sites (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5l10 6.5-4.6 1.2-2.2 4.3z"/></svg>Pan</button>' +
+    '<button type="button" class="nbtn pri3d" id="map3d" aria-pressed="false" title="Click anywhere to place a 3D area pin, or double-click to open in 3D (O)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M10 2.5L17 6.5v7L10 17.5 3 13.5v-7z M10 10.5L17 6.5 M10 10.5L3 6.5 M10 10.5v7"/></svg>Open 3D</button>' +
+    '<span class="nsep" aria-hidden="true"></span>' +
+    '<button type="button" class="nbtn" id="mapZBox" aria-pressed="false" title="Drag a box to zoom in (Z · hold Shift to keep armed)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M12.8 12.8L17 17M8.5 6v5M6 8.5h5"/></svg>Zoom</button>' +
     '<button type="button" class="nbtn" id="mapFit" title="Zoom to full LiDAR &amp; sites extent (Home)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><rect x="7" y="7" width="6" height="6" rx="1"/></svg>Fit</button>' +
     '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>' +
-    '<button type="button" class="nbtn" id="lidLbl" title="Show or hide place names">Labels</button>' +
-    '<button type="button" class="nbtn" id="mapId" title="Identify pipelines, watercourses &amp; KMZ features (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
+    '<button type="button" class="nbtn" id="lidLbl" aria-haspopup="menu" aria-expanded="false" title="Toggle place names &amp; always-on site labels">Labels ▾</button>' +
+    '<button type="button" class="nbtn" id="mapId" aria-pressed="false" title="Identify pipelines, watercourses &amp; KMZ features (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
   head.insertBefore(mapNav, sw1.nextSibling);
+  const lidLblPop = h('div', { id: 'lidLblPop', class: 'hidden', role: 'menu', 'aria-label': 'Map labels' },
+    '<label class="lchk"><input type="checkbox" id="lblPlaces"><span>Place names</span></label>' +
+    '<label class="lchk"><input type="checkbox" id="lblSites"><span>Site labels</span></label>' +
+    '<p class="lnote" id="lblNote">Configure label field per layer in Layers.</p>');
+  document.body.appendChild(lidLblPop);
+  function syncLblPop() {
+    const p = lidLblPop.querySelector('#lblPlaces'), s = lidLblPop.querySelector('#lblSites'), n = lidLblPop.querySelector('#lblNote');
+    if (p) p.checked = !!(typeof PUB_LIDAR !== 'undefined' && PUB_LIDAR.labels);
+    if (s) { s.checked = siteLabelsActive(); s.disabled = !SITES.length; }
+    if (n) n.textContent = SITES.length ? 'Pick a column per layer in Layers → Labels.' : 'Load sites (KMZ/CSV) to show site labels.';
+  }
+  function closeLblPop() {
+    if (lidLblPop.classList.contains('hidden')) return;
+    lidLblPop.classList.add('hidden');
+    mapNav.querySelector('#lidLbl')?.setAttribute('aria-expanded', 'false');
+  }
+  lidLblPop.querySelector('#lblPlaces').onchange = e => {
+    try { PUB_LIDAR.setLabels(e.target.checked); } catch (er) {}
+    sw();
+  };
+  lidLblPop.querySelector('#lblSites').onchange = e => {
+    setSiteLabelsOn(e.target.checked);
+    sw();
+  };
+  addEventListener('pointerdown', e => {
+    if (!lidLblPop.classList.contains('hidden') && !e.target.closest('#lidLblPop,#lidLbl')) closeLblPop();
+  });
+  MAP_TOOL.onChange(() => sw());
   mapNav.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return; b.blur();
-    if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { try { AB_INFRA.setIdentify(false); } catch (er) {} ZBOX.toggle(); sw(); }
-    else if (b.id === 'lidLbl') { try { PUB_LIDAR.setLabels(!PUB_LIDAR.labels); } catch (er) {} sw(); }
+    if (b.id === 'mapPan') {
+      MAP_TOOL.set('pan', true);
+      try { AB_INFRA.setIdentify(false); } catch (er) {}
+      if (typeof ZBOX !== 'undefined' && ZBOX.armed) ZBOX.cancel();
+      if (typeof PROF2D !== 'undefined' && PROF2D.armed) PROF2D.cancel();
+      if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) MEAS2D.cancel();
+      if (typeof CHG !== 'undefined' && CHG.armed) CHG.arm(false);
+      sw();
+    }
+    else if (b.id === 'map3d') { MAP_TOOL.set(MAP_TOOL.isOpen3D ? 'pan' : 'open3d'); sw(); }
+    else if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { MAP_TOOL.set('pan', true); try { AB_INFRA.setIdentify(false); } catch (er) {} ZBOX.toggle(); sw(); }
+    else if (b.id === 'lidLbl') {
+      const willOpen = lidLblPop.classList.contains('hidden');
+      if (willOpen) {
+        syncLblPop();
+        lidLblPop.classList.remove('hidden');
+        b.setAttribute('aria-expanded', 'true');
+        const r = b.getBoundingClientRect();
+        lidLblPop.style.left = Math.max(10, Math.min(innerWidth - lidLblPop.offsetWidth - 10, r.left + r.width / 2 - lidLblPop.offsetWidth / 2)) + 'px';
+        lidLblPop.style.top = (r.bottom + 8) + 'px';
+      } else closeLblPop();
+      sw();
+    }
     else if (b.id === 'mapId' && !MP.active) {
       try {
         const next = !AB_INFRA.identifyArmed;
         if (next) {
+          MAP_TOOL.set('pan', true);
           if (typeof ZBOX !== 'undefined') ZBOX.cancel();
           if (typeof PROF2D !== 'undefined') PROF2D.cancel();
           if (typeof MEAS2D !== 'undefined') MEAS2D.cancel();
@@ -614,7 +667,7 @@ const LAYOUT = (() => {
   });
   // Dedicated 2D LiDAR mini-toolbar (only visible in 2D LiDAR mode): layer switcher, LiDAR/Sat blend, Change opacity, Sun, Profile, Measure
   const lidTools = h('div', { id: 'lidTools', title: '2D LiDAR layer & Change Detection tools' },
-    '<div class="lseg"><button type="button" data-c="hill">Hillshade</button><button type="button" data-c="slope">Slope</button><button type="button" data-c="chg">Change</button></div>' +
+    '<div class="lseg"><button type="button" data-c="hill">Hillshade</button><button type="button" data-c="slope">Slope</button><button type="button" data-c="elev">Elev</button><button type="button" data-c="chg">Change</button></div>' +
     '<label class="lop" id="lidBlendW" title="Blend 2D LiDAR over Satellite imagery"><span>LiDAR</span><input type="range" id="lidBlend" min="0.15" max="1" step="0.05" value="1"></label>' +
     '<label class="lop hidden" id="lidOpW" title="Blend Change Detection colours over LiDAR hillshade"><span>Change</span><input type="range" id="lidOp" min="0" max="1" step="0.05" value="0.9"></label>' +
     '<button type="button" class="lbtn" id="lidSun" title="Adjust 2D LiDAR sun angle &amp; multi-direction hillshade">Sun</button>' +
@@ -626,7 +679,8 @@ const LAYOUT = (() => {
     '<div class="shd"><span>Hillshade lighting</span><button type="button" id="lsMulti" class="lbtn" style="padding:2px 9px;font-size:11px">Multi-dir</button></div>' +
     '<div class="srow"><span>Azimuth</span><input type="range" id="lsAz" min="0" max="360" step="5" value="315"><span class="sv" id="lsAzV">315°</span></div>' +
     '<div class="srow"><span>Altitude</span><input type="range" id="lsAlt" min="10" max="80" step="5" value="45"><span class="sv" id="lsAltV">45°</span></div>' +
-    '<div class="sdirs"><button type="button" data-az="315">NW</button><button type="button" data-az="45">NE</button><button type="button" data-az="135">SE</button><button type="button" data-az="225">SW</button></div>');
+    '<div class="sdirs"><button type="button" data-az="315">NW</button><button type="button" data-az="45">NE</button><button type="button" data-az="135">SE</button><button type="button" data-az="225">SW</button></div>' +
+    '<p class="snote" id="lsNote"></p>');
   document.body.appendChild(lidSunPop);
   function syncLidSun() {
     const az = lidSunPop.querySelector('#lsAz'), alt = lidSunPop.querySelector('#lsAlt'), m = lidSunPop.querySelector('#lsMulti');
@@ -636,6 +690,18 @@ const LAYOUT = (() => {
     const lv = lidSunPop.querySelector('#lsAltV'); if (lv) lv.textContent = SUN.alt + '°';
     if (m) m.classList.toggle('on', SUN.multi);
     for (const b of lidSunPop.querySelectorAll('.sdirs button')) b.classList.toggle('on', !SUN.multi && Math.abs(+b.dataset.az - SUN.az) <= 5);
+    const note = lidSunPop.querySelector('#lsNote');
+    if (note) {
+      const custom = SUN.multi || Math.abs(SUN.az - 315) > 5 || Math.abs(SUN.alt - 45) > 5;
+      if (PUB_LIDAR && PUB_LIDAR.on) {
+        note.textContent = custom
+          ? (INDEX ? 'Local LiDAR updates live; public areas switch from NRCan 1–2 m WMS to live Mapterhorn shading.' : 'Custom lighting uses Mapterhorn DEM (reset to NW 315° / 45° for NRCan 1–2 m HRDEM WMS).')
+          : (INDEX ? 'Local LiDAR: full detail · Outside: NRCan 1–2 m HRDEM WMS.' : 'Public HRDEM: NRCan 1–2 m WMS (default NW sun).');
+      } else {
+        note.textContent = INDEX ? 'Shading your local LiDAR live.' : '';
+      }
+      note.classList.toggle('hidden', !note.textContent);
+    }
   }
   window.syncLidSun = syncLidSun;
   lidSunPop.querySelector('#lsAz').oninput = e => { SUN.az = +e.target.value; $('sunAz').value = String(SUN.az); sunChanged(); };
@@ -698,9 +764,8 @@ const LAYOUT = (() => {
       }
       return;
     }
-    if (e.target.closest('#lidLbl')) { e.target.blur(); if (typeof PUB_LIDAR !== 'undefined') PUB_LIDAR.setLabels(!PUB_LIDAR.labels); sw(); return; }
-    if (e.target.closest('#lidProf')) { e.target.blur(); if (typeof PROF2D !== 'undefined') PROF2D.toggle(); sw(); return; }
-    if (e.target.closest('#lidMeas')) { e.target.blur(); if (typeof MEAS2D !== 'undefined') MEAS2D.toggle(); sw(); return; }
+    if (e.target.closest('#lidProf')) { e.target.blur(); MAP_TOOL.set('pan', true); if (typeof PROF2D !== 'undefined') PROF2D.toggle(); sw(); return; }
+    if (e.target.closest('#lidMeas')) { e.target.blur(); MAP_TOOL.set('pan', true); if (typeof MEAS2D !== 'undefined') MEAS2D.toggle(); sw(); return; }
   });
   function sw() {
     bM.classList.toggle('open', mapOpen());
@@ -708,24 +773,33 @@ const LAYOUT = (() => {
     const k = LMAP.on ? 'lidar' : 'sat';
     for (const b of document.querySelectorAll('.mswitch button')) { b.classList.toggle('on', b.dataset.k === k); if (b.dataset.k !== 'sat') { const off = MP.active; b.classList.toggle('dim', off); b.title = off ? 'Off in a room' : (INDEX ? 'Local LiDAR hillshade' : 'Public LiDAR (HRDEM 1–2 m + Mapterhorn)'); } }
     const col = $('colour').value, isChg = col === 'chg';
-    for (const b of lidTools.querySelectorAll('.lseg button')) b.classList.toggle('on', b.dataset.c === col || (b.dataset.c === 'hill' && !['slope', 'chg'].includes(col)));
+    for (const b of lidTools.querySelectorAll('.lseg button')) b.classList.toggle('on', b.dataset.c === col || (b.dataset.c === 'hill' && !['slope', 'elev', 'chg'].includes(col)));
     lidTools.querySelector('#lidBlendW').classList.toggle('hidden', isChg);
     const blIn = lidTools.querySelector('#lidBlend'); if (document.activeElement !== blIn && typeof LMAP !== 'undefined') { blIn.value = String(LMAP.alpha ?? 1); syncRangeFill(blIn); }
     lidTools.querySelector('#lidOpW').classList.toggle('hidden', !isChg);
     const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) { opIn.value = String(CHG.opacity ?? 0.9); syncRangeFill(opIn); }
     const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.toggle('on', !lidSunPop.classList.contains('hidden'));
-    const lb2 = mapNav.querySelector('#lidLbl'); if (lb2) { try { lb2.classList.toggle('on', PUB_LIDAR.labels); } catch (e) {} }
-    const idb = mapNav.querySelector('#mapId'); if (idb) { try { idb.classList.toggle('on', AB_INFRA.identifyArmed); } catch (e) {} }
-    const zb = mapNav.querySelector('#mapZBox'); if (zb) zb.classList.toggle('on', typeof ZBOX !== 'undefined' && ZBOX.armed);
+    const zOn = typeof ZBOX !== 'undefined' && ZBOX.armed;
+    const idOn = (() => { try { return !!AB_INFRA.identifyArmed; } catch (e) { return false; } })();
+    const profOn = typeof PROF2D !== 'undefined' && PROF2D.armed;
+    const measOn = typeof MEAS2D !== 'undefined' && MEAS2D.armed;
+    const is3d = MAP_TOOL.isOpen3D;
+    const panOn = !is3d && !zOn && !idOn && !profOn && !measOn;
+    const pb = mapNav.querySelector('#mapPan'); if (pb) { pb.classList.toggle('on', panOn); pb.setAttribute('aria-pressed', String(panOn)); }
+    const b3 = mapNav.querySelector('#map3d'); if (b3) { b3.classList.toggle('on', is3d); b3.setAttribute('aria-pressed', String(is3d)); }
+    const lb2 = mapNav.querySelector('#lidLbl'); if (lb2) { const lblOn = (() => { try { return !!PUB_LIDAR.labels || siteLabelsActive(); } catch (e) { return siteLabelsActive(); } })(); lb2.classList.toggle('on', lblOn); }
+    const idb = mapNav.querySelector('#mapId'); if (idb) { idb.classList.toggle('on', idOn); idb.setAttribute('aria-pressed', String(idOn)); }
+    const zb = mapNav.querySelector('#mapZBox'); if (zb) { zb.classList.toggle('on', zOn); zb.setAttribute('aria-pressed', String(zOn)); }
     const bb = mapNav.querySelector('#mapBack'); if (bb) bb.disabled = !(typeof ZBOX !== 'undefined' && ZBOX.canBack);
-    lidTools.querySelector('#lidProf').classList.toggle('on', typeof PROF2D !== 'undefined' && PROF2D.armed);
-    lidTools.querySelector('#lidMeas').classList.toggle('on', typeof MEAS2D !== 'undefined' && MEAS2D.armed);
+    lidTools.querySelector('#lidProf').classList.toggle('on', profOn);
+    lidTools.querySelector('#lidMeas').classList.toggle('on', measOn);
   }
   addEventListener('click', e => { const b = e.target.closest('.mswitch button'); if (!b || b.disabled) return; b.blur(); openMap(b.dataset.k); });
   setInterval(() => { if (!document.hidden) sw(); }, 600);
   addEventListener('keydown', e => {
     if (body.classList.contains('bigmap') && !e.target.closest('input,textarea,select,[contenteditable]')) {
-      if ((e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey && !e.altKey) && typeof ZBOX !== 'undefined') { e.preventDefault(); ZBOX.toggle(); sw(); return; }
+      if ((e.code === 'KeyO' || e.code === 'Digit3') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); MAP_TOOL.set(MAP_TOOL.isOpen3D ? 'pan' : 'open3d'); sw(); return; }
+      if ((e.code === 'KeyZ' && !e.ctrlKey && !e.metaKey && !e.altKey) && typeof ZBOX !== 'undefined') { e.preventDefault(); MAP_TOOL.set('pan', true); ZBOX.toggle(); sw(); return; }
       if (!MP.active && e.code === 'KeyI' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); mapNav.querySelector('#mapId')?.click(); return; }
       if (e.key === 'Home') { e.preventDefault(); if (INDEX || SITES.length) { if (typeof ZBOX !== 'undefined') ZBOX.pushView(true); miniFit(false); sw(); } return; }
       if ((e.key === 'Backspace' || (e.altKey && e.key === 'ArrowLeft')) && typeof ZBOX !== 'undefined' && ZBOX.canBack) { e.preventDefault(); ZBOX.back(); sw(); return; }
@@ -734,6 +808,7 @@ const LAYOUT = (() => {
       e.preventDefault(); MEAS2D.finish(); sw(); return;
     }
     if (e.key === 'Escape' && body.classList.contains('bigmap') && !e.target.closest('input,textarea,select')) {
+      if (!lidLblPop.classList.contains('hidden')) { closeLblPop(); return; }
       if (typeof SITES_UI !== 'undefined' && (SITES_UI.busy || SITES_UI.editing)) { if (SITES_UI.busy) SITES_UI.cancelModes(); else SITES_UI.closeEditor(); return; }
       if (typeof ZBOX !== 'undefined' && ZBOX.armed) { ZBOX.cancel(); sw(); return; }
       try { if (AB_INFRA.identifyArmed) { AB_INFRA.setIdentify(false); sw(); return; } } catch (er) {}
@@ -742,6 +817,7 @@ const LAYOUT = (() => {
       if (typeof MEAS2D !== 'undefined' && (MEAS2D.armed || MEAS2D.open)) { MEAS2D.cancel(); sw(); return; }
       if (typeof BOX2D !== 'undefined' && (BOX2D.armed || BOX2D.hasBox)) { BOX2D.cancel(); sw(); return; }
       if (typeof PIN !== 'undefined' && PIN.active) { PIN.hide(); return; }
+      if (MAP_TOOL.isOpen3D) { MAP_TOOL.set('pan', true); sw(); return; }
       toggleBig(false);
     }
   });

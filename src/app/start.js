@@ -8,7 +8,7 @@ import { readTileWindow, loadArea, set_loadArea, heightAt } from 'sw/load-terrai
 import { SUN, contourGroup, buildContours, disposeMesh, buildMeshAsync } from 'sw/terrain-mesh';
 import { CHG, applyColour, renderInfo } from 'sw/change';
 import { SITES, loadKmz, goSite, clearOverlay, buildOverlay } from 'sw/sites-3d';
-import { ll, map, miniFit, toggleBig, parseGo } from 'sw/map';
+import { ll, map, miniFit, toggleBig, parseGo, MAP_TOOL, siteLabelsActive, setSiteLabelsOn } from 'sw/map';
 import { imgTex, set_imgTex, set_imgFor, set_imgPending } from 'sw/imagery';
 import { setMode, keys, pick } from 'sw/view';
 import { ME, saveMe, TRK, driveKind, truck, truckGroup, truckModel, groundY, spawnTruck, stepTruck, DCAM } from 'sw/truck';
@@ -86,7 +86,7 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => {
   buildOverlay();
   if (hadMesh) await buildMeshAsync();
   if (T !== t) return;
-  buildContours(); WATER.refresh(); AB_INFRA.onCoverage(); renderInfo(); kick();
+  await buildContours(); WATER.refresh(); AB_INFRA.onCoverage(); renderInfo(); kick();
 });
 // Convert & export: LiDAR and sites to other formats and coordinate systems -> src/convert.js (lazy-loaded on first use)
 let _conv = null, _convP = null;
@@ -108,6 +108,6 @@ const CONVERT = {
   get isOpen() { return !!_conv?.isOpen; },
 };
 $('convSites').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); CONVERT.open('sites'); };
-window.__slopeWalk = { CONVERT, map, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
+window.__slopeWalk = { CONVERT, map, MAP_TOOL, siteLabelsActive, setSiteLabelsOn, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 
 export { HEADTRACK, MIRRORS, SLING, RADIO, CONVERT };

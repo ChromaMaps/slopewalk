@@ -8,10 +8,22 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   const NRCAN_WMS = 'https://datacube.services.geo.ca/ows/elevation';
   const ESRI_REF = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
   const SLOPE_RGB = [[86, 160, 90], [214, 206, 90], [232, 150, 60], [208, 64, 52], [128, 50, 140]];
+  const ELEV_RAMP = [[0, [38, 94, 64]], [0.25, [94, 140, 72]], [0.5, [196, 184, 112]], [0.75, [160, 110, 70]], [1, [240, 236, 230]]];
+  const ELEV_LUT = Array.from({ length: 256 }, (_, k) => {
+    const t = k / 255;
+    for (let i = 1; i < ELEV_RAMP.length; i++) if (t <= ELEV_RAMP[i][0]) {
+      const [a, ca] = ELEV_RAMP[i - 1], [b, cb] = ELEV_RAMP[i], f = (t - a) / (b - a);
+      return [ca[0] + (cb[0] - ca[0]) * f, ca[1] + (cb[1] - ca[1]) * f, ca[2] + (cb[2] - ca[2]) * f];
+    }
+    return ELEV_RAMP[ELEV_RAMP.length - 1][1];
+  });
   const T10 = Math.tan(10 * Math.PI / 180) ** 2, T20 = Math.tan(20 * Math.PI / 180) ** 2, T30 = Math.tan(30 * Math.PI / 180) ** 2;
 
   let on = false, alpha = 1, lidarActive = false;
   let showLabels = true;
+  let elevRange = null;   // [zmin, zmax] synced from LMAP or computed from active public tiles
+  const tileListeners = [];
+  const notifyTiles = () => { for (const fn of tileListeners) try { fn(); } catch (e) {} };
   try { const v = localStorage.getItem('sw.lidLabels'); if (v === '0') showLabels = false; } catch (e) {}
 
   // LRU cache of decoded 512x512 elevation Float32Arrays (48 tiles ~ 48 MB max)
@@ -20,9 +32,29 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   const activeTiles = new Map();
   // Keep recent shaded pixels separately from the elevation grid (at most 12 MiB).
   const shaded = new Map();
-  const styleKey = (mode, sun) => [mode, sun.az ?? 315, sun.alt ?? 45, !!sun.multi].join('/');
+  const activeMode = () => { const c = $('colour')?.value; return c === 'slope' ? 'slope' : c === 'elev' ? 'elev' : 'hill'; };
+  function autoElevRange() {
+    if (elevRange && elevRange[1] > elevRange[0]) return elevRange;
+    let lo = Infinity, hi = -Infinity;
+    for (const key of activeTiles.keys()) {
+      const rec = demCache.get(key);
+      if (!rec) continue;
+      if (rec.zmin == null) {
+        let a = Infinity, b = -Infinity;
+        for (let i = 0; i < rec.h.length; i += 16) { const v = rec.h[i]; if (v === v && v > -500) { if (v < a) a = v; if (v > b) b = v; } }
+        rec.zmin = a; rec.zmax = b;
+      }
+      if (rec.zmin < lo) lo = rec.zmin;
+      if (rec.zmax > hi) hi = rec.zmax;
+    }
+    if (!isFinite(lo) || !isFinite(hi) || hi <= lo) return [0, 1000];
+    const step = (hi - lo) > 400 ? 50 : (hi - lo) > 100 ? 20 : 10;
+    return [Math.floor(lo / step) * step, Math.ceil(hi / step) * step];
+  }
+  const styleKey = (mode, sun, zr) => [mode, sun.az ?? 315, sun.alt ?? 45, !!sun.multi, mode === 'elev' && zr ? `${zr[0]}-${zr[1]}` : ''].join('/');
   function currentStyle() {
-    return styleKey($('colour')?.value === 'slope' ? 'slope' : 'hill', getSun?.() || {});
+    const m = activeMode();
+    return styleKey(m, getSun?.() || {}, m === 'elev' ? autoElevRange() : null);
   }
   function remember(key, style, image) {
     shaded.delete(key);
@@ -61,7 +93,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
       try {
         const nW = Math.min(phone ? 2 : 4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
         workers = Array.from({ length: nW }, () => {
-          const w = new Worker(new URL('./pub-lidar-worker.js?v=4', import.meta.url));
+          const w = new Worker(new URL('./pub-lidar-worker.js?v=5', import.meta.url));
           w.onmessage = e => {
             const { id, ok, sz, h, rgba } = e.data;
             const cb = pending.get(id);
@@ -82,7 +114,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     return workers.length ? workers[(wRr++) % workers.length] : null;
   }
 
-  function decodeInWorker(url, res, mode, sun) {
+  function decodeInWorker(url, res, mode, sun, zRange) {
     const w = getWorker();
     if (!w) return null;
     const id = jobId++;
@@ -90,7 +122,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
       id,
       promise: new Promise(resolve => {
         pending.set(id, resolve);
-        w.postMessage({ id, url, res, mode, sun });
+        w.postMessage({ id, url, res, mode, sun, zRange });
       }),
       cancel() {
         const cb = pending.get(id);
@@ -117,7 +149,9 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     const ctx = cv.getContext('2d');
     const img = ctx.createImageData(w, ht);
     const px = img.data;
-    const mode = ($('colour')?.value === 'slope') ? 'slope' : 'hill';
+    const mode = activeMode();
+    const zRange = mode === 'elev' ? autoElevRange() : null;
+    const zmin = zRange ? zRange[0] : 0, invSpan255 = 255 / Math.max(1e-6, zRange ? zRange[1] - zRange[0] : 1000);
     const sun = getSun ? getSun() : { az: 315, alt: 45, multi: false };
     const az = ((sun.az ?? 315) * Math.PI) / 180;
     const alt = ((sun.alt ?? 45) * Math.PI) / 180;
@@ -145,7 +179,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
         if (mDirs) {
           let s = 0;
           for (let d = 0; d < 4; d++) s += Math.max(0, nx * mDirs[d][0] + ny * mDirs[d][1] + nz * sa);
-          hs = s * 0.25;
+          hs = Math.max(0, Math.min(1, (s * 0.25 - 0.35) * 1.6 + 0.35));
         } else {
           hs = Math.max(0, nx * lx + ny * ly + nz * sa);
         }
@@ -158,9 +192,17 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
           px[o + 1] = Math.min(255, col[1] * shade);
           px[o + 2] = Math.min(255, col[2] * shade);
           px[o + 3] = 255;
+        } else if (mode === 'elev') {
+          let idx = ((h[ro + c] - zmin) * invSpan255) | 0;
+          if (idx < 0) idx = 0; else if (idx > 255) idx = 255;
+          const col = ELEV_LUT[idx], shade = 0.6 + 0.55 * hs;
+          px[o] = Math.min(255, col[0] * shade);
+          px[o + 1] = Math.min(255, col[1] * shade);
+          px[o + 2] = Math.min(255, col[2] * shade);
+          px[o + 3] = 255;
         } else {
-          const v = Math.max(24, Math.min(248, Math.round(32 + hs * 212)));
-          px[o] = v; px[o + 1] = v; px[o + 2] = Math.min(255, v + 3); px[o + 3] = 255;
+          const v = Math.max(30, Math.min(248, Math.round(70 + hs * 165)));
+          px[o] = v; px[o + 1] = v; px[o + 2] = Math.round(v * 0.98); px[o + 3] = 255;
         }
       }
     }
@@ -208,14 +250,15 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
         return cv;
       }
       const res = tileResM(z, y);
-      const mode = ($('colour')?.value === 'slope') ? 'slope' : 'hill';
+      const mode = activeMode();
+      const zRange = mode === 'elev' ? autoElevRange() : null;
       const sun = getSun ? getSun() : { az: 315, alt: 45, multi: false };
       const url = `${MAPTERHORN}/${key}.webp`;
 
       // Fast path: 2-worker off-main-thread decode + shade
-      const job = decodeInWorker(url, res, mode, {...sun});
+      const job = decodeInWorker(url, res, mode, { ...sun }, zRange);
       if (job) {
-        const requestedStyle = styleKey(mode, sun);
+        const requestedStyle = styleKey(mode, sun, zRange);
         cv._cancel = job.cancel;
         job.promise.then(out => {
           if (activeTiles.get(key)?.cv !== cv) return;
@@ -229,6 +272,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
             cv._shadeStyle = style;
             remember(key, style, img);
           }
+          notifyTiles();
           done(null, cv);
         });
         return cv;
@@ -384,15 +428,19 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   }
   syncLabels();
 
-  function syncLayers() {
-    const isSlope = $('colour')?.value === 'slope';
+  function isCustomSun() {
     const sun = getSun ? getSun() : { az: 315, alt: 45, multi: false };
-    const customSun = !!sun.multi || Math.abs((sun.az ?? 315) - 315) > 5 || Math.abs((sun.alt ?? 45) - 45) > 5;
+    return !!sun.multi || Math.abs((sun.az ?? 315) - 315) > 5 || Math.abs((sun.alt ?? 45) - 45) > 5;
+  }
+
+  function syncLayers() {
+    const m = activeMode();
+    const customSun = isCustomSun();
     if (on) {
       if (!map.hasLayer(baseLayer)) baseLayer.addTo(map);
       baseLayer.setOpacity(alpha);
-      // Show NRCan 1-2 m fixed-sun WMS in default Hillshade mode; hide in Slope or custom Sun mode so live client shading shows!
-      if (!isSlope && !customSun) {
+      // Show NRCan 1-2 m fixed-sun WMS in default Hillshade mode; hide in Slope, Elevation, or custom Sun so live client shading shows!
+      if (m === 'hill' && !customSun) {
         if (!map.hasLayer(wmsLayer)) wmsLayer.addTo(map);
         wmsLayer.setOpacity(alpha);
       } else if (map.hasLayer(wmsLayer)) {
@@ -514,5 +562,33 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     }
   }
 
-  return { setOn, setLidarActive, setLabels, syncLabels, setAlpha, refresh, recheck, setCoverage(fn) { isCovered = fn; }, sampleLatLng, loadAt, get on() { return on; }, get labels() { return showLabels; } };
+  function setElevRange(lo, hi) {
+    if (isFinite(lo) && isFinite(hi) && hi > lo) elevRange = [lo, hi];
+    else elevRange = null;
+  }
+
+  function getActiveDemTiles() {
+    if (!on) return [];
+    const out = [];
+    for (const [key, entry] of activeTiles) {
+      if (entry.skipped) continue;
+      const rec = demCache.get(key);
+      if (!rec) continue;
+      const b = tileBounds(entry.z, entry.x, entry.y);
+      out.push({ key, h: rec.h, sz: rec.sz, res: rec.res, nw: [b.n, b.w], ne: [b.n, b.e], sw: [b.s, b.w], se: [b.s, b.e] });
+    }
+    return out;
+  }
+
+  function onTilesChanged(fn) {
+    if (typeof fn === 'function') tileListeners.push(fn);
+  }
+
+  return {
+    setOn, setLidarActive, setLabels, syncLabels, setAlpha, setElevRange, refresh, recheck,
+    setCoverage(fn) { isCovered = fn; }, sampleLatLng, loadAt, getActiveDemTiles, onTilesChanged,
+    get on() { return on; }, get labels() { return showLabels; },
+    get wmsActive() { return on && activeMode() === 'hill' && !isCustomSun(); },
+    get elevRange() { return autoElevRange(); },
+  };
 }

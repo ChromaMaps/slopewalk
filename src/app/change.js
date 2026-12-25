@@ -1,6 +1,6 @@
 import 'sw/terrain-mesh';   // keeps the start-up order: this file runs right after terrain-mesh.js
 import * as THREE from 'three';
-import { $, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, renderer, camera, orbit, kick, T, mesh, vex } from 'sw/core';
+import { $, defineEPSG, sameCrs, WORK_EPSG, busy, tick, toast, esc, kv, renderer, camera, orbit, kick, T, mesh, vex } from 'sw/core';
 import { INDEX, DEM_RE, walkHandle, runPool, withPrj, verifiedHeaders, EPOCHS, tilesIn, nameOfFiles } from 'sw/tiles';
 import { TILECACHE, readTileWindow, T_cacheLast, heightAt } from 'sw/load-terrain';
 import {
@@ -114,7 +114,7 @@ const CHG = (() => {
     cmpGrid = new Map(); cmpOther = []; cmpGridEpsg = String(WORK_EPSG);
     for (let i = 0; i < C.hdr.length; i++) {
       const h = C.hdr[i]; if (!h) continue;
-      if (h.epsg && String(h.epsg) !== cmpGridEpsg) { cmpOther.push(i); continue; }
+      if (h.epsg && !sameCrs(h.epsg, cmpGridEpsg)) { cmpOther.push(i); continue; }
       for (let e = Math.floor(h.x0 / 1000); e < Math.ceil(h.x1 / 1000); e++)
         for (let n = Math.floor(h.y0 / 1000); n < Math.ceil(h.y1 / 1000); n++) {
           const k = e + ',' + n; (cmpGrid.get(k) || cmpGrid.set(k, []).get(k)).push(i);
@@ -505,7 +505,7 @@ const CHG = (() => {
       }
     }
     const reproj = new Map();
-    const fwdFor = ep => { if (!ep || String(ep) === String(WORK_EPSG) || !defineEPSG(ep)) return null; if (!reproj.has(ep)) reproj.set(ep, proj4('EPSG:' + WORK_EPSG, 'EPSG:' + ep)); return reproj.get(ep); };
+    const fwdFor = ep => { if (!ep || sameCrs(ep, WORK_EPSG) || !defineEPSG(ep)) return null; if (!reproj.has(ep)) reproj.set(ep, proj4('EPSG:' + WORK_EPSG, 'EPSG:' + ep)); return reproj.get(ep); };
     const winIn = fwd => { const P = [[win[0], win[1]], [win[2], win[1]], [win[0], win[3]], [win[2], win[3]]].map(p => fwd.forward(p)); return [Math.min(...P.map(p => p[0])) - 5, Math.min(...P.map(p => p[1])) - 5, Math.max(...P.map(p => p[0])) + 5, Math.max(...P.map(p => p[1])) + 5]; };
     try {
       if (await indexCmpFiles() === false) return;
@@ -560,7 +560,7 @@ const CHG = (() => {
     }
     smp.sort((x, y) => x - y);
     const med = smp.length ? smp[smp.length >> 1] : 0;
-    const ep = [...epsgs].join(', '), mism = !!ep && [...epsgs].some(e => String(e) !== String(WORK_EPSG) && !defineEPSG(e));   // only a CRS we can't reproject is a problem now
+    const ep = [...epsgs].join(', '), mism = !!ep && [...epsgs].some(e => !sameCrs(e, WORK_EPSG) && !defineEPSG(e));   // only a CRS we can't reproject is a problem now
     T.CH = { D, D0: D, med, med0: med, id: ++C.id, cover: n / N, ep, mism, S: null };
     busy('Lining up the two flights…'); await tick();
     if (T !== myT) { busy(null); return; }
@@ -730,7 +730,7 @@ const CHG = (() => {
         <div class="row" style="gap:6px;align-items:center"><span class="k">Smooth</span><select id="chSm">${[[0, 'Off'], [1, '3×3 median'], [2, '5×5 median']].map(([v, l]) => `<option value="${v}"${v === C.smooth ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
         <label style="display:flex;gap:6px;align-items:center" title="Removes median vertical flight offset automatically"><input type="checkbox" id="chAl" ${C.align ? 'checked' : ''}>Remove overall offset${H ? ` (${H.med >= 0 ? '+' : '−'}${Math.abs(H.med).toFixed(2)} m)` : ' (per tile)'}</label>
       </details>
-      ${hasT ? `<details style="font-size:11px;margin-top:2px" class="k"><summary style="cursor:pointer">Projection</summary>${curN}: ${crs(WORK_EPSG)}<br>${cmpN}: ${H.ep ? H.ep.split(', ').map(crs).join('; ') : 'not in the file'}${H.ep && H.ep.split(', ').some(e => String(e) !== String(WORK_EPSG)) ? (H.mism ? '<br><b style="color:#ff9c94">Not lined up (unknown CRS)</b>' : '<br>Reprojected to match') : '<br>Same CRS'} · heights as stored</details>` : ''}
+      ${hasT ? `<details style="font-size:11px;margin-top:2px" class="k"><summary style="cursor:pointer">Projection</summary>${curN}: ${crs(WORK_EPSG)}<br>${cmpN}: ${H.ep ? H.ep.split(', ').map(crs).join('; ') : 'not in the file'}${H.ep && H.ep.split(', ').some(e => !sameCrs(e, WORK_EPSG)) ? (H.mism ? '<br><b style="color:#ff9c94">Not lined up (unknown CRS)</b>' : '<br>Reprojected to match') : '<br>Same CRS'} · heights as stored</details>` : ''}
       <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button type="button" id="chPr" class="${armed ? 'on' : ''}" title="Click any point on the 3D terrain or 2D map to inspect both years' elevations">${armed ? 'Info (click map)' : 'Info'}</button>${C.years ? '' : `<button type="button" id="chSw" title="No year in the names: say which is newer">Swap newer ⇄</button>`}<button type="button" id="chD" class="lnk" title="Switch comparison LiDAR folder">Change folder</button></div>
       </div>`;
   }
@@ -750,7 +750,7 @@ const CHG = (() => {
     for (const e of tilesIn(...box)) { try { const t = await readTileWindow(await e.getFile(), e.name, box, 1e-6, e.path); if (!t) continue; const s = samp(t, E, N); if (s.near === s.near) { out.A = { ...s, file: e.name }; break; } } catch (err) { console.warn(err); } }
     for (let i = 0; i < C.files.length; i++) {
       const f = C.files[i], h = C.hdr[i]; if (!h) continue;
-      let X = E, Y = N, ep = h.epsg; if (ep && String(ep) !== String(WORK_EPSG) && defineEPSG(ep)) [X, Y] = proj4('EPSG:' + WORK_EPSG, 'EPSG:' + ep).forward([E, N]);
+      let X = E, Y = N, ep = h.epsg; if (ep && !sameCrs(ep, WORK_EPSG) && defineEPSG(ep)) [X, Y] = proj4('EPSG:' + WORK_EPSG, 'EPSG:' + ep).forward([E, N]);
       if (X < h.x0 || X > h.x1 || Y < h.y0 || Y > h.y1) continue;
       try { const t = await readTileWindow(await fileOf(f), f.name, [X - 3, Y - 3, X + 3, Y + 3], 1e-6, 'cmp/' + pathOf(f)); if (!t) continue; const s = samp(t, X, Y); if (s.near === s.near) { out.B = { ...s, file: f.name, X, Y }; break; } } catch (err) { console.warn(err); }
     }
@@ -881,14 +881,15 @@ async function applyColour(kind) {
   if (typeof STREAM !== 'undefined') STREAM.onColourChange(kind);
   const req = set_colourReq(colourReq + 1), m = mesh;
   if (kind === 'img') {
-    if (!(imgFor === T && imgTex && m.geometry.attributes.uv1)) {
+    const hasUv1 = !!(m.userData?.hasUv1 || m.geometry?.attributes?.uv1);
+    if (!(imgFor === T && imgTex && hasUv1)) {
       if (texture.userData.kind !== texKey('hill')) { texture.dispose(); set_texture(makeTexture('hill')); }
       setMap(texture);
     }
     renderLegend('img');
     const ok = await ensureImagery();
     if (req !== colourReq || mesh !== m) return;
-    if (ok && m.geometry.attributes.uv1) setMap(imgTex);
+    if (ok && (m.userData?.hasUv1 || m.geometry?.attributes?.uv1)) setMap(imgTex);
     kick();
     return;
   }
@@ -915,9 +916,14 @@ async function applyColour(kind) {
   if (texture.userData.kind !== wantKey) {
     if (MESH_W.canTex(kind)) {
       const myT = T;
+      const curvScale = kind === 'curv' ? +$('curvScale').value : 0;
       try {
-        const res = await MESH_W.tex(myT, kind, { az: SUN.az, alt: SUN.alt, multi: SUN.multi });
+        const res = await MESH_W.tex(myT, kind, { az: SUN.az, alt: SUN.alt, multi: SUN.multi }, curvScale);
         if (req !== colourReq || mesh !== m || T !== myT) return;
+        if (kind === 'curv' && res.curvLim != null) {
+          const prev = myT.curv[curvScale];
+          myT.curv = { [curvScale]: { C: res.curvC || (prev && prev.C) || null, lim: res.curvLim } };
+        }
         const old = texture; set_texture(makeDataTexture(res.rgba, res.nx, res.ny, wantKey)); setMap(texture); old.dispose();
       } catch (err) {
         if (req !== colourReq || mesh !== m || T !== myT) return;

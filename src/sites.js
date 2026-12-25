@@ -3,7 +3,7 @@
 // ======================================================================
 import { numOf, angleOf, detectColumns } from './table.js?v=1';
 import { readText, utf8Kml } from './read-text.js?v=2';
-import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=4';
+import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=5';
 
 export function createSitesTool(ctx) {
   const {
@@ -54,7 +54,12 @@ export function createSitesTool(ctx) {
     return {
       v: 2,
       name: sourceName() || 'sites',
-      sets: SETS.map(({ id, name, color, fade, by, dir, file }) => ({ id, name, color, fade, by, ...(dir && { dir }), ...(file && { file }) })),
+      sets: SETS.map(({ id, name, color, fade, by, dir, file, labels, groupOrder }) => ({
+        id, name, color, fade, by,
+        ...(dir && { dir }), ...(file && { file }),
+        ...(labels && { labels }),
+        ...(Array.isArray(groupOrder) && groupOrder.length && { groupOrder }),
+      })),
     };
   }
 
@@ -229,7 +234,7 @@ export function createSitesTool(ctx) {
           // Older saves have one list and no layers
           const had = new Map((Array.isArray(saved.sets) ? saved.sets : []).map(k => [k.id, { ...k, items: [] }])), rest = [];
           saved.items.forEach((o, i) => (had.get(o.set)?.items || rest).push(list[i]));
-          for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: k.by, dir: k.dir, file: k.file, last: true });
+          for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: k.by, dir: k.dir, file: k.file, labels: k.labels, groupOrder: k.groupOrder, last: true });
           if (rest.length) addSet(saved.name || 'Sites', rest, { color: '', last: true });
           setSelected(null);
           const sameIds = fromV2 && SETS.length === saved.sets.length && SETS.every((s, idx) => s.id === saved.sets[idx]?.id);
@@ -590,7 +595,7 @@ export function createSitesTool(ctx) {
   ed.innerHTML = `<div class="hd"><b id="seTitle">Edit site</b><span id="seKind" class="k"></span><button type="button" id="seX" title="Close (Esc)">✕</button></div>
     <div class="seGrid">
       <label>Name</label><input type="text" id="seName" placeholder="Site name">
-      <label>Category</label><input type="text" id="seFold" placeholder="Folder / category (optional)">
+      <label>Category</label><input type="text" id="seFold" placeholder="Category / group (optional)">
       <label>Color</label><div class="seCols" id="seCols">${COLORS.map(([hex, lbl, sw]) => `<button type="button" data-c="${hex}" title="${lbl}"><i style="background:${sw}"></i></button>`).join('')}</div>
     </div>
     <div id="seCoords">
@@ -855,9 +860,13 @@ export function createSitesTool(ctx) {
   }
 
   // Rows for CSV and Excel. Easting and northing follow the chosen coordinate system.
+  // Omit the Folder column when no exported site has a folder value (avoids phantom empty columns on CSV round-trips).
   function siteTable(epsg = getWORK_EPSG(), list = getSITES()) {
-    const core = ['Name', 'Folder', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color'];
-    const coreLow = new Set(core.map(k => k.toLowerCase()));
+    const hasFolder = list.some(s => String(s.folder || '').trim() !== '');
+    const core = hasFolder
+      ? ['Name', 'Folder', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color']
+      : ['Name', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color'];
+    const coreLow = new Set([...core.map(k => k.toLowerCase()), 'folder']);
     const extraKeys = [];
     for (const s of list) {
       if (!s.data) continue;
@@ -877,7 +886,9 @@ export function createSitesTool(ctx) {
       const z = elevOf(s);
       const [pE, pN] = !plane ? [NaN, NaN] : to && Number.isFinite(lat) ? to.forward([lon, lat]) : [s.E, s.N];
       rows.push([
-        s.name || '', s.folder || '', s.kind || 'point', s.desc || '',
+        s.name || '',
+        ...(hasFolder ? [s.folder || ''] : []),
+        s.kind || 'point', s.desc || '',
         Number.isFinite(lat) ? lat.toFixed(7) : '',
         Number.isFinite(lon) ? lon.toFixed(7) : '',
         Number.isFinite(pE) ? pE.toFixed(2) : '',
@@ -888,7 +899,7 @@ export function createSitesTool(ctx) {
         ...extraKeys.map(k => (s.data && s.data[k] != null) ? s.data[k] : ''),
       ]);
     }
-    return { rows, numeric: new Set([4, 5, 6, 7, 8, 9]) };
+    return { rows, numeric: new Set(hasFolder ? [4, 5, 6, 7, 8, 9] : [3, 4, 5, 6, 7, 8]) };
   }
   // Elevation from the LiDAR under the site, or else the one that came with the file
   function elevOf(s) {
@@ -931,7 +942,7 @@ export function createSitesTool(ctx) {
   // ---- in and out of a .slopewalk package: plain lists of coordinates, exact ----
   const plainSite = s => ({ name: s.name || '(unnamed)', id: s.id || '', desc: s.desc || '', data: s.data || {}, folder: s.folder || '', color: s.color || '', kind: s.kind || 'point',
     geoms: s.geoms.map(g => ({ type: g.type, lonlat: g.flat ? Array.from({ length: g.count }, (_, i) => g.at(i)) : g.lonlat, ...(g.holes?.length && { holes: g.holes }) })) });
-  const pack = keep => SETS.map(k => ({ name: k.name, color: k.color, fade: k.fade, by: k.by, ...(k.dir && { dir: k.dir }), hide: k.hide, off: [...k.off], items: getSITES().filter(s => s.set === k.id && keep(s)).map(plainSite) })).filter(k => k.items.length);
+  const pack = keep => SETS.map(k => ({ name: k.name, color: k.color, fade: k.fade, by: k.by, ...(k.dir && { dir: k.dir }), ...(k.labels && { labels: k.labels }), ...(Array.isArray(k.groupOrder) && k.groupOrder.length && { groupOrder: k.groupOrder }), hide: k.hide, off: [...k.off], items: getSITES().filter(s => s.set === k.id && keep(s)).map(plainSite) })).filter(k => k.items.length);
   function unpack(sets) {                                      // returns how many layers were new
     const fresh = [];
     for (const k of sets) {
@@ -942,7 +953,7 @@ export function createSitesTool(ctx) {
     }
     if (!fresh.length) return 0;
     closeEditor(); setSITES([...getSITES(), ...fresh.flatMap(f => f[1])]); setSelected(null);
-    for (const [k, items] of fresh.reverse()) { const set = addSet(String(k.name || 'Sites'), items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: typeof k.by === 'string' ? k.by : undefined, dir: typeof k.dir === 'string' ? k.dir.slice(0, 80) : '' }); set.hide = !!k.hide; for (const f of k.off || []) set.off.add(String(f)); }
+    for (const [k, items] of fresh.reverse()) { const set = addSet(String(k.name || 'Sites'), items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: typeof k.by === 'string' ? k.by : undefined, dir: typeof k.dir === 'string' ? k.dir.slice(0, 80) : '', labels: typeof k.labels === 'string' ? k.labels : '', groupOrder: Array.isArray(k.groupOrder) ? k.groupOrder : null }); set.hide = !!k.hide; for (const f of k.off || []) set.off.add(String(f)); }
     commitAll(false); return fresh.length;
   }
   // A layer got another name, colour, place or see-through: show it everywhere and save

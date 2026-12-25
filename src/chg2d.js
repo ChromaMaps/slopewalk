@@ -7,7 +7,7 @@
 // ======================================================================
 export function createChg2D(ctx) {
   const {
-    PHONE, proj4, defineEPSG, getWORK_EPSG, getINDEX, tilesIn, readTileWindow,
+    PHONE, proj4, defineEPSG, sameCrs, getWORK_EPSG, getINDEX, tilesIn, readTileWindow,
     CHG, SUN, CHG_GAIN, CHG_LOSS, CHG_RGB, chgClass,
   } = ctx;
 
@@ -222,7 +222,7 @@ export function createChg2D(ctx) {
     const workEpsg = getWORK_EPSG();
     const reproj = new Map();
     const fwdFor = ep => {
-      if (!ep || String(ep) === String(workEpsg) || !defineEPSG(ep)) return null;
+      if (!ep || (sameCrs ? sameCrs(ep, workEpsg) : String(ep) === String(workEpsg)) || !defineEPSG(ep)) return null;
       if (!reproj.has(ep)) reproj.set(ep, proj4('EPSG:' + workEpsg, 'EPSG:' + ep));
       return reproj.get(ep);
     };

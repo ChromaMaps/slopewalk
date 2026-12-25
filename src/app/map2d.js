@@ -1,7 +1,7 @@
 import 'sw/instruments';   // keeps the start-up order: this file runs right after instruments.js
 import { PHONE, kv } from 'sw/core';
 import { INDEX, runPool, readRastersFast, LIDAR_FILES } from 'sw/tiles';
-import { SUN, SLOPE_CLASSES } from 'sw/terrain-mesh';
+import { SUN, SLOPE_CLASSES, ELEV_LUT } from 'sw/terrain-mesh';
 import { toggleBig } from 'sw/map';
 import { LAYOUT } from 'sw/layout';
 import { LMAP } from 'sw/controls-ui';
@@ -20,6 +20,7 @@ const MAP2D = (() => {
     if (!r) return;
     if (r.cv) { r.cv.width = 0; r.cv.height = 0; }
     if (r.slopeCv) { r.slopeCv.width = 0; r.slopeCv.height = 0; r.slopeCv = null; }
+    if (r.elevCv) { r.elevCv.width = 0; r.elevCv.height = 0; r.elevCv = null; }
   }
   function freeOvMap(m) {
     for (const p of m.values()) p.then(freeOvRec).catch(() => {});
@@ -93,15 +94,18 @@ const MAP2D = (() => {
       try {
         const src = `
         const SL_COL = ${JSON.stringify(SLOPE_CLASSES.map(c => c[2]))};
+        const EL_COL = ${JSON.stringify(ELEV_LUT)};
         const T10 = Math.tan(10*Math.PI/180)**2, T20 = Math.tan(20*Math.PI/180)**2, T30 = Math.tan(30*Math.PI/180)**2;
         self.onmessage = e => {
-          const { id, mode, d, sw, sh, cx, cy, nd, sun } = e.data;
+          const { id, mode, d, sw, sh, cx, cy, nd, sun, zRange } = e.data;
           const px = new Uint8ClampedArray(sw * sh * 4);
           const alt = ((sun && sun.alt) || 45) * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
           const multi = !!(sun && sun.multi);
           const dirs = multi ? [225, 270, 315, 360] : [sun && sun.az != null ? sun.az : 315];
           const Ls = dirs.map(a => { const r = a * Math.PI / 180; return [Math.sin(r) * ca, Math.cos(r) * ca, sa]; });
           const nL = Ls.length;
+          const zmin = zRange ? zRange[0] : 0, span = zRange ? Math.max(1e-6, zRange[1] - zRange[0]) : 1000;
+          const invSpan255 = 255 / span;
           const ok = v => v !== nd && v > -1000 && v === v;
           for (let r = 0; r < sh; r++) {
             const rU = r > 0 ? r - 1 : 0, rD = r < sh - 1 ? r + 1 : sh - 1;
@@ -122,6 +126,11 @@ const MAP2D = (() => {
               if (mode === 'slope') {
                 const cls = g2 < T10 ? 0 : g2 < T20 ? 1 : g2 < T30 ? 2 : g2 < 1 ? 3 : 4;
                 const col = SL_COL[cls], k = 0.7 + 0.45 * hs;
+                px[o] = Math.min(255, col[0] * k); px[o + 1] = Math.min(255, col[1] * k); px[o + 2] = Math.min(255, col[2] * k); px[o + 3] = 255;
+              } else if (mode === 'elev') {
+                let idx = ((v - zmin) * invSpan255) | 0;
+                if (idx < 0) idx = 0; else if (idx > 255) idx = 255;
+                const col = EL_COL[idx], k = 0.6 + 0.55 * hs;
                 px[o] = Math.min(255, col[0] * k); px[o + 1] = Math.min(255, col[1] * k); px[o + 2] = Math.min(255, col[2] * k); px[o + 3] = 255;
               } else {
                 const k = 70 + 165 * hs;
@@ -209,6 +218,18 @@ const MAP2D = (() => {
     if (cv.width !== rec.sw || cv.height !== rec.sh) { cv.width = rec.sw; cv.height = rec.sh; }
     cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(buf), rec.sw, rec.sh), 0, 0);
     rec.slopeCv = cv; rec.slopeSunKey = sk;
+    return cv;
+  }
+  async function ovPreShadeElev(rec, zmin, zmax) {
+    if (!rec) return null;
+    const ek = `${sunKey()}|${zmin}|${zmax}`;
+    if (rec.elevCv && rec.elevCv.width > 0 && rec.elevKey === ek) return rec.elevCv;
+    const buf = await shadeInWorker({ mode: 'elev', d: rec.d, sw: rec.sw, sh: rec.sh, cx: rec.cx, cy: rec.cy, nd: rec.nd, zRange: [zmin, zmax] });
+    if (!buf) return ovElev(rec, zmin, zmax);
+    const cv = rec.elevCv && rec.elevCv.width === rec.sw && rec.elevCv.height === rec.sh ? rec.elevCv : document.createElement('canvas');
+    if (cv.width !== rec.sw || cv.height !== rec.sh) { cv.width = rec.sw; cv.height = rec.sh; }
+    cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(buf), rec.sw, rec.sh), 0, 0);
+    rec.elevCv = cv; rec.elevKey = ek;
     return cv;
   }
   // Direct file.slice() sampler for uncompressed single-band GeoTIFFs (Compression === 1): reads ~1% of file with zero decompression (<3 ms/tile)
@@ -378,9 +399,11 @@ const MAP2D = (() => {
     if (OVR.has(tk)) { const hit = OVR.get(tk); OVR.delete(tk); OVR.set(tk, hit); return hit; }
     const p = (async () => {
       const h = await decodeOvHeights(t, 'ovv2:');
+      let zmin = Infinity, zmax = -Infinity;
+      for (let i = 0; i < h.d.length; i++) { const v = h.d[i]; if (h.ok(v)) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
       const sk = sunKey();
       const cv = await buildOvHillAsync(h.d, h.sw, h.sh, h.cx, h.cy, h.nd, h.ok);
-      return { cv, slopeCv: null, sunKey: sk, slopeSunKey: '', d: h.d, sw: h.sw, sh: h.sh, cx: h.cx, cy: h.cy, nd: h.nd, ok: h.ok };
+      return { cv, slopeCv: null, elevCv: null, sunKey: sk, slopeSunKey: '', elevKey: '', zmin, zmax, d: h.d, sw: h.sw, sh: h.sh, cx: h.cx, cy: h.cy, nd: h.nd, ok: h.ok };
     })();
     OVR.set(tk, p); p.catch(() => OVR.delete(tk));
     while (OVR.size > OVR_MAX) {
@@ -414,7 +437,31 @@ const MAP2D = (() => {
     rec.slopeCv = cv; rec.slopeSunKey = sk;
     return cv;
   }
-  return { toggle, ovRaster, ovSlope, ovPreShadeSlope, ovReshadeHill, shadeInWorker, sunKey, get on() { return false; }, get busy() { return false; } };
+  function ovElev(rec, zmin, zmax) {
+    if (!rec) return null;
+    const ek = `${sunKey()}|${zmin}|${zmax}`;
+    if (rec.elevCv && rec.elevCv.width > 0 && rec.elevKey === ek) return rec.elevCv;
+    const { d, sw, sh, cx, cy, ok } = rec;
+    const cv = rec.elevCv && rec.elevCv.width === sw && rec.elevCv.height === sh ? rec.elevCv : document.createElement('canvas');
+    if (cv.width !== sw || cv.height !== sh) { cv.width = sw; cv.height = sh; }
+    const ctx = cv.getContext('2d'), im = ctx.createImageData(sw, sh), px = im.data, Ls = sunVecs(), nL = Ls.length;
+    const invSpan255 = 255 / Math.max(1e-6, zmax - zmin);
+    for (let r = 0; r < sh; r++) for (let c = 0; c < sw; c++) {
+      const i = r * sw + c, v = d[i]; if (!ok(v)) continue;
+      const g = (cc, rr) => { cc = Math.min(sw - 1, Math.max(0, cc)); rr = Math.min(sh - 1, Math.max(0, rr)); const x = d[rr * sw + cc]; return ok(x) ? x : v; };
+      const dx = (g(c + 1, r) - g(c - 1, r)) / (2 * cx), dy = (g(c, r - 1) - g(c, r + 1)) / (2 * cy);
+      const inv = 1 / Math.hypot(dx, dy, 1), nx = -dx * inv, ny = -dy * inv, nz = inv;
+      let sh2 = 0; for (let j = 0; j < nL; j++) { const L = Ls[j], dot = nx * L[0] + ny * L[1] + nz * L[2]; if (dot > 0) sh2 += dot; }
+      sh2 /= nL; if (SUN.multi) sh2 = Math.max(0, Math.min(1, (sh2 - 0.35) * 1.6 + 0.35));
+      const idx = Math.max(0, Math.min(255, ((v - zmin) * invSpan255) | 0));
+      const col = ELEV_LUT[idx], k = 0.6 + 0.55 * sh2, o = i * 4;
+      px[o] = Math.min(255, col[0] * k); px[o + 1] = Math.min(255, col[1] * k); px[o + 2] = Math.min(255, col[2] * k); px[o + 3] = 255;
+    }
+    ctx.putImageData(im, 0, 0);
+    rec.elevCv = cv; rec.elevKey = ek;
+    return cv;
+  }
+  return { toggle, ovRaster, ovSlope, ovPreShadeSlope, ovElev, ovPreShadeElev, ovReshadeHill, shadeInWorker, sunKey, get on() { return false; }, get busy() { return false; } };
 })();
 
 export { MAP2D };

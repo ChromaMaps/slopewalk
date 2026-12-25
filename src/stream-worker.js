@@ -49,11 +49,14 @@ async function readWorkerTile(spec, win, wantCell) {
   const baseRes = Math.abs(rx0);
   const nd = base.getGDALNoData();
   let img = base, res = baseRes, lvl = 0;
-  const n = await tiff.getImageCount();
-  for (let i = 1; i < n; i++) {
-    const ov = await tiff.getImage(i);
-    const r = baseRes * base.getWidth() / ov.getWidth();
-    if (r <= wantCell * 1.01 && r > res) { img = ov; res = r; lvl = i; }
+  // Skip overview IFD walks when native resolution is requested (avoids extra seeks per tile)
+  if (wantCell > baseRes * 1.05) {
+    const n = await tiff.getImageCount();
+    for (let i = 1; i < n; i++) {
+      const ov = await tiff.getImage(i);
+      const r = baseRes * base.getWidth() / ov.getWidth();
+      if (r <= wantCell * 1.01 && r > res) { img = ov; res = r; lvl = i; }
+    }
   }
   const W = img.getWidth(), H = img.getHeight();
   const c0 = Math.max(0, Math.floor((win[0] - ox) / res)), c1 = Math.min(W, Math.ceil((win[2] - ox) / res));
@@ -156,9 +159,12 @@ function chunkGeometry(m,H,GX,GY) {
         if (ok[a] && ok[b]) { idx[ni++] = a; idx[ni++] = sa; idx[ni++] = b; idx[ni++] = b; idx[ni++] = sa; idx[ni++] = sb; }
       }
     };
+    // Order each edge so (a, sa, b) faces strictly outward (+Z south, -Z north, -X west, +X east) for FrontSide culling
     const top = [], bot = [], lft = [], rgt = [];
-    for (let i = 0; i < vx; i++) { top.push(i); bot.push((vy - 1) * vx + i); }
-    for (let j = 0; j < vy; j++) { lft.push(j * vx); rgt.push(j * vx + (vx - 1)); }
+    for (let i = vx - 1; i >= 0; i--) top.push(i);
+    for (let i = 0; i < vx; i++) bot.push((vy - 1) * vx + i);
+    for (let j = 0; j < vy; j++) lft.push(j * vx);
+    for (let j = vy - 1; j >= 0; j--) rgt.push(j * vx + (vx - 1));
     addEdge(top); addEdge(bot); addEdge(lft); addEdge(rgt);
   }
   return {vx, vy, step, lod, cx, cy, pos, norm, uv, idx: idx.subarray(0,ni), minY, maxY};

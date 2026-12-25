@@ -1121,7 +1121,9 @@ await check('Crop: a layer keeps what is inside a polygon, Delete and Escape wor
   await page.keyboard.press('Delete'); assert.equal(await names(), 'Out,Long'); await page.keyboard.press('Control+z'); assert.equal(await names(), 'In,Out,Long');
   await page.click('#shapes [data-t="line"]'); await page.keyboard.press('Escape'); assert.ok(await page.locator('.shBar').isVisible(), 'Escape puts the tool away first');
   await page.keyboard.press('Escape'); assert.ok(!await page.locator('.shBar').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap')));
-  await page.mouse.click(...await px(500, 420)); assert.ok(await page.locator('#mapAct').isVisible());
+  // Default Pan mode does not drop a 3D pin on empty click; Open 3D tool drops the pin
+  await page.mouse.click(...await px(500, 420)); assert.ok(!await page.locator('#mapAct').isVisible(), 'Pan mode click should not drop 3D pin');
+  await page.click('#map3d'); await page.mouse.click(...await px(500, 420)); assert.ok(await page.locator('#mapAct').isVisible(), 'Open 3D tool click places pin');
 });
 
 await check('Package: LiDAR inside a polygon, sites and photos go into one file, and dropping it on a new visit brings them back', {}, async ({ page }) => {
@@ -1229,10 +1231,10 @@ await check('Sites from a table are not grouped until asked, open down to each s
   await page.locator('#lyList [data-k^="n:x:"]').nth(1).click(); assert.match(await page.textContent('#lySel'), /Type\s*Watercourse/); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 14); await page.click('#lyUndo button'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 15);
   // The table shows one group, or all
   await key('n:f:a1/Steep terrain').click(); await page.click('#lySel [data-a=table]'); assert.equal(await page.locator('#attr .atL').count(), 2); await page.selectOption('#atIn', '*'); assert.equal(await page.locator('#attr .atL').count(), 5); await page.selectOption('#atBy', ''); assert.equal(await page.locator('#atIn').isVisible(), false); await page.click('#attr .atX'); await key('o:k:a1').click();
-  // A folder of layers
+  // A group of layers
   const drag = async (a, b, f) => { const box = async k => { for (let i = 0; i < 40; i++) { const r = await key('n:' + k).boundingBox(); if (r) return r; await page.waitForTimeout(50); } }, A = await box(a), B = await box(b);      // the list may be redrawn just then
     await page.mouse.move(A.x + 50, A.y + 10); await page.mouse.down(); await page.mouse.move(A.x + 50, A.y + 30, { steps: 3 }); await page.mouse.move(B.x + 50, B.y + B.height * f, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(150); }, order = async () => (await rows()).slice(0, 4);
-  await key('n:k:a1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Move to folder' }).click(); await page.locator('.lyCtx').nth(1).locator('button', { hasText: 'New folder' }).click(); await page.keyboard.type('Project'); await page.keyboard.press('Enter');
+  await key('n:k:a1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Move to group' }).click(); await page.locator('.lyCtx').nth(1).locator('button', { hasText: 'New group' }).click(); await page.keyboard.type('Project'); await page.keyboard.press('Enter');
   assert.deepEqual(await order(), ['east.csv', 'south.csv', 'Project', 'north.csv']); await drag('k:a3', 'd:Project', .7); assert.deepEqual(await order(), ['south.csv', 'Project', 'north.csv', 'east.csv']);
   await drag('d:Project', 'k:a2', .1); assert.deepEqual(await order(), ['Project', 'north.csv', 'east.csv', 'south.csv']); await drag('k:a1', 'k:a2', .9); assert.deepEqual(await order(), ['Project', 'east.csv', 'south.csv', 'north.csv']);
   await key('e:d:Project').click(); assert.equal(await key('e:k:a3').getAttribute('aria-pressed'), 'false');
@@ -1444,6 +1446,69 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), true);
   await page.click('#tLidar');
   assert.equal(await visible(), false);
+});
+
+await check('The 2D LiDAR map draws contours and elevation colour, defaults to Pan/Select with an Open 3D tool, shows site labels, and drops empty CSV Folder columns', {}, async ({ page }) => {
+  await app.openFiles(page);
+  const at = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
+  const csv = `name,Type,lat,lon\nAlpha,Creek,${at[0]},${at[1]}\nBravo,Slope,${at[0] + 0.002},${at[1] + 0.002}\nCharlie,Creek,${at[0] - 0.002},${at[1] + 0.002}\n`;
+  await page.setInputFiles('#kmzIn', { name: 'sites.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  // Switch to 2D LiDAR mode without loading a 3D area first
+  await page.locator('.mswitch button[data-k="lidar"]').first().click();
+  await page.waitForFunction(() => window.__slopeWalk.LMAP.on && window.__slopeWalk.LMAP.n > 0, null, { timeout: 25000 });
+  // 1) 2D Contours draw directly on #lmapCt via Layers -> Contours even without a loaded 3D area
+  await page.click('#tLidar');
+  await page.locator('#layers').waitFor({ state: 'visible' });
+  await page.click('#lyList [data-k="n:contours"]');
+  await page.selectOption('#lyCont', '2');
+  await page.waitForFunction(() => {
+    const c = document.getElementById('lmapCt');
+    if (!c || !c.width || !c.height || parseFloat(getComputedStyle(c).opacity) <= 0) return false;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    for (let i = 3; i < d.length; i += 64) if (d[i] > 20) return true;
+    return false;
+  }, null, { timeout: 15000 });
+  // Sub-group drag reordering inside Layers (Group by Type -> drag Slope above Creek)
+  await page.click('#lyList .lyName:has-text("sites")');
+  await page.selectOption('#lyBy', 'd:Type');
+  await page.locator('#lyList .lyRow:has(.lyName:has-text("Slope"))').waitFor();
+  const subOrder = () => page.evaluate(() => [...document.querySelectorAll('#lyList .lyRow.kid1 .nm')].map(e => e.textContent.trim()));
+  assert.deepEqual(await subOrder(), ['Creek', 'Slope']);
+  const sb = await page.locator('#lyList .lyRow:has(.lyName:has-text("Slope")) .lyGrip').boundingBox();
+  const cb = await page.locator('#lyList .lyRow:has(.lyName:has-text("Creek"))').boundingBox();
+  await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cb.x + cb.width / 2, cb.y + 3, { steps: 10 });
+  await page.mouse.up();
+  assert.deepEqual(await subOrder(), ['Slope', 'Creek'], 'Sub-groups should reorder by dragging');
+  await page.click('#tLidar');
+  // 2) 2D Elevation colouring button works & displays Elevation legend
+  await page.click('#lidTools .lseg button[data-c="elev"]');
+  await page.waitForFunction(() => document.getElementById('colour').value === 'elev' && /Elevation/.test(document.getElementById('legend').textContent));
+  // 3) Default Pan/Select tool: clicking a site selects it and opens #mapAct without leaving 2D map
+  assert.equal(await page.getAttribute('#mapPan', 'aria-pressed'), 'true');
+  assert.equal(await page.getAttribute('#map3d', 'aria-pressed'), 'false');
+  const spx = await page.evaluate(() => {
+    const w = window.__slopeWalk, s = w.SITES[0], p = w.map.latLngToContainerPoint(w.ll(s.E, s.N)), r = w.map.getContainer().getBoundingClientRect();
+    return [p.x + r.x, p.y + r.y];
+  });
+  await page.mouse.click(spx[0], spx[1]);
+  await page.waitForFunction(() => document.getElementById('mapAct')?.textContent.includes('Alpha') && document.getElementById('mapAct')?.textContent.includes('Open in 3D'));
+  assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), true, 'Selecting site in Pan mode must stay on 2D map');
+  // Right-click empty map opens context menu with Open here in 3D
+  await page.mouse.click(spx[0] + 110, spx[1] + 80, { button: 'right' });
+  await page.locator('.lyCtx button', { hasText: 'Open here in 3D' }).waitFor();
+  await page.keyboard.press('Escape');
+  // 4) Always-on 2D site labels via Labels popover & Layers selector
+  await page.click('#lidLbl');
+  await page.locator('#lidLblPop').waitFor();
+  await page.check('#lblSites');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.siteLabelsActive()), true);
+  await page.keyboard.press('Escape');
+  // 5) CSV export omits empty Folder column when no site has a folder
+  const csvHeader = await page.evaluate(() => window.__slopeWalk.SITES_UI.exporter.job('csv').rows[0]);
+  assert.ok(!csvHeader.includes('Folder'), 'Empty Folder column should be omitted from CSV export: ' + csvHeader.join(','));
 });
 
 await app.stop();

@@ -1,6 +1,6 @@
 import 'sw/tiles';   // keeps the start-up order: this file runs right after tiles.js
 import * as THREE from 'three';
-import { readKml } from '../site-geom.js?v=4';
+import { readKml } from '../site-geom.js?v=5';
 import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=2';
 import { toCsv } from '../table.js?v=1';
 import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
@@ -236,6 +236,7 @@ async function loadArea(E, N, R, focus, keep, customWin, opts) {
   const side = Math.max(win[2] - win[0], win[3] - win[1]);
   const wantCell = Math.max(0.5, side / MAX_GRID);
   const t0 = performance.now();
+  let noLocalData = false;
   loading = true;
   try {
     const parts = [], bad = [];
@@ -277,8 +278,19 @@ async function loadArea(E, N, R, focus, keep, customWin, opts) {
       if (typeof RADIO !== 'undefined') RADIO.onTerrainLoaded();
     }
     return true;
-  } catch (err) { console.error(err); toast('Could not load: ' + err.message, 7000); return false; }
-  finally { busy(null); loading = false; }
+  } catch (err) {
+    if (!fast2D && /No valid elevation cells/.test(err.message || '')) {
+      noLocalData = true;
+    } else {
+      console.error(err); toast('Could not load: ' + err.message, 7000); return false;
+    }
+  } finally { busy(null); loading = false; }
+  if (noLocalData) {
+    toast('Local LiDAR has no elevation data here — loading public HRDEM…', 2600);
+    const [lat, lon] = ll(E, N);
+    return loadPublicArea(lat, lon, R, focus, keep);
+  }
+  return false;
 }
 
 // Manual: open/drop CSV, KMZ, KML or GeoTIFFs anywhere on the page (3D view or 2D map)
@@ -643,7 +655,7 @@ function finishGrid(H, nx, ny, cell, box, meta) {
   if (typeof CHG !== 'undefined' && CHG.clearProbe) CHG.clearProbe();
   WATER.clear();              // it held a reference to the previous terrain (≈100–250 MB)
   onNewTerrainForTruck();
-  set_T({ x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cell, nx, ny, H, GX, GY, HS: new Uint8Array(nx * ny), hsKey: '', curv: {}, zmin, zmax, z0: zmin,
+  set_T({ x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cell, nx, ny, H, GX, GY, HS: null, hsKey: '', curv: {}, zmin, zmax, z0: zmin,
         valid, tiles: meta.tiles, epsg: meta.epsg, native: meta.native, srcRes: meta.srcRes });
 }
 

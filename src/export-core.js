@@ -361,7 +361,14 @@ async function sitesJob({ feats, rows, numeric, name, title, fmt, epsg, workEpsg
   const moved = feats.map(f => ({ ...f, geoms: f.geoms.map(g => ({ type: g.type, flat: move(g.flat), holes: (g.holes || []).map(move) })) }));
   if (fmt === 'dxf') return file('dxf', dxf(moved, def(epsg).projName === 'longlat'));
   const keys = [...new Set(feats.flatMap(f => own(f.data).map(([k]) => k)))];
-  const fields = [{ name: 'Name', text: true, get: f => f.name }, { name: 'Folder', text: true, get: f => f.folder }, { name: 'Notes', text: true, get: f => f.desc }, { name: 'Elev_m', get: f => Number.isFinite(f.z) ? f.z.toFixed(2) : '' }, ...keys.map(k => ({ name: k, get: f => f.data?.[k] }))];
+  const hasFolder = feats.some(f => String(f.folder || '').trim() !== '');
+  const fields = [
+    { name: 'Name', text: true, get: f => f.name },
+    ...(hasFolder ? [{ name: 'Folder', text: true, get: f => f.folder }] : []),
+    { name: 'Notes', text: true, get: f => f.desc },
+    { name: 'Elev_m', get: f => Number.isFinite(f.z) ? f.z.toFixed(2) : '' },
+    ...keys.map(k => ({ name: k, get: f => f.data?.[k] })),
+  ];
   for (const [type, suffix] of [['point', 'points'], ['line', 'lines'], ['poly', 'polygons']]) {
     const recs = [];
     for (const f of moved) {
