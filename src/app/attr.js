@@ -15,7 +15,7 @@ import { numOf, angleOf } from '../table.js?v=1';
 //  Only the rows in view are in the page, so long tables stay quick. Not on phones.
 // ======================================================================
 const ATTR = (() => {
-  if (PHONE) return { open: false, show() {}, follow() {}, refresh() {}, take: () => false };
+  if (PHONE) return { open: false, show() {}, follow() {}, refresh() {}, find() {}, choices: () => [], title: () => '', take: () => false };
   const RH = 32, NUM = 52, CORE = /^(name|folder|kind|notes|description|latitude|longitude|easting|northing|epsg|elevation_m|color)$/i;
   const el = document.createElement('section');
   el.id = 'attr'; el.className = 'hidden'; el.setAttribute('aria-label', 'Attribute table');

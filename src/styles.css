@@ -240,7 +240,7 @@
   .chatBubble{max-width:190px;padding:5px 10px;border-radius:12px;background:rgba(14,20,25,.9);border:1px solid rgba(255,255,255,.22);color:#fff;font:500 12px/1.3 system-ui,sans-serif;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.45);pointer-events:none;word-wrap:break-word;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;animation:chatPop .18s ease-out}
   @keyframes chatPop{from{opacity:0;transform:translateY(6px) scale(.92)}to{opacity:1;transform:translateY(0) scale(1)}}
   #mpEdges{position:fixed;inset:0;pointer-events:none;z-index:8;overflow:hidden}
-  body.map2d #mpEdges,body.bigmap #mpEdges,body.presenter #mpEdges{display:none!important}
+  body.bigmap #mpEdges,body.presenter #mpEdges{display:none!important}
   .mpEdge{position:absolute;left:0;top:0;pointer-events:auto;display:inline-flex;align-items:center;gap:5px;padding:4px 8px 4px 6px;border-radius:999px;background:rgba(14,20,25,.82);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);color:#eef2f4;font:600 11px/1 system-ui,sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.38);transform:translate(-50%,-50%);transition:background .15s,border-color .15s}
   .mpEdge:hover,.mpEdge:active{background:rgba(28,40,48,.94);border-color:rgba(79,209,197,.7)}
   .mpEdge .dot{width:7px;height:7px;border-radius:50%;flex:none}
@@ -502,7 +502,6 @@
   #pinList .pn .t{flex:1;min-width:0}
   #pinList .pn .s{color:var(--mute);font-size:11px}
   #pinList .pn{cursor:pointer}
-  #map2dBtn{font:700 12px system-ui;letter-spacing:.04em;min-width:38px} #map2dBtn.on{background:#4fd1c5;color:#0d1418}
   #simHint{position:fixed;left:50%;bottom:66px;transform:translateX(-50%);z-index:35;display:inline-flex;align-items:center;gap:6px;padding:4px 6px 4px 12px;border-radius:999px;background:rgba(14,20,25,.84);border:1px solid rgba(255,255,255,.14);color:#e6ecef;font:12px system-ui;box-shadow:0 6px 20px rgba(0,0,0,.32);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);transition:opacity .15s;white-space:nowrap}
   #simHint .hd{display:inline-flex;align-items:baseline;gap:6px;padding-right:6px;border-right:1px solid rgba(255,255,255,.12)} #simHint .hd b{font-weight:600} #simHint .hd span{color:var(--mute);font-size:11px}
   #simHint .act{display:inline-flex;align-items:center;gap:6px;padding:3px 9px 3px 4px;border:0;border-radius:999px;background:rgba(255,255,255,.06);color:inherit;font:inherit;cursor:pointer} #simHint .act:hover{background:rgba(79,209,197,.22);color:#fff}
@@ -511,12 +510,10 @@
 
 
   .swSel{pointer-events:auto}
-  #m2dPin{position:fixed;z-index:31;width:30px;height:40px;transform:translate(-50%,-95%);cursor:pointer} #m2dPin::after{content:'Click to load';position:absolute;left:50%;bottom:44px;transform:translateX(-50%);white-space:nowrap;font:11px system-ui;color:#e6ecef;background:rgba(14,20,25,.85);padding:2px 8px;border-radius:999px;opacity:0;transition:opacity .2s} #m2dPin:hover::after{opacity:1}
   #legend .lnk{background:none;border:0;color:var(--mute,#9aa3a8);text-decoration:underline;padding:4px 2px;cursor:pointer}
   #snowGrp{flex-direction:column;align-items:stretch;gap:6px} .snRow{display:flex;align-items:center;justify-content:space-between;gap:8px}
   .snSeg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden} .snSeg button{border:0;border-radius:0;background:none;padding:4px 10px;font-size:12px;color:var(--mute)}
   .snSeg button.on{color:#fff;font-weight:500;background:linear-gradient(180deg,#3a464e,#28323a 50%,#4a565e)}
-  #m2d{top:auto!important;bottom:16px} #mapHead.in2d{position:fixed;top:62px;left:14px;right:14px;z-index:32}
   #barFold{padding:0 9px;min-width:0} html:not(.phone) #barFold,html:not(.phone) #barOpen{display:none!important} .seg .vbtn{white-space:nowrap}
   #snowGrp .snRow{flex-direction:column;align-items:flex-start;gap:3px} .snSeg button{padding:4px 9px}
   body.barMin #top > *:not(#barOpen){display:none!important} body.barMin #top{right:auto;padding:0;opacity:1!important;background:none!important;border-color:transparent!important;box-shadow:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important} #barOpen{display:none} body.barMin #barOpen{display:inline-flex!important;align-items:center;gap:6px;padding:0 13px 0 11px;height:38px;border-radius:999px;background:rgba(18,25,30,.82);box-shadow:0 4px 14px rgba(0,0,0,.3)}
@@ -536,15 +533,13 @@
   .skNav{display:flex;align-items:center;justify-content:space-between;width:100%} .skNav button{flex:none;width:28px;height:28px;min-width:0;padding:0!important;display:grid;place-items:center;border-radius:50%;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);color:#dfe6ea;line-height:0} .skNav button svg{display:block} .skNav button:hover{background:rgba(255,255,255,.1);color:#fff}
   .skLbl{font-weight:600;font-size:14px;white-space:nowrap}
   #mapWrap .leaflet-tile-pane{transition:opacity .25s} body.lidarMap:not(.lidarBlend):not(.lidBase) #mapWrap .leaflet-tile-pane{opacity:0} body.lidarMap.lidarBlend #mapWrap .leaflet-tile-pane{opacity:1} body.lidarMap #mapWrap .leaflet-container{background:#1b2025}
-  #m2dOv{opacity:.75}
   /* cleanup pass: vehicle menu, map switch, tucked buttons, tile info inside the readout */
-  #tWx,#tCrew,#map2dBtn{display:none!important} body.mp-guest #tCrew{display:inline-flex!important}
+  #tCrew{display:none!important} body.mp-guest #tCrew{display:inline-flex!important}
   .seg .vbtn{position:relative}
   #vmenu{position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;padding:5px;border-radius:12px;background:rgba(14,20,25,.95);border:1px solid rgba(255,255,255,.16)}
   #vmenu button{text-align:left;border:0;background:none;color:#eef2f4;padding:6px 14px;border-radius:8px;font:inherit;cursor:pointer} #vmenu button:hover,#vmenu button.on{background:rgba(79,209,197,.22)}
   .mswitch button.dim{opacity:.45} .mswitch{display:inline-flex;border:1px solid rgba(255,255,255,.18);border-radius:999px;overflow:hidden} .mswitch button{border:0;background:none;color:#cfd8dc;padding:4px 11px;font:inherit;cursor:pointer;border-radius:0} .mswitch button.on{background:#4fd1c5;color:#0d1418;font-weight:600} .mswitch button:disabled{opacity:.4;cursor:default}
-  #m2d .x{margin-left:4px}
-  #m2d .mswitch button{border:0;border-radius:0;background:none;padding:4px 11px} #m2d .mswitch button.on,#mapHead .mswitch button.on{background:#4fd1c5;color:#0d1418;font-weight:600}
+  #mapHead .mswitch button.on{background:#4fd1c5;color:#0d1418;font-weight:600}
   #mapHead .mswitch{background:rgba(14,20,25,.85);align-self:center}
   #mapNav{display:inline-flex;gap:4px;align-items:center;padding:3px 5px;border-radius:999px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12);align-self:center}
   #mapNav .nbtn{display:inline-flex;align-items:center;gap:4px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e6ecef;border-radius:999px;padding:4px 9px;font:12px system-ui;cursor:pointer;white-space:nowrap}
@@ -673,15 +668,7 @@
   #read .rhd{display:flex;justify-content:space-between;align-items:center;gap:10px} #rMoreB{border:0;background:none;color:var(--mute);font-size:11px;padding:0 2px;cursor:pointer}
   #rMore{border-top:1px solid rgba(255,255,255,.08);margin-top:4px;padding-top:4px} #rMore:empty{display:none}
   body:not(.readMore) #rMore,body:not(.readMore) #read #info{display:none!important} #read #info.min table{display:table}
-  #m2dChip{position:fixed;z-index:31;display:flex;gap:6px;align-items:center;padding:4px 5px;border-radius:999px;background:rgba(14,20,25,.92);border:1px solid rgba(255,255,255,.25);transform:translate(-50%,-100%);font-size:12px}
-  #m2dChip button{border-radius:999px;padding:4px 11px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#eef2f4;font:inherit} #m2dChip #m2dGo{background:#4fd1c5;color:#0d1418;border-color:#4fd1c5;font-weight:600}
-  #m2dChip select{background:#1b2328;color:#eef2f4;border:1px solid rgba(255,255,255,.16);border-radius:8px;font:inherit;padding:2px 4px}
-  #m2dChip{display:none!important}
-  #m2d{position:fixed;left:14px;top:76px;z-index:30;display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:14px;background:rgba(14,20,25,.78);border:1px solid rgba(255,255,255,.14);color:#e6ecef;font-size:12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-  #m2d .sb{display:flex;align-items:center;gap:6px} #m2dBar{height:6px;border:2px solid #e6ecef;border-top:0;min-width:20px}
-  #m2d .n{font:700 12px system-ui;display:flex;flex-direction:column;align-items:center;line-height:1} #m2d .n i{width:0;height:0;border:5px solid transparent;border-bottom:9px solid #e6ecef;border-top:0;margin-top:2px}
-  #m2d button{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);color:#eef2f4;border-radius:999px;padding:4px 11px;font:inherit}
-  body.map2d #cross,body.bigmap #cross{display:none!important}
+  body.bigmap #cross{display:none!important}
   .stabs{display:flex;gap:3px;padding:3px;margin:0 0 10px;border-radius:999px;background:rgba(0,0,0,.28)}
   .stabs button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:30px;padding:0 6px;border:0;border-radius:999px;background:transparent;color:#c9d4da;font:500 12.5px system-ui,sans-serif;cursor:pointer;white-space:nowrap}
   .stabs button.on{background:#2a363d;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
@@ -844,63 +831,44 @@
   #csvMapDlg .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
   #csvMapDlg .cmApp{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#cfd8dc;cursor:pointer}
 
-  /* Phase 2: Global Mapper-style Layers Control Center (#p_lidar) */
-  #p_lidar #idxStat{display:none}
-  #p_lidar .lyrHint{margin:8px 0 10px;padding:7px 10px;border-radius:10px;border:1px dashed rgba(255,255,255,.16);background:rgba(255,255,255,.03);color:#9fb0ba;font-size:11.5px;line-height:1.35}
-  #p_lidar #layersSec{margin:0 0 10px}
-  #p_lidar .lyrList{display:grid;gap:5px}
-  #p_lidar .lyrRow{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:11px;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.09);transition:background .15s,opacity .15s}
-  #p_lidar .lyrRow:hover{background:rgba(255,255,255,.075)}
-  #p_lidar .lyrRow.off{opacity:.52}
-  #p_lidar .lyrDot{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 0 2px rgba(255,255,255,.1)}
-  #p_lidar .lyrInfo{flex:1;min-width:0}
-  #p_lidar .lyrName{font:600 12.5px/1.25 system-ui,Segoe UI,sans-serif;color:#eef2f4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  #p_lidar .lyrSub{font-size:11px;color:#8fa1ac;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
-  #p_lidar .lyrActs{display:flex;align-items:center;gap:4px;flex:none}
-  #p_lidar button.lyrAct{width:26px;height:26px;padding:0!important;border-radius:8px!important;display:grid;place-items:center;background:rgba(255,255,255,.06)!important;border:1px solid rgba(255,255,255,.1)!important;color:#c7d3da!important;box-shadow:none!important}
-  #p_lidar button.lyrAct:hover{background:rgba(255,255,255,.14)!important;color:#fff!important;border-color:rgba(255,255,255,.24)!important}
-  #p_lidar button.lyrAct.rm:hover{background:rgba(232,96,60,.22)!important;color:#ffb4a8!important;border-color:rgba(232,96,60,.5)!important}
-  :is(#p_lidar,#layers) .chgStrip{padding:9px 10px;border-radius:12px;background:rgba(232,96,60,.08);border:1px solid rgba(232,96,60,.28)}
-  :is(#p_lidar,#layers) .chgHd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:11px;color:#c7d3da}
-  :is(#p_lidar,#layers) .chgHd > span:first-child{text-transform:uppercase;letter-spacing:.07em;font-weight:600;color:#ffab94;flex:none}
-  :is(#p_lidar,#layers) .chgPair{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9fb0ba;font-size:11.5px}
-  :is(#p_lidar,#layers) .chgPair b{color:#fff;font-weight:600}
-  :is(#p_lidar,#layers) #cmpSec .row{gap:6px}
-  :is(#p_lidar,#layers) #cmpToggle.on{border-color:rgba(79,209,197,.65)!important;color:#4fd1c5}
-  #p_lidar .lyrTag{display:inline-block;margin-left:6px;padding:1px 5px;border-radius:5px;font-size:9.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle}
-  #p_lidar .lyrTag.pri{background:rgba(79,209,197,.16);color:#6be6da;border:1px solid rgba(79,209,197,.35)}
-  #p_lidar .lyrTag.cmp{background:rgba(232,96,60,.16);color:#ffab94;border:1px solid rgba(232,96,60,.35)}
-  #p_lidar .lyrTag.stby{background:rgba(255,255,255,.06);color:#9fb0ba;border:1px solid rgba(255,255,255,.12)}
-  :is(#p_lidar,#layers) .chgCnt{font-size:10.5px;color:#9fb0ba}
-  :is(#p_lidar,#layers) .chgPick{display:grid;gap:6px;margin-bottom:8px}
-  :is(#p_lidar,#layers) .chgPick label{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:6px;font-size:11.5px;color:#b9c7cf}
-  :is(#p_lidar,#layers) .chgPick select{width:100%;min-width:0;padding:4px 8px;font-size:12px}
-  :is(#p_lidar,#layers) #abSec{margin-top:10px}
-  :is(#p_lidar,#layers) .abCard{padding:9px 10px;border-radius:12px;background:rgba(58,143,214,.07);border:1px solid rgba(58,143,214,.25)}
-  :is(#p_lidar,#layers) .abHd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;font-weight:600;color:#8cc8f5}
-  :is(#p_lidar,#layers) .abBusy{font-size:10px;text-transform:none;letter-spacing:0;color:#ffd27a;font-weight:500}
-  :is(#p_lidar,#layers) .abBtns{display:flex;flex-wrap:wrap;gap:5px}
-  :is(#p_lidar,#layers) .abBtns button{display:inline-flex;align-items:center;gap:5px;padding:5px 9px!important;font-size:11.5px;border-radius:9px!important}
-  :is(#p_lidar,#layers) .abBtns button i{width:7px;height:7px;border-radius:50%;background:#6c7c86;display:inline-block}
-  :is(#p_lidar,#layers) #abPipesBtn.on i{background:#e8c547}
-  :is(#p_lidar,#layers) #abHydroBtn.on i{background:#3a8fd6}
+  /* Layers panel embedded Change Detection & Public Infra blocks (#layers) */
+  #layers .chgStrip{padding:9px 10px;border-radius:12px;background:rgba(232,96,60,.08);border:1px solid rgba(232,96,60,.28)}
+  #layers .chgHd{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:11px;color:#c7d3da}
+  #layers .chgHd > span:first-child{text-transform:uppercase;letter-spacing:.07em;font-weight:600;color:#ffab94;flex:none}
+  #layers .chgPair{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9fb0ba;font-size:11.5px}
+  #layers .chgPair b{color:#fff;font-weight:600}
+  #layers #cmpSec .row{gap:6px}
+  #layers #cmpToggle.on{border-color:rgba(79,209,197,.65)!important;color:#4fd1c5}
+  #layers .chgCnt{font-size:10.5px;color:#9fb0ba}
+  #layers .chgPick{display:grid;gap:6px;margin-bottom:8px}
+  #layers .chgPick label{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:6px;font-size:11.5px;color:#b9c7cf}
+  #layers .chgPick select{width:100%;min-width:0;padding:4px 8px;font-size:12px}
+  #layers #abSec{margin-top:10px}
+  #layers .abCard{padding:9px 10px;border-radius:12px;background:rgba(58,143,214,.07);border:1px solid rgba(58,143,214,.25)}
+  #layers .abHd{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:10.5px;text-transform:uppercase;letter-spacing:.07em;font-weight:600;color:#8cc8f5}
+  #layers .abBusy{font-size:10px;text-transform:none;letter-spacing:0;color:#ffd27a;font-weight:500}
+  #layers .abBtns{display:flex;flex-wrap:wrap;gap:5px}
+  #layers .abBtns button{display:inline-flex;align-items:center;gap:5px;padding:5px 9px!important;font-size:11.5px;border-radius:9px!important}
+  #layers .abBtns button i{width:7px;height:7px;border-radius:50%;background:#6c7c86;display:inline-block}
+  #layers #abPipesBtn.on i{background:#e8c547}
+  #layers #abHydroBtn.on i{background:#3a8fd6}
 
   #id3d{position:fixed;z-index:60;width:300px;max-width:calc(100vw - 16px);background:rgba(14,20,25,.92);color:#eef4f8;border:1px solid rgba(255,255,255,.16);border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.55);padding:10px 12px;font:12px/1.45 system-ui,Segoe UI,sans-serif;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
   #id3d.hidden{display:none}
   #id3d .x{position:absolute;top:6px;right:6px;width:22px;height:22px;padding:0;border:0;border-radius:7px;background:rgba(255,255,255,.08);color:#c7d3da;font-size:11px;cursor:pointer}
   #id3d .x:hover{background:rgba(255,255,255,.16);color:#fff}
   #id3d .idWrap{padding-right:22px}
-  :is(#p_lidar,#layers) #abFillBtn.on i{background:#5c94b8;box-shadow:0 0 0 2px rgba(92,148,184,.4)}
-  :is(#p_lidar,#layers) .abBtns button span{font-size:10px;opacity:.8;font-variant-numeric:tabular-nums}
-  :is(#p_lidar,#layers) .abFilt{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:7px}
-  :is(#p_lidar,#layers) .abFilt select{width:100%;min-width:0;padding:4px 6px;font-size:11px}
-  :is(#p_lidar,#layers) .abCoRow{margin-top:6px}
-  :is(#p_lidar,#layers) #abCo{width:100%;box-sizing:border-box;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:9px;color:#eef2f4;padding:5px 8px;font:11.5px system-ui,Segoe UI,sans-serif}
-  :is(#p_lidar,#layers) #abCo:focus{outline:0;border-color:rgba(79,209,197,.65)}
-  :is(#p_lidar,#layers) .abLeg{display:flex;flex-wrap:wrap;gap:6px 9px;margin-top:7px;font-size:10.5px;color:#aebec8}
-  :is(#p_lidar,#layers) .abLeg span{display:inline-flex;align-items:center;gap:4px}
-  :is(#p_lidar,#layers) .abLeg i{width:8px;height:3px;border-radius:2px;display:inline-block}
-  :is(#p_lidar,#layers) .abNote{margin-top:6px;font-size:11px;color:#9fb0ba}
+  #layers #abFillBtn.on i{background:#5c94b8;box-shadow:0 0 0 2px rgba(92,148,184,.4)}
+  #layers .abBtns button span{font-size:10px;opacity:.8;font-variant-numeric:tabular-nums}
+  #layers .abFilt{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:7px}
+  #layers .abFilt select{width:100%;min-width:0;padding:4px 6px;font-size:11px}
+  #layers .abCoRow{margin-top:6px}
+  #layers #abCo{width:100%;box-sizing:border-box;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:9px;color:#eef2f4;padding:5px 8px;font:11.5px system-ui,Segoe UI,sans-serif}
+  #layers #abCo:focus{outline:0;border-color:rgba(79,209,197,.65)}
+  #layers .abLeg{display:flex;flex-wrap:wrap;gap:6px 9px;margin-top:7px;font-size:10.5px;color:#aebec8}
+  #layers .abLeg span{display:inline-flex;align-items:center;gap:4px}
+  #layers .abLeg i{width:8px;height:3px;border-radius:2px;display:inline-block}
+  #layers .abNote{margin-top:6px;font-size:11px;color:#9fb0ba}
 
   /* Identify popup card for pipelines & watercourses */
   .leaflet-popup.idPop .leaflet-popup-content-wrapper{background:rgba(14,20,25,.95);color:#eef4f8;border:1px solid rgba(255,255,255,.16);border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.55);padding:0}
@@ -941,8 +909,11 @@ html.phone #mapHead .areaBox {grid-column:1/-1;grid-row:3;justify-self:start;pad
 html.phone .areaBox :is(select,button) {min-height:36px}
 html.phone #lidTools {grid-row:4}
 html.phone .pnl {left:calc(10px + env(safe-area-inset-left))!important;right:calc(10px + env(safe-area-inset-right));max-width:420px;max-height:calc(100dvh - 82px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overscroll-behavior:contain}
-html.phone :is(#p_lidar,#layers) .abBtns button, html.phone #p_lidar :is(select,input[type=text],input[type=search]) {min-height:40px}
-html.phone #p_lidar :is(input[type=text],input[type=search]) {font-size:16px}
+html.phone #layers {left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));width:auto;max-width:420px;top:calc(66px + env(safe-area-inset-top));bottom:calc(10px + env(safe-area-inset-bottom))}
+html.phone #layers .abBtns button, html.phone #layers :is(select,input[type=text],input[type=search]) {min-height:40px}
+html.phone #layers :is(input[type=text],input[type=search]) {font-size:16px}
+html.phone #layers .lyRow .lyName {height:40px}
+html.phone #layers .lyRow .lyEye {width:40px;height:36px}
 html.phone #id3d {max-height:calc(100dvh - 96px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;overscroll-behavior:contain}
 html.phone #id3d .x {width:38px;height:38px;font-size:16px}
 html.phone #id3d .idWrap {padding-right:36px}
@@ -954,7 +925,7 @@ html.phone #top #barFold {box-shadow:-4px 0 8px #1118}
 html.phone #top .gb,html.phone #top .seg button {min-height:40px;min-width:40px}
 html.phone #top #barFold {position:sticky;right:0;background:#21313a;z-index:1;min-width:34px}
 html.phone #top #tIdentify3 {display:inline-flex}
-html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {display:none}
+html.phone body.bigmap #top #tIdentify3 {display:none}
 @media (max-width:350px) {
   html.phone #mapHead .mswitch button {padding:0 6px;font-size:12px}
   html.phone #mapNav .nbtn {padding:3px 6px;font-size:11.5px}
@@ -1083,7 +1054,7 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   .atC.ro{color:#a9b7bf} .atG:focus .atC.act,.atG:focus-within .atC.act{box-shadow:inset 0 0 0 2px #4fd1c5} .atC.act{box-shadow:inset 0 0 0 1px rgba(79,209,197,.6)}
   .atE,#atNew{box-sizing:border-box;width:calc(100% + 16px);height:28px;margin:2px -8px;padding:0 8px;border:0;border-radius:4px;outline:2px solid #4fd1c5;background:#0c1215;color:#fff;font:inherit;user-select:text;display:block} .atNone{margin:12px 16px;color:#aebbc3}
   .atE.big{position:absolute;z-index:4;margin:0;padding:8px 10px;border-radius:10px;resize:none;line-height:1.45;box-shadow:0 16px 40px -12px #000}
-  body.atOpen #help{display:none!important} body.atOpen :is(#read,#info,#lidScale,#profBox,#m2d,#mapAct,#feed,#map .leaflet-bottom){margin-bottom:var(--at)}
+  body.atOpen #help{display:none!important} body.atOpen :is(#read,#info,#lidScale,#profBox,#mapAct,#feed,#map .leaflet-bottom){margin-bottom:var(--at)}
   @media(max-width:900px){body.lyOpen:not(.presenter):not(.mp-guest) #attr{left:324px} .atTop [data-b=go]{display:none}}
   .lyNote{margin:0;font-size:12.5px;color:#aebbc3}
   #lyNew{flex:1;min-width:0;height:28px;margin:3px 8px 3px 30px;padding:0 10px;border-radius:9px;border:1px solid #4fd1c5;background:rgba(0,0,0,.4);color:#fff;font:inherit}
@@ -1095,14 +1066,13 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   .lyCtx button span{flex:1} .lyCtx kbd{font:12px system-ui,Segoe UI,Roboto,sans-serif;color:#aebbc3;display:inline-flex}
   .lyCtx button:hover,.lyCtx button:focus-visible,.lyCtx button.open{background:rgba(255,255,255,.12);outline:0} .lyCtx button:disabled{opacity:.45;cursor:default;background:none}
   .lyCtx .red{color:#ffb3a3} .lyCtx .on{color:#7fe3d9} .lyCtx hr{border:0;border-top:1px solid rgba(255,255,255,.12);margin:5px 8px} .lyCtx p{margin:4px 11px 5px;font-size:12px;color:#aebbc3}
-  /* a computer adds, exports and removes in the Layers panel; phones keep these buttons */
-  html:not(.phone) :is(#openKmz,#clearKmz,#sitesExpRow,#inLoad,#inClr,#pinsSec > .row),html.phone #sitesAdd{display:none!important}
+  /* both desktop and phone add, export and remove in the unified Layers panel */
+  :is(#openKmz,#clearKmz,#sitesExpRow,#inLoad,#inClr,#pinsSec > .row){display:none!important}
   body.lyOpen #lidBgW{display:none!important}
-  /* what sits at the left edge makes room for the panel */
-  body.lyOpen:not(.presenter):not(.mp-guest) :is(#mapHead,#mapHead.in2d){left:344px}
-  body.lyOpen:not(.presenter):not(.mp-guest) :is(#lidScale,#chgProg,#profBox,#tapeBox,#fpanel,#m2d,#feed){left:344px}
-  body.lyOpen:not(.presenter):not(.mp-guest) :is(#help,#toast){left:calc(50% + 165px)}
-  @media(max-width:900px){#layers{--lyw:min(300px,calc(100vw - 20px))} body.lyOpen:not(.presenter):not(.mp-guest) :is(#mapHead,#mapHead.in2d,#lidScale,#chgProg,#profBox,#tapeBox,#fpanel,#m2d,#feed){left:324px}}
+  /* what sits at the left edge makes room for the panel on desktop */
+  html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #mapHead{left:344px}
+  html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) :is(#lidScale,#chgProg,#profBox,#tapeBox,#fpanel,#feed){left:344px}
+  html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) :is(#help,#toast){left:calc(50% + 165px)}
+  @media(max-width:900px){#layers{--lyw:min(300px,calc(100vw - 20px))} html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) :is(#mapHead,#lidScale,#chgProg,#profBox,#tapeBox,#fpanel,#feed){left:324px}}
   #lySel .chgPick select{max-width:none}
   @media(max-width:1300px){body.lyOpen #help{display:none}}
-  html.phone #convOpen .t{display:inline}

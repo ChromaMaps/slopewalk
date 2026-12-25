@@ -14,7 +14,6 @@ import { SITES, renderSites, goSite, siteHidden, siteColor, sitePicked, groupSit
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
-import { MAP2D } from 'sw/map2d';
 import { PUB_LIDAR, AB_INFRA, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 
 // ======================================================================
@@ -124,7 +123,7 @@ let sitesStale = false;
 function sitesChangedOnMap() { sitesStale = true; if (document.body.classList.contains('bigmap')) flushSitesOnMap(); }
 function flushSitesOnMap() { if (sitesStale) drawSitesOnMap(); }
 // Room to leave at the top left when fitting something in view: the bars, and the Layers panel when it is open
-function mapPad() { const p = $('layers'); return [p && p.offsetWidth ? p.offsetLeft + p.offsetWidth + 14 : 24, 68]; }
+function mapPad() { if (PHONE) return [24, 68]; const p = $('layers'); return [p && p.offsetWidth ? p.offsetLeft + p.offsetWidth + 14 : 24, 68]; }
 function mapPadEnd() { const p = $('attr'); return [24, p && p.offsetHeight ? p.offsetHeight + 24 : 24]; }                    // and at the bottom: the attribute table
 // The look of a site on the map. Selecting some only changes their look; drawing them all again takes long with a big list.
 const drawn = new Map();                                      // non-point site → its map layers, with their geometry
@@ -306,7 +305,6 @@ const PIN = (() => {
     const sel = e.target.closest('.maSz'); if (!sel) return;
     $('radius').value = sel.value;
     try { localStorage.setItem('sw.radius', sel.value); } catch (err) {}
-    if (typeof MAP2D !== 'undefined') MAP2D.syncR();
     clearTimeout(szTimer); szTimer = setTimeout(() => { szTimer = 0; syncFootprint(); }, 1100);
     syncFootprint();
   });
@@ -429,7 +427,7 @@ map.on('click', e => {
   PIN.place(e.latlng);
 });
 map.on('contextmenu', () => SHAPES.menu());                // a right-click ends the line or area
-$('radius').onchange = () => { PIN.refresh(); try { localStorage.setItem('sw.radius', $('radius').value); } catch (e) { } if (typeof MAP2D !== 'undefined') MAP2D.syncR(); };
+$('radius').onchange = () => { PIN.refresh(); try { localStorage.setItem('sw.radius', $('radius').value); } catch (e) { } };
 try { const r0 = localStorage.getItem('sw.radius'); if (r0 && [...$('radius').options].some(o => o.value === r0)) $('radius').value = r0; } catch (e) { }
 
 // expand / collapse
@@ -534,7 +532,6 @@ async function flyToLL(lat, lon, label) {
     .bindTooltip(esc(label), { className: 'sw', direction: 'top', permanent: false, offset: [0, -8] }).addTo(map);
   map.setView([lat, lon], Math.max(map.getZoom(), 15));
   const [E, N] = utm(lat, lon), R = +$('radius').value;
-  if (MAP2D.on) { if (INDEX && tilesIn(E - R, N - R, E + R, N + R).length) MAP2D.loadAt(E, N); else { MAP2D.panTo(E, N); toast('No LiDAR here', 1500); } return; }
   if (INDEX && tilesIn(E - R, N - R, E + R, N + R).length) {
     if (document.body.classList.contains('bigmap')) toggleBig(false);
     await loadArea(E, N, R, true);
@@ -548,7 +545,6 @@ $('go').addEventListener('keydown', e => { if (e.key === 'Enter') goTo(); });
 
 $('loadHere').onclick = () => {
   if (!T) return;
-  if (MAP2D.on) { const c = MAP2D.center(); return MAP2D.loadAt(c[0], c[1]); }
   const p = mode === 'orbit' ? orbit.target : camera.position;
   loadArea(p.x + T.cx, T.cy - p.z, +$('radius').value);
 };

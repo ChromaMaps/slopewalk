@@ -166,4 +166,4 @@ export function set_imgTex(v) { return imgTex = v; }
 export function set_imgFor(v) { return imgFor = v; }
 export function set_imgPending(v) { return imgPending = v; }
 
-export { mercPx, fetchImagery, imageryUVs, imgTex, imgFor, imgPending, ensureImagery };
+export { mercPx, fetchImagery, imageryUVs, imgTex, imgFor, ensureImagery };

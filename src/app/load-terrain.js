@@ -2,10 +2,10 @@ import 'sw/tiles';   // keeps the start-up order: this file runs right after til
 import * as THREE from 'three';
 import { readKml } from '../site-geom.js?v=4';
 import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=2';
-import { VECTOR, BESIDE, openZips } from '../vector-files.js?v=2';
 import { toCsv } from '../table.js?v=1';
-import { openTable } from '../site-file.js?v=2';
 import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
+const VECTOR = /\.(shp|dxf|zip)$/i, BESIDE = /\.(dbf|shx|cpg|prj|sbn|sbx|qix|qmd|qpj)$/i;
+const openZips = async (files, z, known) => files.some(f => /\.zip$/i.test(f.name) && !/\.slopewalk\.zip$/i.test(f.name)) ? (await import('../vector-files.js?v=2')).openZips(files, z, known) : files;
 import {
   $, TILE_CONCURRENCY, PERF, MAX_TILES, MAX_AREA_TILES, MAX_GRID, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, T,
   set_T
@@ -297,6 +297,7 @@ async function handleDropSiteOrInstr(file, append, handle) {
     let doc = null;
     try {
       busy('Reading ' + file.name + '…'); await tick();
+      const { openTable } = await import('../site-file.js?v=2');
       doc = await openTable(file, JSZip);
       if (INSTR.fitsRows(doc.rows)) {
         busy(null);

@@ -21,7 +21,6 @@ import { PINS } from 'sw/pins';
 import { PHOTOS } from 'sw/photos';
 import { TAPE, WALKS } from 'sw/tape-walks';
 import { INSTR } from 'sw/instruments';
-import { MAP2D } from 'sw/map2d';
 import { SIM } from 'sw/sim';
 import { HEADTRACK, MIRRORS, RADIO } from 'sw/start';
 import { LAYERS } from 'sw/layers';
@@ -164,7 +163,7 @@ function loop(now) {
     if (RADIO) RADIO.frame(dt);
     return;
   }
-  MYCREW.frame(dt); PINS.frame(); TAPE.frame(); WALKS.frame(dt); INSTR.frame(dt); MAP2D.frame(dt); SIM.frame(dt);
+  MYCREW.frame(dt); PINS.frame(); TAPE.frame(); WALKS.frame(dt); INSTR.frame(dt); SIM.frame(dt);
   if (T) { updateReadout(now || 0); }
   TOD.frame(dt); WEATHER.frame(dt); SNOW.frame(dt); PHOTOS.frame(dt); WATER.frame(dt); MP.frame(now || 0);
   if (STREAM) STREAM.frame(dt);

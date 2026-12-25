@@ -6,18 +6,20 @@ import { SITES, siteHidden, selected, PICKED } from 'sw/sites-3d';
 import { map, miniFit } from 'sw/map';
 import { PHOTOS } from 'sw/photos';
 import { SITES_UI } from 'sw/controls-ui';
-import { cropShapes, inside } from '../shape-ops.js';
-import { runExport, saveBlob } from '../export-run.js?v=1';
-import { FORMAT, VERSION, MANIFEST, Writer, openZip, safe, makeTile, place } from '../package-core.js?v=2';
 
 // ======================================================================
 //  PACK: LiDAR, sites and photos in one .slopewalk file. Saving is in the menu of a LiDAR layer; dropping the file anywhere
 //  opens it. Tiles are read straight out of the file, only where you look, as with a folder. The format is in
-//  src/package-core.js. Everything stays on the device.
+//  src/package-core.js (lazy-loaded on first use). Everything stays on the device.
 // ======================================================================
 const PACK = (() => {
   const RE = /\.slopewalk(\.zip)?$/i, mb = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`;
   const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
+  const safeName = (name, or = 'LiDAR') => String(name).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 90) || or;
+  let coreP = null, opsP = null, runP = null;
+  const loadCore = () => coreP ||= import('../package-core.js?v=2');
+  const loadOps = () => opsP ||= import('../shape-ops.js');
+  const loadRun = () => runP ||= import('../export-run.js?v=1');
 
   // ---- open ----
   let opening = false;
@@ -25,6 +27,7 @@ const PACK = (() => {
     if (opening) return toast('Still opening the last package', 1600);
     opening = true; busy(`Opening “${file.name}”…`); await tick();
     try {
+      const { FORMAT, VERSION, MANIFEST, openZip } = await loadCore();
       const z = await openZip(file); if (!z.files.has(MANIFEST)) throw new Error('it was not saved by SlopeWalk');
       const m = JSON.parse(await (await z.get(MANIFEST)).text());
       if (m.format !== FORMAT || !Array.isArray(m.lidar)) throw new Error('it was not saved by SlopeWalk');
@@ -70,6 +73,7 @@ const PACK = (() => {
   async function tile(job) {
     pool ||= workerPool('./src/package-worker.js?v=2', Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)));
     if (pool.ok) try { return (await pool.ask({ job })).tile; } catch (err) { if (!/Worker unavailable/.test(err.message)) throw err; }
+    const { makeTile } = await loadCore();
     return makeTile(job, { GeoTIFF, rasterOf: async (img, f, win) => (await img.readRasters({ ...(win && { window: win }), interleave: false }))[0] });
   }
   const rings = g => [g.lonlat, ...(g.holes || [])];
@@ -79,6 +83,7 @@ const PACK = (() => {
     return area.map(r => r.flatMap((a, i) => { const b = r[(i + 1) % r.length]; return Array.from({ length: 8 }, (_, k) => f.forward([a[0] + (b[0] - a[0]) * k / 8, a[1] + (b[1] - a[1]) * k / 8])); }));
   }
   async function write(o, sink, step, stopped) {
+    const { FORMAT, VERSION, MANIFEST, Writer, safe, place } = await loadCore();
     let dead = false;                                          // after an error the other tiles stop too
     const w = new Writer(sink), man = { format: FORMAT, version: VERSION, name: o.name, saved: new Date().toISOString(), heights: o.small ? 'rounded to 1 cm' : 'exact', lidar: [], sites: [], photos: [] }, halt = () => { if (dead || stopped()) throw Object.assign(new Error('stopped'), { stopped: true }); };
     const area = o.area && rings(o.area), jobs = [];
@@ -108,12 +113,14 @@ const PACK = (() => {
     man.lidar = man.lidar.filter(s => s.tiles.length); for (const s of man.lidar) s.tiles.sort();
     if (!man.lidar.length) throw new Error('there is no LiDAR in that area');
     if (o.sites) {
-      halt(); step('Sites and drawings…', .93); const keep = s => !o.area || cropShapes(s.geoms, o.area).length > 0, list = SITES.filter(keep);
+      halt(); step('Sites and drawings…', .93); const ops = o.area ? await loadOps() : null;
+      const keep = s => !o.area || ops.cropShapes(s.geoms, o.area).length > 0, list = SITES.filter(keep);
       man.sites = SITES_UI.pack(keep);
-      if (list.length) try { const [k] = await runExport(SITES_UI.exporter.job('kmz', +WORK_EPSG, list, o.name), { proj4, JSZip, defineEPSG }); await w.add('Sites and drawings.kmz', k.blob); } catch (err) { console.warn('KMZ in the package', err); }
+      if (list.length) try { const { runExport } = await loadRun(); const [k] = await runExport(SITES_UI.exporter.job('kmz', +WORK_EPSG, list, o.name), { proj4, JSZip, defineEPSG }); await w.add('Sites and drawings.kmz', k.blob); } catch (err) { console.warn('KMZ in the package', err); }
     }
     if (o.photos) {
-      const list = PHOTOS.list.filter(p => !area || !PHOTOS.located(p) || inside([p.lon, p.lat], area)); let i = 0;
+      const ops = area ? await loadOps() : null;
+      const list = PHOTOS.list.filter(p => !area || !PHOTOS.located(p) || ops.inside([p.lon, p.lat], area)); let i = 0;
       for (const p of list) {
         halt(); step(`Photo ${++i} of ${list.length}`, .94 + .05 * i / list.length); const path = p.file._path || p.file.webkitRelativePath || p.name;
         man.photos.push({ file: await w.add('Photos/' + path.split('/').map(x => safe(x, 'photo')).join('/'), p.file), path, time: p.file.lastModified, ...(p.hand && { at: [p.lat, p.lon] }) });
@@ -127,6 +134,7 @@ const PACK = (() => {
   // Tiles inside stay the files they are. Tiles on the edge become trimmed copies, in memory; the files never change.
   let crops = 0;
   async function crop(ep, area, step) {
+    const { place } = await loadCore();
     const { headers, epsg } = await verifiedHeaders(ep.entries, ep.src ?? ep.label), ring = rings(area), cache = new Map(), out = [], jobs = [], tag = `crop${++crops}/`, now = Date.now(); let all = true;
     headers.forEach((h, i) => {
       if (!h) return; const e = ep.entries[i], code = +(h.epsg || epsg || WORK_EPSG), r = cache.get(code) || cache.set(code, project(ring, code)).get(code), w = place(h, r);
@@ -151,12 +159,13 @@ const PACK = (() => {
   }
   function ask(id) {
     if (dlg || !EPOCHS.list.length) return;
+    loadCore();
     const { list, pick } = polygons(), main = EPOCHS.byId(id) || EPOCHS.byId(EPOCHS.primaryId) || EPOCHS.list[0], photo = PHOTOS.list.reduce((n, p) => n + p.file.size, 0), big = document.body.classList.contains('bigmap');
     const row = (k, name, sub, on = true) => `<label class="pkRow"><input type="checkbox" data-w="${k}"${on ? ' checked' : ''}><span>${esc(name)}</span><small>${sub}</small></label>`;
     dlg = document.createElement('div'); dlg.id = 'packDlg'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Save as package');
     dlg.innerHTML = `<form class="card"><div class="hd"><b>Save as package</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
       <p>One file you can drop back onto SlopeWalk. No folder to pick.</p>
-      <div class="pkForm"><label for="pkName">Name</label><input type="text" id="pkName" value="${esc(safe(main.label.replace(/\.(tiff?|asc|xyz)$/i, '')))}" autocomplete="off">
+      <div class="pkForm"><label for="pkName">Name</label><input type="text" id="pkName" value="${esc(safeName(main.label.replace(/\.(tiff?|asc|xyz)$/i, '')))}" autocomplete="off">
         <span>Include</span><div class="pkList">${EPOCHS.list.map(e => row(e.id, e.label, plural(e.entries.length, 'tile'))).join('')}${SITES.length ? row('sites', 'Sites and drawings', SITES.length.toLocaleString()) : ''}${PHOTOS.list.length ? row('photos', 'Photos', `${PHOTOS.list.length.toLocaleString()}, ${mb(photo)}`) : ''}</div>
         <label for="pkArea">Area</label><select id="pkArea"><option value="all">Everything</option>${big ? '<option value="view">What the map shows now</option>' : ''}${T ? '<option value="box">The loaded area</option>' : ''}${list.map((s, i) => `<option value="${i}"${s === pick ? ' selected' : ''}>Inside “${esc(s.name.slice(0, 40))}”</option>`).join('')}</select>
         <label for="pkZ">Heights</label><select id="pkZ"><option value="exact">Exact</option><option value="small">Rounded to 1 cm, smaller file</option></select></div>
@@ -169,7 +178,7 @@ const PACK = (() => {
     dlg.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') shut(); }); dlg.addEventListener('keyup', e => e.stopPropagation());
     q('form').onsubmit = async e => {
       e.preventDefault(); if (run) return shut(); if (go.disabled) return;
-      const name = safe($('pkName').value.replace(RE, ''), 'LiDAR'), a = $('pkArea').value, o = { name, sets: EPOCHS.list.filter(x => want(x.id)), sites: want('sites'), photos: want('photos'), small: $('pkZ').value === 'small',
+      const name = safeName($('pkName').value.replace(RE, ''), 'LiDAR'), a = $('pkArea').value, o = { name, sets: EPOCHS.list.filter(x => want(x.id)), sites: want('sites'), photos: want('photos'), small: $('pkZ').value === 'small',
         area: a === 'all' ? null : a === 'view' || a === 'box' ? { type: 'poly', lonlat: box(a) } : list[+a].geoms[0] };
       let handle = null, out = null; const parts = [];
       if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ id: 'slopewalk-pack', suggestedName: name + '.slopewalk', types: [{ description: 'SlopeWalk package', accept: { 'application/octet-stream': ['.slopewalk'] } }] }); }
@@ -178,7 +187,7 @@ const PACK = (() => {
       try {
         if (handle) out = await handle.createWritable();
         const r = await write(o, out || { write: async b => { parts.push(b); } }, (t, k) => { if (!stop) say.textContent = t; if (k !== undefined) q('.pkBar i').style.width = `${Math.round(k * 100)}%`; }, () => stop);
-        if (out) await out.close(); else saveBlob(new Blob(parts, { type: 'application/octet-stream' }), name + '.slopewalk');
+        if (out) await out.close(); else (await loadRun()).saveBlob(new Blob(parts, { type: 'application/octet-stream' }), name + '.slopewalk');
         run = false; shut(); toast(`Saved ${handle?.name || name + '.slopewalk'}, ${mb(r.size)}. Drop it onto SlopeWalk to open it.`, 5000);
       } catch (err) {
         await out?.abort?.().catch(() => {}); await unmade(handle); run = false; if (err.stopped || stop) { shut(); toast('Stopped. Nothing was saved.', 2200); return; }

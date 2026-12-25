@@ -18,22 +18,21 @@ import { PACK } from 'sw/package';
 import { openAny } from 'sw/load-terrain';
 
 // ======================================================================
-//  LAYERS: the panel on the left, like Google Earth or Global Mapper. Hidden until the Layers button in the bar is
-//  pressed. One list in four groups; the settings of the selected layer sit under the list. Phones keep the panel
-//  that drops from the bar (layout.js). Both read the same rows, LAYOUT.layers.rows().
+//  LAYERS: unified panel on the left (desktop) / drawer (phone), like Google Earth or Global Mapper. Hidden until the
+//  Layers button in the bar is pressed. One list in four groups; the settings of the selected layer sit under the list.
 // ======================================================================
 const LAYERS = (() => {
-  if (PHONE) return { open: false, toggle() {}, frame() {}, compare() {}, target: '' };
   const svg = (d, w = 1.6) => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
   const EYE = svg('M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z M10 7.8a2.2 2.2 0 1 0 .01 0z'), SHUT = svg('M2.5 9c2 2.8 4.5 4.2 7.5 4.2S15.5 11.8 17.5 9 M5 12.3l-1.5 2 M10 13.5V16 M15 12.3l1.5 2');
   const SYM = { point: 'M10 3.5a5 5 0 0 1 5 5c0 3.5-5 8-5 8s-5-4.5-5-8a5 5 0 0 1 5-5z', line: 'M2 14l5-7 5 5 6-7', area: 'M4 6l7-3 6 4-2 8-9 1z', grid: 'M2.5 4h15v12h-15z M10 4v12 M2.5 10h15', tri: 'M10 4l6.5 11.5h-13z', photo: 'M2.5 6h3l1.5-2h6l1.5 2h3v10h-15z M10 8.2a2.6 2.6 0 1 0 .01 0z', ground: 'M2 15l5-8 4 5.5 2.5-3.5L18 15z', folder: 'M3 5.5h5l1.5 2H17V15H3z' };
   const el = document.createElement('aside');
   el.id = 'layers'; el.className = 'hidden'; el.setAttribute('aria-label', 'Layers');
   el.innerHTML = `<div class="lyTop"><input type="search" id="lyQ" placeholder="Find a layer or site" aria-label="Find a layer or site" autocomplete="off">
-      <button type="button" class="gb" id="lyFile" aria-haspopup="true" aria-expanded="false">File</button></div>
-    <div id="lyMenu" class="hidden"><button type="button" data-go="files">Open files</button><button type="button" data-go="folder">Open folder</button><hr><p>Export</p><button type="button" id="lyOut"></button></div><div id="lyRe"></div>
+      <button type="button" class="gb" id="lyFile" aria-haspopup="true" aria-expanded="false">File</button>${PHONE ? '<button type="button" class="gb" id="lyClose" aria-label="Close layers">✕</button>' : ''}</div>
+    <div id="lyMenu" class="hidden"><button type="button" data-go="files">Open files</button><button type="button" data-go="folder">Open folder</button><hr><p>Export</p><button type="button" id="lyOut"></button>${PHONE ? '<button type="button" data-go="convert">Convert &amp; export</button>' : ''}</div><div id="lyRe"></div>
     <div id="lyList"></div><div id="lyUndo" class="hidden" role="status"><span></span><button type="button">Undo</button></div><section id="lySel" aria-label="Selected layer"></section>`;
   document.body.appendChild(el);
+  if (PHONE) $('lyClose').onclick = e => { e.currentTarget.blur(); toggle(false); };
   $('lyRe').appendChild($('reopen'));                        // "Reopen last folder" shows itself when the browser needs a click
   // File: open, for when dragging is awkward, and export. mapmaker.js puts the georeferenced PDF here, shapes.js puts Draw beside it.
   const menu = v => {
@@ -41,7 +40,7 @@ const LAYERS = (() => {
     const r = rowOf(sel), ok = r && able(r).formats, o = $('lyOut'); o.disabled = !ok; o.textContent = ok ? `Layer: ${r.name.length > 24 ? r.name.slice(0, 23) + '…' : r.name}` : 'Layer: select one first';
   };
   $('lyFile').onclick = e => { e.currentTarget.blur(); menu($('lyMenu').classList.contains('hidden')); };
-  $('lyMenu').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; menu(false); if (b.dataset.go) openAny(b.dataset.go); else if (b.id === 'lyOut') popup(formats(sel), $('lyFile').getBoundingClientRect()); });
+  $('lyMenu').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; menu(false); if (b.dataset.go === 'convert') { toggle(false); CONVERT.open(); } else if (b.dataset.go) openAny(b.dataset.go); else if (b.id === 'lyOut') popup(formats(sel), $('lyFile').getBoundingClientRect()); });
   addEventListener('pointerdown', e => { if (!e.target.closest('#lyMenu,#lyFile')) menu(false); });
   addEventListener('keydown', e => {                          // Esc closes the menu, and only the menu
     if (e.key === 'Escape' && !$('lyMenu').classList.contains('hidden')) { menu(false); e.preventDefault(); e.stopImmediatePropagation(); }
@@ -293,12 +292,13 @@ const LAYERS = (() => {
   const photosOf = id => PHOTOS.list.filter(p => id === 'photos' || id === 'y:' + p.year && PHOTOS.located(p) || id === 'h:' + p.grp || id === 'p:' + p.id);
   function able(r) {
     const id = r.id, s = r.src, ph = photoOf(id), at = isPhotos(id) && photosOf(id).some(PHOTOS.located), k = SETS.indexOf(setOfRow(id)), one = !!siteOf(id), dir = isDir(id);
-    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || one || dir || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, table: isSites(id) || one, use: !!s?.use, name: isSites(id) || one || dir || id.startsWith('ep_'),
+    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || one || dir || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, table: !PHONE && (isSites(id) || one), use: !!s?.use, name: isSites(id) || one || dir || id.startsWith('ep_'),
       show: !!ph, here: !!ph && !PHOTOS.located(ph), off: !!ph?.hand, up: k > 0, down: k >= 0 && k < SETS.length - 1, color: k >= 0,
       formats: isSites(id) || id === 'pins' || !!s && main(r), rm: s ? !!s.rm : id === 'instr' || id === 'pins' || isSites(id) || one || dir || isPhotos(id) };
   }
   function run(id, a) {
     const ph = photoOf(id);
+    if (a === 'zoom' && PHONE) toggle(false);
     if (a === 'zoom' && siteOf(id) && !document.body.classList.contains('bigmap')) goSite(siteOf(id));
     else if (a === 'zoom' && (isSites(id) || isDir(id) || siteOf(id))) {
       const L = sitesOf(id); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -513,8 +513,8 @@ else if (id.startsWith('ep_')) {
     if (id === 'ground') m.push({ t: 'Colour by', sub: () => radio(base, v => change(base, v)) });
     if (id === 'contours') m.push({ t: 'Every', sub: () => radio(cont, v => change(cont, v)) });
     if (id === 'outside') m.push({ t: 'Show', sub: () => radio(bg, v => change(bg, v)) });
-    if (can.color) m.push({ hr: 1 }, { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([k, t]) => ({ t, go: () => SHAPES.start(k, id.slice(2)) })) }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id.slice(2)) });
-    if (id.startsWith('ep_')) m.push({ hr: 1 }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id) }, { t: 'Save as package', go: () => PACK.ask(+id.slice(3)) });
+    if (can.color && !PHONE) m.push({ hr: 1 }, { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([k, t]) => ({ t, go: () => SHAPES.start(k, id.slice(2)) })) }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id.slice(2)) });
+    if (id.startsWith('ep_')) m.push({ hr: 1 }, ...(!PHONE ? [{ t: 'Crop to a polygon', go: () => SHAPES.start('crop', id) }] : []), { t: 'Save as package', go: () => PACK.ask(+id.slice(3)) });
     if (can.formats) m.push({ hr: 1 }, { t: 'Export', sub: () => formats(id) });
     if (can.rm) m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
     return m[0]?.hr ? m.slice(1) : m;

@@ -642,7 +642,7 @@ const MP = (() => {
     if (now - lastEdge < 65) return;
     lastEdge = now;
     const box = $('mpEdges');
-    if (!box || !T || !avatars.size || document.body.classList.contains('map2d') || document.body.classList.contains('bigmap') || st.presenter) {
+    if (!box || !T || !avatars.size || document.body.classList.contains('bigmap') || st.presenter) {
       for (const a of avatars.values()) if (a.edgeEl) a.edgeEl.style.display = 'none';
       return;
     }
@@ -882,14 +882,28 @@ const MP = (() => {
   }
 
   // ---------- QR / presenter card ----------
-  let qrFor = '';
+  let qrFor = '', qrLibP = null;
+  function loadQRLib() {
+    if (typeof window.qrcode === 'function') return Promise.resolve(true);
+    return qrLibP ||= new Promise(ok => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js';
+      s.onload = () => ok(typeof window.qrcode === 'function');
+      s.onerror = () => { qrLibP = null; ok(false); };
+      document.head.appendChild(s);
+    });
+  }
   function drawQR() {
     if (st.role !== 'host' || $('mpQR').classList.contains('hidden')) return;
     const url = joinUrl(st.code), cnt = $('mpQR').querySelector('.qrN');
     if (qrFor === url && cnt) { const t = `${st.players.size} in room`; if (cnt.textContent !== t) cnt.textContent = t; return; }   // same link: keep the card (and a tap on Copy link) as is
     qrFor = url;
     let svg = '';
-    try { const q = qrcode(0, 'M'); q.addData(url); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { svg = ''; }
+    if (typeof window.qrcode === 'function') {
+      try { const q = window.qrcode(0, 'M'); q.addData(url); q.make(); svg = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch (e) { svg = ''; }
+    } else {
+      loadQRLib().then(ok => { if (ok && st.role === 'host' && !$('mpQR').classList.contains('hidden')) { qrFor = ''; drawQR(); } });
+    }
     $('mpQR').innerHTML = `<button class="x" id="mpQRx" title="Hide">✕</button><div class="k">Scan to join</div>${svg}
       <div class="code">${esc(st.code)}</div><button type="button" id="mpCopyLink" class="mpCopyBtn">Copy link</button><div class="k qrN" style="margin-top:6px">${st.players.size} in room</div>`;
     $('mpQRx').onclick = () => $('mpQR').classList.add('hidden');

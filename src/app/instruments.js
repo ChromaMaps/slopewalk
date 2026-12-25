@@ -12,7 +12,6 @@ import { setMode } from 'sw/view';
 import { LAYOUT } from 'sw/layout';
 import { MYCREW } from 'sw/tow-crew';
 import { TAPE } from 'sw/tape-walks';
-import { MAP2D } from 'sw/map2d';
 import { SIM } from 'sw/sim';
 
 // ======================================================================
@@ -146,7 +145,7 @@ const INSTR = (() => {
     let any = false;
     for (const o of st) if (o.m && o.m.root.visible) {
       if (o.m.update(dt)) any = true;
-      const d = camera.position.distanceTo(o.m.root.position); o.lbl.visible = shown && d < (MAP2D.on ? 2600 : mode === 'orbit' ? 400 : 120);
+      const d = camera.position.distanceTo(o.m.root.position); o.lbl.visible = shown && d < (mode === 'orbit' ? 400 : 120);
     }
     if (any) kick();
   }

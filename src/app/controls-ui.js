@@ -104,7 +104,7 @@ const CTRLUI = (() => {
 // live effects of the settings
 CTRL.apply = () => {
   const c = CTRL.get();
-  if (!matchMedia('(pointer: coarse)').matches && !MAP2D.on) orbit.mouseButtons = c.orbitPan === 'right' ? { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  if (!matchMedia('(pointer: coarse)').matches) orbit.mouseButtons = c.orbitPan === 'right' ? { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN } : { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
   orbit.zoomSpeed = c.zoom;
 };
 CTRL.apply();
@@ -175,7 +175,7 @@ const ID3D = (() => {
   document.body.appendChild(card);
   const body = card.querySelector('.body');
   const cv = renderer.domElement;
-  const inMap = () => document.body.classList.contains('bigmap') || (typeof MAP2D !== 'undefined' && MAP2D.on);
+  const inMap = () => document.body.classList.contains('bigmap');
   function closeCard() { card.classList.add('hidden'); try { AB_INFRA.clearIdentify3D(); } catch (e) {} }
   card.querySelector('.x').onclick = e => { e.stopPropagation(); closeCard(); };
   function set(v) {

@@ -7,7 +7,6 @@ import { ME, CREWENV } from 'sw/truck';
 import { PAD } from 'sw/gamepad-touch';
 import { LAYOUT } from 'sw/layout';
 import { INSTR } from 'sw/instruments';
-import { MAP2D } from 'sw/map2d';
 
 // ======================================================================
 //  SIM: field work at an instrument, as a little animation. Walk up to a standpipe or an SI casing.
@@ -166,7 +165,7 @@ const SIM = (() => {
   const lbl = o => o.items.map(x => x.n).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
   const kindOf = o => o.main === 'Water level' ? 'wl' : o.main === 'SI' ? 'si' : null;
   function nearest() {
-    if (!T || mode !== 'walk' || MAP2D.on) return null;
+    if (!T || mode !== 'walk') return null;
     let best = null, bd = 2.4;
     for (const o of INSTR.stations) { if (!o.m || !o.m.root.visible || !kindOf(o)) continue; const d = Math.hypot(o.m.root.position.x - camera.position.x, o.m.root.position.z - camera.position.z); if (d < bd) { bd = d; best = o; } }
     return best;

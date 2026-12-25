@@ -19,7 +19,6 @@ import { walkDt } from 'sw/loop';
 import { LAYOUT } from 'sw/layout';
 import { MYCREW } from 'sw/tow-crew';
 import { TAPE } from 'sw/tape-walks';
-import { MAP2D } from 'sw/map2d';
 import { SIM } from 'sw/sim';
 import { AB_INFRA, LMAP } from 'sw/controls-ui';
 import { HEADTRACK, MIRRORS, SLING, RADIO } from 'sw/start';
@@ -27,8 +26,8 @@ import { HEADTRACK, MIRRORS, SLING, RADIO } from 'sw/start';
 // ======================================================================
 //  VIEW CONTROLS
 // ======================================================================
-$('hideSide').onclick = () => { document.body.classList.add('noside'); $('showSide').classList.remove('hidden'); resize(); };
-$('showSide').onclick = () => { document.body.classList.remove('noside'); $('showSide').classList.add('hidden'); resize(); };
+if ($('hideSide')) $('hideSide').onclick = () => { document.body.classList.add('noside'); $('showSide')?.classList.remove('hidden'); resize(); };
+if ($('showSide')) $('showSide').onclick = () => { document.body.classList.remove('noside'); $('showSide')?.classList.add('hidden'); resize(); };
 $('curvScale').onchange = () => { if (mesh && $('colour').value === 'curv') { busy('Computing curvature…'); setTimeout(() => { applyColour('curv'); if (typeof STREAM !== 'undefined') STREAM.recolorAll(); busy(null); }, 0); } };
 // Top bar: View + Colour always; Sun sits in the bar for Hillshade, otherwise inside ⚙ (it still shades the other colour modes)
 function placeSun() {
@@ -331,5 +330,5 @@ export function set_readoutStale(v) { return readoutStale = v; }
 
 export {
   placeSun, toggleMore, syncSunLight, sunChanged, HELP, HELP_PAD, setMode, markModes, groundWalker, keys, pick, mouse,
-  readoutStale, updateReadout
+  updateReadout
 };

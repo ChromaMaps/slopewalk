@@ -1325,9 +1325,13 @@ window.__hero = { seek: v => { t = ((v % LOOP) + LOOP) % LOOP; frame(t, 0.016); 
 
 {
 // ======================================================================
-//  MOVEMENT LAB (3D WebGL powered by real src/crew.js Truck & AS350 Heli)
+//  MOVEMENT LAB (3D WebGL powered by real src/crew.js Truck & AS350 Heli) — lazy-initialized when scrolled near #lab
 // ======================================================================
 const $ = id => document.getElementById(id);
+const labSecEl = $('lab');
+let labStarted = false;
+function initMovementLab() {
+if (labStarted) return; labStarted = true;
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const lerp = (a, b, t) => a + (b - a) * t;
 const D2R = Math.PI / 180;
@@ -1613,6 +1617,11 @@ function labLoop(now) {
 }
 renderLab(0.016);
 requestAnimationFrame(labLoop);
+}
+if (labSecEl && typeof IntersectionObserver !== 'undefined') {
+  const labIo = new IntersectionObserver(es => { if (es[0].isIntersecting) { labIo.disconnect(); initMovementLab(); } }, { rootMargin: '350px' });
+  labIo.observe(labSecEl);
+} else initMovementLab();
 }
 </script>
 </body>

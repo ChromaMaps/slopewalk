@@ -19,11 +19,11 @@ Loading, streaming, ground colours, change detection.
 
 ## 3. 2D map
 Basemaps, LiDAR map, public maps, measuring, drawing.
-`app/map.js` `app/map2d.js` `app/shapes.js` `shape-ops.js` `lidar2d.js` `lidar2d-hi.js` `public-lidar2d.js` `pub-lidar-worker.js` `map-smooth.js` `ab-infra.js` `pipe-tiles.js` `pipe-worker.js`
+`app/map.js` `app/map2d.js` `app/shapes.js` `shape-ops.js` `lidar2d.js` `lidar2d-tools.js` `lidar2d-hi.js` `public-lidar2d.js` `pub-lidar-worker.js` `map-smooth.js` `ab-infra.js` `pipe-tiles.js` `pipe-worker.js`
 
 ## 4. Moving around
 Walk, truck, helicopter, controller, phone, weather, top bar and start-up.
-`app/core.js` `app/view.js` `app/loop.js` `app/start.js` `app/layout.js` `app/controls-ui.js` `app/gamepad-touch.js` `app/truck.js` `app/tow-crew.js` `app/heli.js` `app/sim.js` `app/sky.js` `app/water.js` `app/weather.js` `app/tape-walks.js` `patrol.js` `crew.js` `pov.js` `swim.js`
+`app/core.js` `app/view.js` `app/loop.js` `app/start.js` `app/layout.js` `app/controls-ui.js` `app/gamepad-touch.js` `app/truck.js` `app/tow-crew.js` `app/heli.js` `app/sim.js` `app/sky.js` `app/water.js` `app/weather.js` `app/tape-walks.js` `patrol.js` `crew.js` `crew-vox.js` `crew-actors.js` `crew-ground.js` `crew-heli.js` `pov.js` `pov-headtrack.js` `pov-mirrors.js` `pov-sling.js` `pov-radio.js` `swim.js`
 
 ## 5. Multiplayer, photos and instruments
 `app/multiplayer.js` `app/area-package.js` `app/honk.js` `app/photos.js` `app/pins.js` `app/instruments.js`

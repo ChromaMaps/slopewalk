@@ -275,8 +275,7 @@ const TOUCHUI = (() => {
   function cancelTap() { lastTap = tap = null; }
   canvas.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'touch') return;
-    if (!e.isPrimary || mode !== 'orbit' || !T || document.body.classList.contains('id3dOn') ||
-        document.body.classList.contains('map2d') || TAPE.on) return cancelTap();
+    if (!e.isPrimary || mode !== 'orbit' || !T || document.body.classList.contains('id3dOn') || TAPE.on) return cancelTap();
     tap = {id:e.pointerId, x:e.clientX, y:e.clientY, t:performance.now()};
   });
   const moved = e => Math.hypot(e.clientX-tap.x,e.clientY-tap.y) > 10;
@@ -309,8 +308,7 @@ const PHONEUI = (() => {
   const drawer = open => { body.classList.toggle('drawer', open ?? !body.classList.contains('drawer')); setTimeout(() => map.invalidateSize(), 250); };
   $('menuBtn').onclick = e => { e.currentTarget.blur(); toggleMore(false); drawer(); };
   $('scrim').addEventListener('pointerdown', e => { e.preventDefault(); drawer(false); });
-  $('hideSide').onclick = () => drawer(false);
-  $('hideSide').textContent = '✕';
+  if ($('hideSide')) { $('hideSide').onclick = () => drawer(false); $('hideSide').textContent = '✕'; }
   // compact bar: mode icons; colour + effects + sun live in ⚙
   const ICON = { orbit: SVGI.orbit, walk: SVGI.walk, fly: SVGI.fly, drive: SVGI.truck, heli: SVGI.heli, argo: SVGI.argo };
   document.querySelectorAll('[data-mode]').forEach(b => { b.title = b.textContent; b.setAttribute('aria-label', b.textContent); b.innerHTML = ICON[b.dataset.veh === 'argo' ? 'argo' : b.dataset.mode]; });

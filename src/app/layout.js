@@ -17,9 +17,7 @@ import { WEATHER } from 'sw/weather';
 import { fwd } from 'sw/loop';
 import { PHOTOS } from 'sw/photos';
 import { INSTR } from 'sw/instruments';
-import { MAP2D } from 'sw/map2d';
 import { CTRLUI, PUB_LIDAR, AB_INFRA, ID3D, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
-import { CONVERT } from 'sw/start';
 import { LAYERS } from 'sw/layers';
 
 // ======================================================================
@@ -124,7 +122,6 @@ const LAYOUT = (() => {
   };
   setTimeout(vUpd, 0); setInterval(() => { if (!document.hidden) vUpd(); }, 500);
   const bV = btn('tView', 'view', 'View');
-  const bW = btn('tWx', 'rain', 'Weather', 'Water, rain and time of day');
   const bS = btn('tSites', 'pin', 'Sites');
   const bPh = btn('tPhotos', 'cam', 'Photos', 'Photos from a folder, placed on the terrain by their GPS');
   const bC = btn('tCrew', 'crew', 'Crew', 'Your character, gear, camera and vehicles');
@@ -157,21 +154,9 @@ const LAYOUT = (() => {
     if (typeof overlay !== 'undefined') overlay.visible = sitesVisible;
     kick();
   }
-  const pL = pnl('lidar', bL, 'Layers'); pL.appendChild($('lidarSec'));
-  pL.appendChild(h('div', { class: 'lyrHint' }, 'Drop folders, GeoTIFF, ASC, XYZ, KMZ, CSV, Excel, or photos anywhere · stays on your device'));
-  const conv = h('div', { class: 'prow' }), convB = h('button', { type: 'button', class: 'gb', id: 'convOpen', title: 'Save terrain or sites in another format or coordinate system' }, '<span class="t">Convert &amp; export</span>');
-  convB.onclick = () => { convB.blur(); LAYOUT.close?.(); CONVERT.open(); }; conv.appendChild(convB); pL.appendChild(conv);
-  const lyrSec = h('div', { class: 'sec', id: 'layersSec' }, '<h3>Loaded layers</h3><div class="lyrList" id="layerList"></div>');
-  pL.appendChild(lyrSec);
   const cmp = h('div', { class: 'sec', id: 'cmpSec' });
-  pL.appendChild(cmp);
   const abSec = h('div', { class: 'sec', id: 'abSec' });
-  pL.appendChild(abSec);
   const cmpGo = kind => { if (!T && !INDEX) return toast('Load or drop a primary LiDAR first, then compare', 1800); LAYOUT.close?.(); CHG.pick(kind); };
-  const L_EYE = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="10" r="2.3" fill="currentColor"/></svg>';
-  const L_EYEOFF = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M2 10s3.2-5 8-5 8 5 8 5-3.2 5-8 5-8-5-8-5z" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".45"/><path d="M3 3l14 14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-  const L_ZOOM = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><circle cx="10" cy="10" r="5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
-  const L_RM = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   const fitLatLngs = pts => {
     if (!pts.length) return;
     if (!document.body.classList.contains('bigmap')) toggleBig(true);
@@ -190,7 +175,7 @@ const LAYOUT = (() => {
     if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh();
     toast('Primary LiDAR folder removed', 1400);
   };
-  // What is loaded, one row per layer: shown by the panel under the bar (phones) and by the panel on the left (layers.js)
+  // What is loaded, one row per layer: shown by the unified Layers panel (layers.js)
   const layerRows = () => {
     const chgHas = !!(CHG.files && CHG.files.length);
     let phN = 0, phVis = true, inN = 0, inVis = true;
@@ -231,39 +216,16 @@ const LAYOUT = (() => {
     }
     return rows;
   };
-  let lastListSig = '', lastCmpSig = '', lastAbSig = '';
+  let lastCmpSig = '', lastAbSig = '';
   const paintLayers = (force = false) => {
     const chgHas = !!(CHG.files && CHG.files.length);
     const chgOn = $('colour').value === 'chg';
-    let phN = 0, phVis = true, inN = 0, inVis = true;
-    try { phN = PHOTOS.list.length; phVis = PHOTOS.visible; } catch (e) {}
-    try { inN = INSTR.stations.length; inVis = INSTR.visible; } catch (e) {}
     let abSig = '';
     try {
       const s = AB_INFRA.state;
       abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, s.mbVisible, s.mbSource].join(',');
     } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
-    if (PHONE) {
-      const listSig = [epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
-      if (force || listSig !== lastListSig) {
-        lastListSig = listSig;
-        const rows = layerRows();
-        const listEl = lyrSec.querySelector('#layerList');
-        listEl.innerHTML = rows.map(r => {
-          const off = r.eye === false || r.muted;
-          return `<div class="lyrRow${off ? ' off' : ''}" data-lyr="${r.id}">` +
-            `<i class="lyrDot" style="background:${r.col}"></i>` +
-            `<div class="lyrInfo"><div class="lyrName" title="${esc(r.name)}">${esc(r.name)}${r.badge ? `<span class="lyrTag ${r.badgeCls}">${r.badge}</span>` : ''}</div><div class="lyrSub">${esc(r.sub)}</div></div>` +
-            `<div class="lyrActs">` +
-            (r.use ? `<button type="button" class="lyrAct" data-act="use" title="Set as Primary terrain" aria-label="Use ${esc(r.name)} as Primary">★</button>` : '') +
-            (r.eye !== undefined ? `<button type="button" class="lyrAct" data-act="eye" title="${r.eye ? 'Hide layer' : 'Show layer'}" aria-label="${r.eye ? 'Hide' : 'Show'} ${esc(r.name)}">${r.eye ? L_EYE : L_EYEOFF}</button>` : '') +
-            (r.zoom ? `<button type="button" class="lyrAct" data-act="zoom" title="Zoom to extent" aria-label="Zoom to ${esc(r.name)}">${L_ZOOM}</button>` : '') +
-            (r.rm ? `<button type="button" class="lyrAct rm" data-act="rm" title="Remove layer" aria-label="Remove ${esc(r.name)}">${L_RM}</button>` : '') +
-            `</div></div>`;
-        }).join('');
-      }
-    }
     const cmpSig = [epSig, CHG.savedName || '', EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', T?.isPublic ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0].join('|');
     const cmpFocused = cmp.contains(document.activeElement) && document.activeElement.matches('select,input');
     if ((force || cmpSig !== lastCmpSig) && !cmpFocused) {
@@ -383,10 +345,6 @@ const LAYOUT = (() => {
       }
     }
   };
-  lyrSec.addEventListener('click', e => {
-    const b = e.target.closest('button[data-act]'); if (!b) return;
-    b.blur(); layerAct(b.closest('.lyrRow')?.dataset.lyr, b.dataset.act);
-  });
   async function layerAct(id, act) {
     const epId = id && id.startsWith('ep_') ? +id.slice(3) : null;
     if (act === 'use' && epId) {
@@ -438,16 +396,11 @@ const LAYOUT = (() => {
     }
   }
   setTimeout(() => paintLayers(true), 0);
-  bL.addEventListener('click', () => paintLayers(true));
-  setInterval(() => { if (!document.hidden && (pL.classList.contains('on') || body.classList.contains('lyOpen'))) paintLayers(); }, 700);
+  setInterval(() => { if (!document.hidden && body.classList.contains('lyOpen')) paintLayers(); }, 700);
   const pV = pnl('view', bV, 'View');
   pV.appendChild($('colour').parentElement); pV.appendChild($('sunGrp'));
   for (const id of ['contours', 'vex', 'detail']) pV.appendChild($(id).closest('.group'));
-  const pW = pnl('wx', bW, 'Weather');
   const row = (btnId, label) => { const r = h('div', { class: 'prow' }); const b = $(btnId); b.classList.add('gb'); r.appendChild(b); r.appendChild(h('span', { class: 'k' }, label)); return r; };
-  pW.appendChild(row('rainBtn', 'Water &amp; rain')); pW.appendChild($('rainGrp')); pW.appendChild(h('hr'));
-  pW.appendChild(row('snowBtn', 'Snow')); pW.appendChild($('snowGrp')); pW.appendChild(h('hr'));
-  pW.appendChild(row('todBtn', 'Day &amp; night')); pW.appendChild($('todGrp'));
   pV.appendChild(h('hr')); pV.appendChild(h('h4', { style: 'margin-top:4px' }, 'Sky'));
   // ---- "Sky" card (View panel): time of day and weather as two simple steppers, like a game menu ----
   {
@@ -513,10 +466,9 @@ const LAYOUT = (() => {
     pV.appendChild(card);
     // the old switches and sliders stay, folded away: flow lines and ponds, exact time and date, snow cover
     const more = h('div', { class: 'hidden' });       // the old switches stay in the page (the card drives them) but out of sight
-    [...pW.children].filter(c => c.tagName !== 'H4').forEach(c => more.appendChild(c));
+    more.append(row('rainBtn', 'Water &amp; rain'), $('rainGrp'), row('snowBtn', 'Snow'), $('snowGrp'), row('todBtn', 'Day &amp; night'), $('todGrp'));
     pV.appendChild(more);
   }
-  pW.remove(); bW.style.display = 'none';
   const pS = pnl('sites', bS, 'Sites'); pS.appendChild($('sitesSec'));
   {   // fold the long lists away (sites, pins, instruments) and keep just the tabs and filters
     const hd = pS.querySelector('h4'); hd.style.cssText = 'display:flex;align-items:center;justify-content:space-between';
@@ -544,6 +496,7 @@ const LAYOUT = (() => {
     if (open) { panels[open].p.classList.remove('on'); panels[open].b.classList.remove('open'); }
     open = open === key ? null : key;
     if (!open) return;
+    if (PHONE && LAYERS.open) LAYERS.toggle(false);
     const { p, b } = panels[key]; p.classList.add('on'); b.classList.add('open');
     syncRangesIn(p);
     if (!PHONE) { const r = b.getBoundingClientRect(), w = p.offsetWidth; p.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) + 'px'; }
@@ -564,7 +517,8 @@ const LAYOUT = (() => {
   const qrWatch = new MutationObserver(m => placeQR(m.at(-1).target));
   for (const el of [$('mpQR'), ...Object.values(panels).map(x => x.p)]) qrWatch.observe(el, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => placeQR(null));
-  for (const k in panels) panels[k].b.onclick = e => { e.currentTarget.blur(); if (k === 'lidar' && !PHONE) { close(); LAYERS.toggle(); } else show(k); };
+  bL.onclick = e => { e.currentTarget.blur(); close(); LAYERS.toggle(); };
+  for (const k in panels) panels[k].b.onclick = e => { e.currentTarget.blur(); show(k); };
   panels.crew.b0 = panels.crew.b;
   const crewAnchor = () => { panels.crew.b = body.classList.contains('mp-guest') ? panels.crew.b0 : bG; };
   const show0 = show; show = k => { if (k === 'crew') crewAnchor(); show0(k); };
@@ -615,7 +569,6 @@ const LAYOUT = (() => {
   });
   function openMap(kind) {
     kind = kind || mapPref;                                    // the Map button & M key reopen whichever map you used last
-    if (MAP2D.on) MAP2D.exit(true);
     const lid = kind === 'lidar' && !MP.active;
     if (kind === 'lidar' && !lid) toast('The LiDAR map is off in a room', 1600);
     if (kind === 'sat' || lid) mapPref = lid ? 'lidar' : 'sat';
@@ -623,8 +576,8 @@ const LAYOUT = (() => {
     else { LMAP.photos(); if (lid !== LMAP.on) LMAP.setOn(lid); }
     sw();
   }
-  const mapOpen = () => body.classList.contains('bigmap') || MAP2D.on;
-  bM.onclick = e => { e.currentTarget.blur(); if (MAP2D.on) MAP2D.exit(); else if (body.classList.contains('bigmap')) toggleBig(false); else openMap(); };
+  const mapOpen = () => body.classList.contains('bigmap');
+  bM.onclick = e => { e.currentTarget.blur(); if (body.classList.contains('bigmap')) toggleBig(false); else openMap(); };
   const swHtml = '<button type="button" data-k="sat">Satellite</button><button type="button" data-k="lidar">LiDAR</button>';
   const sw1 = h('div', { class: 'mswitch', title: 'Satellite map or the LiDAR from above' }, swHtml); head.insertBefore(sw1, head.firstChild);
   // Global Mapper-style map navigation tools (visible in both Satellite & 2D LiDAR): Zoom Box, Fit Full Extent, Previous View
@@ -746,7 +699,6 @@ const LAYOUT = (() => {
       return;
     }
     if (e.target.closest('#lidLbl')) { e.target.blur(); if (typeof PUB_LIDAR !== 'undefined') PUB_LIDAR.setLabels(!PUB_LIDAR.labels); sw(); return; }
-    if (e.target.closest('#lidBox')) { e.target.blur(); if (typeof BOX2D !== 'undefined') BOX2D.toggle(); sw(); return; }
     if (e.target.closest('#lidProf')) { e.target.blur(); if (typeof PROF2D !== 'undefined') PROF2D.toggle(); sw(); return; }
     if (e.target.closest('#lidMeas')) { e.target.blur(); if (typeof MEAS2D !== 'undefined') MEAS2D.toggle(); sw(); return; }
   });
@@ -766,7 +718,6 @@ const LAYOUT = (() => {
     const idb = mapNav.querySelector('#mapId'); if (idb) { try { idb.classList.toggle('on', AB_INFRA.identifyArmed); } catch (e) {} }
     const zb = mapNav.querySelector('#mapZBox'); if (zb) zb.classList.toggle('on', typeof ZBOX !== 'undefined' && ZBOX.armed);
     const bb = mapNav.querySelector('#mapBack'); if (bb) bb.disabled = !(typeof ZBOX !== 'undefined' && ZBOX.canBack);
-    const bxb = lidTools.querySelector('#lidBox'); if (bxb) bxb.classList.toggle('on', typeof BOX2D !== 'undefined' && BOX2D.armed);
     lidTools.querySelector('#lidProf').classList.toggle('on', typeof PROF2D !== 'undefined' && PROF2D.armed);
     lidTools.querySelector('#lidMeas').classList.toggle('on', typeof MEAS2D !== 'undefined' && MEAS2D.armed);
   }

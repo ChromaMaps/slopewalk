@@ -376,6 +376,6 @@ export function set_dDrag(v) { return dDrag = v; }
 
 export {
   ME, saveMe, CREWENV, TRK, driveKind, G, truck, driveVexSaved, truckGroup, truckModel, buildTruckModel, truckShadow, te,
-  tv, tf, tr, groundY, spawnTruck, stepTruck, poseTruck, DCAM, towCam, DCAM_VIEWS, cycleDriveCam, _cq2, _ce, dDrag,
+  tv, tf, tr, groundY, spawnTruck, stepTruck, poseTruck, DCAM, towCam, DCAM_VIEWS, cycleDriveCam, _cq2, _ce,
   enterDrive, leaveDrive, onNewTerrainForTruck, nearTruck, driveFrame, resetTruck, driveReadout
 };

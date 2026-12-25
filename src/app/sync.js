@@ -4,7 +4,6 @@ import { SITES, SETS } from 'sw/sites-3d';
 import { SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
-import { writeTable, changesFor, takeNews, fieldsOf, setField, field, CORE } from '../site-file.js?v=2';
 
 // ======================================================================
 //  SYNC: a layer of sites and the CSV or Excel file it came from, kept the same in both directions. It starts when the user
@@ -15,6 +14,8 @@ import { writeTable, changesFor, takeNews, fieldsOf, setField, field, CORE } fro
 const SYNC = (() => {
   const none = { link() {}, restore() {}, state: () => null, press() {}, hint() {} };
   if (PHONE || typeof FileSystemFileHandle === 'undefined') return none;
+  let sf = null, sfP = null;
+  const loadSf = () => sfP ||= import('../site-file.js?v=2').then(m => sf = m);
   const L = new Map();                                         // set → { handle, pick, stamp, on, now: what the file held when it was last read, say, tone, ask }
   const sitesOf = k => SITES.filter(s => s.set === k.id), stampOf = f => f.size + ':' + f.lastModified, name = l => l.handle.name;
   const rowsOf = k => new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, s]));      // which site stood for which row
@@ -25,7 +26,7 @@ const SYNC = (() => {
   let sfWorker = null, sfBroken = false, sfSeq = 0;
   const sfJobs = new Map();
   async function writeFast(doc, edits, base) {
-    if (doc.kind !== 'xlsx' || !(doc.bytes?.byteLength > 5e5) || sfBroken || typeof Worker === 'undefined') return writeTable(doc, edits, JSZip);
+    if (doc.kind !== 'xlsx' || !(doc.bytes?.byteLength > 5e5) || sfBroken || typeof Worker === 'undefined') return sf.writeTable(doc, edits, JSZip);
     try {
       if (!sfWorker) {
         sfWorker = new Worker(new URL('../site-file-worker.js?v=1', import.meta.url));
@@ -38,7 +39,7 @@ const SYNC = (() => {
       const out = await new Promise((done, fail) => { sfJobs.set(++sfSeq, { done, fail }); sfWorker.postMessage({ id: sfSeq, doc: slim, edits, lib: JSZIP_LIB }); });
       if (out) return out;
     } catch (e) { sfBroken = true; }
-    return writeTable(doc, edits, JSZip);
+    return sf.writeTable(doc, edits, JSZip);
   }
   async function patchNow(now, blob, ch, kept, list) {
     const { doc, parsed, cfg, base } = now;
@@ -49,11 +50,11 @@ const SYNC = (() => {
       const b = base.get(n); if (!b?.raw) continue;
       for (const [c, v] of m) if (!keptSet.has(n + ':' + c)) b.raw[c] = v;
     }
-    const coreMap = Object.fromEntries(CORE.map(([f, k]) => [f, cfg[k]]));
+    const coreMap = Object.fromEntries(sf.CORE.map(([f, k]) => [f, cfg[k]]));
     const colOf = fl => fl.startsWith('d:') ? parsed.headers.indexOf(fl.slice(2)) : (coreMap[fl] ?? -1);
     for (const [s, fl, v] of ch.sent) {
       const b = base.get(s.row), col = colOf(fl);
-      if (b && !(col >= 0 && keptSet.has(s.row + ':' + col))) setField(b, fl, v);
+      if (b && !(col >= 0 && keptSet.has(s.row + ':' + col))) sf.setField(b, fl, v);
     }
     const posCols = [cfg.xCol, cfg.yCol, parsed.pairCol].filter(c => c >= 0);
     for (const s of list) {
@@ -86,6 +87,7 @@ const SYNC = (() => {
   async function step(k, l, force = false) {
     if (l.busy || !l.on || l.wait || l.ask && !force) return; l.busy = true;
     try {
+      await loadSf();
       const f = await l.handle.getFile(), stamp = stampOf(f), mine = () => sitesOf(k);
       if (!l.now || stamp !== l.stamp) {
         const now = await SITES_UI.readSiteTable(f, l.pick);
@@ -97,7 +99,7 @@ const SYNC = (() => {
         }
         if (l.now !== now) news(k, l, now); l.now = now; l.stamp = stamp;
       }
-      const list = mine(), { doc, parsed, cfg, base } = l.now, ch = changesFor(list, base, parsed, cfg, SITES_UI.placeIn(l.now));
+      const list = mine(), { doc, parsed, cfg, base } = l.now, ch = sf.changesFor(list, base, parsed, cfg, SITES_UI.placeIn(l.now));
       if (!ch) { l.objs = rowsOf(k); if (l.pending) { l.pending = false; keep(); } return tell(l, `Synced with ${name(l)}`, 'ok'); }
       const gone = ch.edits.del.size; l.pending = true; keep();
       if (gone > Math.max(5, base.size * .2) && !force) { l.ask = 'rows'; l.gone = gone; return tell(l, `Also delete ${gone.toLocaleString()} rows in the file?`, 'ask'); }
@@ -115,7 +117,7 @@ const SYNC = (() => {
       if (gone) { const del = [...ch.edits.del].sort((a, b) => a - b); for (const n of del) { const s = l.objs?.get(n); if (s && !list.includes(s)) delete s.row; } if (doc.kind === 'csv') for (const s of list) if (s.row) s.row -= del.filter(n => n < s.row).length; }
       ch.fresh.forEach((s, i) => { if (SITES.includes(s)) s.row = rows[i]; });
       // What the file made of it, such as 5.0 that became 5, or a formula that was left alone
-      let moved = false; for (const [s, fl, v] of ch.sent) { const b = nextNow.base.get(s.row), now = b && field(b, fl); if (b && now !== v && field(s, fl) === v) { setField(s, fl, now); moved = true; } }
+      let moved = false; for (const [s, fl, v] of ch.sent) { const b = nextNow.base.get(s.row), now = b && sf.field(b, fl); if (b && now !== v && sf.field(s, fl) === v) { sf.setField(s, fl, now); moved = true; } }
       for (const s of list) { const b = nextNow.base.get(s.row), p = s.geoms[0]?.lonlat?.[0], q = b?.geoms[0].lonlat[0]; if (q && p && (p[0] !== q[0] || p[1] !== q[1]) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5) s.geoms[0].lonlat[0] = [...q]; }
       l.objs = rowsOf(k); l.pending = false; if (moved) SITES_UI.renamed(k.id); else SITES_UI.saveSoon(k.id); l.rev = SITES_UI.rev; keep();
       tell(l, `Synced with ${name(l)}`, 'ok');
@@ -131,7 +133,7 @@ const SYNC = (() => {
   // The columns are found by name, so a renamed one is followed
   const again = (pick, ch, parsed) => ({ ...pick, cols: Object.fromEntries(Object.entries(pick.cols).map(([k, h]) => { const c = parsed.headers.indexOf(h); return [k, h !== null && ch.edits.heads.has(c) ? ch.edits.heads.get(c) : h ?? (k === 'descCol' ? [...ch.edits.heads.values()].find(v => v === 'Notes') : k === 'folderCol' ? [...ch.edits.heads.values()].find(v => v === 'Folder') : null) ?? null]; })) });
   function news(k, l, now) {
-    const list = sitesOf(k), n = takeNews(list, l.now.base, now.base, fieldsOf(l.now, now)), fresh = n.added.map(b => { const s = copy(b); delete s.raw; s.set = k.id; return s; });
+    const list = sitesOf(k), n = sf.takeNews(list, l.now.base, now.base, sf.fieldsOf(l.now, now)), fresh = n.added.map(b => { const s = copy(b); delete s.raw; s.set = k.id; return s; });
     if (n.removed.length || fresh.length) { const out = new Set(n.removed); SITES_UI.replaceAll([...SITES.filter(s => !out.has(s)), ...fresh]); }
     else if (n.moved) SITES_UI.moved(); else if (n.changed) SITES_UI.renamed();
     if (n.both) toast(`${n.both} ${n.both === 1 ? 'cell was' : 'cells were'} changed here and in the file. The values from here were kept.`, 5000);
@@ -149,7 +151,7 @@ const SYNC = (() => {
     if (!l.on || l.wait) return void allow(k, l);
     const off = () => { l.on = false; l.ask = ''; tell(l, ''); keep(); }, go = (now, base) => { l.ask = ''; l.now = base ? { ...now, base } : now; l.stamp = l.next.stamp; return now; };
     if (l.ask === 'rows') return LAYERS.menu([{ note: `${l.gone.toLocaleString()} rows are gone here` }, { t: 'Delete them in the file too', red: 1, go: () => { l.ask = ''; step(k, l, true); } }, { t: 'Stop syncing', go: off }], at, true);
-    if (l.ask === 'both') return LAYERS.menu([{ note: 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: () => { const { now } = l.next, was = new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, copy(s)])); go(now, was); news(k, l, now); l.now = now; step(k, l); } }, { t: 'Use this table', go: () => { go(l.next.now); step(k, l); } }, { t: 'Stop syncing', go: off }], at, true);
+    if (l.ask === 'both') return LAYERS.menu([{ note: 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: async () => { await loadSf(); const { now } = l.next, was = new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, copy(s)])); go(now, was); news(k, l, now); l.now = now; step(k, l); } }, { t: 'Use this table', go: () => { go(l.next.now); step(k, l); } }, { t: 'Stop syncing', go: off }], at, true);
     LAYERS.menu([{ note: l.say }, { t: 'Sync now', go: () => { l.late = 0; step(k, l); } }, ...(l.first ? [{ t: 'Put the original file back', go: () => back(k, l) }] : []), { t: 'Stop syncing', go: off }], at, true);
   }
   async function back(k, l) {                                  // the file as it was before the first write

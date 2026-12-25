@@ -9,15 +9,16 @@ import { EPOCHS } from 'sw/tiles';
 import { PACK } from 'sw/package';
 import { MAKER } from 'sw/mapmaker';
 import { unpackGeom } from '../site-geom.js?v=4';
-import { splitLine, splitArea, joinAreas, joinLines, cropShapes, size } from '../shape-ops.js';
 
 // ======================================================================
 //  SHAPES: draw points, lines and areas on the 2D map, and split, combine or crop the ones there are. The Draw button
 //  opens the bar. While it is open, a click on a shape selects it. Everything has Undo, and the files themselves never
-//  change. The geometry is in src/shape-ops.js. Not on phones.
+//  change. The geometry is in src/shape-ops.js (lazy-loaded on first use). Not on phones.
 // ======================================================================
 const SHAPES = (() => {
   if (PHONE) return { on: false, tool: '', start() {}, close() {}, mapClick() {}, doubleClick() {}, siteClick() {}, menu() {} };
+  let ops = null, opsP = null;
+  const loadOps = () => opsP ||= import('../shape-ops.js').then(m => { ops = m; if (on) paint(); return m; });
   const box = document.createElement('div'); box.id = 'shapes'; box.className = 'box';
   box.innerHTML = `    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
       <button type="button" data-t="point">Point</button><button type="button" data-t="line">Line</button><button type="button" data-t="area">Polygon</button><i></i>
@@ -49,7 +50,7 @@ const SHAPES = (() => {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true);
     if (v && !document.body.classList.contains('bigmap')) return;            // a guest in a room has no map
     on = v; box.classList.toggle('on', v); openB.setAttribute('aria-pressed', v); bar.classList.toggle('hidden', !v); arm('');
-    if (v) { MAKER.close(); quiet(); } else { clear(); goal = null; }
+    if (v) { loadOps(); MAKER.close(); quiet(); } else { clear(); goal = null; }
   }
   function arm(t) {
     tool = t; pts = []; cursor = null; if (t !== 'crop') crop = null;
@@ -63,10 +64,10 @@ const SHAPES = (() => {
     const into = `Goes to the layer “${target()?.name || 'Drawings'}”.`, n = pts.length;
     if (tool === 'point') return `Click where the point goes. ${into}`;
     if (tool === 'line' || tool === 'split') {
-      if (n) { const all = cursor ? [...pts, cursor] : pts; return `${len(size(all))}. ${n > 1 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; }
+      if (n) { const all = cursor ? [...pts, cursor] : pts; return `${ops ? len(ops.size(all)) + '. ' : ''}${n > 1 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; }
       const p = tool === 'split' && picks().length; return tool === 'line' ? `Click to start the line. ${into}` : `Draw a line across ${p ? (p > 1 ? `the ${p} selected shapes` : `“${short(picks()[0].name)}”`) : 'the lines or polygons to split'}.`;
     }
-    if (tool) { const all = cursor && n ? [...pts, cursor] : pts; if (n) return `${all.length > 2 ? sq(size(all, true)) + '. ' : ''}${n > 2 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; return tool === 'crop' ? `Draw around what to keep of ${crop.name}.` : `Click the corners of the polygon. ${into}`; }
+    if (tool) { const all = cursor && n ? [...pts, cursor] : pts; if (n) return `${ops && all.length > 2 ? sq(ops.size(all, true)) + '. ' : ''}${n > 2 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; return tool === 'crop' ? `Draw around what to keep of ${crop.name}.` : `Click the corners of the polygon. ${into}`; }
     const p = picks(); return p.length ? `${p.length === 1 ? `“${short(p[0].name)}” is` : p.length + ' are'} selected. Shift+click adds more.` : 'Pick a tool, or click a shape to select it.';
   }
   const short = n => n.length > 32 ? n.slice(0, 20) + '…' + n.slice(-10) : n;
@@ -86,7 +87,7 @@ const SHAPES = (() => {
   });
   for (const t of ['click', 'dblclick', 'wheel', 'pointerdown']) box.addEventListener(t, e => e.stopPropagation());
   // Another map tool takes over
-  document.addEventListener('click', e => { if (on && tool && e.target.closest?.('#mapId,#lidProf,#lidMeas,#lidBox')) arm(''); }, true);
+  document.addEventListener('click', e => { if (on && tool && e.target.closest?.('#mapId,#lidProf,#lidMeas')) arm(''); }, true);
 
   // ---- drawing ----
   const pair = at => [at.lng, at.lat];
@@ -166,7 +167,7 @@ const SHAPES = (() => {
   let working = false;
   async function work(f) {
     if (working) return; working = true; busy('Working…'); await tick();
-    try { await f(); } catch (e) { console.error(e); toast('This did not work: one of the shapes is broken, for example it crosses itself.', 4500); }
+    try { await loadOps(); await f(); } catch (e) { console.error(e); toast('This did not work: one of the shapes is broken, for example it crosses itself.', 4500); }
     finally { working = false; busy(null); paint(); }
   }
   function remove() {
@@ -181,7 +182,7 @@ const SHAPES = (() => {
         if (siteHidden(s) || !far(s, cutBox)) continue;
         const rest = [], extra = [];
         for (const g of s.geoms) {
-          const parts = g.type === 'line' ? splitLine(g.lonlat, cut).map(lonlat => ({ type: 'line', lonlat })) : g.type === 'point' ? [g] : splitArea(g, cut);
+          const parts = g.type === 'line' ? ops.splitLine(g.lonlat, cut).map(lonlat => ({ type: 'line', lonlat })) : g.type === 'point' ? [g] : ops.splitArea(g, cut);
           if (parts.length > 1) { rest.push(parts[0]); extra.push(...parts.slice(1)); } else rest.push(g);
         }
         if (!extra.length) continue;
@@ -208,7 +209,7 @@ const SHAPES = (() => {
     if (p.length < 2) return toast('Select two or more lines, or polygons, with Shift+click', 2600);
     if (kinds.size > 1 || kinds.has('point')) return toast('Pick only lines, or only polygons', 2600);
     return work(() => {
-      const line = kinds.has('line'), geoms = line ? joinLines(all.map(g => g.lonlat)).map(lonlat => ({ type: 'line', lonlat })) : joinAreas(all), [a, ...rest] = p, o = origin.get(a), s = like(a, geoms, o && p.every(x => origin.get(x) === o) ? o.name : a.name);
+      const line = kinds.has('line'), geoms = line ? ops.joinLines(all.map(g => g.lonlat)).map(lonlat => ({ type: 'line', lonlat })) : ops.joinAreas(all), [a, ...rest] = p, o = origin.get(a), s = like(a, geoms, o && p.every(x => origin.get(x) === o) ? o.name : a.name);
       swap(new Map([[a, [s]], ...rest.map(r => [r, []])])); choose([s]);
       toast(`Combined ${p.length} ${line ? 'lines' : 'polygons'}${geoms.length > 1 ? `. They do not all touch, so it has ${geoms.length} parts` : ''}. Name and details are from “${short(s.name)}”`, 4200);
     });
@@ -235,7 +236,7 @@ const SHAPES = (() => {
     return work(() => {
       const list = what.sites().filter(s => s !== self), out = new Map(); let gone = 0, cut = 0;
       for (const s of list) {
-        const g = cropShapes(s.geoms, area); if (g === s.geoms) continue;
+        const g = ops.cropShapes(s.geoms, area); if (g === s.geoms) continue;
         if (g.length) { cut++; out.set(s, [like(s, g)]); } else { gone++; out.set(s, []); }
       }
       if (gone === list.length) return toast(`Nothing of ${what.name} is inside that polygon, so nothing changed`, 3200);
@@ -254,7 +255,7 @@ const SHAPES = (() => {
         plan.push([ep, { entries: ep.entries, dirHandle: ep.dirHandle, pack: ep.pack, win }, { entries: c.entries, dirHandle: null, pack: null }]); said.push(`${short(ep.label)}: ${c.entries.length} of ${c.was} tiles left`);
       }
       const gone = plan.filter(p => !EPOCHS.byId(p[0].id)).length; if (gone) { if (gone === plan.length && !what.sites) return; for (let i = plan.length; i--;) if (!EPOCHS.byId(plan[i][0].id)) plan.splice(i, 1); said.length = 0; }      // removed while it was being cropped
-      const out = new Map(); if (what.sites) for (const s of what.sites()) if (s !== self) { const g = cropShapes(s.geoms, area); if (g !== s.geoms) out.set(s, g.length ? [like(s, g)] : []); }
+      const out = new Map(); if (what.sites) for (const s of what.sites()) if (s !== self) { const g = ops.cropShapes(s.geoms, area); if (g !== s.geoms) out.set(s, g.length ? [like(s, g)] : []); }
       if (!plan.length && !out.size) return toast(said[0] || `All of ${what.name} is already inside`, 2600);
       clear(); let sites = null; if (out.size) { swap(out); sites = undo.pop(); }
       const run = async k => { let n = 0; for (const p of plan) if (await EPOCHS.swap(p[0], p[k])) n++; return n; };

@@ -24,10 +24,10 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=21">
+<link rel="stylesheet" href="./src/styles.css?mobile=22">
 <style>
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
-body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
+body.bigmap #tIdentify3 { display:none }
 #tIdentify3 svg { color:#76d9ff }
 #top #tIdentify3[aria-pressed="true"] { background:#125470; color:white; box-shadow:inset 0 0 0 1px #76d9ff }
 @media (max-width:1320px) { #top .gb .t { display:none } }
@@ -38,40 +38,40 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
   "sw/core": "./src/app/core.js?v=92d00516",
   "sw/tiles": "./src/app/tiles.js?v=3e86ef9d",
-  "sw/load-terrain": "./src/app/load-terrain.js?v=72d87b31",
+  "sw/load-terrain": "./src/app/load-terrain.js?v=7e937262",
   "sw/terrain-mesh": "./src/app/terrain-mesh.js?v=9102358c",
   "sw/change": "./src/app/change.js?v=49186e32",
-  "sw/sites-3d": "./src/app/sites-3d.js?v=25f656fd",
-  "sw/map": "./src/app/map.js?v=ef9add3c",
-  "sw/imagery": "./src/app/imagery.js?v=4ddf1333",
-  "sw/view": "./src/app/view.js?v=e0fe6fc3",
-  "sw/truck": "./src/app/truck.js?v=7696db7f",
+  "sw/sites-3d": "./src/app/sites-3d.js?v=54135469",
+  "sw/map": "./src/app/map.js?v=cb7c1f0e",
+  "sw/imagery": "./src/app/imagery.js?v=03bf9ef7",
+  "sw/view": "./src/app/view.js?v=342a7281",
+  "sw/truck": "./src/app/truck.js?v=2fff24c7",
   "sw/heli": "./src/app/heli.js?v=0718abf5",
   "sw/autoload": "./src/app/autoload.js?v=7ba73549",
-  "sw/gamepad-touch": "./src/app/gamepad-touch.js?v=72381937",
+  "sw/gamepad-touch": "./src/app/gamepad-touch.js?v=579f4674",
   "sw/area-package": "./src/app/area-package.js?v=eeb95b3e",
   "sw/honk": "./src/app/honk.js?v=4d1b6884",
-  "sw/multiplayer": "./src/app/multiplayer.js?v=6b272b9c",
+  "sw/multiplayer": "./src/app/multiplayer.js?v=5390253a",
   "sw/sky": "./src/app/sky.js?v=11d0eef3",
   "sw/water": "./src/app/water.js?v=9feea3fd",
   "sw/weather": "./src/app/weather.js?v=cbcedeea",
-  "sw/loop": "./src/app/loop.js?v=c0e38f45",
-  "sw/layout": "./src/app/layout.js?v=d08fbd66",
+  "sw/loop": "./src/app/loop.js?v=71149f22",
+  "sw/layout": "./src/app/layout.js?v=fceae4bc",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9191ecb0",
   "sw/pins": "./src/app/pins.js?v=cb1039e9",
   "sw/photos": "./src/app/photos.js?v=296c7578",
   "sw/tape-walks": "./src/app/tape-walks.js?v=1a3bb182",
-  "sw/instruments": "./src/app/instruments.js?v=56929d80",
-  "sw/map2d": "./src/app/map2d.js?v=1ecdcf64",
-  "sw/sim": "./src/app/sim.js?v=db9b8d5f",
-  "sw/controls-ui": "./src/app/controls-ui.js?v=a44fb1e3",
-  "sw/layers": "./src/app/layers.js?v=56f6e73f",
-  "sw/attr": "./src/app/attr.js?v=bcf68ac7",
-  "sw/sync": "./src/app/sync.js?v=571c7fdf",
-  "sw/shapes": "./src/app/shapes.js?v=39b08bb5",
-  "sw/package": "./src/app/package.js?v=f6a76084",
-  "sw/mapmaker": "./src/app/mapmaker.js?v=72ca79d0",
-  "sw/start": "./src/app/start.js?v=f8e95133"
+  "sw/instruments": "./src/app/instruments.js?v=fcc83038",
+  "sw/map2d": "./src/app/map2d.js?v=28da980c",
+  "sw/sim": "./src/app/sim.js?v=6d88ad7d",
+  "sw/controls-ui": "./src/app/controls-ui.js?v=6a1e8074",
+  "sw/layers": "./src/app/layers.js?v=460b4c74",
+  "sw/attr": "./src/app/attr.js?v=2a1afeca",
+  "sw/sync": "./src/app/sync.js?v=21feaa90",
+  "sw/shapes": "./src/app/shapes.js?v=62c20982",
+  "sw/package": "./src/app/package.js?v=91328dd4",
+  "sw/mapmaker": "./src/app/mapmaker.js?v=0af115b6",
+  "sw/start": "./src/app/start.js?v=dd6a1936"
 } }
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
@@ -80,7 +80,6 @@ body.bigmap #tIdentify3, body.map2d #tIdentify3 { display:none }
 <script defer src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/proj4@2.12.1/dist/proj4.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script defer src="./src/dem-ascii.js"></script>
 </head>
 <body>

@@ -1,7 +1,6 @@
 import 'sw/mapmaker';   // keeps the start-up order: this file runs right after mapmaker.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
-import { createConverter } from '../convert.js?v=5';
 import { createPOV } from '../pov.js';
 import { $, Q, JUMP, defineEPSG, WORK_EPSG, busy, tick, toast, esc, renderer, scene, camera, orbit, kick, T, mesh, mode, vex } from 'sw/core';
 import { INDEX, indexEntries, EPOCHS, tilesIn } from 'sw/tiles';
@@ -89,8 +88,9 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => {
   if (T !== t) return;
   buildContours(); WATER.refresh(); AB_INFRA.onCoverage(); renderInfo(); kick();
 });
-// Convert & export: LiDAR and sites to other formats and coordinate systems -> src/convert.js
-const CONVERT = createConverter({
+// Convert & export: LiDAR and sites to other formats and coordinate systems -> src/convert.js (lazy-loaded on first use)
+let _conv = null, _convP = null;
+const loadConv = () => _convP ||= import('../convert.js?v=5').then(({ createConverter }) => _conv = createConverter({
   getT: () => T, getEPSG: () => WORK_EPSG, getSun: () => ({ az: SUN.az, alt: SUN.alt }), sites: SITES_UI.exporter,
   proj4, defineEPSG, JSZip, esc, toast, busy, tick,
   readDem: async (file, all) => {
@@ -101,7 +101,12 @@ const CONVERT = createConverter({
     if (!code) throw new Error(`${file.name} does not say which coordinate system it uses. Choose its .prj file together with it.`);
     return { ...t, epsg: code };
   },
-});
+}));
+const CONVERT = {
+  open: (...a) => loadConv().then(c => c.open(...a)),
+  run: (...a) => loadConv().then(c => c.run(...a)),
+  get isOpen() { return !!_conv?.isOpen; },
+};
 $('convSites').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); CONVERT.open('sites'); };
 window.__slopeWalk = { CONVERT, map, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 
