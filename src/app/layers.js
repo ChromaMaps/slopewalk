@@ -190,7 +190,7 @@ const LAYERS = (() => {
     const r = G.flatMap(g => g[1]).find(x => x.id === sel); if (!r) return;
     const set = setOfRow(sel), pho = photoOf(sel), fade = set ? 1 - set.fade : sel === 'change' ? 1 - (CHG.opacity ?? .9) : 1 - (fades[sel] ?? 1), onMap = document.body.classList.contains('bigmap'),
       canFade = !!set || sel === 'change' || !onMap && ['contours', 'pipes', 'water'].includes(sel);   // the flat map draws these itself, always solid
-    const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, set?.by, one && SITES_UI.rev]);
+    const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, set?.by, one && SITES_UI.rev, !!LAYOUT.layers.change.textContent.trim()]);
     if (s === selSig || box.contains(document.activeElement) && document.activeElement.matches('input,select') && selSig.startsWith(`["${sel}"`)) return;
     selSig = s; const by = set ? ATTR.choices(set) : [];
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);

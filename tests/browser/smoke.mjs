@@ -1355,11 +1355,12 @@ await check('Layers panel: right-click exports one folder, Delete and Undo, rena
   assert.equal(await page.locator('#legend').isVisible(), false);
   assert.equal(await page.evaluate(() => document.getElementById('colour').value), 'hill');
   // Two LiDAR sets: removing the main one keeps the other, and Undo gives both their roles back
+  await page.locator('#layers [data-k="n:ep_1"]').click();      // already picked when the second set comes: its settings must follow
   await page.evaluate(files => { const dt = new DataTransfer(); for (const [n, b] of files) dt.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.getElementById('layers').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); }, syntheticFiles().map(f => [f.name, f.buffer.toString('base64')]));
   const roles = (a, b) => page.waitForFunction(([x, y]) => window.__slopeWalk.EPOCHS.primaryId === x && window.__slopeWalk.EPOCHS.compareId === y, [a, b], { timeout: 20000 });
   await roles(1, 2);
   await page.waitForFunction(() => !window.__slopeWalk.isBusy?.() && document.querySelector('#layers [data-k="n:change"]'));
-  await page.locator('#layers [data-k="n:ep_1"]').click(); await page.locator('#lySel #cmpToggle').waitFor();
+  await page.locator('#lySel #cmpToggle').waitFor();
   await page.locator('#layers [data-k="n:ep_1"]').click(); await page.keyboard.press('Delete'); await roles(2, null);
   await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list[0].entries.length > 0);
   await page.click('#lyUndo button'); await roles(1, 2);
