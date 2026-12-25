@@ -43,7 +43,7 @@ export function detectColumns(input) {
   const r0 = Array.from({ length: width }, (_, i) => rows[0][i] ?? '');
   const hasHeader = at >= 0 || r0.filter(v => Number.isFinite(numOf(v))).length < Math.ceil(r0.filter(v => String(v).trim() !== '').length * 0.65);
   const headers = r0.map((h, i) => (hasHeader && String(h).trim()) || `Column ${i + 1}`);
-  let dataRows = hasHeader ? rows.slice(1) : rows;
+  let dataRows = hasHeader ? rows.slice(1) : rows, pairCol = -1, pairLonFirst = false;
   const sampleOf = () => dataRows.slice(0, 60);
   const values = (i, f) => i < 0 ? [] : sampleOf().map(r => f(r[i])).filter(Number.isFinite);
   const range = (i, f = numOf) => { const v = values(i, f); return v.length ? { n: v.length, min: Math.min(...v), max: Math.max(...v) } : null; };
@@ -66,9 +66,9 @@ export function detectColumns(input) {
       const lonFirst = both.some(([a]) => Math.abs(a) > 90);
       dataRows = dataRows.map(r => {
         const m = PAIR.exec(String(r[i] ?? '')), out = Array.from({ length: width }, (_, k) => r[k] ?? '');
-        return [...out, m ? m[lonFirst ? 2 : 1] : '', m ? m[lonFirst ? 1 : 2] : ''];
+        return Object.assign([...out, m ? m[lonFirst ? 2 : 1] : '', m ? m[lonFirst ? 1 : 2] : ''], { n: r.n });
       });
-      latIdx = headers.push('Latitude') - 1; lonIdx = headers.push('Longitude') - 1;
+      pairCol = i; pairLonFirst = lonFirst; latIdx = headers.push('Latitude') - 1; lonIdx = headers.push('Longitude') - 1;
       break;
     }
   }
@@ -114,7 +114,9 @@ export function detectColumns(input) {
     headers, dataRows, hasHeader, crsMode, xCol, yCol, nameCol, west, note, located,
     confident: hasHeader && byHeader && located && !west,
     epsgCol: find([/^(epsg|crs|srid|utm\s*zone|zone)$/]),
-    folderCol: find([/^(folder|category|type|group|class|layer)$/]),
+    folderCol: find([/^folder$/]),
+    // For writing back (src/site-file.js): the real columns of the file, its header row, and a second pair of coordinates beside the one used
+    width, headRow: hasHeader ? rows[0].n : 0, pairCol, pairLonFirst, eastCol: eR && nR ? eIdx : -1, northCol: eR && nR ? nIdx : -1,
     descCol: find([/^(description|desc|notes|note|comment|comments|remarks)$/]),
     colorCol: find([/^(color|colour)$/]),
   };
@@ -151,8 +153,8 @@ export async function readWorkbook(data, JSZip) {
   for (const s of all(book, 'sheet')) {
     const target = rels.get(s.getAttribute('r:id') || s.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'));
     if (!target) continue;
-    const sheet = await raw(target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''));
-    const rows = [];
+    const path = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''), sheet = await raw(path);
+    const rows = []; let n = 0;
     for (const r of sheet.matchAll(/<(?:\w+:)?row(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
       const row = [];
       for (const [, attrs, body = ''] of (r[1] || '').matchAll(/<(?:\w+:)?c(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
@@ -163,12 +165,13 @@ export async function readWorkbook(data, JSZip) {
         row[i] = type === 's' ? shared[+v] ?? '' : type === 'inlineStr' ? words(body) : type === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : type === 'e' ? ''
           : type === 'str' || v === '' ? v : dates[+at('s') || 0] ? serialDate(+v, d1904) : String(Number(v));
       }
-      rows.push(row.map(v => String(v).trim()));
+      n = +/\sr="(\d+)"/.exec(r[0].slice(0, r[0].indexOf('>') + 1))?.[1] || n + 1;      // rows[i].n: the number of the row in the sheet
+      rows.push(Object.assign(row.map(v => String(v).trim()), { n }));
       if (rows.length % 2000 === 0) await breathe();
     }
-    if (rows.length) sheets.push({ name: s.getAttribute('name') || `Sheet ${sheets.length + 1}`, rows });
+    if (rows.length) sheets.push({ name: s.getAttribute('name') || `Sheet ${sheets.length + 1}`, rows, path });
   }
-  return sheets;
+  return Object.assign(sheets, { dates, d1904 });
 }
 // The sheet to import: the one with coordinates and the most rows
 export function bestSheet(sheets) {

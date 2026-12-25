@@ -2,10 +2,10 @@ import 'sw/sim';   // keeps the start-up order: this file runs right after sim.j
 import * as THREE from 'three';
 import { createLidar2D } from '../lidar2d.js?public=8';
 import { createLidar2DHi } from '../lidar2d-hi.js';
-import { createPublicLidar2D } from '../public-lidar2d.js?mobile=7';
+import { createPublicLidar2D } from '../public-lidar2d.js?mobile=8';
 import { createAlbertaInfra } from '../ab-infra.js?qa=15';
 import { createChg2D } from '../chg2d.js';
-import { createSitesTool } from '../sites.js?table=11';
+import { createSitesTool } from '../sites.js?table=12';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
   CTRL, $, PHONE, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, renderer, scene, camera, overlay, orbit, plc, vw, vh,
@@ -21,6 +21,7 @@ import {
   siteHidden
 } from 'sw/sites-3d';
 import { LAYERS } from 'sw/layers';
+import { SYNC } from 'sw/sync';
 import { ll, utm, map, LIDAR_BG, covLayer, siteLayer, siteShape, drawMini, miniFit, PIN, toggleBig, flyToLL } from 'sw/map';
 import { pick } from 'sw/view';
 import { truck } from 'sw/truck';
@@ -311,7 +312,7 @@ var SITES_UI = createSitesTool({
   heightAt, ll, utm,
   projectSites, markCoverage, renderSites, buildOverlay, drawMini, miniFit, sitesChanged, goSite,
   toggleBig, parseKml, JSZip,
-  SETS, addSet, pruneSets, freeName, siteColor, targetSet: () => LAYERS.target,
+  SETS, addSet, pruneSets, freeName, siteColor, targetSet: () => LAYERS.target, linkFile: (k, l) => SYNC.link(k, l), relink: () => SYNC.restore(),
 });
 SITES_UI.restoreSaved();
 

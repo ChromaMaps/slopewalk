@@ -4,7 +4,7 @@ import { ll, map, drawMini } from 'sw/map';
 import { pick } from 'sw/view';
 import { contourGroup } from 'sw/terrain-mesh';
 import { CHG } from 'sw/change';
-import { SITES, goSite, siteHidden, siteColor, groupSites, SETS, SET_COLORS, putSet, freeName, hideSets, hideFolder, fadeSet } from 'sw/sites-3d';
+import { SITES, goSite, siteHidden, siteColor, groupSites, SETS, SET_COLORS, putSet, freeName, hideSets, hideFolder, fadeSet, groupOf, groupBy } from 'sw/sites-3d';
 import { LAYOUT } from 'sw/layout';
 import { PINS } from 'sw/pins';
 import { AB_INFRA, SITES_UI } from 'sw/controls-ui';
@@ -15,6 +15,7 @@ import { CONVERT } from 'sw/start';
 import { ATTR } from 'sw/attr';
 import { SHAPES } from 'sw/shapes';
 import { PACK } from 'sw/package';
+import { openAny } from 'sw/load-terrain';
 
 // ======================================================================
 //  LAYERS: the panel on the left, like Google Earth or Global Mapper. Hidden until the Layers button in the bar is
@@ -22,31 +23,28 @@ import { PACK } from 'sw/package';
 //  that drops from the bar (layout.js). Both read the same rows, LAYOUT.layers.rows().
 // ======================================================================
 const LAYERS = (() => {
-  if (PHONE) return { open: false, toggle() {}, frame() {}, compare() {}, add() {}, target: '' };
+  if (PHONE) return { open: false, toggle() {}, frame() {}, compare() {}, target: '' };
   const svg = (d, w = 1.6) => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
   const EYE = svg('M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z M10 7.8a2.2 2.2 0 1 0 .01 0z'), SHUT = svg('M2.5 9c2 2.8 4.5 4.2 7.5 4.2S15.5 11.8 17.5 9 M5 12.3l-1.5 2 M10 13.5V16 M15 12.3l1.5 2');
   const SYM = { point: 'M10 3.5a5 5 0 0 1 5 5c0 3.5-5 8-5 8s-5-4.5-5-8a5 5 0 0 1 5-5z', line: 'M2 14l5-7 5 5 6-7', area: 'M4 6l7-3 6 4-2 8-9 1z', grid: 'M2.5 4h15v12h-15z M10 4v12 M2.5 10h15', tri: 'M10 4l6.5 11.5h-13z', photo: 'M2.5 6h3l1.5-2h6l1.5 2h3v10h-15z M10 8.2a2.6 2.6 0 1 0 .01 0z', ground: 'M2 15l5-8 4 5.5 2.5-3.5L18 15z', folder: 'M3 5.5h5l1.5 2H17V15H3z' };
   const el = document.createElement('aside');
   el.id = 'layers'; el.className = 'hidden'; el.setAttribute('aria-label', 'Layers');
   el.innerHTML = `<div class="lyTop"><input type="search" id="lyQ" placeholder="Find a layer or site" aria-label="Find a layer or site" autocomplete="off">
-      <button type="button" class="gb" id="lyAdd" aria-haspopup="true" aria-expanded="false">Add</button>
-      <button type="button" class="gb" id="lyTool" aria-haspopup="true" aria-expanded="false">Tools</button></div>
-    <div id="lyMenu" class="hidden"></div><div id="lyTools" class="hidden"></div><div id="lyRe"></div>
+      <button type="button" class="gb" id="lyFile" aria-haspopup="true" aria-expanded="false">File</button></div>
+    <div id="lyMenu" class="hidden"><button type="button" data-go="files">Open files</button><button type="button" data-go="folder">Open folder</button><hr><p>Export</p><button type="button" id="lyOut"></button></div><div id="lyRe"></div>
     <div id="lyList"></div><div id="lyUndo" class="hidden" role="status"><span></span><button type="button">Undo</button></div><section id="lySel" aria-label="Selected layer"></section>`;
   document.body.appendChild(el);
   $('lyRe').appendChild($('reopen'));                        // "Reopen last folder" shows itself when the browser needs a click
-  const ADD = [['pack', 'SlopeWalk package'], ['openFolder', 'LiDAR folder'], ['openFiles', 'LiDAR files'], ['openKmz', 'Sites: KMZ, SHP, DXF, Excel'], ['phOpen', 'Photo folder'], ['inLoad', 'Instruments CSV']];
-  $('lyMenu').innerHTML = ADD.map(([id, t]) => `<button type="button" data-go="${id}">${t}</button>`).join('') + '<p>Or drop files anywhere. They stay on your device.</p>';
-  const menu = v => { $('lyMenu').classList.toggle('hidden', !v); $('lyAdd').setAttribute('aria-expanded', v); };
-  $('lyAdd').onclick = e => { e.currentTarget.blur(); menu($('lyMenu').classList.contains('hidden')); };
-  $('lyMenu').onclick = e => { const b = e.target.closest('[data-go]'); if (b) { menu(false); const id = b.dataset.go; if (id === 'pack') return PACK.pick(); $(id === 'openKmz' && SITES.length ? 'appendSiteBtn' : id).click(); } };   // more sites are added to what is there
-  // Tools: Draw and Make map put their buttons here (shapes.js, mapmaker.js), so the map itself stays clear
-  const tools = v => { $('lyTools').classList.toggle('hidden', !v); $('lyTool').setAttribute('aria-expanded', v); };
-  $('lyTool').onclick = e => { e.currentTarget.blur(); menu(false); tools($('lyTools').classList.contains('hidden')); };
-  $('lyTools').addEventListener('click', e => { if (e.target.closest('button')) tools(false); });
-  addEventListener('pointerdown', e => { if (!e.target.closest('#lyMenu,#lyAdd')) menu(false); if (!e.target.closest('#lyTools,#lyTool')) tools(false); });
+  // File: open, for when dragging is awkward, and export. mapmaker.js puts the georeferenced PDF here, shapes.js puts Draw beside it.
+  const menu = v => {
+    $('lyMenu').classList.toggle('hidden', !v); $('lyFile').setAttribute('aria-expanded', v); if (!v) return;
+    const r = rowOf(sel), ok = r && able(r).formats, o = $('lyOut'); o.disabled = !ok; o.textContent = ok ? `Layer: ${r.name.length > 24 ? r.name.slice(0, 23) + '…' : r.name}` : 'Layer: select one first';
+  };
+  $('lyFile').onclick = e => { e.currentTarget.blur(); menu($('lyMenu').classList.contains('hidden')); };
+  $('lyMenu').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; menu(false); if (b.dataset.go) openAny(b.dataset.go); else if (b.id === 'lyOut') popup(formats(sel), $('lyFile').getBoundingClientRect()); });
+  addEventListener('pointerdown', e => { if (!e.target.closest('#lyMenu,#lyFile')) menu(false); });
   addEventListener('keydown', e => {                          // Esc closes the menu, and only the menu
-    if (e.key === 'Escape' && !($('lyMenu').classList.contains('hidden') && $('lyTools').classList.contains('hidden'))) { menu(false); tools(false); e.preventDefault(); e.stopImmediatePropagation(); }
+    if (e.key === 'Escape' && !$('lyMenu').classList.contains('hidden')) { menu(false); e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   // Tab moves through the panel here (elsewhere it opens the top-down map), and Space or Enter press a button without also making you jump
   el.addEventListener('keydown', e => { if (e.key === 'Tab' || e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) e.stopPropagation(); });
@@ -62,27 +60,44 @@ const LAYERS = (() => {
   const nameOf = n => `<span class="nm" title="${esc(n)}">` + (n.length > 24 ? `<span>${esc(n.slice(0, -12))}</span><span>${esc(n.slice(-12))}</span>` : esc(n)) + '</span>';
 
   // ---- rows ----
+  const KIND = { point: '#3aa0e0', line: '#e8603c', area: '#4fd1c5', poly: '#4fd1c5' }, order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const uids = new WeakMap(); let uidN = 0; const uid = s => uids.get(s) || (uids.set(s, ++uidN), uidN);
   function groups() {
     const R = LAYOUT.layers.rows(), by = id => R.find(r => r.id === id), ab = AB_INFRA.state, mine = [], out = [];
     const bySet = groupSites();
-    for (const k of SETS) {                                    // one row for each file, its folders below it
-      const list = bySet.get(k.id) || [], F = new Map(), id = 'k:' + k.id; let pt = 0, ln = 0;
-      for (const x of list) { F.set(x.folder || '', (F.get(x.folder || '') || 0) + 1); if (x.kind === 'point') pt++; else if (x.kind === 'line') ln++; }
+    const dirs = new Set(), put = (k, d) => {                   // one row for each file, its groups and sites below it
+      const list = bySet.get(k.id) || [], id = 'k:' + k.id; let pt = 0, ln = 0; for (const x of list) if (x.kind === 'point') pt++; else if (x.kind === 'line') ln++;
       const sym = pt * 2 >= list.length ? 'point' : ln * 2 >= list.length ? 'line' : 'area';
-      mine.push({ id, name: k.name, sub: String(list.length), sym, col: k.color || { point: '#3aa0e0', line: '#e8603c', area: '#4fd1c5' }[sym], eye: !k.hide, folds: F.size > 1, drag: SETS.length > 1 });
-      if (F.size > 1 && opened.has(id)) for (const [f, n] of F) mine.push({ id: `f:${k.id}/${f}`, name: f || 'No folder', sub: String(n), sym: 'folder', col: '#9fb0ba', eye: !k.off.has(f), kid: 1, off: k.hide });
+      mine.push({ id, name: k.name, sub: list.length.toLocaleString(), sym, col: k.color || KIND[sym], eye: !k.hide, folds: true, kid: d, drag: true });
+      if (!opened.has(id)) return; if (!k.by) return sites(list, d + 1, k.hide);
+      const F = new Map(); for (const x of list) { const g = groupOf(x, k), m = F.get(g); if (m) m.push(x); else F.set(g, [x]); }
+      for (const [f, l] of k.by === 'folder' ? F : [...F].sort((a, b) => !a[0] - !b[0] || order.compare(a[0], b[0]))) {
+        const g = `f:${k.id}/${f}`, shut = k.off.has(f); mine.push({ id: g, name: f || (k.by === 'folder' ? 'No folder' : 'Blank'), sub: l.length.toLocaleString(), sym: 'folder', col: '#9fb0ba', eye: !shut, kid: d + 1, off: k.hide, folds: true });
+        if (opened.has(g)) sites(l, d + 2, k.hide || shut);
+      }
+    }, sites = (l, kid, off) => {
+      for (const s of l.slice(0, MOST)) mine.push({ id: 'x:' + uid(s), name: s.name, sub: '', sym: SYM[s.kind] ? s.kind : 'area', col: siteColor(s) || KIND[s.kind] || KIND.area, kid, off });
+      if (l.length > MOST) mine.push({ id: 'more', more: `${(l.length - MOST).toLocaleString()} more. Open the table to see them all.`, kid });
+    };
+    for (const k of SETS) {
+      if (!k.dir) { put(k, 0); continue; } if (dirs.has(k.dir)) continue; dirs.add(k.dir);
+      const L = SETS.filter(x => x.dir === k.dir), id = 'd:' + k.dir; mine.push({ id, name: k.dir, sub: String(L.length), sym: 'folder', col: '#e6c37a', eye: L.some(x => !x.hide), folds: true, drag: true });
+      if (opened.has(id) || q.trim()) for (const x of L) put(x, 1);
     }
     if (by('instr')) mine.push({ id: 'instr', name: by('instr').name, sub: by('instr').sub.split(' ')[0], sym: 'tri', col: '#5cc968', eye: by('instr').eye });
     if (PHOTOS.list.length) photoRows(mine);
     if (PINS.list.length) mine.push({ id: 'pins', name: 'Dropped pins', sub: String(PINS.list.length), sym: 'point', col: '#f2c300', eye: PINS.visible });
-    out.push(['My data', mine, 'Nothing here yet. Press Add, or drop a file.']);
-    const lid = R.filter(r => r.id.startsWith('ep_') || r.id === 'pri' || r.id === 'cmp').map(r => ({ id: r.id, name: r.name, sub: r.badge === 'Primary' ? 'main' : r.badge ? r.badge.toLowerCase() : r.id === 'cmp' ? 'compare' : '', sym: 'grid', col: r.col, src: r, off: r.muted }));
-    if (CHG.files?.length) lid.push({ id: 'change', name: 'Change', sub: '', sym: 'area', col: '#ff9f6b', eye: base.value === 'chg' });
+    out.push(['My data', mine, 'Drop files or folders anywhere on the page.']);
+    const lid = R.filter(r => r.id.startsWith('ep_') || r.id === 'pri' || r.id === 'cmp').map(r => ({ id: r.id, name: r.name, sub: r.badge === 'Primary' ? 'main' : r.badge ? r.badge.toLowerCase() : r.id === 'cmp' ? 'compare' : '', sym: 'grid', col: r.col, src: r, off: r.muted, drag: r.id.startsWith('ep_') && EPOCHS.list.length > 1 }));
+    if (CHG.files?.length) lid.push({ id: 'change', name: 'Change', sub: pairOf(), sym: 'area', col: '#ff9f6b', eye: base.value === 'chg' });
     if (INDEX) lid.push({ id: 'outside', name: 'Outside', sub: bg.value === 'none' ? '' : text(bg), sym: 'grid', col: '#9fb0ba', eye: bg.value !== 'none' });
     out.push(['LiDAR', lid]);
     out.push(['Ground', [{ id: 'ground', name: text(base), sub: 'colour', sym: 'ground', col: '#c3ccd1' }, { id: 'contours', name: 'Contours', sub: cont.value === '0' ? '' : text(cont), sym: 'line', col: '#c3ccd1', eye: cont.value !== '0' }]]);
     out.push(['Public maps', [{ id: 'pipes', name: 'Pipelines', sub: ab.pipes && ab.pipeCount ? String(ab.pipeCount) : '', sym: 'line', col: '#e8c547', eye: ab.pipes }, { id: 'water', name: 'Watercourses', sub: ab.hydro && ab.hydroCount ? String(ab.hydroCount) : '', sym: 'line', col: '#5aa9ee', eye: ab.hydro }]]);
     return out;
+  }
+  function pairOf() {                                          // 2019 to 2023: the two LiDAR sets that are compared
+    const a = EPOCHS.byId(EPOCHS.primaryId), b = EPOCHS.byId(EPOCHS.compareId), [n, o] = CHG.sign > 0 ? [a, b] : [b, a]; return n?.year && o?.year && n.year !== o.year ? `${o.year} to ${n.year}` : '';
   }
   // Photos: year, then site, then the photos. The ones without a location come first, to be placed.
   const MOST = 200;
@@ -117,6 +132,7 @@ const LAYERS = (() => {
     const now = groups().flatMap(g => g[1]).find(r => r.id === id)?.eye;
     if (now === undefined || now === v) return;
     if (id.startsWith('k:')) hideSets([id.slice(2)], !v);
+    else if (isDir(id)) hideSets(setsIn(id).map(k => k.id), !v);
     else if (fold(id)) hideFolder(...parts(id), !v);
     else if (id.startsWith('y:')) PHOTOS.hideYear(id.slice(2), !v);
     else if (id.startsWith('h:')) PHOTOS.hideGroup(id.slice(2), !v);
@@ -151,7 +167,7 @@ const LAYERS = (() => {
       }
       if (find) {
         const hit = SITES.filter(x => has(x.name + ' ' + (x.id || ''))).slice(0, 8);
-        if (hit.length) html += '<div class="lyGrp"><h3>Go to a site</h3></div>' + hit.map(x => `<div class="lyRow"><button type="button" class="lyName" data-k="s:${SITES.indexOf(x)}"><i style="color:${siteColor(x) || '#3aa0e0'}">${svg(SYM.point, 1.8)}</i><span class="nm">${esc(x.name)}</span><span class="sb">${esc(x.folder || '')}</span></button></div>`).join('');
+        if (hit.length) html += '<div class="lyGrp"><h3>Go to a site</h3></div>' + hit.map(x => `<div class="lyRow"><button type="button" class="lyName" data-k="s:${SITES.indexOf(x)}"><i style="color:${siteColor(x) || '#3aa0e0'}">${svg(SYM.point, 1.8)}</i><span class="nm">${esc(x.name)}</span><span class="sb">${esc(groupOf(x))}</span></button></div>`).join('');
         const pic = PHOTOS.list.filter(x => has(x.name)).slice(0, 8);
         if (pic.length) html += '<div class="lyGrp"><h3>Go to a photo</h3></div>' + pic.map(x => `<div class="lyRow"><button type="button" class="lyName" data-k="v:${x.id}"><i style="color:#f6c453">${svg(SYM.photo, 1.8)}</i><span class="nm">${esc(x.name)}</span><span class="sb">${esc(x.grp)}</span></button></div>`).join('');
         if (!html) html = '<p class="lyNone">No layer, site or photo has that name.</p>';
@@ -165,13 +181,18 @@ const LAYERS = (() => {
   // ---- settings of the selected layer ----
   const box = $('lySel'), park = document.createElement('div');           // change and pipeline settings are existing blocks, moved in when needed
   const act = (k, t, cls = '') => `<button type="button" data-a="${k}" class="${cls}">${t}</button>`;
+  // The attributes of one site, the filled ones
+  function facts(s) {
+    const L = [...(s.desc ? [['Notes', s.desc]] : []), ...Object.entries(s.data || {}).filter(e => String(e[1] ?? '').trim())].slice(0, 12);
+    return L.length ? `<dl class="lyDl">${L.map(([k, v]) => `<dt title="${esc(k)}">${esc(k)}</dt><dd>${esc(String(v).slice(0, 160))}</dd>`).join('')}</dl>` : '';
+  }
   function detail(G) {
     const r = G.flatMap(g => g[1]).find(x => x.id === sel); if (!r) return;
     const set = setOfRow(sel), pho = photoOf(sel), fade = set ? 1 - set.fade : sel === 'change' ? 1 - (CHG.opacity ?? .9) : 1 - (fades[sel] ?? 1), onMap = document.body.classList.contains('bigmap'),
       canFade = !!set || sel === 'change' || !onMap && ['contours', 'pipes', 'water'].includes(sel);   // the flat map draws these itself, always solid
-    const s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap]);
+    const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, set?.by, one && SITES_UI.rev]);
     if (s === selSig || box.contains(document.activeElement) && document.activeElement.matches('input,select') && selSig.startsWith(`["${sel}"`)) return;
-    selSig = s;
+    selSig = s; const by = set ? ATTR.choices(set) : [];
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);
     const isL = !!r.src, can = able(r), acts = [];
     if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
@@ -181,14 +202,17 @@ const LAYERS = (() => {
       (sel === 'ground' ? pick(base, 'lyCol', 'Colour by') : '') + (sel === 'outside' ? pick(bg, 'lyBg', 'Show') + '<p class="lyNote">Fills the space around your LiDAR on the 2D map.</p>' : '') + (sel === 'contours' ? pick(cont, 'lyCont', 'Every') : '') +
       (canFade ? `<label class="lyF"><span>See-through</span><input type="range" id="lyFade" min="0" max="90" step="5" value="${Math.round(fade * 100)}"><output>${Math.round(fade * 100)}%</output></label>` : '') +
       (set ? `<div class="lyF"><span>Colour</span><div class="lyCols" role="group" aria-label="Colour">${SET_COLORS.map((c, i) => `<button type="button" data-c="${c}" class="${c === set.color ? 'on' : ''}" style="--c:${c || 'conic-gradient(#3aa0e0 33%,#e8603c 0 66%,#4fd1c5 0)'}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"></button>`).join('')}</div></div>` : '') +
+      (set && by.length ? `<label class="lyF"><span>Group by</span><select id="lyBy"><option value="">Not grouped</option>${by.map(o => `<option value="${esc(o)}"${o === set.by ? ' selected' : ''}>${esc(ATTR.title(o))}</option>`).join('')}</select></label>` : '') +
+      (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
       (acts.length ? `<div class="lyActs">${acts.join('')}</div>` : '');
-    if (isL || sel === 'change') box.appendChild(LAYOUT.layers.change);
+    if ((isL || sel === 'change') && LAYOUT.layers.change.textContent.trim()) box.appendChild(LAYOUT.layers.change);
     if (sel === 'pipes' || sel === 'water') { LAYOUT.layers.infra.dataset.for = sel; box.appendChild(LAYOUT.layers.infra); }
     if (pho) { const im = box.querySelector('.lyPh img'); PHOTOS.thumb(pho).then(u => { im.src = u; }, () => im.remove()); }
     const f = $('lyFade'); if (f) f.style.setProperty('--fill', f.value / 90 * 100 + '%');
   }
   box.addEventListener('change', e => {
+    if (e.target.id === 'lyBy') { const k = setOfRow(sel), v = e.target.value; e.target.blur(); return regroup(k, v); }
     if (e.target.id === 'lyCol') change(base, e.target.value);
     else if (e.target.id === 'lyBg') change(bg, e.target.value);
     else if (e.target.id === 'lyCont') change(cont, e.target.value);
@@ -216,38 +240,42 @@ const LAYERS = (() => {
     const id = k.slice(2);
     if (k.startsWith('o:')) opened[opened.has(id) ? 'delete' : 'add'](id);
     else if (k.startsWith('v:')) { const p = PHOTOS.list.find(x => x.id === +id); if (p) PHOTOS.go(p); }
-    else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo
-      if (photoOf(id) && sel === id && e.timeStamp - clicked < 450) run(id, 'show');
+    else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo, or goes to a site
+      if (sel === id && e.timeStamp - clicked < 450) { if (photoOf(id)) run(id, 'show'); else if (siteOf(id)) run(id, 'zoom'); }
       sel = id; clicked = e.timeStamp;
-      if (isSites(id) && ATTR.follow(...(fold(id) ? parts(id) : [id.slice(2), null]))) live = true;      // an open table shows the layer you pick
+      if (siteOf(id) && ATTR.open) ATTR.find(siteOf(id));
+      else if (isSites(id) && ATTR.follow(...(fold(id) ? parts(id) : [id.slice(2), null]))) live = true;      // an open table shows the layer you pick
     }
     else if (k.startsWith('e:')) { const r = groups().flatMap(g => g[1]).find(x => x.id === id); if (r) setEye(id, !r.eye); }
-    else if (k.startsWith('s:')) { const x = SITES[+id]; if (siteHidden(x)) { setEye('k:' + x.set, true); hideFolder(x.set, x.folder || '', false); } goSite(x); }
-    else if (k.startsWith('g:')) { const ks = (rows, v) => hideSets(rows.filter(r => r.id.startsWith('k:')).map(r => r.id.slice(2)), v); const rows = groups().find(g => g[0] === id)[1].filter(r => r.eye !== undefined && !r.kid && r.id !== 'outside'), any = rows.some(r => r.eye); ks(rows, any); for (const r of rows) if (!r.id.startsWith('k:')) setEye(r.id, !any); }
+    else if (k.startsWith('s:')) { const x = SITES[+id]; if (siteHidden(x)) { setEye('k:' + x.set, true); hideFolder(x.set, groupOf(x), false); } goSite(x); }
+    else if (k.startsWith('g:')) { const ks = (rows, v) => hideSets(rows.flatMap(r => r.id.startsWith('k:') ? [r.id.slice(2)] : isDir(r.id) ? setsIn(r.id).map(k => k.id) : []), v); const rows = groups().find(g => g[0] === id)[1].filter(r => r.eye !== undefined && !r.kid && r.id !== 'outside'), any = rows.some(r => r.eye); ks(rows, any); for (const r of rows) if (!r.id.startsWith('k:') && !isDir(r.id)) setEye(r.id, !any); }
     paint(true);
   });
   $('lyQ').oninput = e => { q = e.target.value; paint(true); };
 
   // ---- what can be done with a layer. The buttons under the list, the right-click menu and the keys all use these. ----
   const rowOf = id => groups().flatMap(g => g[1]).find(r => r.id === id), main = r => r.src && r.src.badge !== 'Compare' && r.src.badge !== 'Standby' && r.id !== 'cmp';
-  // Row names: k:layer of sites, f:layer/folder, y:year and h:folder of photos, p:one photo, ep_ and pri and cmp: LiDAR
+  // Row names: k:layer of sites, d:folder of layers, f:layer/group, x:one site, y:year and h:folder of photos, p:one photo, ep_ and pri and cmp: LiDAR
   const COLOR_NAMES = ['By type', 'Orange', 'Purple', 'Green', 'Yellow', 'Red', 'Cyan', 'Pink'];
   function setOfRow(id) { return id.startsWith('k:') ? SETS.find(k => k.id === id.slice(2)) : null; }
   function photoOf(id) { return id.startsWith('p:') ? PHOTOS.list.find(p => p.id === +id.slice(2)) : null; }
+  function siteOf(id) { return id.startsWith('x:') ? SITES.find(s => uids.get(s) === +id.slice(2)) : null; }
+  const isDir = id => id.startsWith('d:'), setsIn = id => SETS.filter(k => k.dir === id.slice(2));
   function fold(id) { return id.startsWith('f:'); }
   function parts(id) { const i = id.indexOf('/'); return [id.slice(2, i), id.slice(i + 1)]; }
   const isSites = id => id.startsWith('k:') || fold(id), isPhotos = id => id === 'photos' || /^[yhp]:/.test(id);
-  const sitesOf = id => { if (!fold(id)) return SITES.filter(s => s.set === id.slice(2)); const [k, f] = parts(id); return SITES.filter(s => s.set === k && (s.folder || '') === f); };
+  const sitesOf = id => { if (siteOf(id)) return [siteOf(id)]; if (isDir(id)) { const in_ = new Set(setsIn(id).map(k => k.id)); return SITES.filter(s => in_.has(s.set)); } if (!fold(id)) return SITES.filter(s => s.set === id.slice(2)); const [k, f] = parts(id); return SITES.filter(s => s.set === k && groupOf(s) === f); };
   const photosOf = id => PHOTOS.list.filter(p => id === 'photos' || id === 'y:' + p.year && PHOTOS.located(p) || id === 'h:' + p.grp || id === 'p:' + p.id);
   function able(r) {
-    const id = r.id, s = r.src, ph = photoOf(id), at = isPhotos(id) && photosOf(id).some(PHOTOS.located), k = SETS.indexOf(setOfRow(id));
-    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, table: isSites(id), use: !!s?.use, name: isSites(id) || id.startsWith('ep_'),
+    const id = r.id, s = r.src, ph = photoOf(id), at = isPhotos(id) && photosOf(id).some(PHOTOS.located), k = SETS.indexOf(setOfRow(id)), one = !!siteOf(id), dir = isDir(id);
+    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || one || dir || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, table: isSites(id) || one, use: !!s?.use, name: isSites(id) || one || dir || id.startsWith('ep_'),
       show: !!ph, here: !!ph && !PHOTOS.located(ph), off: !!ph?.hand, up: k > 0, down: k >= 0 && k < SETS.length - 1, color: k >= 0,
-      formats: isSites(id) || id === 'pins' || !!s && main(r), rm: s ? !!s.rm : id === 'instr' || id === 'pins' || isSites(id) || isPhotos(id) };
+      formats: isSites(id) || id === 'pins' || !!s && main(r), rm: s ? !!s.rm : id === 'instr' || id === 'pins' || isSites(id) || one || dir || isPhotos(id) };
   }
   function run(id, a) {
     const ph = photoOf(id);
-    if (a === 'zoom' && isSites(id)) LAYOUT.layers.fit(sitesOf(id).flatMap(s => [ll(s.box[0], s.box[1]), ll(s.box[2], s.box[3])]));
+    if (a === 'zoom' && siteOf(id) && !document.body.classList.contains('bigmap')) goSite(siteOf(id));
+    else if (a === 'zoom' && (isSites(id) || isDir(id) || siteOf(id))) LAYOUT.layers.fit(sitesOf(id).flatMap(s => [ll(s.box[0], s.box[1]), ll(s.box[2], s.box[3])]));
     else if (a === 'zoom' && isPhotos(id)) LAYOUT.layers.fit(photosOf(id).filter(PHOTOS.located).map(p => [p.lat, p.lon]));
     else if (a === 'table') openTable(id);
     else if (a === 'show') PHOTOS.open(PHOTOS.list.indexOf(ph));
@@ -259,9 +287,18 @@ const LAYERS = (() => {
     else LAYOUT.layers.act(id, a);
     setTimeout(() => paint(true), 0);
   }
-  function openTable(id) { ATTR.show(...(fold(id) ? parts(id) : [id.slice(2), null])); }
+  function openTable(id) { if (siteOf(id)) return ATTR.find(siteOf(id)); ATTR.show(...(fold(id) ? parts(id) : [id.slice(2), null])); }
   function paintSet(k, c) { k.color = c; SITES_UI.changed(); selSig = ''; paint(true); }
-  function moveSet(id, to) { const k = SETS.find(x => x.id === id); SETS.splice(SETS.indexOf(k), 1); SETS.splice(to, 0, k); SITES_UI.changed(); paint(true); }
+  // Layers in the same folder stay next to each other, so that the list and the order on the map agree
+  function tidy() { const done = new Set(), L = SETS.flatMap(k => !k.dir ? [k] : done.has(k.dir) ? [] : (done.add(k.dir), SETS.filter(x => x.dir === k.dir))); SETS.splice(0, SETS.length, ...L); SITES_UI.changed(); selSig = ''; paint(true); }
+  function moveSets(list, dir, next) {                         // into a folder ('' for none), before the layer next, or last
+    for (const k of list) { SETS.splice(SETS.indexOf(k), 1); if (dir !== null) k.dir = dir; }
+    let at = next ? SETS.indexOf(next) : -1; if (at < 0) { at = dir ? SETS.findLastIndex(k => k.dir === dir) + 1 : SETS.length; if (dir && !at) at = SETS.length; }
+    SETS.splice(at, 0, ...list); if (dir) opened.add('d:' + dir); tidy();
+  }
+  function moveSet(id, to) { const k = SETS.find(x => x.id === id), other = SETS[to]; if (other && other.dir !== k.dir) k.dir = other.dir || ''; SETS.splice(SETS.indexOf(k), 1); SETS.splice(to, 0, k); tidy(); }
+  function newFolder(k) { let n = 'New folder', i = 2; while (SETS.some(x => x.dir === n)) n = `New folder ${i++}`; k.dir = n; opened.add('d:' + n); tidy(); sel = 'd:' + n; paint(true); rename(sel); }
+  function regroup(k, by) { groupBy(k, by); SITES_UI.changed(); if (by) opened.add('k:' + k.id); selSig = ''; paint(true); }
   function placeHere(p) {                                      // the middle of what you are looking at
     const put = (lat, lon) => { PHOTOS.moveTo(p, lat, lon).then(() => paint(true)); reveal(p); };
     if (document.body.classList.contains('bigmap')) { const c = map.getCenter(); return put(c.lat, c.lng); }
@@ -278,7 +315,7 @@ const LAYERS = (() => {
     if (!vec) out.unshift({ note: T ? 'The loaded area' : 'Load an area first' });
     return [...out, { hr: 1 }, { t: vec ? 'More options' : 'More options and other files', go: () => vec ? CONVERT.open('sites', scope(id)) : CONVERT.open(T ? 'area' : 'file') }];
   }
-  const scope = id => ({ list: sitesOf(id), name: fold(id) ? parts(id)[1] || 'No folder' : setOfRow(id).name });
+  const scope = id => ({ list: sitesOf(id), name: fold(id) ? parts(id)[1] || 'Blank' : setOfRow(id).name });
   async function save(id, fmt, some) {                         // some: { list, name }, a part of the sites
     const vec = !!some || isSites(id);
     busy('Exporting…'); await tick();
@@ -311,7 +348,7 @@ const LAYERS = (() => {
   }
   async function remove(id) {
     const r = rowOf(id); if (!r || !able(r).rm) return;
-    if (isSites(id)) dropSites(sitesOf(id), r.name, id);
+    if (isSites(id) || isDir(id) || siteOf(id)) dropSites(sitesOf(id), r.name, id);
     else if (isPhotos(id)) { const g = photosOf(id); offer(id === 'photos' ? 'the photos' : r.name, PHOTOS.remove(g)); }
     else if (id === 'pins') offer('the pins', PINS.removeAll());
     else if (id === 'instr') { const t = INSTR.source, n = INSTR.name, v = INSTR.visible; LAYOUT.layers.act(id, 'rm'); offer(r.name, () => { INSTR.build(t, n, true); if (!v) INSTR.setVisible(false); }); }
@@ -331,12 +368,14 @@ else if (id.startsWith('ep_')) {
       if (!naming) return; naming = ''; const v = inp.value.trim();
       if (keep && v && v !== r.name) {
         if (id.startsWith('ep_')) EPOCHS.rename(+id.slice(3), v);
+        else if (siteOf(id)) { siteOf(id).name = v; SITES_UI.renamed(); }
+        else if (isDir(id)) { for (const k of setsIn(id)) k.dir = v.slice(0, 80); opened.delete(id); opened.add('d:' + v.slice(0, 80)); sel = 'd:' + v.slice(0, 80); tidy(); }
         else if (!fold(id)) { const k = setOfRow(id); k.name = freeName(v, k); SITES_UI.changed(); }
         else {
-          const [k, f] = parts(id), off = SETS.find(x => x.id === k)?.off;
+          const [k, f] = parts(id), K = SETS.find(x => x.id === k), off = K?.off, col = K?.by.slice(2);
           if (v === f) ;
-          else if (SITES.some(s => s.set === k && (s.folder || '') === v)) toast(`There is already a folder called “${v}”`, 2400);
-          else { const mine = sitesOf(id); if (off.delete(f)) off.add(v); for (const s of mine) s.folder = v; SITES_UI.changed(); sel = `f:${k}/${v}`; }
+          else if (SITES.some(s => s.set === k && groupOf(s) === v)) toast(`There is already a group called “${v}”`, 2400);
+          else { const mine = sitesOf(id); if (off.delete(f)) off.add(v); for (const s of mine) if (K.by === 'folder') s.folder = v; else (s.data ||= {})[col] = v; SITES_UI.changed(); if (opened.delete(id)) opened.add(`f:${k}/${v}`); sel = `f:${k}/${v}`; }
         }
       }
       LAYOUT.layers.paint(true); selSig = ''; paint(true);
@@ -345,30 +384,48 @@ else if (id.startsWith('ep_')) {
     inp.onkeyup = e => e.stopPropagation(); inp.onblur = () => end(true);
   }
 
-  // ---- dragging: a layer of sites to another place in the list, a photo onto the ground or the map ----
+  // ---- dragging: a layer or a folder to another place in the list, LiDAR up or down, a photo onto the ground or the map ----
   let carry = null;
   $('lyList').addEventListener('pointerdown', e => {
     const row = e.target.closest('.lyRow.drag'), id = row?.querySelector('[data-k^="n:"]')?.dataset.k.slice(2);
     if (!id || e.button || e.pointerType === 'touch' || e.target.closest('.lyEye,.lyFold')) return;
-    const from = [e.clientX, e.clientY], set = setOfRow(id), ph = photoOf(id), ghost = document.createElement('div'), mark = document.createElement('div');
-    let to = -1;
+    const from = [e.clientX, e.clientY], ph = photoOf(id), ep = id.startsWith('ep_'), dir = isDir(id), ghost = document.createElement('div'), mark = document.createElement('div');
+    let to = null;                                             // what the drop would do
     ghost.className = 'lyGhost'; ghost.textContent = row.querySelector('.nm').textContent; mark.className = 'lyMark';
-    const rows = () => [...$('lyList').querySelectorAll('[data-k^="n:k:"]')].map(b => b.closest('.lyRow'));
+    const key = r => r.querySelector('[data-k^="n:"]').dataset.k.slice(2), rows = ok => [...$('lyList').querySelectorAll('.lyRow')].filter(r => r.querySelector('[data-k^="n:"]') && ok(key(r)));
+    const last = r => { while (r.nextElementSibling?.matches('.kid') && depth(r.nextElementSibling) > depth(first)) r = r.nextElementSibling; return r; }; let first = null;
+    const depth = r => +(/kid(\d)/.exec(r.className)?.[1] || 0), into = r => { $('lyList').querySelector('.into')?.classList.remove('into'); r?.classList.add('into'); };
+    const aim = y => {                                         // the nearest gap between rows, or a folder under the pointer
+      const R = rows(ep ? k => k.startsWith('ep_') : k => k.startsWith('k:') || isDir(k)); if (!R.length) return null;
+      const box = r => { first = r; const a = r.getBoundingClientRect(), b = last(r).getBoundingClientRect(); return { top: a.top, bot: a.bottom, end: isDir(key(r)) && !dir ? a.bottom : b.bottom }; };
+      for (const r of R) {
+        const b = box(r), k = key(r); if (dir && !isDir(k) && setOfRow(k).dir) continue;      // a folder does not go into a folder
+        if (isDir(k) && !dir && y > b.top + 9 && y <= b.bot) return { into: r, dir: k.slice(2) };
+        if (y < (b.top + b.end) / 2) return { before: r, k }; if (y <= b.end) { first = r; return { after: last(r), k }; }
+      }
+      first = R.at(-1); return { after: last(first), k: key(first), end: true };
+    };
     const move = e => {
       if (!carry) { if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 6) return; carry = id; document.body.append(ghost); document.body.classList.add('lyCarry'); }
-      ghost.style.transform = `translate(${e.clientX + 12}px,${e.clientY + 8}px)`;
-      if (set) {
-        const R = rows(); to = R.findIndex(x => { const b = x.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; }); if (to < 0) to = R.length;
-        const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('#lyList'); if (!over) { to = -1; mark.remove(); }
-        else if (to < R.length) R[to].before(mark); else { let l = R.at(-1); while (l.nextElementSibling?.matches('.kid')) l = l.nextElementSibling; l.after(mark); }
-      }
+      ghost.style.transform = `translate(${e.clientX + 12}px,${e.clientY + 8}px)`; if (ph) return;
+      const L = $('lyList').getBoundingClientRect(); if (e.clientY < L.top + 26) $('lyList').scrollTop -= 12; else if (e.clientY > L.bottom - 26) $('lyList').scrollTop += 12;
+      to = document.elementFromPoint(e.clientX, e.clientY)?.closest('#lyList') ? aim(e.clientY) : null; into(to?.into);
+      if (to?.before) to.before.before(mark); else if (to?.after) to.after.after(mark); else mark.remove();
+      mark.classList.toggle('in', !!to && !to.into && !dir && !ep && !isDir(to.k) && !!setOfRow(to.k)?.dir && !to.end);
     };
-    const stop = () => { removeEventListener('pointermove', move, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', stop, true); removeEventListener('keydown', esc_, true); ghost.remove(); mark.remove(); document.body.classList.remove('lyCarry'); carry = null; };
+    const stop = () => { removeEventListener('pointermove', move, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', stop, true); removeEventListener('keydown', esc_, true); ghost.remove(); mark.remove(); into(null); document.body.classList.remove('lyCarry'); carry = null; };
     const esc_ = e => { if (e.key === 'Escape' && carry) { e.stopImmediatePropagation(); e.preventDefault(); stop(); } };
+    const land = () => {
+      if (!to) return;
+      if (ep) { const E = EPOCHS.list, a = E.find(x => 'ep_' + x.id === id), b = E.find(x => 'ep_' + x.id === to.k); if (a === b) return; E.splice(E.indexOf(a), 1); E.splice(E.indexOf(b) + (to.before ? 0 : 1), 0, a); LAYOUT.layers.paint(true); return; }
+      const mine = dir ? setsIn(id) : [setOfRow(id)]; if (to.into) { if (mine[0].dir !== to.dir) moveSets(mine, to.dir); return; }
+      const other = isDir(to.k) ? setsIn(to.k) : [setOfRow(to.k)], at = dir ? null : to.end || isDir(to.k) ? '' : other[0].dir || ''; if (mine.includes(other[0])) { if (at === '' && mine[0].dir) moveSets(mine, ''); return; }
+      const rest = SETS.filter(k => !mine.includes(k)), i = to.before ? rest.indexOf(other[0]) : rest.indexOf(other.at(-1)) + 1; moveSets(mine, at, rest[i]); if (!rest[i]) return;
+    };
     const up = e => {
       const did = carry; stop(); if (!did) return;
       const eat = x => { x.stopPropagation(); x.preventDefault(); }; addEventListener('click', eat, true); setTimeout(() => removeEventListener('click', eat, true), 0);      // the end of a drag is not a click
-      if (set) { const at = SETS.indexOf(set); if (to >= 0 && to !== at && to !== at + 1) moveSet(set.id, to > at ? to - 1 : to); return; }
+      if (!ph) { land(); return paint(true); }
       const t = document.elementFromPoint(e.clientX, e.clientY); let where = null;
       if (t?.closest('#map')) { const p = map.mouseEventToLatLng(e); where = [p.lat, p.lng]; }
       else if (t === renderer.domElement || t?.closest('#view')) { const h = pick(e.clientX, e.clientY); if (h) where = ll(h.x + T.cx, T.cy - h.z); else toast('Drop it on the ground', 1600); }
@@ -416,6 +473,12 @@ else if (id.startsWith('ep_')) {
     if (can.use) m.push({ t: 'Use as main', go: () => run(id, 'use') });
     if (can.name) m.push({ t: 'Rename', key: 'F2', go: () => rename(id) });
     if (can.color) m.push({ t: 'Colour', sub: () => SET_COLORS.map((c, i) => ({ t: COLOR_NAMES[i], on: c === setOfRow(id).color, dot: c, go: () => paintSet(setOfRow(id), c) })) });
+    if (isSites(id) && !fold(id)) {
+      const k = setOfRow(id), by = ATTR.choices(k), dirs = [...new Set(SETS.map(x => x.dir).filter(Boolean))];
+      m.push({ t: 'Group by', sub: () => [{ t: 'Not grouped', on: !k.by, go: () => regroup(k, '') }, ...by.map(o => ({ t: ATTR.title(o), on: o === k.by, go: () => regroup(k, o) }))] });
+      m.push({ t: 'Move to folder', sub: () => [...dirs.map(d => ({ t: d, on: d === k.dir, go: () => moveSets([k], d) })), ...(k.dir ? [{ t: 'Out of the folder', go: () => moveSets([k], '') }] : []), { t: 'New folder', go: () => newFolder(k) }] });
+    }
+    if (isDir(id)) m.push({ t: 'Take the folder apart', go: () => { for (const k of setsIn(id)) k.dir = ''; sel = 'ground'; tidy(); } });
     if (can.up) m.push({ t: 'Move up', go: () => moveSet(id.slice(2), SETS.indexOf(setOfRow(id)) - 1) });
     if (can.down) m.push({ t: 'Move down', go: () => moveSet(id.slice(2), SETS.indexOf(setOfRow(id)) + 1) });
     if (id === 'ground') m.push({ t: 'Colour by', sub: () => radio(base, v => change(base, v)) });
@@ -460,11 +523,10 @@ else if (id.startsWith('ep_')) {
     const r = rowOf(id); if (r && able(r).rm) remove(id); else if (r) toast(r.eye === undefined ? 'This layer always stays' : `${r.name} can be hidden, not removed`, 2000);
   }, true);
 
-  // ---- change detection needs a second LiDAR set: the panel asks for it, in the settings of the main LiDAR ----
+  // ---- change detection needs a second LiDAR set ----
   function compare() {
     toggle(true); const r = groups()[1][1].find(x => x.src && main(x)); if (r) sel = r.id; selSig = ''; paint(true);
-    toast(INDEX || T ? 'Add a second LiDAR folder to see change' : 'Add your LiDAR first, then a second folder to compare', 3200);
-    const b = $('cmpFolder'); if (b) { b.classList.remove('ask'); void b.offsetWidth; b.classList.add('ask'); }
+    toast(INDEX || T ? 'Drop a second LiDAR folder of the same place to see change' : 'Drop your LiDAR folder first, then a second one of the same place', 3600);
   }
   addEventListener('change', e => {
     if (e.target !== base) return;
@@ -500,7 +562,7 @@ else if (id.startsWith('ep_')) {
   }
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
   setInterval(() => { if (open && !document.hidden) paint(); }, 500);
-  return { get open() { return open; }, toggle, frame, compare, add: () => menu(true), menu: popup, takeOut,
+  return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut,
     exportMenu: (some, at, note) => popup([...(note ? [{ note }] : []), ...VEC.map(([fmt, t]) => ({ t, go: () => save('', fmt, some) }))], at, true),
     get target() { return !open ? '' : sel.startsWith('k:') ? sel.slice(2) : fold(sel) ? parts(sel)[0] : ''; } };       // the layer new sites go to
 })();

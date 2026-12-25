@@ -40,9 +40,10 @@ export class Pdf {
     this.images.push(id); this.ops.push(`q ${pw.toFixed(3)} 0 0 ${ph.toFixed(3)} ${x.toFixed(3)} ${(H - y - ph).toFixed(3)} cm /Im${id} Do Q`);
   }
   // Where the map is in the world: frame on the page, its corners as [lat, lon] (bottom left, top left, top right, bottom right), UTM zone
+  // or another system: { epsg, wkt }
   place({ x, y, w, h }, H, corners, zone) {
-    const wkt = `PROJCS["NAD83 / UTM zone ${zone}N",GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",${zone * 6 - 183}],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","${26900 + zone}"]]`;
-    this.geo = `/VP [<< /Type /Viewport /BBox [${[x, H - y - h, x + w, H - y].map(v => v.toFixed(3)).join(' ')}] /Name (Map) /Measure << /Type /Measure /Subtype /GEO /Bounds [0 0 0 1 1 1 1 0] /GPTS [${corners.flat().map(v => v.toFixed(9)).join(' ')}] /LPTS [0 0 0 1 1 1 1 0] /GCS << /Type /PROJCS /EPSG ${26900 + zone} /WKT (${wkt}) >> /PDU [/M /SQM /DEG] >> >>]`;
+    const other = typeof zone === 'object' && zone, code = other ? other.epsg : 26900 + zone, wkt = other ? other.wkt : `PROJCS["NAD83 / UTM zone ${zone}N",GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",${zone * 6 - 183}],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","${26900 + zone}"]]`;
+    this.geo = `/VP [<< /Type /Viewport /BBox [${[x, H - y - h, x + w, H - y].map(v => v.toFixed(3)).join(' ')}] /Name (Map) /Measure << /Type /Measure /Subtype /GEO /Bounds [0 0 0 1 1 1 1 0] /GPTS [${corners.flat().map(v => v.toFixed(9)).join(' ')}] /LPTS [0 0 0 1 1 1 1 0] /GCS << /Type /PROJCS /EPSG ${code} /WKT (${wkt}) >> /PDU [/M /SQM /DEG] >> >>]`;
   }
   async build(W, H) {
     const enc = new TextEncoder(), [cat, pages, plain, bold, info, content, page] = Array.from({ length: 7 }, () => this.hold()), z = n => String(n).padStart(2, '0'), d = new Date();

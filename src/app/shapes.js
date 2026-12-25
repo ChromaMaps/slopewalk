@@ -1,4 +1,4 @@
-import 'sw/attr';   // keeps the start-up order: this file runs right after attr.js
+import 'sw/sync';   // keeps the start-up order: this file runs right after sync.js
 import { $, PHONE, T, toast, busy, tick } from 'sw/core';
 import { map, toggleBig, PIN } from 'sw/map';
 import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
@@ -25,7 +25,7 @@ const SHAPES = (() => {
       <button type="button" data-t="delete">Delete</button><button type="button" data-t="undo">Undo</button><button type="button" data-t="done">Done</button>
       <p class="shHint" role="status"></p></div>`;
   $('mapHead').appendChild(box);
-  const openB = document.createElement('button'); openB.type = 'button'; openB.id = 'shOpen'; openB.textContent = 'Draw and edit shapes'; openB.setAttribute('aria-pressed', 'false'); $('lyTools').appendChild(openB);      // in the Layers panel, under Tools
+  const openB = document.createElement('button'); openB.type = 'button'; openB.id = 'shOpen'; openB.className = 'gb'; openB.textContent = 'Draw'; openB.title = 'Draw and edit points, lines and polygons'; openB.setAttribute('aria-pressed', 'false'); document.querySelector('#layers .lyTop').appendChild(openB);      // at the top of the Layers panel
   const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
   let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null;     // goal: the layer new shapes go to; crop: { name, sites }
   const undo = [];                                             // ways back, newest last

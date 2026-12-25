@@ -1,9 +1,9 @@
 import 'sw/tiles';   // keeps the start-up order: this file runs right after tiles.js
 import * as THREE from 'three';
 import { readKml } from '../site-geom.js?v=3';
-import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=1';
+import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=2';
 import { VECTOR, BESIDE, openZips } from '../vector-files.js?v=2';
-import { readWorkbook, bestSheet, toCsv } from '../table.js';
+import { readWorkbook, bestSheet, toCsv } from '../table.js?v=1';
 import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
 import {
   $, TILE_CONCURRENCY, PERF, MAX_TILES, MAX_AREA_TILES, MAX_GRID, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, T,
@@ -289,7 +289,7 @@ addEventListener('dragenter', e => { if (!hasDropFiles(e)) return; e.preventDefa
 addEventListener('dragover', e => { if (!hasDropFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; document.body.classList.add('dragging'); }, true);
 addEventListener('dragleave', e => { if (!hasDropFiles(e)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove('dragging'); }, true);
 const isPhoto = n => PHOTO_RE.test(n) || /\.hei[cf]$/i.test(n);      // HEIC gets a clear message
-async function handleDropSiteOrInstr(file, append) {
+async function handleDropSiteOrInstr(file, append, handle) {
   const isKmz = /\.kmz$/i.test(file.name), isKml = /\.kml$/i.test(file.name), isCsv = /\.(csv|tsv|txt|xls[xm])$/i.test(file.name);
   const instrRe = /\b(saa|shape\s*accel|inclinometer|standpipe|water\s*level|piezometer|vwp|survey\s*pin|saa[-_\s]?\d|si[-_\s]?\d|wl[-_\s]?\d)\b/i;
   if (isCsv) {
@@ -302,7 +302,7 @@ async function handleDropSiteOrInstr(file, append) {
         return;
       }
     } catch (_) {}
-    if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append });
+    if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append, handle });
     return loadKmz(file);
   }
   if ((isKmz || isKml) && typeof INSTR !== 'undefined') {
@@ -339,7 +339,7 @@ async function handleDropSiteOrInstr(file, append) {
     } catch (_) {}
     busy(null);
   }
-  if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append });
+  if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append, handle });
   return loadKmz(file);
 }
 async function walkWebkitEntry(entry, prefix, out) {
@@ -362,16 +362,26 @@ addEventListener('drop', async e => {
   const items = [...(e.dataTransfer.items || [])];
   let plainFiles = [...(e.dataTransfer.files || [])];
 
-  // 1) Check for dropped directories first (modern FileSystemDirectoryHandle, with webkitGetAsEntry fallback)
-  const dirHandles = [];
-  const webkitDirs = [], packs = new Map();                    // packages: file name → handle, so that it can be reopened later
+  const dirHandles = [], webkitDirs = [], handles = new Map();      // handles: file name → handle, to reopen a package later and to save edits back into a table
   // The browser empties the drop as soon as this function waits for anything, so everything is asked for first
   const asked = items.filter(it => it.kind === 'file').map(it => ({ entry: it.webkitGetAsEntry?.(), handle: it.getAsFileSystemHandle?.().catch(() => null) }));
   for (const a of asked) {
     const h = await a.handle;
-    if (h?.kind === 'directory') dirHandles.push(h); else if (h && PACK.RE.test(h.name)) packs.set(h.name, h); else if (!h && a.entry?.isDirectory) webkitDirs.push(a.entry);
+    if (h?.kind === 'directory') dirHandles.push(h); else if (h) handles.set(h.name, h); else if (a.entry?.isDirectory) webkitDirs.push(a.entry);
   }
 
+  await takeDrop(dirHandles, webkitDirs, plainFiles, handles);
+}, true);
+// The File menu of the Layers panel: the same as a drop, picked in a window
+async function openAny(what) {
+  try {
+    if (what === 'folder') { if (!window.showDirectoryPicker) return $('openFolder').click(); return await takeDrop([await showDirectoryPicker({ id: 'slopewalk-open' })], [], [], new Map()); }
+    if (window.showOpenFilePicker) { const hs = await showOpenFilePicker({ id: 'slopewalk-open', multiple: true }); return await takeDrop([], [], await Promise.all(hs.map(h => h.getFile())), new Map(hs.map(h => [h.name, h]))); }
+  } catch (e) { if (e.name === 'AbortError') return; if (e.name !== 'SecurityError') return toast('Could not open: ' + e.message, 5000); }
+  const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.onchange = () => takeDrop([], [], [...i.files], new Map()); i.click();
+}
+async function takeDrop(dirHandles, webkitDirs, plainFiles, handles) {
+  // 1) Folders first (modern FileSystemDirectoryHandle, with webkitGetAsEntry fallback)
   for (const dir of dirHandles) {
     const tifEntries = [];
     await walkHandle(dir, '', tifEntries);
@@ -386,12 +396,13 @@ addEventListener('drop', async e => {
       continue;
     }
     // Check if dropped folder holds JPEG field photos
-    const jpgs = [], shapes = [];
+    const jpgs = [], shapes = [], lists = [];
     const walkJpg = async (d, at) => {
       for await (const [n, h] of d.entries()) {
         if (h.kind === 'directory') await walkJpg(h, at + n + '/');
         else if (isPhoto(n)) { const f = await h.getFile(); f._path = at + n; jpgs.push(f); }      // the path holds the year and the site
         else if (/\.(shp|dbf|prj|cpg|dxf)$/i.test(n)) shapes.push(await h.getFile());
+        else if (/\.(km[lz]|csv|tsv|xls[xm])$/i.test(n) && !/^[~.]/.test(n)) lists.push(h);
       }
     };
     try { await walkJpg(dir, dir.name + '/'); } catch (_) {}
@@ -400,7 +411,8 @@ addEventListener('drop', async e => {
       await PHOTOS.loadFiles(jpgs);
       continue;
     }
-    toast(`No GeoTIFFs, shapefiles or photos found in “${dir.name}”`, 2600);
+    if (lists.length) { for (const h of lists.slice(0, 30)) await handleDropSiteOrInstr(await h.getFile(), true, h); if (lists.length > 30) toast(`“${dir.name}” holds ${lists.length} site files. The first 30 were added.`, 5000); continue; }      // a folder of site lists: each is a layer
+    toast(`Nothing SlopeWalk can open was found in “${dir.name}”`, 2600);
   }
 
   for (const ent of webkitDirs) {
@@ -432,11 +444,11 @@ addEventListener('drop', async e => {
   plainFiles = await openZips(plainFiles, JSZip, /\.(tiff?|asc|xyz|km[lz]|csv|tsv|xls[xm]|jpe?g)$/i);
   for (const d of [...dirHandles, ...webkitDirs]) { const k = plainFiles.findIndex(f => f.name === d.name); if (k >= 0) plainFiles.splice(k, 1); }
 
-  for (const f of plainFiles) if (PACK.RE.test(f.name)) await PACK.open(f, packs.get(f.name));
+  for (const f of plainFiles) if (PACK.RE.test(f.name)) await PACK.open(f, handles.get(f.name));
   // 2) Dropped individual/multiple files: KMZ/KML/CSV, GeoTIFFs (1st = Primary, 2nd = auto Change Detection), or JPEGs
   const siteFiles = plainFiles.filter(f => /\.(km[lz]|csv|tsv|txt|xls[xm]?)$/i.test(f.name));
   if (siteFiles.length) {
-    for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], true);
+    for (let i = 0; i < siteFiles.length; i++) await handleDropSiteOrInstr(siteFiles[i], true, handles.get(siteFiles[i].name));
   }
   const vec = plainFiles.filter(f => VECTOR.test(f.name)), beside = plainFiles.filter(f => BESIDE.test(f.name) && (vec.length || !/\.prj$/i.test(f.name)));
   if (vec.length || beside.length) await SITES_UI.loadVectors([...vec, ...beside], { append: true });
@@ -454,7 +466,7 @@ addEventListener('drop', async e => {
   }
   const other = plainFiles.filter(f => !PACK.RE.test(f.name) && !siteFiles.includes(f) && !vec.includes(f) && !beside.includes(f) && !(vec.length && /\.xml$/i.test(f.name)) && !DEM_RE.test(f.name) && !isPhoto(f.name) && !(tifs.length && /\.(prj|tfw|xml|ovr)$/i.test(f.name)));
   if (other.length) toast(`Cannot open ${other.length === 1 ? `“${other[0].name}”` : `${other.length} of these files`}. SlopeWalk reads GeoTIFF, ASC, XYZ, KMZ, KML, shapefiles, DXF, CSV, Excel, JPEG and .slopewalk files.${other.some(f => /\.dwg$/i.test(f.name)) ? ' Save a DWG as DXF first.' : ''}`, 6000);
-}, true);
+}
 async function loadFiles(files) {
   if (loading) return toast('Still loading — one moment.', 1500);
   const projections = files._prjs || files.filter(f => /\.prj$/i.test(f.name));
@@ -663,5 +675,5 @@ export function set_loadArea(v) { return loadArea = v; }
 
 export {
   TILECACHE, readTileWindow, ensure3DMesh, loadPublicArea, loading, T_cacheLast, loadArea, showTerrainUI, finishGrid,
-  heightAt, cellVal, inTerrain, toWorld
+  heightAt, cellVal, inTerrain, toWorld, openAny
 };

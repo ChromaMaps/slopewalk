@@ -13,8 +13,8 @@ export async function readText(file) {
 
 // A quote opens a quoted cell only at the start of the cell
 function split(text, delim, most = Infinity) {
-  const rows = []; let row = [], cell = '', q = false;
-  const end = () => { row.push(cell.trim()); if (row.some(v => v !== '')) rows.push(row); row = []; cell = ''; };
+  const rows = []; let row = [], cell = '', q = false, n = 0;      // rows[i].n: the number of the row in the file, blank ones counted
+  const end = () => { row.push(cell.trim()); n++; if (row.some(v => v !== '')) { row.n = n; rows.push(row); } row = []; cell = ''; };
   for (let i = 0; i < text.length && rows.length < most; i++) {
     const ch = text[i];
     if (q) { if (ch !== '"') cell += ch; else if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
@@ -35,7 +35,7 @@ export function readDelimited(raw) {
     const typical = n.filter(k => k > 1).length / n.length, even = n.every(k => k === n[0]) ? 1 : 0, score = typical * 2 + even * 2 + Math.min(n[0], 30) / 100;
     if (score > best + 1e-9) { best = score; delim = d; }
   }
-  const rows = split(text, delim);
+  const rows = split(text, delim); rows.delim = delim;
   // Where semicolons part the cells, the comma is the decimal point: 53,5
   if (delim === ';') for (const r of rows) for (let i = 0; i < r.length; i++) if (/^[+-]?\d+,\d+$/.test(r[i])) r[i] = r[i].replace(',', '.');
   return rows;

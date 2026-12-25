@@ -18,10 +18,10 @@ async function check(name, options, body) {
   await session.context.close();
 }
 
-// Draw and Make map are in the Layers panel, under Tools
+// Draw is a button of the Layers panel, and the georeferenced PDF is under File, Export
 async function openTool(page, id) {
   if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
-  if (await page.locator('#lyTools').evaluate(e => e.classList.contains('hidden'))) await page.click('#lyTool');
+  if (id === 'mkOpen' && await page.locator('#lyMenu').evaluate(e => e.classList.contains('hidden'))) await page.click('#lyFile');
   await page.click('#' + id);
 }
 
@@ -419,10 +419,9 @@ await check('The 3D tape stops after two points, and Add point continues', {}, a
   assert.deepEqual(s, [[true, 1], [false, 2], [true, 2], [true, 3], [true, 4]]);
 });
 
-await check('The space around local LiDAR can show HRDEM, a basemap or nothing, and borders are drawn', {}, async ({ page }) => {
+await check('The space around local LiDAR can show HRDEM, a basemap or nothing', {}, async ({ page }) => {
   await app.openFiles(page);
-  await page.evaluate(() => window.__testMap.setZoom(12, { animate: false }));
-  await page.waitForFunction(() => document.querySelector('.leaflet-border-pane canvas, .leaflet-borderPane-pane canvas, .leaflet-border canvas') || [...document.querySelectorAll('.leaflet-map-pane > *')].some(e => /border/.test(e.className) && e.querySelector('canvas')));
+  assert.equal(await page.locator('#lidBdr').count(), 0);
   assert.equal(await page.locator('#lidBg').isVisible(), false);
   await page.locator('.mswitch button[data-k="lidar"]').first().click();
   await page.waitForFunction(() => window.__slopeWalk.LMAP.on);
@@ -1173,31 +1172,88 @@ await check('Crop LiDAR: only the ground inside a polygon stays, on the map and 
   await page.waitForFunction(() => /no longer loaded/.test(document.getElementById('toast').textContent));
 });
 
-await check('Make map: a PDF with its place in the world, a preview, and plain words when a background does not answer', {}, async ({ page }) => {
+await check('Georeferenced PDF: a box on the map decides the page, the preview shows at once, and no background can stop it', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   const [lat, lon] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
   await page.setInputFiles('#kmzIn', { name: 'made-up.csv', mimeType: 'text/csv', buffer: Buffer.from(`name,lat,lon\nMiddle,${lat},${lon}\n`) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 1);
   await page.evaluate(() => { delete window.showSaveFilePicker; if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); await page.waitForTimeout(400);
-  assert.equal(await page.locator('#mapHead #maker:visible, #mapHead #shapes:visible').count(), 0, 'The map shows no Draw or Make map until asked');
-  await openTool(page, 'mkOpen'); await page.fill('#mkTitle', 'Made: up'); await page.selectOption('#mkScale', '2500');
-  const before = await page.evaluate(() => window.__slopeWalk.SITES.length); await page.mouse.click(900, 600); assert.ok(!await page.locator('#mapAct').isVisible(), 'A click on the map drops no pin while the page is there');
-  await page.click('#maker [data-a="look"]'); await page.waitForSelector('#mkView canvas', { timeout: 60000 });
-  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#mkView [data-a="save"]')]); assert.equal(d.suggestedFilename(), 'Made_ up.pdf');
+  const drag = async (a, b) => { await page.click('#maker [data-a="draw"]'); await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, { steps: 3 }); await page.mouse.move(...b, { steps: 3 }); await page.mouse.up(); };
+  const stat = () => page.textContent('#maker .stat'), done = async () => { await page.waitForTimeout(120); await page.waitForFunction(() => document.getElementById('mkCanvas').dataset.n && !document.getElementById('maker').classList.contains('busy'), null, { timeout: 60000 }); await page.waitForTimeout(80); }, picture = () => page.evaluate(() => document.getElementById('mkCanvas').toDataURL());
+  await openTool(page, 'mkOpen'); await page.fill('#mkTitle', 'Made: up'); assert.equal(await page.locator('#mkCanvas').isVisible(), false);
+  await page.click('#maker [data-a="draw"]'); await page.keyboard.press('Escape'); assert.ok(await page.locator('#maker').isVisible(), 'Esc while drawing goes back to the window');
+  await drag([450, 200], [900, 420]); await done(); assert.match(await stat(), /landscape, 1:/); const sites = () => page.evaluate(() => window.__slopeWalk.SITES.length); assert.equal(await sites(), 1);
+  await drag([600, 160], [720, 560]); await done(); assert.match(await stat(), /portrait, 1:/);
+  // The whole box is on the page, and the page is not much larger
+  const [box, F] = await page.evaluate(() => { const m = window.__testMap, c = m.getContainer().getBoundingClientRect(); return [[m.containerPointToLatLng([600 - c.left, 560 - c.top]), m.containerPointToLatLng([720 - c.left, 160 - c.top])].map(p => proj4('EPSG:4326', 'EPSG:26912').forward([p.lng, p.lat])), null]; });
+  await page.selectOption('#mkScale', '2500'); await done(); assert.match(await stat(), /1:2,500/); await page.selectOption('#mkScale', '0'); await done(); const S = +/1:([\d,]+)/.exec(await stat())[1].replace(/,/g, '');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#maker [type="submit"]')]); assert.equal(d.suggestedFilename(), 'Made_ up.pdf');
   const { readFile } = await import('node:fs/promises'), pdf = (await readFile(await d.path())).toString('latin1'), num = k => new RegExp(`/${k} \\[([^\\]]+)\\]`).exec(pdf)[1].split(' ').map(Number), g = num('GPTS'), b = num('BBox');
-  assert.match(pdf, /\/EPSG 26912/); assert.match(pdf, /\/Subtype \/Image/); assert.match(pdf, /\/Width 2[0-9]{2} \/Height 1[0-9]{2} /, 'The overview map is on the page'); assert.equal(await page.locator('#mkView').count(), 0);
-  // The frame on the page and the corners in the world agree with the scale
-  const wide = await page.evaluate(([a, o, c, p]) => { const f = proj4('EPSG:4326', 'EPSG:26912').forward, x = f([o, a]), y = f([p, c]); return [Math.hypot(x[0] - y[0], x[1] - y[1]), x[1] - y[1]]; }, [g[2], g[3], g[4], g[5]]);
-  assert.ok(Math.abs(wide[0] - (b[2] - b[0]) / 72 * .0254 * 2500) < .01 && Math.abs(wide[1]) < .01, `${wide}`);
-  // A page made before is not used again once a layer is hidden or the title changes, and Stop leaves no empty file
-  const look = async () => { await page.click('#maker [data-a="look"]'); await page.waitForSelector('#mkView canvas', { timeout: 60000 }); const u = await page.evaluate(() => document.querySelector('#mkView canvas').toDataURL()); await page.click('#mkView [data-a="x"]'); return u; };
-  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
-  const one = await look(); assert.equal(await look(), one); await page.locator('#layers [data-k^="e:k:"]').first().click(); const two = await look(); assert.notEqual(two, one, 'A hidden layer leaves the page');
-  await page.fill('#mkTitle', 'Another'); assert.notEqual(await look(), two, 'The new title is on the page');
+  assert.match(pdf, /\/EPSG 26912/); assert.match(pdf, /\/Subtype \/Image/); assert.match(pdf, /\/Width 2[0-9]{2} \/Height 1[0-9]{2} /, 'The overview map is on the page');
+  const [lo, hi] = await page.evaluate(g => [[g[1], g[0]], [g[5], g[4]]].map(p => proj4('EPSG:4326', 'EPSG:26912').forward(p)), g);
+  assert.ok(Math.abs(hi[0] - lo[0] - (b[2] - b[0]) / 72 * .0254 * S) < .05, 'The scale holds'); assert.ok(lo[0] <= box[0][0] + .5 && lo[1] <= box[0][1] + .5 && hi[0] >= box[1][0] - .5 && hi[1] >= box[1][1] - .5, 'The box is on the page');
+  assert.ok(Math.min((hi[0] - lo[0]) / (box[1][0] - box[0][0]), (hi[1] - lo[1]) / (box[1][1] - box[0][1])) < 1.12, 'The page is no larger than it has to be');
+  // A title and a hidden name are drawn at once; another projection and every background give a page
+  const one = await picture(); await page.fill('#mkTitle', 'Another'); await page.waitForTimeout(400); const two = await picture(); assert.notEqual(two, one); await page.click('#maker [data-s="names"]'); await page.waitForTimeout(100); assert.notEqual(await picture(), two);
+  await page.selectOption('#mkProj', '3400'); await done(); const [d2] = await Promise.all([page.waitForEvent('download'), page.click('#maker [type="submit"]')]); assert.match((await readFile(await d2.path())).toString('latin1'), /\/EPSG 3400 \/WKT \(PROJCS/);
+  for (const k of ['slope', 'sat', 'none', 'base']) { await page.selectOption('#mkBack', k); await done(); assert.match(await stat(), k === 'base' ? /did not answer, so the background is white/ : /1:[\d,]+\.$/); }
+  // Settings changed in quick succession: the last one counts
+  for (const k of ['hill', 'slope', 'sat', 'hill']) await page.selectOption('#mkBack', k); await done(); await page.waitForTimeout(300); await done(); assert.match(await stat(), /1:[\d,]+\.$/);
   await page.evaluate(() => { window.gone = []; const file = size => ({ name: 'x.pdf', getFile: async () => ({ size }), remove: async () => window.gone.push(size), createWritable: async () => { throw new Error('no room'); } }); let n = 0; window.showSaveFilePicker = async () => file(n++ ? 9 : 0); });
-  for (let i = 0; i < 2; i++) { await page.click('#maker .pri'); await page.waitForFunction(() => /no room/.test(document.getElementById('toast').textContent), null, { timeout: 60000 }); await page.evaluate(() => { document.getElementById('toast').textContent = ''; }); }
+  for (let i = 0; i < 2; i++) { await page.click('#maker [type="submit"]'); await page.waitForFunction(() => /no room/.test(document.getElementById('toast').textContent), null, { timeout: 60000 }); await page.evaluate(() => { document.getElementById('toast').textContent = ''; }); }
   assert.deepEqual(await page.evaluate(() => { delete window.showSaveFilePicker; return window.gone; }), [0], 'Only an empty file is taken away');
-  await page.selectOption('#mkBack', 'base'); await page.click('#maker .pri'); await page.waitForFunction(() => /Canada base map did not answer/.test(document.querySelector('#maker .stat').textContent), null, { timeout: 60000 });
-  await page.keyboard.press('Escape'); assert.ok(!await page.locator('#maker').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap'))); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), before);
+  await page.keyboard.press('Escape'); assert.ok(!await page.locator('#maker').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap'))); assert.equal(await sites(), 1);
+});
+
+const disk = async (page, name, body) => page.evaluate(async ([name, b64]) => {      // a real file handle, in the browser's own storage
+  FileSystemHandle.prototype.requestPermission ??= async () => 'granted'; FileSystemHandle.prototype.queryPermission ??= async () => 'granted';
+  const h = await (await navigator.storage.getDirectory()).getFileHandle(name, { create: true }), w = await h.createWritable(); await w.write(Uint8Array.from(atob(b64), c => c.charCodeAt(0))); await w.close(); (window.disk ||= {})[name] = h; window.showOpenFilePicker = async () => [h];
+}, [name, Buffer.from(body).toString('base64')]);
+const onDisk = async (page, name) => Buffer.from(await page.evaluate(async n => { const b = new Uint8Array(await (await window.disk[n].getFile()).arrayBuffer()); let s = ''; for (const c of b) s += String.fromCharCode(c); return btoa(s); }, name), 'base64');
+const editCell = async (page, r, col, v) => { const c = await page.evaluate(t => [...document.querySelectorAll('#attr .atH [data-c] span')].findIndex(e => e.textContent === t), col); await page.locator(`#attr .atL[data-r="${r}"] [data-c="${c}"]`).dblclick(); await page.keyboard.press('Control+A'); await page.keyboard.type(v); await page.keyboard.press('Enter'); };
+
+await check('Sites from a table are not grouped until asked, open down to each site, and layers move into folders by dragging', {}, async ({ page }) => {
+  await app.openFiles(page); const at = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
+  const csv = (t, n) => ['name,Type,lat,lon', ...Array.from({ length: n }, (_, i) => `${t}${i + 1},${['Watercourse', 'Steep terrain'][i % 2]},${at[0] + i * 1e-4},${at[1]}`)].join('\n');
+  for (const [i, t] of ['north', 'south', 'east'].entries()) { await page.evaluate(() => document.getElementById('appendSiteBtn').click()); await page.setInputFiles('#kmzIn', { name: t + '.csv', mimeType: 'text/csv', buffer: Buffer.from(csv(t, 5)) }); await page.waitForFunction(n => window.__slopeWalk.SITES.length === n, (i + 1) * 5); }
+  const key = k => page.locator(`#layers [data-k="${k}"]`), rows = () => page.evaluate(() => [...document.querySelectorAll('#lyList .lyRow .nm')].map(e => e.title)); await page.click('#tLidar');
+  await key('o:k:a1').click(); assert.equal(await page.locator('#lyList [data-k^="n:x:"]').count(), 5); assert.equal(await page.locator('#lyList [data-k^="n:f:"]').count(), 0);
+  await key('n:k:a1').click(); await page.selectOption('#lyBy', 'd:Type'); assert.equal(await page.locator('#lyList [data-k^="n:f:"]').count(), 2); await key('o:f:a1/Watercourse').click(); assert.deepEqual(await page.locator('#lyList [data-k^="n:x:"] .nm').allTextContents(), ['north1', 'north3', 'north5']);
+  await key('e:f:a1/Watercourse').click(); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.filter(s => s.set === 'a1' && s.data.Type).length), 5);
+  await page.locator('#lyList [data-k^="n:x:"]').nth(1).click(); assert.match(await page.textContent('#lySel'), /Type\s*Watercourse/); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 14); await page.click('#lyUndo button'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 15);
+  // The table shows one group, or all
+  await key('n:f:a1/Steep terrain').click(); await page.click('#lySel [data-a=table]'); assert.equal(await page.locator('#attr .atL').count(), 2); await page.selectOption('#atIn', '*'); assert.equal(await page.locator('#attr .atL').count(), 5); await page.selectOption('#atBy', ''); assert.equal(await page.locator('#atIn').isVisible(), false); await page.click('#attr .atX'); await key('o:k:a1').click();
+  // A folder of layers
+  const drag = async (a, b, f) => { const A = await key('n:' + a).boundingBox(), B = await key('n:' + b).boundingBox(); await page.mouse.move(A.x + 50, A.y + 10); await page.mouse.down(); await page.mouse.move(A.x + 50, A.y + 30, { steps: 3 }); await page.mouse.move(B.x + 50, B.y + B.height * f, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(150); }, order = async () => (await rows()).slice(0, 4);
+  await key('n:k:a1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Move to folder' }).click(); await page.locator('.lyCtx').nth(1).locator('button', { hasText: 'New folder' }).click(); await page.keyboard.type('Project'); await page.keyboard.press('Enter');
+  assert.deepEqual(await order(), ['east.csv', 'south.csv', 'Project', 'north.csv']); await drag('k:a3', 'd:Project', .7); assert.deepEqual(await order(), ['south.csv', 'Project', 'north.csv', 'east.csv']);
+  await drag('d:Project', 'k:a2', .1); assert.deepEqual(await order(), ['Project', 'north.csv', 'east.csv', 'south.csv']); await drag('k:a1', 'k:a2', .9); assert.deepEqual(await order(), ['Project', 'east.csv', 'south.csv', 'north.csv']);
+  await key('e:d:Project').click(); assert.equal(await key('e:k:a3').getAttribute('aria-pressed'), 'false');
+  await page.waitForTimeout(900); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 15); await page.click('#tLidar'); assert.deepEqual((await rows()).slice(0, 3), ['Project', 'south.csv', 'north.csv']);
+});
+
+await check('Two-way sync: edits in the table go into the CSV and Excel file, and changes in the file come back', {}, async ({ page }) => {
+  await app.openFiles(page); const [la, lo] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]), row = (i, t) => `S${i},"Site, ${i}",${t},${(la + i * 1e-4).toFixed(6)},${lo.toFixed(6)}`;
+  const csv = ['Site ID,Site Name,Type,Latitude,Longitude', row(1, 'Creek'), row(2, 'Slope'), row(3, 'Slope')].join('\r\n') + '\r\n', says = re => page.waitForFunction(s => new RegExp(s).test(document.querySelector('.atS').textContent), re, { timeout: 15000 });
+  await disk(page, 'made-up.csv', csv); await page.click('#tLidar'); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  await page.click('#layers [data-k^="n:k:"]'); await page.click('#lySel [data-a=table]'); await editCell(page, 1, 'Type', 'Creek'); await page.waitForTimeout(1800);
+  assert.equal(String(await onDisk(page, 'made-up.csv')), csv, 'Nothing is written before Sync is pressed'); assert.match(await page.textContent('#toast'), /press Sync with file/);
+  await page.click('.atS'); await says('^Synced'); assert.equal(String(await onDisk(page, 'made-up.csv')), csv.replace(row(2, 'Slope'), row(2, 'Creek')));
+  await editCell(page, 0, 'Name', 'Renamed'); await page.waitForFunction(async () => /Renamed/.test(await (await window.disk['made-up.csv'].getFile()).text()), null, { timeout: 15000 });
+  // Someone else changes the file: one edit, one new row on top
+  await page.waitForTimeout(400); const now = String(await onDisk(page, 'made-up.csv')).replace(row(3, 'Slope'), row(3, 'Mine')).replace('S1,', row(9, 'Road') + '\r\nS1,'); await disk(page, 'made-up.csv', now);
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4 && window.__slopeWalk.SITES.some(s => s.data.Type === 'Mine'), null, { timeout: 15000 }); await editCell(page, 0, 'Type', 'River'); await page.waitForFunction(async () => /S1,Renamed,River/.test(await (await window.disk['made-up.csv'].getFile()).text()), null, { timeout: 15000 });
+  // A removed layer leaves the file alone
+  await page.click('#layers [data-k^="n:k:"]'); await page.keyboard.press('Delete'); await page.waitForTimeout(4000); assert.equal(String(await onDisk(page, 'made-up.csv')).trim().split('\r\n').length, 5); await page.click('#lyUndo button'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4);
+  // Excel, made by the app itself and then given a look and a formula of its own
+  const xl = await page.evaluate(async ([la, lo]) => {
+    const { xlsx } = await import('/src/export-core.js?v=1'), b = await xlsx([['Site ID', 'Name', 'Score', 'Double', 'Latitude', 'Longitude'], ['X1', 'One', '1', '', la, lo], ['X2', 'Two', '2', '', la + .001, lo]], JSZip), z = await JSZip.loadAsync(b), p = 'xl/worksheets/sheet1.xml';
+    z.file(p, (await z.file(p).async('string')).replace(/<c r="C3">/, '<c r="C3" s="1">').replace(/(<c r="E2")/, '<c r="D2"><f>C2*2</f><v>2</v></c>$1')); const u = new Uint8Array(await z.generateAsync({ type: 'arraybuffer' })); let s = ''; for (const c of u) s += String.fromCharCode(c); return btoa(s);
+  }, [la, lo]);
+  await page.click('#attr .atX'); await disk(page, 'made-up.xlsx', Buffer.from(xl, 'base64')); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 6); await page.locator('#layers .lyRow', { hasText: 'xlsx' }).locator('.lyName').click(); await page.click('#lySel [data-a=table]'); await page.click('.atS'); await says('^Synced');
+  await editCell(page, 1, 'Score', '7.5'); await editCell(page, 0, 'Double', '9'); await page.waitForFunction(() => /formula/.test(document.getElementById('toast').textContent), null, { timeout: 15000 }); await says('^Synced');
+  const sheet = await page.evaluate(async () => (await (await JSZip.loadAsync(await window.disk['made-up.xlsx'].getFile())).file('xl/worksheets/sheet1.xml').async('string'))); assert.match(sheet, /<c r="C3" s="1"><v>7\.5<\/v><\/c>/); assert.match(sheet, /<f>C2\*2<\/f>/);
+  // After a reload the link is still there
+  await page.waitForTimeout(900); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 6); await page.click('#tLidar'); await page.locator('#layers .lyRow', { hasText: 'xlsx' }).locator('.lyName').click(); await page.click('#lySel [data-a=table]'); await says('^Synced|^Reconnect');
 });
 
 await check('Dropping files: a folder and loose files together, a site list that mentions a piezometer, and a plain word about files it cannot read', {}, async ({ page, context }) => {
@@ -1209,13 +1265,6 @@ await check('Dropping files: a folder and loose files together, a site list that
   await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list.length === 2 && window.__slopeWalk.SITES.length === 3, null, { timeout: 60000 });
   await page.waitForFunction(() => /Cannot open “odd.docx”/.test(document.getElementById('toast').textContent));
   assert.equal(await page.evaluate(() => window.__slopeWalk.SITES[1].desc), '12" pipe');
-  // The map's tool row stays at the top while Make map is open
-  await page.setViewportSize({ width: 1366, height: 680 });
-  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); const top = () => page.evaluate(() => [...document.querySelectorAll('#mapHead button')].find(b => b.textContent.trim() === 'Labels').getBoundingClientRect().top);
-  const was = await top(); await openTool(page, 'mkOpen'); assert.ok(Math.abs(await top() - was) < 12);
-  // and the page lies beside the panel, not under it
-  if (await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#maker [data-a="fit"]'); await page.waitForTimeout(200);
-  const [panel, grip] = await page.evaluate(() => ['#maker', '.mkGrip'].map(q => { const r = document.querySelector(q)?.getBoundingClientRect(); return r && [r.left, r.right]; })); assert.ok(grip[1] < panel[0] - 60 || grip[0] > panel[1] + 60, `${grip} ${panel}`);
 });
 
 await check('Shapefile and DXF: what the Layers panel exports opens again in the same place, and a file far from the LiDAR asks for its coordinates once', {}, async ({ page }) => {
@@ -1272,7 +1321,7 @@ await check('Photos add up, one without a location can be dragged onto the groun
   await page.waitForFunction(() => !window.__slopeWalk.PHOTOS.list.find(p => p.id === 1).sp);
 });
 
-await check('Layers panel: right-click exports one folder, Delete and Undo, rename, Outside, and no change pop-up without a second set', {}, async ({ page }) => {
+await check('Layers panel: right-click exports one folder, Delete and Undo, rename, Outside, and change once there is a second set', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   const kml = await page.evaluate(([e, n]) => { const p = (x, y, t) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `<Placemark><name>${t}</name><Point><coordinates>${lo},${la},0</coordinates></Point></Placemark>`; };
     return `<kml><Document><Folder><name>North</name>${p(450, 550, 'Alpha')}${p(520, 560, 'Bravo')}</Folder><Folder><name>South</name>${p(500, 450, 'Charlie')}</Folder></Document></kml>`; }, [AREA.x0, AREA.y0]);
@@ -1300,13 +1349,16 @@ await check('Layers panel: right-click exports one folder, Delete and Undo, rena
   await key('e:outside').click(); assert.equal(await page.evaluate(() => document.getElementById('lidBg').value), 'none');
   await key('e:outside').click(); assert.equal(await page.evaluate(() => document.getElementById('lidBg').value), 'hrdem');
   await key('n:ground').click(); await page.selectOption('#lyCol', 'chg');
-  await page.waitForFunction(() => document.querySelector('#lySel #cmpFolder'));
+  await page.waitForFunction(() => /Drop a second LiDAR folder/.test(document.getElementById('toast').textContent));
+  assert.equal(await page.locator('#cmpFolder, #cmpFiles, #cmpAdd').count(), 0, 'LiDAR is dropped in, there is no button for it');
   assert.equal(await page.locator('#legend').isVisible(), false);
   assert.equal(await page.evaluate(() => document.getElementById('colour').value), 'hill');
   // Two LiDAR sets: removing the main one keeps the other, and Undo gives both their roles back
-  const [ch] = await Promise.all([page.waitForEvent('filechooser'), page.click('#lySel #cmpFiles')]); await ch.setFiles(syntheticFiles());
+  await page.evaluate(files => { const dt = new DataTransfer(); for (const [n, b] of files) dt.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n)); document.getElementById('layers').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); }, syntheticFiles().map(f => [f.name, f.buffer.toString('base64')]));
   const roles = (a, b) => page.waitForFunction(([x, y]) => window.__slopeWalk.EPOCHS.primaryId === x && window.__slopeWalk.EPOCHS.compareId === y, [a, b], { timeout: 20000 });
   await roles(1, 2);
+  await page.waitForFunction(() => !window.__slopeWalk.isBusy?.() && document.querySelector('#layers [data-k="n:change"]'));
+  await page.locator('#layers [data-k="n:ep_1"]').click(); await page.locator('#lySel #cmpToggle').waitFor();
   await page.locator('#layers [data-k="n:ep_1"]').click(); await page.keyboard.press('Delete'); await roles(2, null);
   await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list[0].entries.length > 0);
   await page.click('#lyUndo button'); await roles(1, 2);
@@ -1351,8 +1403,8 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   assert.equal(await page.locator('#lyList .lyRow').count(), 1);
   await page.fill('#lyQ', '');
   // Keys: Tab walks through the panel without opening the top-down map; Space presses a button without making you jump
-  await page.focus('#lyAdd'); await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'lyTool'); await page.keyboard.press('Tab');
+  await page.focus('#lyFile'); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'shOpen'); await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.closest('#lyList') !== null), true);
   assert.equal(await page.evaluate(() => window.__slopeWalk.MAP2D?.on ?? false), false);
   await page.evaluate(() => { window.__sp = 0; addEventListener('keydown', e => { if (e.code === 'Space') window.__sp++; }); });
@@ -1364,7 +1416,6 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await key('e:pipes').click(); await key('n:pipes').click();
   assert.equal(await page.locator('#lySel #abSt').isVisible(), true);
   await page.locator('#layers .lyName[data-k^="n:ep_"]').first().click();
-  assert.equal(await page.locator('#lySel #cmpFolder').isVisible(), true);
   assert.equal(await page.locator('#lySel [data-a=export]').isVisible(), true);
   // Adding a site keeps hidden folders hidden; a search result brings its site back into view
   await key('e:f:a1/North').click();
@@ -1374,14 +1425,13 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   assert.equal(await key('e:f:a1/North').getAttribute('aria-pressed'), 'false');
   await page.fill('#lyQ', 'alpha'); await page.locator('#lyList [data-k^="s:"]').click(); await page.fill('#lyQ', '');
   assert.equal(await key('e:f:a1/North').getAttribute('aria-pressed'), 'true');
-  // Fit leaves room for the panel, and Esc closes the Add menu but not the map
+  // Fit leaves room for the panel, and Esc closes the File menu but not the map
   await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('tMap').click(); });
   await page.click('#mapFit'); await page.waitForTimeout(1200);
   const [left, edge] = await page.evaluate(([e, n]) => [window.__testMap.latLngToContainerPoint(window.__slopeWalk.ll(e, n)).x, document.getElementById('layers').getBoundingClientRect().right], [AREA.x0, AREA.y0]);
   assert.ok(left >= edge, `Fit put the LiDAR at ${left}, under the panel that ends at ${edge}`);
-  await page.click('#lyAdd'); await page.keyboard.press('Escape');
+  await page.click('#lyFile'); assert.ok(await page.locator('#mkOpen').isVisible() && await page.locator('#shOpen').isVisible()); await page.keyboard.press('Escape');
   assert.equal(await page.locator('#lyMenu').isVisible(), false);
-  await page.click('#lyTool'); assert.ok(await page.locator('#shOpen').isVisible() && await page.locator('#mkOpen').isVisible()); await page.keyboard.press('Escape'); assert.equal(await page.locator('#lyTools').isVisible(), false);
   assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), true);
   await page.click('#tLidar');
   assert.equal(await visible(), false);

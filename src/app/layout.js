@@ -273,7 +273,7 @@ const LAYOUT = (() => {
         `<div class="row">` +
         `<button type="button" id="cmpToggle" class="${chgOn ? 'on' : ''}">${chgOn ? 'Change ON' : 'Show change'}</button>` +
         `<button type="button" id="cmpSwap" title="Swap newer and baseline">⇄ Swap</button>` +
-        `<button type="button" id="cmpAdd" title="Add another year of LiDAR">+ LiDAR</button>` +
+        (PHONE ? `<button type="button" id="cmpAdd" title="Add another year of LiDAR">+ LiDAR</button>` : '') +
         `</div></div>`;
       const q = id => cmp.querySelector('#' + id);
       const applySel = async () => {
@@ -298,7 +298,7 @@ const LAYOUT = (() => {
         else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
         paintLayers(true);
       };
-      q('cmpAdd').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
+      if (PHONE) q('cmpAdd').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
     } else if (chgHas) {
       const pLabel = INDEX?.label || INDEX?.name || (T?.isPublic ? 'Public HRDEM' : 'Primary');
       const cLabel = CHG.name || 'Comparison';
@@ -326,13 +326,13 @@ const LAYOUT = (() => {
         paintLayers(true);
       };
     } else {
-      cmp.innerHTML = `<div class="row"><button type="button" id="cmpFolder">+ 2nd LiDAR folder</button><button type="button" id="cmpFiles">Files</button></div>` +
+      cmp.innerHTML = !PHONE ? (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}” to see change</button></div>` : '') : `<div class="row"><button type="button" id="cmpFolder">+ 2nd LiDAR folder</button><button type="button" id="cmpFiles">Files</button></div>` +
         (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}”</button></div>` : '') +
         `<div class="stat">To see change, add a second LiDAR folder, or drop it anywhere.</div>`;
       const q = id => cmp.querySelector('#' + id);
-      q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
+      if (PHONE) q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
       if (q('cmpAgain')) q('cmpAgain').onclick = e => { e.currentTarget.blur(); CHG.reopen(); };
-      q('cmpFiles').onclick = e => { e.currentTarget.blur(); cmpGo('files'); };
+      if (PHONE) q('cmpFiles').onclick = e => { e.currentTarget.blur(); cmpGo('files'); };
     }
     // Alberta Public Infrastructure (AER Pipelines + AB Watercourses & Filled Channels)
     let abS = null;
@@ -619,14 +619,12 @@ const LAYOUT = (() => {
     '<button type="button" class="nbtn" id="mapFit" title="Zoom to full LiDAR &amp; sites extent (Home)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/><rect x="7" y="7" width="6" height="6" rx="1"/></svg>Fit</button>' +
     '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>' +
     '<button type="button" class="nbtn" id="lidLbl" title="Show or hide place names">Labels</button>' +
-    '<button type="button" class="nbtn" id="lidBdr" title="Show or hide province, state and country borders">Borders</button>' +
     '<button type="button" class="nbtn" id="mapId" title="Identify pipelines, watercourses &amp; KMZ features (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
   head.insertBefore(mapNav, sw1.nextSibling);
   mapNav.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || b.disabled) return; b.blur();
     if (b.id === 'mapZBox' && typeof ZBOX !== 'undefined') { try { AB_INFRA.setIdentify(false); } catch (er) {} ZBOX.toggle(); sw(); }
     else if (b.id === 'lidLbl') { try { PUB_LIDAR.setLabels(!PUB_LIDAR.labels); } catch (er) {} sw(); }
-    else if (b.id === 'lidBdr') { PUB_LIDAR.setBorders(!PUB_LIDAR.borders); sw(); }
     else if (b.id === 'mapId' && !MP.active) {
       try {
         const next = !AB_INFRA.identifyArmed;
@@ -751,7 +749,6 @@ const LAYOUT = (() => {
     const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) opIn.value = String(CHG.opacity ?? 0.9);
     const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.toggle('on', !lidSunPop.classList.contains('hidden'));
     const lb2 = mapNav.querySelector('#lidLbl'); if (lb2) { try { lb2.classList.toggle('on', PUB_LIDAR.labels); } catch (e) {} }
-    mapNav.querySelector('#lidBdr').classList.toggle('on', PUB_LIDAR.borders);
     const idb = mapNav.querySelector('#mapId'); if (idb) { try { idb.classList.toggle('on', AB_INFRA.identifyArmed); } catch (e) {} }
     const zb = mapNav.querySelector('#mapZBox'); if (zb) zb.classList.toggle('on', typeof ZBOX !== 'undefined' && ZBOX.armed);
     const bb = mapNav.querySelector('#mapBack'); if (bb) bb.disabled = !(typeof ZBOX !== 'undefined' && ZBOX.canBack);

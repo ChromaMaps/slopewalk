@@ -1,10 +1,11 @@
 // ======================================================================
 //  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
-import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
-import { readText, readDelimited, utf8Kml } from './read-text.js?v=1';
+import { numOf, angleOf, detectColumns } from './table.js?v=1';
+import { readText, utf8Kml } from './read-text.js?v=2';
 import { readShp, readDbf, shpFeatures, readDxf, groups } from './vector-files.js?v=2';
 import { runExport, saveBlob } from './export-run.js?v=1';
+import { openTable } from './site-file.js?v=1';
 import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=3';
 
 export function createSitesTool(ctx) {
@@ -14,7 +15,7 @@ export function createSitesTool(ctx) {
     getWORK_EPSG, getT, getINDEX, getMode, getOrbit, getCamera, getTruck, getHeli,
     getLMAP, heightAt, ll, utm,
     projectSites, markCoverage, renderSites, buildOverlay, drawMini, miniFit, sitesChanged, goSite,
-    toggleBig, parseKml, JSZip, SETS, addSet, pruneSets, freeName, siteColor, targetSet,
+    toggleBig, parseKml, JSZip, SETS, addSet, pruneSets, freeName, siteColor, targetSet, linkFile = () => {}, relink = () => {},
   } = ctx;
 
   const COLORS = [
@@ -45,7 +46,7 @@ export function createSitesTool(ctx) {
       data: s.data || {},
       folder: s.folder || '',
       color: s.color || '',
-      set: s.set,
+      set: s.set, ...(s.row && { row: s.row }),
       kind: s.kind || 'point',
       geoms: (s.geoms || []).map(packGeom),
     }));
@@ -75,7 +76,7 @@ export function createSitesTool(ctx) {
         const target = revision;
         const items = serializeSites();
         showStorage('Saving sites…');
-        await kv.writeSites(items.length ? { name: sourceName() || 'sites', items, sets: SETS.map(({ id, name, color, fade }) => ({ id, name, color, fade })) } : null);
+        await kv.writeSites(items.length ? { name: sourceName() || 'sites', items, sets: SETS.map(({ id, name, color, fade, by, dir, file }) => ({ id, name, color, fade, by, ...(dir && { dir }), ...(file && { file }) })) } : null);
         committed = target;
         if (committed === revision) {
           removeEventListener('beforeunload', warnOnExit);
@@ -124,8 +125,8 @@ export function createSitesTool(ctx) {
   function addLayer(items, name, append) {
     setSITES(append ? [...getSITES(), ...items] : items); setSelected(null);
     if (!append) pruneSets();
-    addSet(name, items);
-    commitAll(true);
+    const k = addSet(name, items);
+    commitAll(true); return k;
   }
   function commitAll(refit = false) {
     pruneSets();
@@ -155,7 +156,7 @@ export function createSitesTool(ctx) {
         const list = saved.items.map((o, i) => ({
           i, name: o.name || '(unnamed)', id: o.id || '', desc: o.desc || '',
           data: o.data || {}, folder: o.folder || '', color: o.color || '',
-          kind: o.kind || (o.geoms && o.geoms[0] ? o.geoms[0].type : 'point'),
+          ...(o.row > 0 && { row: +o.row }), kind: o.kind || (o.geoms && o.geoms[0] ? o.geoms[0].type : 'point'),
           geoms: (o.geoms || []).map(unpackGeom),
         })).filter(s => s.geoms.length && (s.geoms[0]?.flat || s.geoms[0]?.lonlat)?.length);
         if (list.length !== saved.items.length || list.some(s => s.geoms.some(g => !validGeom(g))))
@@ -165,7 +166,7 @@ export function createSitesTool(ctx) {
           // Older saves have one list and no layers
           const had = new Map((Array.isArray(saved.sets) ? saved.sets : []).map(k => [k.id, { ...k, items: [] }])), rest = [];
           saved.items.forEach((o, i) => (had.get(o.set)?.items || rest).push(list[i]));
-          for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, last: true });
+          for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: k.by, dir: k.dir, file: k.file, last: true });
           if (rest.length) addSet(saved.name || 'Sites', rest, { color: '', last: true });
           setSelected(null);
           projectSites();
@@ -175,7 +176,7 @@ export function createSitesTool(ctx) {
           buildOverlay();
           miniFit();
           sitesChanged();
-          showStorage('Saved on this device');
+          showStorage('Saved on this device'); relink();
           // Long lines saved by an earlier version: store them again in the faster form
           if (saved.items.some((o, i) => o.geoms.some((g, j) => !g.flat && list[i].geoms[j].flat))) saveSites();
           return true;
@@ -276,26 +277,59 @@ export function createSitesTool(ctx) {
         if (val != null && val !== '') data[headers[c]] = val;
       }
       out.push({
-        i: out.length, name, id: data[idKey] || '', desc, data, folder, color,
+        i: out.length, name, id: data[idKey] || '', desc, data, folder, color, ...(row.n && cfg.track && { row: row.n, raw: row }),
         kind: 'point', geoms: [{ type: 'point', lonlat: [[lon, lat]] }],
       });
     }
+    // A column that is still empty, such as one to fill in, shows in the table too: the first site carries every column, in the file's order
+    if (out.length && parsed.hasHeader) { const d = {}; headers.forEach((h, c) => { if (!coreIdx.has(c) && c < (parsed.width ?? headers.length) && !/^Column \d+$/.test(h)) d[h] = out[0].data[h] ?? ''; }); out[0].data = { ...d, ...out[0].data }; }
     return { out, skipped };
   }
+  // ---- the table file itself, for the two-way link (src/app/sync.js) ----
+  // cfg: the columns that were used, by name, so that the file can be read the same way again
+  const COLS = ['xCol', 'yCol', 'nameCol', 'folderCol', 'descCol', 'colorCol', 'epsgCol'];
+  const pickOf = (parsed, cfg) => ({ crsMode: cfg.crsMode, utmEpsg: cfg.utmEpsg, west: !!cfg.west, requireCode: !!cfg.requireCode, cols: Object.fromEntries(COLS.map(k => [k, parsed.headers[cfg[k]] ?? null])) });
+  async function readSiteTable(file, pick) {
+    const doc = await openTable(file, JSZip), parsed = doc.rows.length > 1 && detectColumns(doc.rows); if (!parsed) throw new Error('it no longer has a table with coordinates');
+    let cfg = { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true };
+    if (pick) { cfg = { ...cfg, ...pick }; for (const k of COLS) cfg[k] = pick.cols[k] === null ? -1 : parsed.headers.indexOf(pick.cols[k]); if (cfg.xCol < 0 || cfg.yCol < 0) throw new Error(`the column “${pick.cols[cfg.xCol < 0 ? 'xCol' : 'yCol']}” is gone`); }
+    const { out } = buildSitesFromCsv(parsed, { ...cfg, track: true }); if (!out.length) throw new Error('it no longer has any coordinates');
+    return { doc, parsed, cfg, base: new Map(out.map(s => [s.row, s])) };
+  }
+  const short = (v, d) => String(+v.toFixed(d));
+  function placeIn({ parsed, cfg, base }) {                    // the cells that hold the position of a site. raw: its row in the file, or null for a new row
+    const cell = (r, c) => c >= 0 ? String(r?.[c] ?? '').trim() : '', some = base.values().next().value?.raw, zoneColumn = /^(utm[ _-]*)?zone$/i.test(parsed.headers[cfg.epsgCol] || '');
+    const flat = (code, p) => { defineEPSG(code); return proj4('EPSG:4326', 'EPSG:' + code).forward(p); };
+    return (s, raw) => {
+      const [lon, lat] = s.geoms[0].lonlat[0], like = raw || some, said = cell(like, cfg.epsgCol), out = [];
+      if (parsed.pairCol >= 0) return [[parsed.pairCol, parsed.pairLonFirst ? `${short(lon, 7)}, ${short(lat, 7)}` : `${short(lat, 7)}, ${short(lon, 7)}`]];
+      if (cfg.crsMode === 'll') {
+        out.push([cfg.xCol, short(cfg.west ? -lon : lon, 7)], [cfg.yCol, short(lat, 7)]); const e = numOf(cell(like, parsed.eastCol)), n = numOf(cell(like, parsed.northCol));
+        if (e > 1000 && n > 1000) {                            // the file has eastings and northings as well: they follow, in the system they are in now
+          const at = [angleOf(cell(like, cfg.xCol)), angleOf(cell(like, cfg.yCol))], z = Math.floor((lon + 180) / 6) + 1; if (cfg.west && at[0] > 0) at[0] = -at[0];
+          const code = [resolveEpsgVal(said, 0, zoneColumn), getWORK_EPSG(), 26900 + z, 26899 + z, 26901 + z, 3400, 3401].find(c => { try { const p = c && c !== 4326 && c !== 4269 && flat(c, at); return p && Math.hypot(p[0] - e, p[1] - n) < 5; } catch (x) { return false; } });
+          if (code) { const p = flat(code, [lon, lat]); out.push([parsed.eastCol, short(p[0], 3)], [parsed.northCol, short(p[1], 3)]); }
+        }
+      } else { const p = flat(resolveEpsgVal(said, cfg.utmEpsg || getWORK_EPSG(), zoneColumn), [lon, lat]); out.push([cfg.xCol, short(p[0], 3)], [cfg.yCol, short(p[1], 3)]); }
+      if (!raw && said) out.push([cfg.epsgCol, said]); return out;
+    };
+  }
 
-  function applyImportedSites(out, fname, append, skipped = 0) {
+  function applyImportedSites(out, fname, append, skipped = 0, link = null) {
     if (!out.length) {
       toast('No valid coordinates. Check the X/Y columns, coordinate ranges and EPSG codes.', 4000);
       return false;
     }
-    addLayer(out, fname, append);
+    const table = link && new Map(out.map(s => [s.row, { ...s, data: { ...s.data }, geoms: [{ type: 'point', lonlat: [[...s.geoms[0].lonlat[0]]] }] }]));
+    for (const s of out) delete s.raw;
+    const k = addLayer(out, fname, append); if (link) linkFile(k, { ...link, base: table });
     toast(`${append ? 'Added' : 'Loaded'} ${out.length} site${out.length === 1 ? '' : 's'} from ${fname}${skipped ? ` (${skipped} row${skipped === 1 ? '' : 's'} skipped for invalid coordinates or CRS)` : ''}`, 3200);
     return true;
   }
 
   // ---- CSV Column Mapper Modal (for unusual / headerless CSVs or manual override) ----
   let mapDlg = null, mapDone = null;
-  function openCsvMapper(parsed, fname, defaultAppend) {
+  function openCsvMapper(parsed, fname, defaultAppend, link) {
     mapDone?.();
     const { headers, dataRows } = parsed;
     const opts = (sel, allowNone) =>
@@ -320,7 +354,6 @@ export function createSitesTool(ctx) {
         <label class="cmUtm">CRS column</label><select id="cmCode" class="cmUtm">${opts(parsed.epsgCol, true)}</select>
         <label class="cmUtm">CRS for missing codes</label><select id="cmEpsg" class="cmUtm">${utmZones.map(([c, l]) => `<option value="${c}"${c === workEpsg ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <label class="cmLl">Longitudes</label><label class="cmLl cmWest"><input type="checkbox" id="cmWest"${parsed.west ? ' checked' : ''}> West of Greenwich, minus sign missing</label>
-        <label>Category / Folder</label><select id="cmFold">${opts(parsed.folderCol, true)}</select>
         <label>Notes / Description</label><select id="cmDesc">${opts(parsed.descCol, true)}</select>
       </div>
       <div class="cmPrev"><table><thead><tr>${headers.slice(0, 6).map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${
@@ -353,7 +386,7 @@ export function createSitesTool(ctx) {
         nameCol: +mapDlg.querySelector('#cmName').value,
         xCol: +mapDlg.querySelector('#cmXCol').value,
         yCol: +mapDlg.querySelector('#cmYCol').value,
-        folderCol: +mapDlg.querySelector('#cmFold').value,
+        folderCol: parsed.folderCol,
         descCol: +mapDlg.querySelector('#cmDesc').value,
         colorCol: parsed.colorCol,
         epsgCol: mapDlg.querySelector('#cmCrs').value === 'utm' ? +mapDlg.querySelector('#cmCode').value : parsed.epsgCol,
@@ -362,8 +395,8 @@ export function createSitesTool(ctx) {
       };
       if (cfg.xCol === cfg.yCol) return toast('Choose different columns for X and Y.', 3500);
       const append = mapDlg.querySelector('#cmAppend').checked;
-      const { out, skipped } = buildSitesFromCsv(parsed, cfg);
-      if (applyImportedSites(out, fname, append, skipped)) close();
+      const { out, skipped } = buildSitesFromCsv(parsed, { ...cfg, track: !!link });
+      if (applyImportedSites(out, fname, append, skipped, link && { ...link, parsed, cfg, pick: pickOf(parsed, cfg) })) close();
     };
     return closed;                                             // the next file waits until this one is settled
   }
@@ -444,11 +477,7 @@ export function createSitesTool(ctx) {
       if (/\.xls$/i.test(file.name)) throw new Error('the old .xls format is not supported. In Excel, use Save As and pick .xlsx.');
       const excel = /\.xls[xm]$/i.test(file.name);
       if (excel || /\.(csv|tsv|txt)$/i.test(file.name)) {
-        let rows, others = [];
-        if (excel) {
-          const best = bestSheet(await readWorkbook(await file.arrayBuffer(), JSZip));
-          rows = best.sheet?.rows || []; others = best.others;
-        } else rows = readDelimited(await readText(file));
+        const doc = await openTable(file, JSZip), { rows, others } = doc, link = opts.handle && { handle: opts.handle, doc, stamp: file.size + ':' + file.lastModified };
         busy(null);
         if (rows.length < 2) { toast('The table needs a header row and at least 1 row of data.', 3500); return; }
         const parsed = detectColumns(rows);
@@ -456,15 +485,15 @@ export function createSitesTool(ctx) {
         const needsCrs = parsed.crsMode === 'utm' && (parsed.epsgCol < 0 ||
           parsed.dataRows.some(row => !String(row[parsed.epsgCol] ?? '').trim()));
         if (parsed.confident && !needsCrs && !opts.forceMap) {
-          const { out, skipped } = buildSitesFromCsv(parsed, { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true });
+          const cfg = { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true }, { out, skipped } = buildSitesFromCsv(parsed, { ...cfg, track: !!link });
           if (out.length) {
-            applyImportedSites(out, file.name, append, skipped);
+            applyImportedSites(out, file.name, append, skipped, link && { ...link, parsed, cfg, pick: pickOf(parsed, cfg) });
             const say = [parsed.note, others.length && `Other sheets with coordinates were not loaded: ${others.join(', ')}.`].filter(Boolean).join(' ');
             if (say) toast(say, 6000);
             return;
           }
         }
-        await openCsvMapper(parsed, file.name, append);
+        await openCsvMapper(parsed, file.name, append, link);
         return;
       }
 
@@ -830,7 +859,7 @@ export function createSitesTool(ctx) {
   // ---- in and out of a .slopewalk package: plain lists of coordinates, exact ----
   const plainSite = s => ({ name: s.name || '(unnamed)', id: s.id || '', desc: s.desc || '', data: s.data || {}, folder: s.folder || '', color: s.color || '', kind: s.kind || 'point',
     geoms: s.geoms.map(g => ({ type: g.type, lonlat: g.flat ? Array.from({ length: g.count }, (_, i) => g.at(i)) : g.lonlat, ...(g.holes?.length && { holes: g.holes }) })) });
-  const pack = keep => SETS.map(k => ({ name: k.name, color: k.color, fade: k.fade, hide: k.hide, off: [...k.off], items: getSITES().filter(s => s.set === k.id && keep(s)).map(plainSite) })).filter(k => k.items.length);
+  const pack = keep => SETS.map(k => ({ name: k.name, color: k.color, fade: k.fade, by: k.by, ...(k.dir && { dir: k.dir }), hide: k.hide, off: [...k.off], items: getSITES().filter(s => s.set === k.id && keep(s)).map(plainSite) })).filter(k => k.items.length);
   function unpack(sets) {                                      // returns how many layers were new
     const fresh = [];
     for (const k of sets) {
@@ -841,7 +870,7 @@ export function createSitesTool(ctx) {
     }
     if (!fresh.length) return 0;
     closeEditor(); setSITES([...getSITES(), ...fresh.flatMap(f => f[1])]); setSelected(null);
-    for (const [k, items] of fresh.reverse()) { const set = addSet(String(k.name || 'Sites'), items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1 }); set.hide = !!k.hide; for (const f of k.off || []) set.off.add(String(f)); }
+    for (const [k, items] of fresh.reverse()) { const set = addSet(String(k.name || 'Sites'), items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: typeof k.by === 'string' ? k.by : undefined, dir: typeof k.dir === 'string' ? k.dir.slice(0, 80) : '' }); set.hide = !!k.hide; for (const f of k.off || []) set.off.add(String(f)); }
     commitAll(false); return fresh.length;
   }
   // A layer got another name, colour, place or see-through: show it everywhere and save
@@ -878,7 +907,7 @@ export function createSitesTool(ctx) {
     consumeClick: () => performance.now() < ignoreClickUntil,
     replaceAll,
     changed,
-    pack, unpack,
+    pack, unpack, readSiteTable, placeIn,
     renamed: () => { renderSites(); buildOverlay(); saveSoon(); },
     moved: () => commitAll(false),
     toPlane: (lat, lon) => utm(lat, lon),

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SiteLine } from '../site-geom.js?v=3';
-import { kmlDoc } from '../read-text.js?v=1';
+import { kmlDoc } from '../read-text.js?v=2';
 import { VECTOR, BESIDE, openZips } from '../vector-files.js?v=2';
 import { $, defineEPSG, WORK_EPSG, set_WORK_EPSG, set_toLL, toast, esc, overlay, kick, T, mode, vex } from 'sw/core';
 import { INDEX, tilesIn, covered } from 'sw/tiles';
@@ -34,14 +34,16 @@ function pickSites(list) {
   lightSites(); kick(); lightOnMap(was);
 }
 
-// Every file of sites is a layer of its own: { id, name, color, fade, hide, off }. A site knows its layer by s.set. The first
-// layer in the list is on top on the map. off holds the names of hidden folders. (Used by the Layers panel and src/sites.js.)
+// Every file of sites is a layer of its own: { id, name, color, fade, hide, off, by, dir, file }. A site knows its layer by s.set.
+// The first layer in the list is on top on the map. by: how the layer is grouped, '' for not, 'folder' for the folders of the
+// file, or 'd:' and the name of a column. off holds the hidden groups. dir: the folder in the Layers panel that the layer sits
+// in. file: the key of the file it is linked to (sync.js). (Used by the Layers panel and src/sites.js.)
 const SETS = [], byId = new Map();
 const SET_COLORS = ['', '#f57c00', '#ab47bc', '#2e9e4f', '#f2c300', '#e53935', '#00acc1', '#ec407a'];
 let setN = 0;
 const freeName = (name, not) => { let n = name || 'Sites', i = 2; while (SETS.some(k => k !== not && k.name === n)) n = `${name} (${i++})`; return n; };
 function addSet(name, items = [], o = {}) {
-  const k = { id: 'a' + ++setN, name: freeName(name), color: o.color ?? SET_COLORS.find(c => !SETS.some(x => x.color === c)) ?? SET_COLORS[setN % SET_COLORS.length], fade: o.fade ?? 1, hide: false, off: new Set() };
+  const k = { id: 'a' + ++setN, name: freeName(name), color: o.color ?? SET_COLORS.find(c => !SETS.some(x => x.color === c)) ?? SET_COLORS[setN % SET_COLORS.length], fade: o.fade ?? 1, hide: false, off: new Set(), by: o.by ?? (items.some(s => s.folder) ? 'folder' : ''), dir: o.dir || '' }; if (o.file) k.file = o.file;
   for (const s of items) s.set = k.id;
   if (o.last) SETS.push(k); else SETS.unshift(k);
   byId.set(k.id, k); return k;
@@ -53,7 +55,9 @@ function pruneSets() {                                         // a layer goes w
   for (const k of [...SETS]) if (!used.has(k.id)) { SETS.splice(SETS.indexOf(k), 1); byId.delete(k.id); }
 }
 const siteColor = s => s.color || setOf(s)?.color || '';
-function siteHidden(s) { const k = setOf(s); return !!k && (k.hide || k.off.size > 0 && k.off.has(s.folder || '')); }
+function siteHidden(s) { const k = setOf(s); return !!k && (k.hide || k.off.size > 0 && k.off.has(groupOf(s, k))); }
+const groupOf = (s, k = setOf(s)) => { const by = k?.by; return !by ? '' : by === 'folder' ? s.folder || '' : String(s.data?.[by.slice(2)] ?? '').trim(); };
+function groupBy(k, by) { if (k.by === by) return; k.by = by; if (k.off.size) { k.off.clear(); sitesRedrawn(); } }
 const sitesRedrawn = () => { buildOverlay(); sitesChangedOnMap(); };
 function hideSets(ids, hide) { for (const id of ids) { const k = byId.get(id); if (k) k.hide = hide; } sitesRedrawn(); }
 function hideFolder(id, folder, hide) { byId.get(id)?.off[hide ? 'add' : 'delete'](folder); sitesRedrawn(); }
@@ -72,7 +76,7 @@ $('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []
 // patrol line list follows the KMZ (the dropdown is disabled when empty, so it can't refresh itself on focus)
 function sitesChanged() { apStop(false, 'Autopilot off: sites changed'); if (mode === 'heli') apUI.refresh(); else apUI.invalidate(); }
 $('q').oninput = renderSites;
-$('sitesAdd').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); LAYERS.toggle(true); LAYERS.add(); };
+$('sitesAdd').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); LAYERS.toggle(true); $('lyFile').click(); };
 
 async function loadKmz(file) {
   if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file);
@@ -80,7 +84,7 @@ async function loadKmz(file) {
 
 // Global Mapper, ArcGIS and others write the attributes of a feature as text in its description: <b>Name</b> = value, line by
 // line, or a table with two columns. They become columns; what else is there stays the description.
-const OWN = /^(name|folder|kind|type|notes|description|latitude|longitude|easting|northing|epsg|elevation_m|color)$/i;
+const OWN = /^(name|folder|kind|notes|description|latitude|longitude|easting|northing|epsg|elevation_m|color)$/i;
 const plain = t => t.replace(/<[^>]+>/g, ' ').replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (all, d, x, n) => d || x ? String.fromCodePoint(Math.min(0x10ffff, d ? +d : parseInt(x, 16))) : { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', deg: '°' }[n.toLowerCase()] ?? all).replace(/\s+/g, ' ').trim();
 function attributesOf(html) {
   for (const form of [/<b>([^<>]{1,80})<\/b>\s*[=:]\s*([\s\S]*?)(?=<br\s*\/?>|<\/?(?:p|div|tr|td|table|ul|li)\b|$)/gi, /<tr[^>]*>\s*<t[dh][^>]*>((?:(?!<\/?t[dhr]\b)[\s\S])*)<\/t[dh]>\s*<t[dh][^>]*>((?:(?!<\/?t[dhr]\b)[\s\S])*)<\/t[dh]>\s*<\/tr>/gi]) {
@@ -419,5 +423,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
+  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
 };

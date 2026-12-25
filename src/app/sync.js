@@ -1,0 +1,127 @@
+import 'sw/attr';   // keeps the start-up order: this file runs right after attr.js
+import { PHONE, kv, toast } from 'sw/core';
+import { SITES, SETS } from 'sw/sites-3d';
+import { SITES_UI } from 'sw/controls-ui';
+import { LAYERS } from 'sw/layers';
+import { ATTR } from 'sw/attr';
+import { writeTable, changesFor, takeNews, fieldsOf, setField, field } from '../site-file.js?v=1';
+
+// ======================================================================
+//  SYNC: a layer of sites and the CSV or Excel file it came from, kept the same in both directions. It starts when the user
+//  presses Sync with file in the table: from then on edits go into the file about a second later, and what someone saves in
+//  the file comes back here. Before the first write the file is kept in memory, so it can be put back. A file that was not
+//  dropped, such as one from an older browser, has no way back to the disk; its layer works as before.
+// ======================================================================
+const SYNC = (() => {
+  const none = { link() {}, restore() {}, state: () => null, press() {}, hint() {} };
+  if (PHONE || typeof FileSystemFileHandle === 'undefined') return none;
+  const L = new Map();                                         // set → { handle, pick, stamp, on, now: what the file held when it was last read, say, tone, ask }
+  const sitesOf = k => SITES.filter(s => s.set === k.id), stampOf = f => f.size + ':' + f.lastModified, name = l => l.handle.name;
+  const rowsOf = k => new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, s]));      // which site stood for which row
+  const tell = (l, say, tone = '') => { if (l.say === say && l.tone === tone) return; l.say = say; l.tone = tone; ATTR.refresh(); };
+  const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k]) => SETS.includes(k)).map(([k, l]) => [k.file, { handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending }])));
+
+  function link(k, { handle, doc, parsed, cfg, base, pick, stamp }) {
+    k.file = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    L.set(k, { handle, pick, stamp, on: false, now: { doc, parsed, cfg, base }, objs: rowsOf(k), say: '', tone: '' }); SITES_UI.saveSites(); keep(); ATTR.refresh();
+  }
+  // After a reload. The browser may want a click before the file can be used again.
+  async function restore() {
+    const saved = await kv.get('siteFiles'); if (!saved) return;
+    for (const k of SETS) {
+      const s = k.file && saved[k.file]; if (!s?.handle?.getFile || L.has(k)) continue;
+      const l = { handle: s.handle, pick: s.pick, stamp: s.stamp, on: s.on, pending: s.pending, now: null, say: '', tone: '' }; L.set(k, l);
+      if (!l.on) continue;
+      let p = 'prompt'; try { p = await l.handle.queryPermission({ mode: 'readwrite' }); } catch (e) { /* asked again on the click */ }
+      if (p !== 'granted') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); } else await step(k, l);
+    }
+    ATTR.refresh();
+  }
+
+  // ---- one round: take what is new in the file, then write what is new here ----
+  const copy = s => ({ ...s, data: { ...s.data }, geoms: s.geoms.map(g => ({ ...g, lonlat: g.lonlat?.map(p => [...p]) })) });
+  async function step(k, l, force = false) {
+    if (l.busy || !l.on || l.wait || l.ask && !force) return; l.busy = true;
+    try {
+      const f = await l.handle.getFile(), stamp = stampOf(f), mine = () => sitesOf(k);
+      if (!l.now || stamp !== l.stamp) {
+        const now = await SITES_UI.readSiteTable(f, l.pick);
+        if (!l.now) {                                          // first look since the page was opened
+          const as = new Map(mine().filter(s => s.row).map(s => [s.row, copy(s)]));
+          if (stamp === l.stamp || !as.size) l.now = now;
+          else if (l.pending) { l.next = { now, stamp }; l.ask = 'both'; return tell(l, `${name(l)} was changed, and so was this table`, 'ask'); }
+          else l.now = { ...now, base: as };                   // nothing was waiting here, so all differences are news from the file
+        }
+        if (l.now !== now) news(k, l, now); l.now = now; l.stamp = stamp;
+      }
+      const list = mine(), { doc, parsed, cfg, base } = l.now, ch = changesFor(list, base, parsed, cfg, SITES_UI.placeIn(l.now));
+      if (!ch) { l.objs = rowsOf(k); if (l.pending) { l.pending = false; keep(); } return tell(l, `Synced with ${name(l)}`, 'ok'); }
+      const gone = ch.edits.del.size; l.pending = true; keep();
+      if (gone > Math.max(5, base.size * .2) && !force) { l.ask = 'rows'; l.gone = gone; return tell(l, `Also delete ${gone.toLocaleString()} rows in the file?`, 'ask'); }
+      tell(l, 'Saving…');
+      const { blob, rows, kept } = await writeTable(doc, ch.edits, JSZip), check = await SITES_UI.readSiteTable(new File([blob], name(l)), again(l.pick, ch, parsed));
+      if (check.base.size < base.size - gone + rows.length - 1) throw new Error('the new file did not read back the same, so nothing was written');
+      if (stampOf(await l.handle.getFile()) !== l.stamp) { l.again = true; return; }      // saved by someone else in the meantime: merge first
+      l.first ||= { blob: new Blob([doc.bytes || await (await l.handle.getFile()).arrayBuffer()]) };
+      const w = await l.handle.createWritable(); try { await w.write(blob); await w.close(); } catch (e) { await w.abort?.().catch(() => {}); throw e; }
+      l.stamp = stampOf(await l.handle.getFile()); l.now = check; l.pick = again(l.pick, ch, parsed);
+      // Rows that went: their sites start as new ones if Undo brings them back. In a CSV the rows below move up.
+      if (gone) { const del = [...ch.edits.del].sort((a, b) => a - b); for (const n of del) { const s = l.objs?.get(n); if (s && !list.includes(s)) delete s.row; } if (doc.kind === 'csv') for (const s of list) if (s.row) s.row -= del.filter(n => n < s.row).length; }
+      ch.fresh.forEach((s, i) => { if (SITES.includes(s)) s.row = rows[i]; });
+      // What the file made of it, such as 5.0 that became 5, or a formula that was left alone
+      let moved = false; for (const [s, fl, v] of ch.sent) { const b = check.base.get(s.row), now = b && field(b, fl); if (b && now !== v && field(s, fl) === v) { setField(s, fl, now); moved = true; } }
+      for (const s of list) { const b = check.base.get(s.row), p = s.geoms[0]?.lonlat?.[0], q = b?.geoms[0].lonlat[0]; if (q && p && (p[0] !== q[0] || p[1] !== q[1]) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5) s.geoms[0].lonlat[0] = [...q]; }
+      l.objs = rowsOf(k); l.pending = false; if (moved) SITES_UI.renamed(); else SITES_UI.saveSoon(); l.rev = SITES_UI.rev; keep();
+      tell(l, `Synced with ${name(l)}`, 'ok');
+      if (kept.length) toast(kept.length === 1 ? 'That cell is a formula in Excel, so it was put back' : `${kept.length} cells are formulas in Excel, so they were put back`, 3500);
+      if (ch.lost && !l.told) { l.told = true; toast('Lines and polygons stay in SlopeWalk: a table file holds only points', 3500); }
+    } catch (e) {
+      const open = e.name === 'NoModificationAllowedError' || e.name === 'InvalidStateError'; l.late = Date.now() + (open ? 4000 : 15000);
+      if (e.name === 'NotAllowedError') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); }
+      else { if (!open) console.warn('site file', e); tell(l, open ? `Close ${name(l)} in Excel to save` : e.name === 'NotFoundError' ? `${name(l)} was moved or deleted` : `Not synced: ${e.message}`, 'bad'); }
+    } finally { l.busy = false; }
+    if (l.again) { l.again = false; await step(k, l, force); }
+  }
+  // The columns are found by name, so a renamed one is followed
+  const again = (pick, ch, parsed) => ({ ...pick, cols: Object.fromEntries(Object.entries(pick.cols).map(([k, h]) => { const c = parsed.headers.indexOf(h); return [k, h !== null && ch.edits.heads.has(c) ? ch.edits.heads.get(c) : h ?? (k === 'descCol' ? [...ch.edits.heads.values()].find(v => v === 'Notes') : k === 'folderCol' ? [...ch.edits.heads.values()].find(v => v === 'Folder') : null) ?? null]; })) });
+  function news(k, l, now) {
+    const list = sitesOf(k), n = takeNews(list, l.now.base, now.base, fieldsOf(l.now, now)), fresh = n.added.map(b => { const s = copy(b); delete s.raw; s.set = k.id; return s; });
+    if (n.removed.length || fresh.length) { const out = new Set(n.removed); SITES_UI.replaceAll([...SITES.filter(s => !out.has(s)), ...fresh]); }
+    else if (n.moved) SITES_UI.moved(); else if (n.changed) SITES_UI.renamed();
+    if (n.both) toast(`${n.both} ${n.both === 1 ? 'cell was' : 'cells were'} changed here and in the file. The values from here were kept.`, 5000);
+    else if (n.changed || n.moved || fresh.length || n.removed.length) toast(`Updated from ${name(l)}`, 1800);
+  }
+
+  // ---- the button in the table ----
+  async function allow(k, l) {
+    let p = 'denied'; try { p = await l.handle.requestPermission({ mode: 'readwrite' }); } catch (e) { console.warn('file access', e); }
+    if (p !== 'granted') return toast(`SlopeWalk may not change ${name(l)} until you allow it`, 3000);
+    l.on = true; l.wait = false; l.late = 0; await step(k, l); keep();
+  }
+  function press(k, at) {
+    const l = L.get(k); if (!l) return;
+    if (!l.on || l.wait) return void allow(k, l);
+    const off = () => { l.on = false; l.ask = ''; tell(l, ''); keep(); }, go = (now, base) => { l.ask = ''; l.now = base ? { ...now, base } : now; l.stamp = l.next.stamp; return now; };
+    if (l.ask === 'rows') return LAYERS.menu([{ note: `${l.gone.toLocaleString()} rows are gone here` }, { t: 'Delete them in the file too', red: 1, go: () => { l.ask = ''; step(k, l, true); } }, { t: 'Stop syncing', go: off }], at, true);
+    if (l.ask === 'both') return LAYERS.menu([{ note: 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: () => { const { now } = l.next, was = new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, copy(s)])); go(now, was); news(k, l, now); l.now = now; step(k, l); } }, { t: 'Use this table', go: () => { go(l.next.now); step(k, l); } }, { t: 'Stop syncing', go: off }], at, true);
+    LAYERS.menu([{ note: l.say }, { t: 'Sync now', go: () => { l.late = 0; step(k, l); } }, ...(l.first ? [{ t: 'Put the original file back', go: () => back(k, l) }] : []), { t: 'Stop syncing', go: off }], at, true);
+  }
+  async function back(k, l) {                                  // the file as it was before the first write
+    if (l.busy) return;
+    try { const w = await l.handle.createWritable(); await w.write(l.first.blob); await w.close(); l.first = null; l.on = false; l.stamp = ''; tell(l, ''); keep(); toast(`${name(l)} is as it was. Syncing is off.`, 3000); }
+    catch (e) { toast('Could not put it back: ' + e.message, 5000); }
+  }
+  const state = id => { const k = SETS.find(x => x.id === id), l = k && L.get(k); return l ? { on: l.on, name: name(l), say: l.on ? l.say || 'Syncing…' : 'Sync with file', tone: l.on ? l.tone : '' } : null; };
+
+  // The first edit of a layer that is not linked yet: say once where the edit went
+  const hint = id => { const l = L.get(SETS.find(x => x.id === id)); if (l && !l.on && !l.hinted) { l.hinted = true; toast(`Saved in SlopeWalk. To save edits in ${name(l)} too, press Sync with file.`, 5000); } };
+
+  let look = 0;
+  setInterval(() => {
+    if (document.hidden) return; const peek = ++look % 4 === 0;      // edits here: after a second. The file: every three seconds
+    for (const [k, l] of L) if (l.on && !l.wait && !l.ask && !l.busy && SETS.includes(k) && Date.now() > (l.late || 0) && (peek || l.rev !== SITES_UI.rev)) { if (l.rev !== SITES_UI.rev && l.seen !== SITES_UI.rev) { l.seen = SITES_UI.rev; continue; } l.rev = SITES_UI.rev; step(k, l); }
+  }, 750);
+  return { link, restore, state, press, hint };
+})();
+
+export { SYNC };
