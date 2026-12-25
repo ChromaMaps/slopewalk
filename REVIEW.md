@@ -11,7 +11,7 @@ Checks of one section: `SW_SECTION=1 node tests/browser/smoke.mjs`. A new check 
 
 ## 1. Layers and files
 Panel, table, sync, import, export, PDF.
-`app/layers.js` `app/attr.js` `app/sync.js` `app/package.js` `app/mapmaker.js` `app/sites-3d.js` `sites.js` `site-file.js` `site-geom.js` `site-pick.js` `table.js` `read-text.js` `vector-files.js` `kml-worker.js` `zip.js` `convert.js` `export-core.js` `export-run.js` `export-worker.js` `package-core.js` `package-worker.js` `geopdf.js` `jpeg-worker.js` `tiff-raster.js`
+`app/layers.js` `app/attr.js` `app/sync.js` `app/package.js` `app/mapmaker.js` `app/sites-3d.js` `sites.js` `site-file.js` `site-file-worker.js` `site-geom.js` `site-pick.js` `table.js` `read-text.js` `vector-files.js` `kml-worker.js` `zip.js` `convert.js` `export-core.js` `export-run.js` `export-worker.js` `package-core.js` `package-worker.js` `geopdf.js` `jpeg-worker.js` `tiff-raster.js`
 
 ## 2. LiDAR and 3D ground
 Loading, streaming, ground colours, change detection.

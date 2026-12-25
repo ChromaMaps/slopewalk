@@ -1,9 +1,10 @@
 import 'sw/tiles';   // keeps the start-up order: this file runs right after tiles.js
 import * as THREE from 'three';
-import { readKml } from '../site-geom.js?v=3';
+import { readKml } from '../site-geom.js?v=4';
 import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=2';
 import { VECTOR, BESIDE, openZips } from '../vector-files.js?v=2';
-import { readWorkbook, bestSheet, toCsv } from '../table.js?v=1';
+import { toCsv } from '../table.js?v=1';
+import { openTable } from '../site-file.js?v=2';
 import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
 import {
   $, TILE_CONCURRENCY, PERF, MAX_TILES, MAX_AREA_TILES, MAX_GRID, defineEPSG, WORK_EPSG, busy, tick, toast, esc, kv, T,
@@ -293,22 +294,26 @@ async function handleDropSiteOrInstr(file, append, handle) {
   const isKmz = /\.kmz$/i.test(file.name), isKml = /\.kml$/i.test(file.name), isCsv = /\.(csv|tsv|txt|xls[xm])$/i.test(file.name);
   const instrRe = /\b(saa|shape\s*accel|inclinometer|standpipe|water\s*level|piezometer|vwp|survey\s*pin|saa[-_\s]?\d|si[-_\s]?\d|wl[-_\s]?\d)\b/i;
   if (isCsv) {
+    let doc = null;
     try {
-      let txt;
-      if (/\.xls[xm]$/i.test(file.name)) { const b = bestSheet(await readWorkbook(await file.arrayBuffer(), JSZip)); txt = toCsv(b.sheet?.rows || []); }
-      else txt = await readText(file);
-      if (INSTR.fits(txt)) {
-        INSTR.build(txt, file.name);
+      busy('Reading ' + file.name + '…'); await tick();
+      doc = await openTable(file, JSZip);
+      if (INSTR.fitsRows(doc.rows)) {
+        busy(null);
+        INSTR.build(doc.kind === 'csv' ? doc.raw : toCsv(doc.rows), file.name);
         return;
       }
     } catch (_) {}
-    if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append, handle });
+    busy(null);
+    if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append, handle, ...(doc && { doc }) });
     return loadKmz(file);
   }
+  let kml = null;
   if ((isKmz || isKml) && typeof INSTR !== 'undefined') {
     try {
       busy('Reading ' + file.name + '…'); await tick();
-      const { text: kmlTxt } = await readKml(await utf8Kml(file), JSZip);
+      kml = await readKml(await utf8Kml(file), JSZip);
+      const kmlTxt = kml?.text;
       if (kmlTxt) {
         const doc = kmlDoc(kmlTxt);
         const pms = [...doc.getElementsByTagNameNS('*', 'Placemark')];
@@ -339,7 +344,7 @@ async function handleDropSiteOrInstr(file, append, handle) {
     } catch (_) {}
     busy(null);
   }
-  if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append, handle });
+  if (typeof SITES_UI !== 'undefined' && SITES_UI) return SITES_UI.loadFile(file, { append, handle, ...(kml && { kml }) });
   return loadKmz(file);
 }
 async function walkWebkitEntry(entry, prefix, out) {

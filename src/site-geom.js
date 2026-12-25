@@ -31,6 +31,11 @@ export function parseFlat(s) {
   return out.slice(0, n);
 }
 
+export function mercPoint(lon, lat) {
+  const s = Math.sin(Math.max(-85.0511287798, Math.min(85.0511287798, lat)) * Math.PI / 180);
+  return [lon / 360 + 0.5, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)];
+}
+
 export function mercator(flat) {
   const m = new Float64Array(flat.length), D = Math.PI / 180;
   for (let i = 0; i < flat.length; i += 2) {
@@ -317,6 +322,178 @@ export function lineBatch(L) {
       let shown = null;
       layer.bindTooltip(() => (shown = layer.hit) ? tip(layer.hit.f) : '', { className: 'sw', sticky: true });
       // Moving straight from one line to the next stays inside the same layer
+      layer.on('mousemove', () => { if (layer.hit !== shown && layer.isTooltipOpen()) layer.getTooltip().update(); });
+    }
+    return layer;
+  };
+}
+
+// Tens of thousands of point sites drawn in one Canvas layer per set, with a 24 px spatial grid for O(1) hit-testing.
+// Items are { s, mx, my, fill, picked }; `hit` is the item last found under the cursor.
+export function pointBatch(L) {
+  const CELL = 24;
+  const Batch = L.Path.extend({
+    options: { interactive: true, stroke: true, fill: true, color: '#0f1418', weight: 1.5, opacity: 1, fillOpacity: 1 },
+    initialize(options) {
+      L.setOptions(this, options);
+      this._items = [];
+      this._px = new Float32Array(0);
+      this._py = new Float32Array(0);
+      this._vis = new Int32Array(0);
+      this._visN = 0;
+      this._grid = new Map();
+      this._occ = null;
+      this.hit = null;
+    },
+    setItems(items) {
+      this._items = items;
+      this._window = null;
+      this.hit = null;
+      if (!items.length && this._tooltip) this.closeTooltip();
+      return this.redraw();
+    },
+    setFade(a) {
+      this.options.opacity = a;
+      this.options.fillOpacity = a;
+      return this.redraw();
+    },
+    restyle(fn) {
+      for (let i = 0; i < this._items.length; i++) fn(this._items[i]);
+      return this.redraw();
+    },
+    _reset() { this._project(); this._update(); },
+    _project() {
+      const map = this._map;
+      if (!map) return;
+      const s = 256 * 2 ** map.getZoom(), o = map.getPixelOrigin();
+      const v = map.getPixelBounds(), w = v.getSize();
+      const pad = Math.max(w.x, w.y, 128);
+      const x0 = (v.min.x - pad) / s, y0 = (v.min.y - pad) / s, x1 = (v.max.x + pad) / s, y1 = (v.max.y + pad) / s;
+      this._window = L.bounds(v.min.subtract(o).subtract([pad, pad]), v.max.subtract(o).add([pad, pad]));
+      const items = this._items, n = items.length;
+      if (this._px.length < n) {
+        this._px = new Float32Array(n);
+        this._py = new Float32Array(n);
+        this._vis = new Int32Array(n);
+      }
+      const px = this._px, py = this._py, vis = this._vis, grid = this._grid;
+      grid.clear();
+      let vn = 0;
+      for (let i = 0; i < n; i++) {
+        const it = items[i];
+        if (it.mx < x0 || it.mx > x1 || it.my < y0 || it.my > y1) continue;
+        const x = it.mx * s - o.x, y = it.my * s - o.y;
+        px[vn] = x; py[vn] = y; vis[vn] = i;
+        const gx = Math.floor(x / CELL), gy = Math.floor(y / CELL);
+        const key = (gx + 32768) * 65536 + (gy + 32768);
+        let bucket = grid.get(key);
+        if (!bucket) { bucket = []; grid.set(key, bucket); }
+        bucket.push(vn);
+        vn++;
+      }
+      this._visN = vn;
+    },
+    _update() {
+      if (!this._map) return;
+      const b = this._renderer._bounds;
+      if (!this._window || !this._window.contains(b)) this._project();
+      this._pxBounds = b;
+    },
+    _updatePath() {
+      const r = this._renderer, ctx = r._ctx, vn = this._visN;
+      if (!r._drawing || !vn) return;
+      const b = r._bounds, minX = b.min.x - 10, maxX = b.max.x + 10, minY = b.min.y - 10, maxY = b.max.y + 10;
+      const items = this._items, px = this._px, py = this._py, vis = this._vis;
+      const alpha = this.options.opacity ?? 1;
+      // When thousands of dots fall in view, skip exact same-2px-bucket same-colour overdraw (never skip picked dots)
+      const dedup = vn > 3000;
+      let occ = null, ow = 0, oh = 0;
+      if (dedup) {
+        ow = Math.max(1, Math.ceil((maxX - minX) / 2) + 2);
+        oh = Math.max(1, Math.ceil((maxY - minY) / 2) + 2);
+        const need = ow * oh;
+        if (!this._occ || this._occ.length < need) this._occ = new Uint8Array(need);
+        occ = this._occ;
+        occ.fill(0, 0, need);
+      }
+      const byCol = new Map(), picked = [];
+      for (let k = 0; k < vn; k++) {
+        const x = px[k], y = py[k];
+        if (x < minX || x > maxX || y < minY || y > maxY) continue;
+        const it = items[vis[k]];
+        if (it.picked) { picked.push(k); continue; }
+        if (occ) {
+          const idx = (((y - minY) * 0.5) | 0) * ow + (((x - minX) * 0.5) | 0);
+          if (idx >= 0 && idx < occ.length) {
+            if (occ[idx]) continue;
+            occ[idx] = 1;
+          }
+        }
+        let arr = byCol.get(it.fill);
+        if (!arr) { arr = []; byCol.set(it.fill, arr); }
+        arr.push(k);
+      }
+      ctx.save();
+      ctx.strokeStyle = this.options.color || '#0f1418';
+      ctx.lineWidth = this.options.weight || 1.5;
+      const rad = 5.5, tau = Math.PI * 2;
+      if (alpha < 1) ctx.globalAlpha = alpha;
+      for (const [fill, idxs] of byCol) {
+        ctx.fillStyle = fill;
+        for (let start = 0; start < idxs.length; start += 2000) {
+          const end = Math.min(idxs.length, start + 2000);
+          ctx.beginPath();
+          for (let j = start; j < end; j++) {
+            const k = idxs[j], x = px[k], y = py[k];
+            ctx.moveTo(x + rad, y);
+            ctx.arc(x, y, rad, 0, tau);
+          }
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      if (picked.length) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#e0a43a';
+        const pRad = 7;
+        ctx.beginPath();
+        for (let j = 0; j < picked.length; j++) {
+          const k = picked[j], x = px[k], y = py[k];
+          ctx.moveTo(x + pRad, y);
+          ctx.arc(x, y, pRad, 0, tau);
+        }
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+    _containsPoint(p) {
+      if (!this._visN) return false;
+      const tol = 7 + this._clickTolerance(), tol2 = tol * tol;
+      const gx0 = Math.floor(p.x / CELL), gy0 = Math.floor(p.y / CELL);
+      const px = this._px, py = this._py, vis = this._vis, items = this._items, grid = this._grid;
+      let best = null, bestD2 = tol2, bestPicked = false;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const bucket = grid.get((gx0 + dx + 32768) * 65536 + (gy0 + dy + 32768));
+        if (!bucket) continue;
+        for (let j = bucket.length - 1; j >= 0; j--) {
+          const k = bucket[j], ex = p.x - px[k], ey = p.y - py[k], d2 = ex * ex + ey * ey;
+          if (d2 > tol2) continue;
+          const it = items[vis[k]];
+          if (it.picked && !bestPicked || (it.picked === bestPicked && d2 <= bestD2)) {
+            best = it; bestD2 = d2; bestPicked = it.picked;
+          }
+        }
+      }
+      if (best) { this.hit = best; return true; }
+      return false;
+    },
+  });
+  return (options, tip) => {
+    const layer = new Batch(options);
+    if (tip) {
+      let shown = null;
+      layer.bindTooltip(() => (shown = layer.hit) ? tip(layer.hit.s) : '', { className: 'sw', sticky: true, direction: 'top', offset: [0, -6] });
       layer.on('mousemove', () => { if (layer.hit !== shown && layer.isTooltipOpen()) layer.getTooltip().update(); });
     }
     return layer;

@@ -4,7 +4,7 @@ import { SITES, SETS } from 'sw/sites-3d';
 import { SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
-import { writeTable, changesFor, takeNews, fieldsOf, setField, field } from '../site-file.js?v=1';
+import { writeTable, changesFor, takeNews, fieldsOf, setField, field, CORE } from '../site-file.js?v=2';
 
 // ======================================================================
 //  SYNC: a layer of sites and the CSV or Excel file it came from, kept the same in both directions. It starts when the user
@@ -21,9 +21,52 @@ const SYNC = (() => {
   const tell = (l, say, tone = '') => { if (l.say === say && l.tone === tone) return; l.say = say; l.tone = tone; ATTR.refresh(); };
   const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k]) => SETS.includes(k)).map(([k, l]) => [k.file, { handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending }])));
 
+  const JSZIP_LIB = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+  let sfWorker = null, sfBroken = false, sfSeq = 0;
+  const sfJobs = new Map();
+  async function writeFast(doc, edits, base) {
+    if (doc.kind !== 'xlsx' || !(doc.bytes?.byteLength > 5e5) || sfBroken || typeof Worker === 'undefined') return writeTable(doc, edits, JSZip);
+    try {
+      if (!sfWorker) {
+        sfWorker = new Worker(new URL('../site-file-worker.js?v=1', import.meta.url));
+        sfWorker.onmessage = ({ data }) => { const j = sfJobs.get(data.id); sfJobs.delete(data.id); if (j) data.retry ? j.done(null) : data.error ? j.fail(new Error(data.error)) : j.done(data.out); };
+        sfWorker.onerror = () => { sfBroken = true; sfWorker = null; for (const j of sfJobs.values()) j.done(null); sfJobs.clear(); };
+      }
+      const known = new Map();
+      for (const n of edits.cells.keys()) { const r = base.get(n)?.raw; if (r) known.set(n, [...r]); }
+      const slim = { kind: 'xlsx', bytes: doc.bytes, sheet: { path: doc.sheet.path }, dates: doc.dates, d1904: doc.d1904, lastN: doc.rows.at(-1)?.n, known };
+      const out = await new Promise((done, fail) => { sfJobs.set(++sfSeq, { done, fail }); sfWorker.postMessage({ id: sfSeq, doc: slim, edits, lib: JSZIP_LIB }); });
+      if (out) return out;
+    } catch (e) { sfBroken = true; }
+    return writeTable(doc, edits, JSZip);
+  }
+  async function patchNow(now, blob, ch, kept, list) {
+    const { doc, parsed, cfg, base } = now;
+    const keptSet = new Set(kept.map(([r, c]) => r + ':' + c));
+    if (doc.kind === 'xlsx') doc.bytes = await blob.arrayBuffer();
+    else doc.raw = await blob.text();
+    for (const [n, m] of ch.edits.cells) {
+      const b = base.get(n); if (!b?.raw) continue;
+      for (const [c, v] of m) if (!keptSet.has(n + ':' + c)) b.raw[c] = v;
+    }
+    const coreMap = Object.fromEntries(CORE.map(([f, k]) => [f, cfg[k]]));
+    const colOf = fl => fl.startsWith('d:') ? parsed.headers.indexOf(fl.slice(2)) : (coreMap[fl] ?? -1);
+    for (const [s, fl, v] of ch.sent) {
+      const b = base.get(s.row), col = colOf(fl);
+      if (b && !(col >= 0 && keptSet.has(s.row + ':' + col))) setField(b, fl, v);
+    }
+    const posCols = [cfg.xCol, cfg.yCol, parsed.pairCol].filter(c => c >= 0);
+    for (const s of list) {
+      if (!s.row || !ch.edits.cells.has(s.row)) continue;
+      const b = base.get(s.row), p = s.geoms[0]?.lonlat?.[0];
+      if (b && p && !posCols.some(c => keptSet.has(s.row + ':' + c))) b.geoms[0].lonlat[0] = [...p];
+    }
+    return now;
+  }
+
   function link(k, { handle, doc, parsed, cfg, base, pick, stamp }) {
     k.file = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    L.set(k, { handle, pick, stamp, on: false, now: { doc, parsed, cfg, base }, objs: rowsOf(k), say: '', tone: '' }); SITES_UI.saveSites(); keep(); ATTR.refresh();
+    L.set(k, { handle, pick, stamp, on: false, now: { doc, parsed, cfg, base }, objs: rowsOf(k), say: '', tone: '' }); SITES_UI.saveMeta(); keep(); ATTR.refresh();
   }
   // After a reload. The browser may want a click before the file can be used again.
   async function restore() {
@@ -59,19 +102,22 @@ const SYNC = (() => {
       const gone = ch.edits.del.size; l.pending = true; keep();
       if (gone > Math.max(5, base.size * .2) && !force) { l.ask = 'rows'; l.gone = gone; return tell(l, `Also delete ${gone.toLocaleString()} rows in the file?`, 'ask'); }
       tell(l, 'Saving…');
-      const { blob, rows, kept } = await writeTable(doc, ch.edits, JSZip), check = await SITES_UI.readSiteTable(new File([blob], name(l)), again(l.pick, ch, parsed));
-      if (check.base.size < base.size - gone + rows.length - 1) throw new Error('the new file did not read back the same, so nothing was written');
+      const { blob, rows, kept } = await writeFast(doc, ch.edits, base);
+      const cellOnly = base.size > 3000 && !ch.edits.heads.size && !ch.edits.del.size && !ch.edits.add.length;
+      const check = cellOnly ? null : await SITES_UI.readSiteTable(new File([blob], name(l)), again(l.pick, ch, parsed));
+      if (!cellOnly && check.base.size < base.size - gone + rows.length - 1) throw new Error('the new file did not read back the same, so nothing was written');
       if (stampOf(await l.handle.getFile()) !== l.stamp) { l.again = true; return; }      // saved by someone else in the meantime: merge first
       l.first ||= { blob: new Blob([doc.bytes || await (await l.handle.getFile()).arrayBuffer()]) };
       let w; try { w = await l.handle.createWritable(); await w.write(blob); await w.close(); } catch (e) { await w?.abort?.().catch(() => {}); if (!/NotAllowed|Quota|NotFound|Security/.test(e.name)) l.shut = true; throw e; }
-      l.stamp = stampOf(await l.handle.getFile()); l.now = check; l.pick = again(l.pick, ch, parsed);
+      const nextNow = cellOnly ? await patchNow(l.now, blob, ch, kept, list) : check;
+      l.stamp = stampOf(await l.handle.getFile()); l.now = nextNow; l.pick = again(l.pick, ch, parsed);
       // Rows that went: their sites start as new ones if Undo brings them back. In a CSV the rows below move up.
       if (gone) { const del = [...ch.edits.del].sort((a, b) => a - b); for (const n of del) { const s = l.objs?.get(n); if (s && !list.includes(s)) delete s.row; } if (doc.kind === 'csv') for (const s of list) if (s.row) s.row -= del.filter(n => n < s.row).length; }
       ch.fresh.forEach((s, i) => { if (SITES.includes(s)) s.row = rows[i]; });
       // What the file made of it, such as 5.0 that became 5, or a formula that was left alone
-      let moved = false; for (const [s, fl, v] of ch.sent) { const b = check.base.get(s.row), now = b && field(b, fl); if (b && now !== v && field(s, fl) === v) { setField(s, fl, now); moved = true; } }
-      for (const s of list) { const b = check.base.get(s.row), p = s.geoms[0]?.lonlat?.[0], q = b?.geoms[0].lonlat[0]; if (q && p && (p[0] !== q[0] || p[1] !== q[1]) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5) s.geoms[0].lonlat[0] = [...q]; }
-      l.objs = rowsOf(k); l.pending = false; if (moved) SITES_UI.renamed(); else SITES_UI.saveSoon(); l.rev = SITES_UI.rev; keep();
+      let moved = false; for (const [s, fl, v] of ch.sent) { const b = nextNow.base.get(s.row), now = b && field(b, fl); if (b && now !== v && field(s, fl) === v) { setField(s, fl, now); moved = true; } }
+      for (const s of list) { const b = nextNow.base.get(s.row), p = s.geoms[0]?.lonlat?.[0], q = b?.geoms[0].lonlat[0]; if (q && p && (p[0] !== q[0] || p[1] !== q[1]) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5) s.geoms[0].lonlat[0] = [...q]; }
+      l.objs = rowsOf(k); l.pending = false; if (moved) SITES_UI.renamed(k.id); else SITES_UI.saveSoon(k.id); l.rev = SITES_UI.rev; keep();
       tell(l, `Synced with ${name(l)}`, 'ok');
       if (kept.length) toast(kept.length === 1 ? 'That cell is a formula or merged in Excel, so it was put back' : `${kept.length} cells are formulas or merged in Excel, so they were put back`, 3500);
       if (ch.lost && !l.told) { l.told = true; toast('Lines and polygons stay in SlopeWalk: a table file holds only points', 3500); }

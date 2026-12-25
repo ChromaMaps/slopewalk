@@ -1,6 +1,8 @@
 // Off-main-thread Mapterhorn Terrarium WebP fetcher + Hillshade/Slope shader (src/pub-lidar-worker.js)
 // Keeps 2D map panning & zooming locked at 60 fps with zero main-thread pixel decode stalls.
-const SLOPE_RGB = [[102, 168, 92], [176, 198, 86], [234, 198, 72], [232, 134, 62], [204, 64, 58]];
+// Canonical 5-class slope palette matching SLOPE_CLASSES (terrain-mesh.js, mesh-worker.js, stream-worker.js, map2d.js)
+const SLOPE_RGB = [[86, 160, 90], [214, 206, 90], [232, 150, 60], [208, 64, 52], [128, 50, 140]];
+const T10 = Math.tan(10 * Math.PI / 180) ** 2, T20 = Math.tan(20 * Math.PI / 180) ** 2, T30 = Math.tan(30 * Math.PI / 180) ** 2;
 let oc = null, octx = null;
 
 function ensureCanvas(sz) {
@@ -43,14 +45,12 @@ function shade(h, sz, res, mode, sun) {
       }
       const o = (ro + c) * 4;
       if (isSlope) {
-        const deg = Math.atan(Math.sqrt(gx * gx + gy * gy)) * 57.29578;
-        const t = Math.min(3.999, (deg / 45) * 4);
-        const k0 = t | 0, f = t - k0;
-        const a = SLOPE_RGB[k0], b = SLOPE_RGB[k0 + 1];
-        const s0 = 0.55 + 0.55 * hs;
-        rgba[o] = Math.min(255, (a[0] + (b[0] - a[0]) * f) * s0);
-        rgba[o + 1] = Math.min(255, (a[1] + (b[1] - a[1]) * f) * s0);
-        rgba[o + 2] = Math.min(255, (a[2] + (b[2] - a[2]) * f) * s0);
+        const g2 = gx * gx + gy * gy;
+        const col = SLOPE_RGB[g2 < T10 ? 0 : g2 < T20 ? 1 : g2 < T30 ? 2 : g2 < 1 ? 3 : 4];
+        const s0 = 0.7 + 0.45 * hs;
+        rgba[o] = Math.min(255, col[0] * s0);
+        rgba[o + 1] = Math.min(255, col[1] * s0);
+        rgba[o + 2] = Math.min(255, col[2] * s0);
         rgba[o + 3] = 255;
       } else {
         const v = Math.max(24, Math.min(248, Math.round(32 + hs * 212)));

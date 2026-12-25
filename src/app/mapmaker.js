@@ -4,7 +4,7 @@ import { INDEX, tilesIn, runPool, workerPool } from 'sw/tiles';
 import { readTileWindow } from 'sw/load-terrain';
 import { SUN, SLOPE_CLASSES, CHG_GAIN, CHG_LOSS, CHG_CLS, CHG_RGB, CHG_B0, chgClass } from 'sw/terrain-mesh';
 import { CHG } from 'sw/change';
-import { SITES, SETS, siteHidden, siteColor } from 'sw/sites-3d';
+import { SITES, SETS, siteHidden, siteColor, groupSites } from 'sw/sites-3d';
 import { map, toggleBig, PIN } from 'sw/map';
 import { PHOTOS } from 'sw/photos';
 import { AB_INFRA, MEAS2D, PROF2D, BOX2D, ZBOX, SITES_UI } from 'sw/controls-ui';
@@ -132,10 +132,14 @@ const MAKER = (() => {
   async function heights(F, w, h, res, r) {                     // LiDAR at the detail of the page; NaN where there is none
     const H = new Float32Array(w * h).fill(NaN), W = warp(F, w, h, res, WORK_EPSG), back = proj4('EPSG:' + WORK_EPSG, 'EPSG:' + F.epsg), ox = new Float64Array(w), oy = new Float64Array(w);
     const min = a => a.reduce((m, v) => Math.min(m, v), Infinity), max = a => a.reduce((m, v) => Math.max(m, v), -Infinity), win = [min(W.X), min(W.Y), max(W.X), max(W.Y)], tiles = tilesIn(...win); let n = 0, bad = 0;
-    for (const e of tiles) {
-      halt(r); say(`Reading LiDAR, tile ${++n} of ${tiles.length}`); await tick();
-      let t; try { t = await readTileWindow(await e.getFile(), e.name, win, res, e.path, { noCache: true }); } catch (err) { console.warn('LiDAR tile for the map', e.name, err); bad++; continue; } if (!t) continue;
-      const c = [[t.x0, t.y0], [t.x1, t.y0], [t.x0, t.y1], [t.x1, t.y1]].map(p => back.forward(p)), cl = (v, m) => Math.max(0, Math.min(m, v)), xa = cl(Math.floor((min(c.map(p => p[0])) - F.x0) / res) - 2, w), xb = cl(Math.ceil((max(c.map(p => p[0])) - F.x0) / res) + 2, w), ya = cl(Math.floor((F.y1 - max(c.map(p => p[1]))) / res) - 2, h), yb = cl(Math.ceil((F.y1 - min(c.map(p => p[1]))) / res) + 2, h);
+    const cl = (v, m) => Math.max(0, Math.min(m, v));
+    await runPool(tiles, PHONE ? 2 : 6, async e => {
+      if (r.stop) return;
+      let t; try { t = await readTileWindow(await e.getFile(), e.name, win, res, e.path, { noCache: true }); } catch (err) { console.warn('LiDAR tile for the map', e.name, err); bad++; return; }
+      if (r.stop) return;
+      say(`Reading LiDAR, tile ${++n} of ${tiles.length}`);
+      if (!t) return;
+      const c = [[t.x0, t.y0], [t.x1, t.y0], [t.x0, t.y1], [t.x1, t.y1]].map(p => back.forward(p)), xa = cl(Math.floor((min(c.map(p => p[0])) - F.x0) / res) - 2, w), xb = cl(Math.ceil((max(c.map(p => p[0])) - F.x0) / res) + 2, w), ya = cl(Math.floor((F.y1 - max(c.map(p => p[1]))) / res) - 2, h), yb = cl(Math.ceil((F.y1 - min(c.map(p => p[1]))) / res) + 2, h);
       if (t.rx * 1.5 < res) t = coarse(t, Math.min(16, Math.round(res / t.rx)));
       const d = t.data, nd = t.nd, ok = z => z !== nd && z > -1e5 && z < 1e5;
       for (let y = ya; y < yb; y++) {
@@ -146,7 +150,8 @@ const MAKER = (() => {
           if (ok(z0) && ok(z1) && ok(z2) && ok(z3)) H[i] = (z0 * (1 - a) + z1 * a) * (1 - b) + (z2 * (1 - a) + z3 * a) * b; else { const z = d[cl(Math.round(v), t.h - 1) * t.w + cl(Math.round(u), t.w - 1)]; if (ok(z)) H[i] = z; }
         }
       }
-    }
+    });
+    halt(r);
     return { H, bad };
   }
   const M0 = 20037508.342789244, WEB = {
@@ -227,8 +232,9 @@ const MAKER = (() => {
   function features(F) {
     const { map: M } = F.pg, to = p => { const [e, n] = F.f.forward(p); return [M.x + (e - F.x0) / F.m, M.y + (F.y1 - n) / F.m]; }, r = ring(F), pad = .002, lat = r.map(p => p[0]), lon = r.map(p => p[1]), b = [Math.min(...lon) - pad, Math.min(...lat) - pad, Math.max(...lon) + pad, Math.max(...lat) + pad], out = [], sets = new Map();
     const path = pts => { const o = []; for (const p of pts) { const q = to(p), l = o.at(-1); if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > .25) o.push(q); } if (o.length === 1 && pts.length > 1) o.push(to(pts.at(-1))); return o; }, away = pts => { let a = 1e9, c = 1e9, d = -1e9, e = -1e9; for (const [x, y] of pts) { a = Math.min(a, x); c = Math.min(c, y); d = Math.max(d, x); e = Math.max(e, y); } return a > b[2] || d < b[0] || c > b[3] || e < b[1]; };
-    for (const k of [...SETS].reverse()) for (const s of SITES) {                // the top layer last
-      if (s.set !== k.id || siteHidden(s)) continue; let hit = null;
+    const bySet = groupSites();
+    for (const k of [...SETS].reverse()) for (const s of bySet.get(k.id) || []) {                // the top layer last
+      if (siteHidden(s)) continue; let hit = null;
       for (const g of s.geoms) {
         const color = siteColor(s) || (g.type === 'line' ? '#e8603c' : g.type === 'point' ? '#3aa0e0' : '#1f9e92');
         if (g.type === 'point') { const [x, y] = g.lonlat[0]; if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; const p = to(g.lonlat[0]); if (p[0] < M.x || p[0] > M.x + M.w || p[1] < M.y || p[1] > M.y + M.h) continue; out.push({ kind: 'point', at: p, color, name: s.name }); (hit ||= new Map()).set('point', color); continue; }

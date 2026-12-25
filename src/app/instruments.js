@@ -35,10 +35,15 @@ const INSTR = (() => {
   // Whether a table is a list of instruments: most rows are named or typed as one. A note that mentions a piezometer does not count.
   const IS = /\b(saa|shape\s*accel\w*|inclinometer|standpipe|water\s*level|piezometer|pneumatic|vwp|survey\s*pin|saa[-_\s]?\d+|si[-_\s]?\d+|wl[-_\s]?\d+)\b|^si$/i;
   const one = (...cells) => cells.some(v => { const t = String(v || '').trim(); return t.length < 40 && IS.test(t); });
-  function fits(txt) {
-    const [h, ...rows] = readDelimited(txt); if (!rows.length) return false; const at = re => h.findIndex(v => re.test(v.toLowerCase())), t = at(/^(type|kind|instrument)/), n = at(/^(name|id|site)/), d = at(/^desc/);
-    return (t >= 0 || d >= 0) && rows.filter(r => one(r[t], r[n], r[d])).length > rows.length / 2;
+  function fitsRows(rows) {
+    if (!rows || rows.length < 2) return false;
+    const h = rows[0], at = re => h.findIndex(v => re.test(String(v || '').toLowerCase())), t = at(/^(type|kind|instrument)/), n = at(/^(name|id|site)/), d = at(/^desc/);
+    if (t < 0 && d < 0) return false;
+    const lim = Math.min(rows.length, 201); let hit = 0;
+    for (let i = 1; i < lim; i++) { const r = rows[i]; if (one(r[t], r[n], r[d])) hit++; }
+    return hit > (lim - 1) / 2;
   }
+  function fits(txt) { return fitsRows(readDelimited(txt)); }
   function parse(txt) {
     const rows = readDelimited(txt), h = rows.shift().map(v => v.trim().toLowerCase()), col = re => h.findIndex(v => re.test(v));
     const cN = col(/^(name|id|instrument|site)/), cLo = col(/^(lon|lng|long)/), cLa = col(/^lat/), cT = col(/^(desc|type|kind|instrument type)/), cE = col(/^(e|east|easting|x)$/), cNo = col(/^(n|north|northing|y)$/);
@@ -76,7 +81,7 @@ const INSTR = (() => {
   function render() {
     const n = st.reduce((a, o) => a + o.items.length, 0);
     $('inClr').classList.toggle('hidden', !st.length); $('inQ').classList.toggle('hidden', !st.length);
-    $('inStat').textContent = st.length ? `${esc(name)} · ${n} instruments · ${st.length} stations` : 'CSV: name, longitude, latitude, type.';
+    $('inStat').textContent = st.length ? `${name} · ${n} instruments · ${st.length} stations` : 'CSV: name, longitude, latitude, type.';
     const cnt = t => st.filter(o => o.items.some(x => x.t === t)).length;
     $('inChips').innerHTML = !st.length ? '' : [['all', 'All', st.length], ...RANK.filter(cnt).map(t => [t, t, cnt(t)])].map(([f, l, c]) => `<button type="button" data-f="${f}" class="${filt === f ? 'on' : ''}">${f !== 'all' ? `<i style="background:${COL[f]}"></i>` : ''}${l} <span>${c}</span></button>`).join('');
     const rows = st.filter(o => (filt === 'all' || o.items.some(x => x.t === filt)) && (!q || o.items.some(x => x.n.toLowerCase().includes(q) || x.raw.toLowerCase().includes(q))));
@@ -154,7 +159,7 @@ const INSTR = (() => {
     kick();
   }
   try { const s0 = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s0 && s0.text) setTimeout(() => build(s0.text, s0.name, true), 0); } catch (e) { }
-  return { frame, build, parse, fits, go, get stations() { return st; }, get name() { return name; }, get source() { return src; }, get visible() { return shown; }, setVisible, refresh: place };
+  return { frame, build, parse, fits, fitsRows, go, get stations() { return st; }, get name() { return name; }, get source() { return src; }, get visible() { return shown; }, setVisible, refresh: place };
 })();
 
 export { INSTR };

@@ -328,17 +328,19 @@ const PHOTOS = (() => {
       r.hov += ((hovered === r ? 1 : 0) - r.hov) * Math.min(1, dt * 8); r.pop *= Math.exp(-dt * 6);
       const ws = r.wob * Math.sin(t * 8.5 + r.ph), sc = size * (1 + 0.08 * r.hov + 0.18 * r.pop);
       r.sp.scale.set(sc * (1 + ws), sc * (1 - ws * 0.8), 1);
-      // string down to a pin at the exact photo spot: hangs with a little sag and follows the sway. Aerial photos get a straight dashed drop line
-      // and a height tag instead. Strings fade out with distance so a field of bubbles doesn't turn into a web.
-      const pa = r.line.geometry.attributes.position, gx0 = home.x, gz0 = home.z, gY = (r.base.ground - T.z0) * vex, topY = py - sc * 0.5;
-      for (let i = 0; i < 12; i++) { const u = i / 11, sag = r.aerial ? 0 : Math.sin(u * Math.PI) * size * 0.25, e = r.aerial ? u : u * u;
-        pa.setXYZ(i, px + (gx0 - px) * e + Math.sin(t * 1.3 + r.ph) * sag * 0.3, topY + (gY - topY) * u, pz + (gz0 - pz) * e + Math.cos(t * 1.1 + r.ph) * sag * 0.3); }
-      pa.needsUpdate = true;
-      const fade = Math.max(0, Math.min(1, 1 - (d - 160) / 340));
-      if (r.aerial !== r.wasAerial) { r.wasAerial = r.aerial; r.line.material.dispose();
-        r.line.material = r.aerial ? new THREE.LineDashedMaterial({ color: 0xf4f8fa, transparent: true, depthWrite: false, dashSize: 2.2, gapSize: 1.8 }) : new THREE.LineBasicMaterial({ color: 0xf4f8fa, transparent: true, depthWrite: false }); }
-      if (r.aerial) r.line.computeLineDistances();
-      r.line.material.opacity = 0.8 * fade; r.line.visible = r.aerial && fade > 0.02;   // ground photos float free; only aerial ones get a drop line
+      // Aerial photos get a straight dashed drop line and a height tag; ground photos float free (skip 12-vertex updates & GPU upload).
+      const fade = Math.max(0, Math.min(1, 1 - (d - 160) / 340)), showLine = r.aerial && fade > 0.02;
+      const gx0 = home.x, gz0 = home.z, gY = (r.base.ground - T.z0) * vex, topY = py - sc * 0.5;
+      r.line.visible = showLine;
+      if (showLine) {
+        const pa = r.line.geometry.attributes.position;
+        for (let i = 0; i < 12; i++) { const u = i / 11; pa.setXYZ(i, px + (gx0 - px) * u, topY + (gY - topY) * u, pz + (gz0 - pz) * u); }
+        pa.needsUpdate = true;
+        if (r.aerial !== r.wasAerial) { r.wasAerial = r.aerial; r.line.material.dispose();
+          r.line.material = new THREE.LineDashedMaterial({ color: 0xf4f8fa, transparent: true, depthWrite: false, dashSize: 2.2, gapSize: 1.8 }); }
+        r.line.computeLineDistances();
+        r.line.material.opacity = 0.8 * fade;
+      }
       const ps = Math.max(0.6, size * 0.12); r.pin.scale.set(ps, ps, 1); r.pin.position.set(gx0, gY + ps * 0.35, gz0); r.pin.visible = r.aerial && d < 400;
       if (r.aerial) {
         const tag = Math.round(r.agl) + ' m up';

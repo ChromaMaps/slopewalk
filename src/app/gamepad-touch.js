@@ -78,7 +78,6 @@ function padButtons(p) {
     else snap();
   }
   if (p.pressed(2) && (mode === 'walk' || mode === 'fly') && !document.body.classList.contains('mp')) PINS.dropMine();          // X: drop a pin
-  if (p.pressed(0) && mode === 'fly') snap();
   if (p.pressed(1) && mode !== 'orbit') setMode('orbit');                          // B
   if (p.pressed(2) && mode === 'orbit') {                                          // X: cycle colour (walk / fly: pin)
     const i = (COLOURS.indexOf($('colour').value) + 1) % COLOURS.length;
@@ -94,7 +93,7 @@ function padButtons(p) {
   if (p.pressed(8)) {                                                               // View: cycle contours
     const o = $('contours'), i = (o.selectedIndex + 1) % o.options.length; o.selectedIndex = i; o.onchange();
   }
-  if (p.pressed(9)) (document.body.classList.contains('noside') ? $('showSide') : $('hideSide')).click();   // Menu: panel
+  if (p.pressed(9)) ($('tLidar') || (document.body.classList.contains('noside') ? $('showSide') : $('hideSide')))?.click();   // Menu: Layers panel
   if (p.pressed(10) && (mode === 'walk' || mode === 'fly')) setMode(mode === 'walk' ? 'fly' : 'walk'); // LS click: walk ↔ fly
   if (p.pressed(11) && (mode === 'walk' || mode === 'fly')) { euler.setFromQuaternion(camera.quaternion); euler.x = 0; camera.quaternion.setFromEuler(euler); } // RS: level view
   if (p.pressed(14) || p.pressed(15)) {                                             // D-pad ◀▶: prev/next site

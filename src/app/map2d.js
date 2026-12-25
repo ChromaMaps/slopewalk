@@ -159,7 +159,7 @@ const MAP2D = (() => {
   const OV = { g: null, idx: null, done: new Set(), run: false, anchor: null };
   OV.build = async () => {
     if (!INDEX || !T) return;
-    if (OV.idx !== INDEX) { OVR.clear(); if (OV.g) { OV.g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } }); scene.remove(OV.g); } OV.g = null; OV.idx = INDEX; OV.done = new Set(); }
+    if (OV.idx !== INDEX) { if (OV.g) { OV.g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { o.material.map && o.material.map.dispose(); o.material.dispose(); } }); scene.remove(OV.g); } OV.g = null; OV.idx = INDEX; OV.done = new Set(); }
     if (!OV.g) { OV.g = new THREE.Group(); OV.g.renderOrder = -2; OV.anchor = [T.cx, T.cy, T.z0]; scene.add(OV.g); }
     OV.place(); OV.g.visible = true;
     if (OV.run) return; OV.run = true; const myI = INDEX;
@@ -175,17 +175,29 @@ const MAP2D = (() => {
     } finally { OV.run = false; $('m2dOv').textContent = ''; }
   };
   OV.place = () => { if (!OV.g || !T) return; const [ax, ay, az] = OV.anchor; OV.g.position.set(ax - T.cx, (az - T.z0) * vex, T.cy - ay); OV.g.scale.set(1, vex, 1); };
-  // a tile's smallest overview as a little hillshade picture (+ its heights); LRU-capped & auto-cleared on folder switch
-  const OVR = new Map(), OVR_MAX = PHONE ? 120 : 600;
-  let ovrIdx = null;
+  // a tile's smallest overview as a little hillshade picture (+ its heights); per-epoch LRU maps so switching epochs stays instant
+  const OVR_EPOCHS = new Map(), OVR_MAX = PHONE ? 120 : 600, OVR_EPOCH_MAX = PHONE ? 1 : 3;
   function freeOvRec(r) {
     if (!r) return;
     if (r.cv) { r.cv.width = 0; r.cv.height = 0; }
     if (r.slopeCv) { r.slopeCv.width = 0; r.slopeCv.height = 0; r.slopeCv = null; }
   }
-  function clearOVR() {
-    for (const p of OVR.values()) p.then(freeOvRec).catch(() => {});
-    OVR.clear();
+  function freeOvMap(m) {
+    for (const p of m.values()) p.then(freeOvRec).catch(() => {});
+    m.clear();
+  }
+  function getOVR() {
+    const key = INDEX ? `${INDEX.label}|${INDEX.tiles.length}|${INDEX.bounds.x0}|${INDEX.bounds.y0}` : '';
+    let m = OVR_EPOCHS.get(key);
+    if (m) { OVR_EPOCHS.delete(key); OVR_EPOCHS.set(key, m); return m; }
+    m = new Map();
+    OVR_EPOCHS.set(key, m);
+    while (OVR_EPOCHS.size > OVR_EPOCH_MAX) {
+      const oldK = OVR_EPOCHS.keys().next().value, oldM = OVR_EPOCHS.get(oldK);
+      OVR_EPOCHS.delete(oldK);
+      freeOvMap(oldM);
+    }
+    return m;
   }
   const OV_IDB_MAX = 2500;     // about 25 KB each
   let ovIdbKeysP = null, ovIdbFlushT = 0;
@@ -233,14 +245,15 @@ const MAP2D = (() => {
     const dirs = SUN.multi ? [225, 270, 315, 360] : [SUN.az];
     return dirs.map(a => { const r = a * Math.PI / 180; return [Math.sin(r) * ca, Math.cos(r) * ca, sa]; });
   };
-  let ovWorker = null, ovWSeq = 0;
+  let ovWPool = null, ovWLoad = [], ovWSeq = 0;
   const ovWPending = new Map();
+  const OV_W_MAX = PHONE ? 1 : Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 4) >> 1));
   function getOvWorker() {
-    if (ovWorker === false) return null;
-    if (!ovWorker) {
+    if (ovWPool === false) return null;
+    if (!ovWPool) {
       try {
         const src = `
-        const SL_COL = [[188,210,190],[242,216,120],[238,142,68],[214,68,54],[144,44,128]];
+        const SL_COL = ${JSON.stringify(SLOPE_CLASSES.map(c => c[2]))};
         const T10 = Math.tan(10*Math.PI/180)**2, T20 = Math.tan(20*Math.PI/180)**2, T30 = Math.tan(30*Math.PI/180)**2;
         self.onmessage = e => {
           const { id, mode, d, sw, sh, cx, cy, nd, sun } = e.data;
@@ -280,32 +293,40 @@ const MAP2D = (() => {
           self.postMessage({ id, buf: px.buffer }, [px.buffer]);
         };`;
         const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
-        ovWorker = new Worker(url);
+        ovWLoad = new Array(OV_W_MAX).fill(0);
+        ovWPool = Array.from({ length: OV_W_MAX }, (_, idx) => {
+          const w = new Worker(url);
+          w.onmessage = ev => {
+            const { id, buf } = ev.data, rec = ovWPending.get(id);
+            if (rec) { ovWPending.delete(id); ovWLoad[rec.idx]--; rec.res(buf); }
+          };
+          w.onerror = () => {
+            for (const x of ovWPool || []) try { x.terminate(); } catch (e) {}
+            ovWPool = false;
+            for (const rec of ovWPending.values()) rec.res(null);
+            ovWPending.clear();
+          };
+          return w;
+        });
         URL.revokeObjectURL(url);
-        ovWorker.onmessage = ev => {
-          const { id, buf } = ev.data, cb = ovWPending.get(id);
-          if (cb) { ovWPending.delete(id); cb(buf); }
-        };
-        ovWorker.onerror = () => {
-          try { ovWorker.terminate(); } catch (e) {}
-          ovWorker = false;
-          for (const cb of ovWPending.values()) cb(null);
-          ovWPending.clear();
-        };
-      } catch (e) { ovWorker = false; }
+      } catch (e) { ovWPool = false; }
     }
-    return ovWorker || null;
+    if (!ovWPool) return null;
+    let best = 0;
+    for (let i = 1; i < ovWPool.length; i++) if (ovWLoad[i] < ovWLoad[best]) best = i;
+    return { w: ovWPool[best], idx: best };
   }
-  addEventListener('pagehide', e => { if (e.persisted) return; try { ovWorker && ovWorker.terminate && ovWorker.terminate(); } catch (e) {} ovWorker = null; });
+  addEventListener('pagehide', e => { if (e.persisted) return; if (Array.isArray(ovWPool)) for (const w of ovWPool) try { w.terminate(); } catch (err) {} ovWPool = null; });
   function shadeInWorker(payload, transfer = false) {
-    const w = getOvWorker();
-    if (!w) return Promise.resolve(null);
+    const slot = getOvWorker();
+    if (!slot) return Promise.resolve(null);
     return new Promise(res => {
       const id = ++ovWSeq;
-      ovWPending.set(id, res);
+      ovWPending.set(id, { res, idx: slot.idx });
+      ovWLoad[slot.idx]++;
       const msg = { id, sun: { az: SUN.az, alt: SUN.alt, multi: SUN.multi }, ...payload };
-      if (transfer && payload.d && payload.d.buffer) w.postMessage(msg, [payload.d.buffer]);
-      else w.postMessage(msg);
+      if (transfer && payload.d && payload.d.buffer) slot.w.postMessage(msg, [payload.d.buffer]);
+      else slot.w.postMessage(msg);
     });
   }
   function buildOvHill(d, sw, sh, cx, cy, ok, reuseCv) {
@@ -514,15 +535,15 @@ const MAP2D = (() => {
     return { d, sw, sh, cx, cy, nd, ok };
   }
   async function ovRaster(t) {
-    if (ovrIdx !== INDEX) { clearOVR(); ovrIdx = INDEX; }
-    if (OVR.has(t)) { const hit = OVR.get(t); OVR.delete(t); OVR.set(t, hit); return hit; }
+    const OVR = getOVR(), tk = t.path || t.name || t;
+    if (OVR.has(tk)) { const hit = OVR.get(tk); OVR.delete(tk); OVR.set(tk, hit); return hit; }
     const p = (async () => {
       const h = await decodeOvHeights(t, 'ovv2:');
       const sk = sunKey();
       const cv = await buildOvHillAsync(h.d, h.sw, h.sh, h.cx, h.cy, h.nd, h.ok);
       return { cv, slopeCv: null, sunKey: sk, slopeSunKey: '', d: h.d, sw: h.sw, sh: h.sh, cx: h.cx, cy: h.cy, nd: h.nd, ok: h.ok };
     })();
-    OVR.set(t, p); p.catch(() => OVR.delete(t));
+    OVR.set(tk, p); p.catch(() => OVR.delete(tk));
     while (OVR.size > OVR_MAX) {
       const oldK = OVR.keys().next().value, oldP = OVR.get(oldK);
       OVR.delete(oldK);

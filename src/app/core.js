@@ -147,10 +147,47 @@ const kv = (() => {
   return {
     // Site data must report commit failures. Disposable caches remain best effort.
     readSites: key => run('readonly', s => s.get(key)),
-    writeSites: record => run('readwrite', store => {
-      if (record) return store.put(record, 'sites_v1');
+    readSitesBundle: () => run('readonly', store => {
+      const out = { v2: null, v1: null, sets: null, kmz: null, chunks: new Map() };
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return;
+        const k = cur.key;
+        if (k === 'sites_v2') out.v2 = cur.value;
+        else if (k === 'sites_v1') out.v1 = cur.value;
+        else if (k === 'sites_sets') out.sets = cur.value;
+        else if (k === 'kmz') out.kmz = cur.value;
+        else if (typeof k === 'string' && k.startsWith('sites_set_')) out.chunks.set(k.slice(10), cur.value);
+        cur.continue();
+      };
+      return { get result() { return out; } };
+    }),
+    writeSitesMeta: meta => run('readwrite', store => store.put(meta, 'sites_sets')),
+    writeSitesV2: ({ meta, putSets, dropSets }) => run('readwrite', store => {
+      store.delete('sites_v1');
       store.delete('kmz');
-      return store.delete('sites_v1');
+      store.put(meta, 'sites_v2');
+      store.put(meta, 'sites_sets');
+      for (const id of dropSets || []) store.delete('sites_set_' + id);
+      for (const [id, items] of putSets || []) store.put(items, 'sites_set_' + id);
+    }),
+    writeSites: (record, dropSets = null) => run('readwrite', store => {
+      if (record) {
+        store.delete('sites_v2');
+        for (const id of dropSets || []) store.delete('sites_set_' + id);
+        store.put({ name: record.name, sets: record.sets }, 'sites_sets');
+        return store.put(record, 'sites_v1');
+      }
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return;
+        const k = cur.key;
+        if (k === 'kmz' || k === 'sites_v1' || k === 'sites_v2' || k === 'sites_sets' || (typeof k === 'string' && k.startsWith('sites_set_'))) cur.delete();
+        cur.continue();
+      };
+      return req;
     }),
     get: k => run('readonly', s => s.get(k)).catch(() => undefined),
     set: (k, v) => run('readwrite', s => s.put(v, k)).catch(() => undefined),

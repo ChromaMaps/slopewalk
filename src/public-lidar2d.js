@@ -7,7 +7,8 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   const MAPTERHORN = 'https://tiles.mapterhorn.com';
   const NRCAN_WMS = 'https://datacube.services.geo.ca/ows/elevation';
   const ESRI_REF = 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
-  const SLOPE_RGB = [[102, 168, 92], [176, 198, 86], [234, 198, 72], [232, 134, 62], [204, 64, 58]];
+  const SLOPE_RGB = [[86, 160, 90], [214, 206, 90], [232, 150, 60], [208, 64, 52], [128, 50, 140]];
+  const T10 = Math.tan(10 * Math.PI / 180) ** 2, T20 = Math.tan(20 * Math.PI / 180) ** 2, T30 = Math.tan(30 * Math.PI / 180) ** 2;
 
   let on = false, alpha = 1, lidarActive = false;
   let showLabels = true;
@@ -60,7 +61,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
       try {
         const nW = Math.min(phone ? 2 : 4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
         workers = Array.from({ length: nW }, () => {
-          const w = new Worker(new URL('./pub-lidar-worker.js?v=3', import.meta.url));
+          const w = new Worker(new URL('./pub-lidar-worker.js?v=4', import.meta.url));
           w.onmessage = e => {
             const { id, ok, sz, h, rgba } = e.data;
             const cb = pending.get(id);
@@ -150,14 +151,12 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
         }
         const o = (j * w + i) * 4;
         if (mode === 'slope') {
-          const deg = Math.atan(Math.sqrt(gx * gx + gy * gy)) * 57.29578;
-          const t = Math.min(3.999, (deg / 45) * 4);
-          const k0 = t | 0, f = t - k0;
-          const a = SLOPE_RGB[k0], b = SLOPE_RGB[k0 + 1];
-          const shade = 0.55 + 0.55 * hs;
-          px[o] = Math.min(255, (a[0] + (b[0] - a[0]) * f) * shade);
-          px[o + 1] = Math.min(255, (a[1] + (b[1] - a[1]) * f) * shade);
-          px[o + 2] = Math.min(255, (a[2] + (b[2] - a[2]) * f) * shade);
+          const g2 = gx * gx + gy * gy;
+          const col = SLOPE_RGB[g2 < T10 ? 0 : g2 < T20 ? 1 : g2 < T30 ? 2 : g2 < 1 ? 3 : 4];
+          const shade = 0.7 + 0.45 * hs;
+          px[o] = Math.min(255, col[0] * shade);
+          px[o + 1] = Math.min(255, col[1] * shade);
+          px[o + 2] = Math.min(255, col[2] * shade);
           px[o + 3] = 255;
         } else {
           const v = Math.max(24, Math.min(248, Math.round(32 + hs * 212)));

@@ -20,7 +20,7 @@ export const rootFromArgs = () => {
 function serve(root) {
   const server = http.createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname));
-    const file = join(root, path === '/' ? 'index.html' : path);
+    const file = join(root, path === '/' || path === '\\' ? 'index.html' : path);
     if (!file.startsWith(root) || !existsSync(file) || !extname(file)) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
     res.end(readFileSync(file));

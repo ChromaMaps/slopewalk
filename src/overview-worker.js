@@ -18,7 +18,13 @@ async function header(file) {
   const tags = {};
   for (let i = 0; i < count; i++, p += 12) {
     const id = win.getUint16(p, le);
-    if ([256, 257, 33550, 33922, 34264, 34735].includes(id)) tags[id] = { type: win.getUint16(p + 2, le), n: win.getUint32(p + 4, le), at: ifd + 2 + i * 12 + 8, short: win.getUint16(p + 8, le), long: win.getUint32(p + 8, le) };
+    if (id === 256 || id === 257 || id === 258 || id === 259 || id === 33550 || id === 33922 || id === 34264 || id === 34735) tags[id] = { type: win.getUint16(p + 2, le), n: win.getUint32(p + 4, le), at: ifd + 2 + i * 12 + 8, short: win.getUint16(p + 8, le), long: win.getUint32(p + 8, le) };
+  }
+  const packed = tags[259]?.short;
+  if (packed === 50000 || packed === 50001) return { reject: 'packed', packed };
+  if (tags[258]) {
+    const bits = tags[258].n <= 2 ? tags[258].short : win.getUint16(await need(tags[258].long, 2), le);
+    if (bits <= 8) return { reject: 'picture' };
   }
   if (!tags[256] || !tags[257] || !tags[33550] || !tags[33922] || tags[34264] || !tags[34735]) return null;
   const one = t => t.type === 3 ? t.short : t.type === 4 ? t.long : NaN;

@@ -5,8 +5,8 @@ import { numOf, angleOf, detectColumns } from './table.js?v=1';
 import { readText, utf8Kml } from './read-text.js?v=2';
 import { readShp, readDbf, shpFeatures, readDxf, groups } from './vector-files.js?v=2';
 import { runExport, saveBlob } from './export-run.js?v=1';
-import { openTable } from './site-file.js?v=1';
-import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=3';
+import { openTable } from './site-file.js?v=2';
+import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=4';
 
 export function createSitesTool(ctx) {
   const {
@@ -38,8 +38,10 @@ export function createSitesTool(ctx) {
   let ignoreClickUntil = 0;
 
   // ---- Persistence ----
-  function serializeSites() {
-    return getSITES().map(s => ({
+  function serializeSites() { return getSITES().map(packSite); }
+  const SHARD_AT = 2000;                                     // >2000 sites store per-set chunks in IDB; <=2000 keep sites_v1 for compatibility
+  function packSite(s) {
+    return {
       name: s.name || '(unnamed)',
       id: s.id || '',
       desc: s.desc || '',
@@ -49,10 +51,19 @@ export function createSitesTool(ctx) {
       set: s.set, ...(s.row && { row: s.row }),
       kind: s.kind || 'point',
       geoms: (s.geoms || []).map(packGeom),
-    }));
+    };
+  }
+  function packMeta() {
+    return {
+      v: 2,
+      name: sourceName() || 'sites',
+      sets: SETS.map(({ id, name, color, fade, by, dir, file }) => ({ id, name, color, fade, by, ...(dir && { dir }), ...(file && { file }) })),
+    };
   }
 
   let revision = 0, committed = 0, writing = false, restoreId = 0;
+  let dirtyAll = true, storedMode = '', storedSetIds = new Set();
+  const dirtySets = new Set();
   const status = $('siteSaveStatus'), retry = $('siteSaveRetry');
   function warnOnExit(event) {
     if (revision === committed) return;
@@ -73,17 +84,46 @@ export function createSitesTool(ctx) {
     writing = true;
     try {
       while (committed !== revision) {
-        const target = revision;
-        const items = serializeSites();
+        const target = revision, all = getSITES();
+        const metaOnly = !dirtyAll && dirtySets.size === 0 && storedMode !== '';
+        const modeNow = !all.length ? 'empty' : all.length > SHARD_AT ? 'v2' : 'v1';
         showStorage('Saving sites…');
-        await kv.writeSites(items.length ? { name: sourceName() || 'sites', items, sets: SETS.map(({ id, name, color, fade, by, dir, file }) => ({ id, name, color, fade, by, ...(dir && { dir }), ...(file && { file }) })) } : null);
+        if (modeNow === 'empty') {
+          dirtyAll = false; dirtySets.clear();
+          await kv.writeSites(null);
+          storedMode = 'empty'; storedSetIds.clear();
+        } else if (metaOnly && storedMode === modeNow) {
+          await kv.writeSitesMeta(packMeta());
+        } else if (modeNow === 'v2') {
+          const curIds = new Set(SETS.map(k => k.id));
+          const needAll = dirtyAll || storedMode !== 'v2';
+          const want = needAll ? curIds : new Set([...dirtySets].filter(id => curIds.has(id)));
+          const drop = [...storedSetIds].filter(id => !curIds.has(id));
+          dirtyAll = false; dirtySets.clear();
+          const by = new Map();
+          if (want.size) {
+            for (const s of all) if (want.has(s.set)) {
+              let a = by.get(s.set); if (!a) by.set(s.set, a = []);
+              a.push(packSite(s));
+            }
+          }
+          await kv.writeSitesV2({ meta: packMeta(), putSets: [...by], dropSets: drop });
+          storedMode = 'v2'; storedSetIds = curIds;
+        } else {
+          const drop = storedMode === 'v2' ? [...storedSetIds] : null;
+          dirtyAll = false; dirtySets.clear();
+          const meta = packMeta();
+          await kv.writeSites({ name: meta.name, items: serializeSites(all), sets: meta.sets }, drop);
+          storedMode = 'v1'; storedSetIds = new Set(SETS.map(k => k.id));
+        }
         committed = target;
         if (committed === revision) {
           removeEventListener('beforeunload', warnOnExit);
-          showStorage(items.length ? 'Saved on this device' : 'Sites cleared on this device');
+          showStorage(all.length ? 'Saved on this device' : 'Sites cleared on this device');
         }
       }
     } catch (err) {
+      dirtyAll = true;
       const reason = err?.name === 'QuotaExceededError' ? 'Storage full. ' : '';
       const message = reason + (getSITES().length
         ? 'Sites not saved. Retry or export a KMZ before closing.'
@@ -93,7 +133,14 @@ export function createSitesTool(ctx) {
       console.warn('Site save failed', err);
     } finally { writing = false; }
   }
-  function saveSites() {
+  function saveSites(setIds = null) {
+    if (Array.isArray(setIds)) { for (const id of setIds) dirtySets.add(id); }
+    else dirtyAll = true;
+    revision++;
+    addEventListener('beforeunload', warnOnExit);
+    return flushSites();
+  }
+  function saveMeta() {
     revision++;
     addEventListener('beforeunload', warnOnExit);
     return flushSites();
@@ -101,7 +148,13 @@ export function createSitesTool(ctx) {
 
   // Edits that follow each other quickly are written once, after a short pause. Leaving the page meanwhile asks first.
   let soon = 0;
-  function saveSoon() { revision++; addEventListener('beforeunload', warnOnExit); showStorage('Saving sites…'); clearTimeout(soon); soon = setTimeout(flushSites, 700); }
+  function saveSoon(setId = null) {
+    if (setId) dirtySets.add(setId); else dirtyAll = true;
+    revision++; addEventListener('beforeunload', warnOnExit); showStorage('Saving sites…'); clearTimeout(soon); soon = setTimeout(flushSites, 700);
+  }
+  function saveMetaSoon() {
+    revision++; addEventListener('beforeunload', warnOnExit); showStorage('Saving sites…'); clearTimeout(soon); soon = setTimeout(flushSites, 250);
+  }
 
   function syncStat() {
     const list = getSITES();
@@ -126,20 +179,20 @@ export function createSitesTool(ctx) {
     setSITES(append ? [...getSITES(), ...items] : items); setSelected(null);
     if (!append) pruneSets();
     const k = addSet(name, items);
-    commitAll(true); return k;
+    commitAll(true, append ? items : null, append ? [k.id] : null); return k;
   }
-  function commitAll(refit = false) {
+  function commitAll(refit = false, subset = null, dirtySetIds = null) {
     pruneSets();
     const list = getSITES();
     list.forEach((s, idx) => { s.i = idx; });
-    projectSites();
-    markCoverage();
+    projectSites(subset || list);
+    markCoverage(subset || list);
     syncStat();
     buildOverlay();
     if (refit) miniFit();
     else drawMini();
     sitesChanged();
-    saveSites();
+    saveSites(dirtySetIds);
   }
 
   async function restoreSaved() {
@@ -149,9 +202,22 @@ export function createSitesTool(ctx) {
     if (!current() || initial.length) return false;
     showStorage('Checking saved sites…');
     try {
-      const saved = await kv.readSites('sites_v1');
+      const bundle = kv.readSitesBundle ? await kv.readSitesBundle() : { v1: await kv.readSites('sites_v1'), kmz: await kv.readSites('kmz'), chunks: new Map() };
       if (!current()) return false;
-      if (saved != null && !Array.isArray(saved.items)) throw Error('Invalid saved site list');
+      let saved = null, fromV2 = false;
+      if (bundle.v2 && Array.isArray(bundle.v2.sets)) {
+        const sets = Array.isArray(bundle.sets?.sets) ? bundle.sets.sets : bundle.v2.sets;
+        const items = [];
+        for (const k of sets) {
+          const part = bundle.chunks.get(k.id);
+          if (Array.isArray(part)) for (let i = 0; i < part.length; i++) items.push(part[i]);
+        }
+        saved = { name: bundle.sets?.name || bundle.v2.name, sets, items };
+        fromV2 = true;
+      } else if (bundle.v1 != null) {
+        if (!Array.isArray(bundle.v1.items)) throw Error('Invalid saved site list');
+        saved = { ...bundle.v1, sets: Array.isArray(bundle.sets?.sets) ? bundle.sets.sets : bundle.v1.sets };
+      }
       if (saved && Array.isArray(saved.items) && saved.items.length) {
         const list = saved.items.map((o, i) => ({
           i, name: o.name || '(unnamed)', id: o.id || '', desc: o.desc || '',
@@ -169,6 +235,10 @@ export function createSitesTool(ctx) {
           for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: k.by, dir: k.dir, file: k.file, last: true });
           if (rest.length) addSet(saved.name || 'Sites', rest, { color: '', last: true });
           setSelected(null);
+          const sameIds = fromV2 && SETS.length === saved.sets.length && SETS.every((s, idx) => s.id === saved.sets[idx]?.id);
+          storedMode = sameIds ? 'v2' : fromV2 ? '' : 'v1';
+          storedSetIds = new Set((saved.sets || []).map(k => k.id));
+          dirtyAll = !sameIds && fromV2;
           projectSites();
           markCoverage();
           syncStat();
@@ -182,7 +252,7 @@ export function createSitesTool(ctx) {
           return true;
         }
       }
-      const k = await kv.readSites('kmz');
+      const k = bundle.kmz;
       if (!current()) return false;
       if (k && k.text) {
         parseKml(k.text, k.name);
@@ -477,7 +547,7 @@ export function createSitesTool(ctx) {
       if (/\.xls$/i.test(file.name)) throw new Error('the old .xls format is not supported. In Excel, use Save As and pick .xlsx.');
       const excel = /\.xls[xm]$/i.test(file.name);
       if (excel || /\.(csv|tsv|txt)$/i.test(file.name)) {
-        const doc = await openTable(file, JSZip), { rows, others } = doc, link = opts.handle && { handle: opts.handle, doc, stamp: file.size + ':' + file.lastModified };
+        const doc = opts.doc || await openTable(file, JSZip), { rows, others } = doc, link = opts.handle && { handle: opts.handle, doc, stamp: file.size + ':' + file.lastModified };
         busy(null);
         if (rows.length < 2) { toast('The table needs a header row and at least 1 row of data.', 3500); return; }
         const parsed = detectColumns(rows);
@@ -498,7 +568,7 @@ export function createSitesTool(ctx) {
       }
 
       // KML / KMZ
-      const { text, big } = await readKml(await utf8Kml(file), JSZip).catch(e => { throw /central directory|zip file/i.test(e.message) ? new Error('this is not a KMZ file, or it is damaged.') : e; });
+      const { text, big } = opts.kml || await readKml(await utf8Kml(file), JSZip).catch(e => { throw /central directory|zip file/i.test(e.message) ? new Error('this is not a KMZ file, or it is damaged.') : e; });
       if (append && getSITES().length) {
         addLayer(parseKml(text, file.name, big, true), file.name, true);
       } else {
@@ -634,26 +704,28 @@ export function createSitesTool(ctx) {
     toast('Drag the pulsing target or click anywhere on the map to move this site', 2800);
   }
 
+  let edDrawT = 0;
+  const edRedraw = () => { clearTimeout(edDrawT); edDrawT = setTimeout(() => { renderSites(); buildOverlay(); drawMini(); }, 180); };
   ed.querySelector('#seName').addEventListener('input', e => {
     if (!cur) return;
     cur.name = e.target.value.trim() || '(unnamed)';
     ed.querySelector('#seTitle').textContent = cur.name;
-    renderSites(); buildOverlay(); drawMini(); saveSites();
+    edRedraw(); saveSoon(cur.set);
   });
   ed.querySelector('#seFold').addEventListener('input', e => {
     if (!cur) return;
     cur.folder = e.target.value.trim();
-    renderSites(); saveSites();
+    edRedraw(); saveSoon(cur.set);
   });
   ed.querySelector('#seDesc').addEventListener('input', e => {
     if (!cur) return;
     cur.desc = e.target.value;
-    saveSites();
+    saveSoon(cur.set);
   });
   ed.querySelector('#seCols').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !cur) return; b.blur();
     cur.color = b.dataset.c || '';
-    fillEditor(); renderSites(); buildOverlay(); drawMini(); saveSites();
+    fillEditor(); renderSites(); buildOverlay(); drawMini(); saveSoon(cur.set);
   });
   const applyLLInputs = () => {
     if (!cur || cur.kind !== 'point') return;
@@ -875,6 +947,7 @@ export function createSitesTool(ctx) {
   }
   // A layer got another name, colour, place or see-through: show it everywhere and save
   function changed() { syncStat(); renderSites(); buildOverlay(); drawMini(); saveSites(); }
+  function metaChanged(redraw = false) { syncStat(); if (redraw) { renderSites(); buildOverlay(); drawMini(); } saveMeta(); }
 
   // ---- Wire up Sites panel buttons ----
   if ($('addSiteBtn')) $('addSiteBtn').onclick = e => { e.currentTarget.blur(); startNewSite(); };
@@ -901,15 +974,18 @@ export function createSitesTool(ctx) {
     restoreSaved,
     saveSites,
     saveSoon,
+    saveMeta,
+    saveMetaSoon,
     syncStat,
     onMapClick,
     cancelModes: () => { stopPlace(); stopMove(); },
     consumeClick: () => performance.now() < ignoreClickUntil,
     replaceAll,
     changed,
+    metaChanged,
     pack, unpack, readSiteTable, placeIn,
-    renamed: () => { renderSites(); buildOverlay(); saveSoon(); },
-    moved: () => commitAll(false),
+    renamed: setId => { renderSites(); buildOverlay(); saveSoon(setId); },
+    moved: (setId = null) => commitAll(false, null, setId ? [setId] : null),
     toPlane: (lat, lon) => utm(lat, lon),
     get rev() { return revision; },
     get busy() { return placing || !!movingSite; },

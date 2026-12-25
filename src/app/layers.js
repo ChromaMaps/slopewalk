@@ -1,10 +1,10 @@
 import 'sw/controls-ui';   // keeps the start-up order: this file runs right after controls-ui.js
 import { $, PHONE, T, WORK_EPSG, kick, renderer, orbit, esc, toast, busy, tick } from 'sw/core';
-import { ll, map, drawMini } from 'sw/map';
+import { ll, map, sitesChangedOnMap } from 'sw/map';
 import { pick } from 'sw/view';
 import { contourGroup } from 'sw/terrain-mesh';
 import { CHG } from 'sw/change';
-import { SITES, goSite, siteHidden, siteColor, groupSites, SETS, SET_COLORS, putSet, freeName, hideSets, hideFolder, fadeSet, groupOf, groupBy } from 'sw/sites-3d';
+import { SITES, goSite, siteHidden, siteColor, groupSites, SETS, SET_COLORS, putSet, freeName, hideSets, hideFolder, fadeSet, recolorSet, groupOf, groupBy } from 'sw/sites-3d';
 import { LAYOUT } from 'sw/layout';
 import { PINS } from 'sw/pins';
 import { AB_INFRA, SITES_UI } from 'sw/controls-ui';
@@ -61,13 +61,25 @@ const LAYERS = (() => {
 
   // ---- rows ----
   const KIND = { point: '#3aa0e0', line: '#e8603c', area: '#4fd1c5', poly: '#4fd1c5' }, order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
-  const uids = new WeakMap(); let uidN = 0; const uid = s => uids.get(s) || (uids.set(s, ++uidN), uidN);
+  const uids = new WeakMap(), byUid = new Map(); let uidN = 0;
+  const uid = s => { let n = uids.get(s); if (!n) { n = ++uidN; uids.set(s, n); byUid.set(n, s); } return n; };
+  let gsRev = -1, gsLen = -1, gsRef = null, gsMap = new Map(), gsSym = new Map(), gsAll = new Set();
+  function siteCache() {
+    const rev = SITES_UI.rev, len = SITES.length;
+    if (rev === gsRev && len === gsLen && gsRef === SITES) return;
+    gsRev = rev; gsLen = len; gsRef = SITES; gsMap = groupSites(); gsSym = new Map(); gsAll = new Set(SITES);
+    for (const [sid, list] of gsMap) {
+      let pt = 0, ln = 0;
+      for (let i = 0; i < list.length; i++) { const k = list[i].kind; if (k === 'point') pt++; else if (k === 'line') ln++; }
+      gsSym.set(sid, pt * 2 >= list.length ? 'point' : ln * 2 >= list.length ? 'line' : 'area');
+    }
+  }
   function groups() {
     const R = LAYOUT.layers.rows(), by = id => R.find(r => r.id === id), ab = AB_INFRA.state, mine = [], out = [];
-    const bySet = groupSites();
+    siteCache();
+    const bySet = gsMap;
     const dirs = new Set(), put = (k, d) => {                   // one row for each file, its groups and sites below it
-      const list = bySet.get(k.id) || [], id = 'k:' + k.id; let pt = 0, ln = 0; for (const x of list) if (x.kind === 'point') pt++; else if (x.kind === 'line') ln++;
-      const sym = pt * 2 >= list.length ? 'point' : ln * 2 >= list.length ? 'line' : 'area';
+      const list = bySet.get(k.id) || [], id = 'k:' + k.id, sym = gsSym.get(k.id) || 'point';
       mine.push({ id, name: k.name, sub: list.length.toLocaleString(), sym, col: k.color || KIND[sym], eye: !k.hide, folds: true, kid: d, drag: true });
       if (!opened.has(id)) return; if (!k.by) return sites(list, d + 1, k.hide);
       const F = new Map(); for (const x of list) { const g = groupOf(x, k), m = F.get(g); if (m) m.push(x); else F.set(g, [x]); }
@@ -128,8 +140,14 @@ const LAYERS = (() => {
       }
     }
   }
-  function setEye(id, v) {
-    const now = groups().flatMap(g => g[1]).find(r => r.id === id)?.eye;
+  function eyeOf(id) {
+    if (id.startsWith('k:')) { const k = setOfRow(id); return k ? !k.hide : undefined; }
+    if (isDir(id)) { const L = setsIn(id); return L.length ? L.some(x => !x.hide) : undefined; }
+    if (fold(id)) { const [k, f] = parts(id), K = SETS.find(x => x.id === k); return K ? !K.off.has(f) : undefined; }
+    return groups().flatMap(g => g[1]).find(r => r.id === id)?.eye;
+  }
+  function setEye(id, v, knownNow) {
+    const now = knownNow !== undefined ? knownNow : eyeOf(id);
     if (now === undefined || now === v) return;
     if (id.startsWith('k:')) hideSets([id.slice(2)], !v);
     else if (isDir(id)) hideSets(setsIn(id).map(k => k.id), !v);
@@ -138,8 +156,8 @@ const LAYERS = (() => {
     else if (id.startsWith('h:')) PHOTOS.hideGroup(id.slice(2), !v);
     else if (id === 'pins') PINS.setVisible(v);
     else if (id === 'outside') { if (!v) lastBg = bg.value; change(bg, v ? lastBg : 'none'); }
-    else if (id === 'pipes') AB_INFRA.setPipes(v);
-    else if (id === 'water') AB_INFRA.setHydro(v);
+    else if (id === 'pipes') { AB_INFRA.setPipes(v); LAYOUT.layers.paint(); }
+    else if (id === 'water') { AB_INFRA.setHydro(v); LAYOUT.layers.paint(); }
     else if (id === 'change') {
       if (v && !T && !document.body.classList.contains('lidarMap')) return toast('Load an area first', 1600);
       change(base, v ? 'chg' : lastCol);
@@ -150,7 +168,7 @@ const LAYERS = (() => {
   function paint(force) {
     if (!open || naming || carry) return;
     if (base.value !== 'chg') lastCol = base.value;             // Change off goes back to the colour you had
-    const G = groups(), s = JSON.stringify([G, sel, q, [...opened]]);
+    const G = groups(), s = JSON.stringify([G, sel, q, [...opened], q.trim() ? SITES_UI.rev : 0, q.trim() ? PHOTOS.list.length : 0]);
     if (!G.some(g => g[1].some(r => r.id === sel))) sel = 'ground';
     if (force || s !== sig) {
       sig = s;
@@ -206,6 +224,7 @@ const LAYERS = (() => {
       (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
       (acts.length ? `<div class="lyActs">${acts.join('')}</div>` : '');
+    if (isL || sel === 'change' || sel === 'pipes' || sel === 'water') LAYOUT.layers.paint();
     if ((isL || sel === 'change') && LAYOUT.layers.change.textContent.trim()) box.appendChild(LAYOUT.layers.change);
     if (sel === 'pipes' || sel === 'water') { LAYOUT.layers.infra.dataset.for = sel; box.appendChild(LAYOUT.layers.infra); }
     if (pho) { const im = box.querySelector('.lyPh img'); PHOTOS.thumb(pho).then(u => { im.src = u; }, () => im.remove()); }
@@ -216,10 +235,10 @@ const LAYERS = (() => {
     if (e.target.id === 'lyCol') change(base, e.target.value);
     else if (e.target.id === 'lyBg') change(bg, e.target.value);
     else if (e.target.id === 'lyCont') change(cont, e.target.value);
-    else if (e.target.id === 'lyFade' && setOfRow(sel)) { drawMini(); SITES_UI.saveSites(); }
+    else if (e.target.id === 'lyFade' && setOfRow(sel)) { SITES_UI.saveMeta(); }
     else if (e.target.id === 'lyFade' && sel === 'change') { CHG.opacity = 1 - e.target.value / 100; if (base.value === 'chg') change(base, 'chg'); }
     else return;
-    e.target.blur(); selSig = ''; paint(true);
+    e.target.blur(); selSig = ''; paint();
   });
   box.addEventListener('input', e => {
     if (e.target.id !== 'lyFade') return;
@@ -246,12 +265,12 @@ const LAYERS = (() => {
       if (siteOf(id) && ATTR.open) ATTR.find(siteOf(id));
       else if (isSites(id) && ATTR.follow(...(fold(id) ? parts(id) : [id.slice(2), null]))) live = true;      // an open table shows the layer you pick
     }
-    else if (k.startsWith('e:')) { const r = groups().flatMap(g => g[1]).find(x => x.id === id); if (r) setEye(id, !r.eye); }
+    else if (k.startsWith('e:')) { const was = b.getAttribute('aria-pressed') === 'true'; setEye(id, !was, was); }
     else if (k.startsWith('s:')) { const x = SITES[+id]; if (siteHidden(x)) { setEye('k:' + x.set, true); hideFolder(x.set, groupOf(x), false); } goSite(x); }
     else if (k.startsWith('g:')) { const ks = (rows, v) => hideSets(rows.flatMap(r => r.id.startsWith('k:') ? [r.id.slice(2)] : isDir(r.id) ? setsIn(r.id).map(k => k.id) : []), v); const rows = groups().find(g => g[0] === id)[1].filter(r => r.eye !== undefined && !r.kid && r.id !== 'outside'), any = rows.some(r => r.eye); ks(rows, any); for (const r of rows) if (!r.id.startsWith('k:') && !isDir(r.id)) setEye(r.id, !any); }
-    paint(true);
+    paint();
   });
-  $('lyQ').oninput = e => { q = e.target.value; paint(true); };
+  $('lyQ').oninput = e => { q = e.target.value; paint(); };
 
   // ---- what can be done with a layer. The buttons under the list, the right-click menu and the keys all use these. ----
   const rowOf = id => groups().flatMap(g => g[1]).find(r => r.id === id), main = r => r.src && r.src.badge !== 'Compare' && r.src.badge !== 'Standby' && r.id !== 'cmp';
@@ -259,12 +278,18 @@ const LAYERS = (() => {
   const COLOR_NAMES = ['By type', 'Orange', 'Purple', 'Green', 'Yellow', 'Red', 'Cyan', 'Pink'];
   function setOfRow(id) { return id.startsWith('k:') ? SETS.find(k => k.id === id.slice(2)) : null; }
   function photoOf(id) { return id.startsWith('p:') ? PHOTOS.list.find(p => p.id === +id.slice(2)) : null; }
-  function siteOf(id) { return id.startsWith('x:') ? SITES.find(s => uids.get(s) === +id.slice(2)) : null; }
+  function siteOf(id) { if (!id.startsWith('x:')) return null; siteCache(); const s = byUid.get(+id.slice(2)); return s && gsAll.has(s) ? s : null; }
   const isDir = id => id.startsWith('d:'), setsIn = id => SETS.filter(k => k.dir === id.slice(2));
   function fold(id) { return id.startsWith('f:'); }
   function parts(id) { const i = id.indexOf('/'); return [id.slice(2, i), id.slice(i + 1)]; }
   const isSites = id => id.startsWith('k:') || fold(id), isPhotos = id => id === 'photos' || /^[yhp]:/.test(id);
-  const sitesOf = id => { if (siteOf(id)) return [siteOf(id)]; if (isDir(id)) { const in_ = new Set(setsIn(id).map(k => k.id)); return SITES.filter(s => in_.has(s.set)); } if (!fold(id)) return SITES.filter(s => s.set === id.slice(2)); const [k, f] = parts(id); return SITES.filter(s => s.set === k && groupOf(s) === f); };
+  const sitesOf = id => {
+    const one = siteOf(id); if (one) return [one];
+    siteCache();
+    if (isDir(id)) { const out = []; for (const k of setsIn(id)) { const l = gsMap.get(k.id); if (l) for (let i = 0; i < l.length; i++) out.push(l[i]); } return out; }
+    if (!fold(id)) return gsMap.get(id.slice(2)) || [];
+    const [k, f] = parts(id), l = gsMap.get(k) || []; return l.filter(s => groupOf(s) === f);
+  };
   const photosOf = id => PHOTOS.list.filter(p => id === 'photos' || id === 'y:' + p.year && PHOTOS.located(p) || id === 'h:' + p.grp || id === 'p:' + p.id);
   function able(r) {
     const id = r.id, s = r.src, ph = photoOf(id), at = isPhotos(id) && photosOf(id).some(PHOTOS.located), k = SETS.indexOf(setOfRow(id)), one = !!siteOf(id), dir = isDir(id);
@@ -275,7 +300,11 @@ const LAYERS = (() => {
   function run(id, a) {
     const ph = photoOf(id);
     if (a === 'zoom' && siteOf(id) && !document.body.classList.contains('bigmap')) goSite(siteOf(id));
-    else if (a === 'zoom' && (isSites(id) || isDir(id) || siteOf(id))) LAYOUT.layers.fit(sitesOf(id).flatMap(s => [ll(s.box[0], s.box[1]), ll(s.box[2], s.box[3])]));
+    else if (a === 'zoom' && (isSites(id) || isDir(id) || siteOf(id))) {
+      const L = sitesOf(id); let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < L.length; i++) { const b = L[i].box; if (!b) continue; if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3]; }
+      if (x0 <= x1) LAYOUT.layers.fit([ll(x0, y0), ll(x1, y1)]);
+    }
     else if (a === 'zoom' && isPhotos(id)) LAYOUT.layers.fit(photosOf(id).filter(PHOTOS.located).map(p => [p.lat, p.lon]));
     else if (a === 'table') openTable(id);
     else if (a === 'show') PHOTOS.open(PHOTOS.list.indexOf(ph));
@@ -285,22 +314,22 @@ const LAYERS = (() => {
     else if (a === 'rm') remove(id);
     else if (a === 'name') rename(id);
     else LAYOUT.layers.act(id, a);
-    setTimeout(() => paint(true), 0);
+    setTimeout(() => paint(), 0);
   }
   function openTable(id) { if (siteOf(id)) return ATTR.find(siteOf(id)); ATTR.show(...(fold(id) ? parts(id) : [id.slice(2), null])); }
-  function paintSet(k, c) { k.color = c; SITES_UI.changed(); selSig = ''; paint(true); }
+  function paintSet(k, c) { k.color = c; recolorSet(k.id); SITES_UI.metaChanged(false); selSig = ''; paint(); }
   // Layers in the same folder stay next to each other, so that the list and the order on the map agree
-  function tidy() { const done = new Set(), L = SETS.flatMap(k => !k.dir ? [k] : done.has(k.dir) ? [] : (done.add(k.dir), SETS.filter(x => x.dir === k.dir))); SETS.splice(0, SETS.length, ...L); SITES_UI.changed(); selSig = ''; paint(true); }
+  function tidy(reorder = true) { const done = new Set(), L = SETS.flatMap(k => !k.dir ? [k] : done.has(k.dir) ? [] : (done.add(k.dir), SETS.filter(x => x.dir === k.dir))); SETS.splice(0, SETS.length, ...L); if (reorder) sitesChangedOnMap(); SITES_UI.metaChanged(false); selSig = ''; paint(); }
   function moveSets(list, dir, next) {                         // into a folder ('' for none), before the layer next, or last
     for (const k of list) { SETS.splice(SETS.indexOf(k), 1); if (dir !== null) k.dir = dir; }
     let at = next ? SETS.indexOf(next) : -1; if (at < 0) { at = dir ? SETS.findLastIndex(k => k.dir === dir) + 1 : SETS.length; if (dir && !at) at = SETS.length; }
     SETS.splice(at, 0, ...list); if (dir) opened.add('d:' + dir); tidy();
   }
   function moveSet(id, to) { const k = SETS.find(x => x.id === id), other = SETS[to]; if (other && other.dir !== k.dir) k.dir = other.dir || ''; SETS.splice(SETS.indexOf(k), 1); SETS.splice(to, 0, k); tidy(); }
-  function newFolder(k) { let n = 'New folder', i = 2; while (SETS.some(x => x.dir === n)) n = `New folder ${i++}`; k.dir = n; opened.add('d:' + n); tidy(); sel = 'd:' + n; paint(true); rename(sel); }
-  function regroup(k, by) { groupBy(k, by); SITES_UI.changed(); if (by) opened.add('k:' + k.id); selSig = ''; paint(true); }
+  function newFolder(k) { let n = 'New folder', i = 2; while (SETS.some(x => x.dir === n)) n = `New folder ${i++}`; k.dir = n; opened.add('d:' + n); tidy(); sel = 'd:' + n; paint(); rename(sel); }
+  function regroup(k, by) { groupBy(k, by); SITES_UI.metaChanged(false); if (by) opened.add('k:' + k.id); selSig = ''; paint(); }
   function placeHere(p) {                                      // the middle of what you are looking at
-    const put = (lat, lon) => { PHOTOS.moveTo(p, lat, lon).then(() => paint(true)); reveal(p); };
+    const put = (lat, lon) => { PHOTOS.moveTo(p, lat, lon).then(() => paint()); reveal(p); };
     if (document.body.classList.contains('bigmap')) { const c = map.getCenter(); return put(c.lat, c.lng); }
     const h = T && (pick(null, null) || orbit.target); if (!h) return toast('Load an area or open the map first', 1800);
     put(...ll(h.x + T.cx, T.cy - h.z));
@@ -333,7 +362,7 @@ const LAYERS = (() => {
     undo = back; clearTimeout(undoT); undoEl.classList.toggle('hidden', !back);
     if (back) { undoEl.firstChild.textContent = 'Removed ' + what; undoT = setTimeout(() => offer(), 20000); }
   }
-  async function takeBack() { const u = undo; offer(); if (u) { await u(); toast('Put back', 1200); paint(true); } }
+  async function takeBack() { const u = undo; offer(); if (u) { await u(); toast('Put back', 1200); paint(); } }
   undoEl.lastChild.onclick = e => { e.currentTarget.blur(); takeBack(); };
   function dropSites(gone, what, id) { offer(what, takeOut(gone, id)); }
   function takeOut(gone, id = '') {                            // removes sites and returns the way back
@@ -356,7 +385,7 @@ else if (id.startsWith('ep_')) {
       const n = +id.slice(3), ep = EPOCHS.byId(n), at = EPOCHS.list.indexOf(ep), was = { primary: EPOCHS.primaryId, compare: EPOCHS.compareId, sign: CHG.sign, chg: base.value === 'chg' };
       await EPOCHS.remove(n); offer(r.name, () => EPOCHS.restore(ep, at, was));
     } else LAYOUT.layers.act(id, 'rm');
-    paint(true);
+    paint();
   }
   function rename(id) {
     const r = rowOf(id); if (!r || !able(r).name) return;
@@ -368,17 +397,17 @@ else if (id.startsWith('ep_')) {
       if (!naming) return; naming = ''; const v = inp.value.trim();
       if (keep && v && v !== r.name) {
         if (id.startsWith('ep_')) EPOCHS.rename(+id.slice(3), v);
-        else if (siteOf(id)) { siteOf(id).name = v; SITES_UI.renamed(); }
-        else if (isDir(id)) { for (const k of setsIn(id)) k.dir = v.slice(0, 80); opened.delete(id); opened.add('d:' + v.slice(0, 80)); sel = 'd:' + v.slice(0, 80); tidy(); }
-        else if (!fold(id)) { const k = setOfRow(id); k.name = freeName(v, k); SITES_UI.changed(); }
+        else if (siteOf(id)) { const s = siteOf(id); s.name = v; SITES_UI.renamed(s.set); }
+        else if (isDir(id)) { for (const k of setsIn(id)) k.dir = v.slice(0, 80); opened.delete(id); opened.add('d:' + v.slice(0, 80)); sel = 'd:' + v.slice(0, 80); tidy(false); }
+        else if (!fold(id)) { const k = setOfRow(id); k.name = freeName(v, k); SITES_UI.metaChanged(false); }
         else {
           const [k, f] = parts(id), K = SETS.find(x => x.id === k), off = K?.off, col = K?.by.slice(2);
           if (v === f) ;
           else if (SITES.some(s => s.set === k && groupOf(s) === v)) toast(`There is already a group called “${v}”`, 2400);
-          else { const mine = sitesOf(id); if (off.delete(f)) off.add(v); for (const s of mine) if (K.by === 'folder') s.folder = v; else (s.data ||= {})[col] = v; SITES_UI.changed(); if (opened.delete(id)) opened.add(`f:${k}/${v}`); sel = `f:${k}/${v}`; }
+          else { const mine = sitesOf(id); if (off.delete(f)) off.add(v); for (const s of mine) if (K.by === 'folder') s.folder = v; else (s.data ||= {})[col] = v; SITES_UI.renamed(k); SITES_UI.saveSites([k]); if (opened.delete(id)) opened.add(`f:${k}/${v}`); sel = `f:${k}/${v}`; }
         }
       }
-      LAYOUT.layers.paint(true); selSig = ''; paint(true);
+      LAYOUT.layers.paint(true); selSig = ''; paint(document.contains(inp));
     };
     inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); };
     inp.onkeyup = e => e.stopPropagation(); inp.onblur = () => end(true);
@@ -425,12 +454,12 @@ else if (id.startsWith('ep_')) {
     const up = e => {
       const did = carry; stop(); if (!did) return;
       const eat = x => { x.stopPropagation(); x.preventDefault(); }; addEventListener('click', eat, true); setTimeout(() => removeEventListener('click', eat, true), 0);      // the end of a drag is not a click
-      if (!ph) { land(); return paint(true); }
+      if (!ph) { land(); return paint(); }
       const t = document.elementFromPoint(e.clientX, e.clientY); let where = null;
       if (t?.closest('#map')) { const p = map.mouseEventToLatLng(e); where = [p.lat, p.lng]; }
       else if (t === renderer.domElement || t?.closest('#view')) { const h = pick(e.clientX, e.clientY); if (h) where = ll(h.x + T.cx, T.cy - h.z); else toast('Drop it on the ground', 1600); }
-      if (where) { sel = 'p:' + ph.id; PHOTOS.moveTo(ph, ...where).then(() => paint(true)); reveal(ph); toast(`Placed ${ph.name}`, 1600); }
-      paint(true);
+      if (where) { sel = 'p:' + ph.id; PHOTOS.moveTo(ph, ...where).then(() => paint()); reveal(ph); toast(`Placed ${ph.name}`, 1600); }
+      paint();
     };
     addEventListener('pointermove', move, true); addEventListener('pointerup', up, true); addEventListener('pointercancel', stop, true); addEventListener('keydown', esc_, true);
   });
@@ -450,7 +479,7 @@ else if (id.startsWith('ep_')) {
       if (it.sub) b.setAttribute('aria-haspopup', 'true');
       const enter = () => { if (it.sub) { popup(it.sub(), b.getBoundingClientRect(), false, level + 1); b.classList.add('open'); } else shut(level + 1); };
       b.onpointerenter = e => { if (e.pointerType === 'mouse') { m.querySelector('.open')?.classList.remove('open'); enter(); } };
-      b.onclick = () => { if (it.sub) { enter(); ctx[level + 1]?.querySelector('button:not(:disabled)')?.focus(); } else { shut(); it.go(); setTimeout(() => paint(true), 0); } };
+      b.onclick = () => { if (it.sub) { enter(); ctx[level + 1]?.querySelector('button:not(:disabled)')?.focus(); } else { shut(); it.go(); setTimeout(() => paint(), 0); } };
       m.appendChild(b);
     });
     document.body.appendChild(m); ctx[level] = m;
@@ -494,7 +523,7 @@ else if (id.startsWith('ep_')) {
     if (e.target.closest('input,select')) return;
     e.preventDefault();
     const id = e.target.closest('.lyRow')?.querySelector('[data-k^="n:"]')?.dataset.k.slice(2); if (!id) return shut();
-    sel = id; paint(true);
+    sel = id; paint();
     const b = el.querySelector(`[data-k="n:${CSS.escape(id)}"]`).getBoundingClientRect(), key = !e.clientX && !e.clientY || e.button !== 2;   // the menu key has no pointer
     popup(menuFor(id), key ? { left: b.left + 40, top: b.bottom } : { left: e.clientX, top: e.clientY });
   });

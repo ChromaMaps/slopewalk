@@ -1,5 +1,5 @@
 import 'sw/sites-3d';   // keeps the start-up order: this file runs right after sites-3d.js
-import { siteLayers } from '../site-geom.js?v=3';
+import { siteLayers, pointBatch, mercPoint } from '../site-geom.js?v=4';
 import { smoothMap } from '../map-smooth.js?v=1';
 import { prefetchPublicDem } from '../hrdem.js?v=3';
 import { CTRL, $, PHONE, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc, T, mode } from 'sw/core';
@@ -127,47 +127,102 @@ function flushSitesOnMap() { if (sitesStale) drawSitesOnMap(); }
 function mapPad() { const p = $('layers'); return [p && p.offsetWidth ? p.offsetLeft + p.offsetWidth + 14 : 24, 68]; }
 function mapPadEnd() { const p = $('attr'); return [24, p && p.offsetHeight ? p.offsetHeight + 24 : 24]; }                    // and at the bottom: the attribute table
 // The look of a site on the map. Selecting some only changes their look; drawing them all again takes long with a big list.
-const drawn = new Map();                                      // site → its map layers, with their geometry
+const drawn = new Map();                                      // non-point site → its map layers, with their geometry
+const drawnSet = new Map();                                   // setId → [[lyr, g, s], ...] for non-point shapes
+const pointBatches = new Map();                               // setId → single batched Canvas layer for all point sites in that set
+let ptBatchMaker = null;
+const pointFill = s => siteColor(s) || (s.covered === false ? '#7a8a94' : '#3aa0e0');
+function pointMerc(s) {
+  const ll0 = s.geoms?.[0]?.lonlat?.[0];
+  if (ll0) {
+    const lon = ll0[0], lat = ll0[1];
+    if (s._mLon === lon && s._mLat === lat) return [s._mx, s._my];
+    const [mx, my] = mercPoint(lon, lat);
+    s._mLon = lon; s._mLat = lat; s._mx = mx; s._my = my;
+    return [mx, my];
+  }
+  const [lat, lon] = ll(s.E, s.N);
+  return mercPoint(lon, lat);
+}
 function siteLook(s, g, k) {
   const sel = sitePicked(s), a = sel ? 1 : k?.fade ?? 1, own = siteColor(s);
   if (g.type === 'line') return { color: sel ? '#e0a43a' : own || '#e8603c', weight: sel ? 4 : 3, opacity: a };
   if (g.type !== 'point') return { color: sel ? '#e0a43a' : own || '#4fd1c5', weight: 2, opacity: a, fillOpacity: 0.12 * a };
   return { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, opacity: a, fillOpacity: a, fillColor: sel ? '#e0a43a' : own || (s.covered === false ? '#7a8a94' : '#3aa0e0') };
 }
+function styleSetOnMap(setId) {
+  if (!document.body.classList.contains('bigmap') || sitesStale) return sitesChangedOnMap();
+  const k = SETS.find(x => x.id === setId);
+  if (!k) return;
+  const a = k.fade ?? 1;
+  const batch = pointBatches.get(setId);
+  if (batch) {
+    batch.options.opacity = a; batch.options.fillOpacity = a;
+    batch.restyle(it => { it.fill = pointFill(it.s); it.picked = sitePicked(it.s); });
+  }
+  for (const [lyr, g, s] of drawnSet.get(setId) || []) lyr.setStyle(siteLook(s, g, k));
+}
 function lightOnMap(list) {
   if (!document.body.classList.contains('bigmap') || sitesStale) return sitesChangedOnMap();
-  const sets = new Map(SETS.map(k => [k.id, k]));
-  for (const s of list) for (const [lyr, g] of drawn.get(s) || []) { lyr.setStyle(siteLook(s, g, sets.get(s.set))); if (sitePicked(s)) lyr.bringToFront(); }
+  const sets = new Map(SETS.map(k => [k.id, k])), dirtyBatches = new Set();
+  for (const s of list) {
+    if (s.kind === 'point' && pointBatches.has(s.set)) dirtyBatches.add(s.set);
+    for (const [lyr, g] of drawn.get(s) || []) { lyr.setStyle(siteLook(s, g, sets.get(s.set))); if (sitePicked(s)) lyr.bringToFront(); }
+  }
+  for (const id of dirtyBatches) {
+    const b = pointBatches.get(id);
+    if (b) b.restyle(it => { it.picked = sitePicked(it.s); });
+  }
 }
 function drawSitesOnMap() {
   sitesStale = false;
-  siteLayer.clearLayers(); drawn.clear();
+  siteLayer.clearLayers(); drawn.clear(); drawnSet.clear(); pointBatches.clear();
+  ptBatchMaker ||= pointBatch(L);
   const bySet = groupSites();
-  for (const k of [...SETS].reverse()) for (const s of bySet.get(k.id) || []) {           // the top layer is drawn last
-    if (siteHidden(s)) continue;
-    const mine = []; drawn.set(s, mine);
-    const tipTxt = () => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : SHAPES.on ? 'Click to select' : 'Click to go'} · Right-click to edit</span>`;
-    for (const g of s.geoms) {
-      if (g.type === 'point') continue;
-      const lyr = siteShape(g, siteLook(s, g, k)); mine.push([lyr, g]);
-      lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
-        .on('click', ev => siteClick(ev, s))
-        .on('contextmenu', ev => siteMenu(ev, s));
-      siteLayer.addLayer(lyr);
+  const tipFor = (s, k) => esc(s.name) + (s.folder || SETS.length > 1 ? ` <span style="opacity:.65">· ${esc(s.folder || k.name)}</span>` : '') + `<br><span style="opacity:.6;font-size:10px">${AB_INFRA.identifyArmed ? 'Click for details' : SHAPES.on ? 'Click to select' : 'Click to go'} · Right-click to edit</span>`;
+  for (const k of [...SETS].reverse()) {           // the top layer is drawn last
+    const list = bySet.get(k.id);
+    if (!list || k.hide) continue;
+    const pts = [], setShapes = [];
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      if (siteHidden(s)) continue;
+      if (s.kind === 'point' && s.geoms.length === 1) {
+        const [mx, my] = pointMerc(s);
+        pts.push({ s, mx, my, fill: pointFill(s), picked: sitePicked(s) });
+        continue;
+      }
+      const mine = []; drawn.set(s, mine);
+      const tipTxt = () => tipFor(s, k);
+      for (const g of s.geoms) {
+        if (g.type === 'point') continue;
+        const lyr = siteShape(g, siteLook(s, g, k)); mine.push([lyr, g]); setShapes.push([lyr, g, s]);
+        lyr.bindTooltip(tipTxt, { className: 'sw', sticky: true })
+          .on('click', ev => siteClick(ev, s))
+          .on('contextmenu', ev => siteMenu(ev, s));
+        siteLayer.addLayer(lyr);
+      }
+      if (s.kind === 'point') {
+        const [mx, my] = pointMerc(s);
+        pts.push({ s, mx, my, fill: pointFill(s), picked: sitePicked(s) });
+      }
     }
-    if (s.kind === 'point') {
-      const m = L.circleMarker(ll(s.E, s.N), siteLook(s, s.geoms[0], k)); mine.push([m, s.geoms[0]]);
-      m.bindTooltip(tipTxt, { className: 'sw', direction: 'top', offset: [0, -6] })
-        .on('click', ev => siteClick(ev, s))
-        .on('contextmenu', ev => siteMenu(ev, s));
-      siteLayer.addLayer(m);
+    if (setShapes.length) drawnSet.set(k.id, setShapes);
+    if (pts.length) {
+      const a = k.fade ?? 1;
+      const batch = ptBatchMaker({ opacity: a, fillOpacity: a }, s => tipFor(s, k));
+      batch.setItems(pts);
+      batch.on('click', ev => { if (batch.hit) siteClick(ev, batch.hit.s); });
+      batch.on('contextmenu', ev => { if (batch.hit) siteMenu(ev, batch.hit.s); });
+      pointBatches.set(k.id, batch);
+      siteLayer.addLayer(batch);
     }
   }
 }
 
 // called whenever sites / loaded area / selection change
 function drawMini() {
-  drawSitesOnMap();
+  sitesChangedOnMap();
   areaLayer.clearLayers();
   if (T) {
     const lid = document.body.classList.contains('lidarMap');
@@ -184,7 +239,15 @@ function miniFit(instant = true) {
   map.invalidateSize(false);
   const b = L.latLngBounds([]);
   if (INDEX) { const x = INDEX.bounds; b.extend(ll(x.x0, x.y0)); b.extend(ll(x.x1, x.y1)); }
-  for (const s of SITES) { b.extend(ll(s.box[0], s.box[1])); b.extend(ll(s.box[2], s.box[3])); }
+  if (SITES.length) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < SITES.length; i++) {
+      const sb = SITES[i].box; if (!sb) continue;
+      if (sb[0] < x0) x0 = sb[0]; if (sb[1] < y0) y0 = sb[1];
+      if (sb[2] > x1) x1 = sb[2]; if (sb[3] > y1) y1 = sb[3];
+    }
+    if (x0 < Infinity) { b.extend(ll(x0, y0)); b.extend(ll(x1, y1)); }
+  }
   if (b.isValid()) map.fitBounds(b, { paddingTopLeft: mapPad(), paddingBottomRight: mapPadEnd(), animate: !instant });
 }
 function showLoadedOnMap() {
@@ -494,6 +557,6 @@ $('loadHere').onclick = () => {
 export function set_toggleBig(v) { return toggleBig = v; }
 
 export {
-  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, lightOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, toggleBig,
+  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, lightOnMap, styleSetOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, toggleBig,
   updateCamMarker, parseGo, flyToLL
 };

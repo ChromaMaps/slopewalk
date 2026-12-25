@@ -8,7 +8,7 @@ import { ATTR } from 'sw/attr';
 import { EPOCHS } from 'sw/tiles';
 import { PACK } from 'sw/package';
 import { MAKER } from 'sw/mapmaker';
-import { unpackGeom } from '../site-geom.js?v=3';
+import { unpackGeom } from '../site-geom.js?v=4';
 import { splitLine, splitArea, joinAreas, joinLines, cropShapes, size } from '../shape-ops.js';
 
 // ======================================================================
@@ -115,8 +115,16 @@ const SHAPES = (() => {
     for (const p of at) draft.addLayer(L.circleMarker(p, { radius: 4, color: '#1a1205', weight: 1.5, fillColor: '#ffd166', fillOpacity: 1, interactive: false }));
     paint();
   }
-  function trail() { const at = pts.map(([x, y]) => [y, x]), c = [cursor[1], cursor[0]], area = tool === 'area' || tool === 'crop'; next.setLatLngs(area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]); if (area) fill.setLatLngs([...at, c]); paint(); }
-  map.on('mousemove', e => { if (!tool || !pts.length) return; cursor = pair(e.latlng); trail(); });
+  let trailRaf = 0;
+  function trail() {
+    trailRaf = 0;
+    if (!tool || !pts.length || !cursor) return;
+    const at = pts.map(([x, y]) => [y, x]), c = [cursor[1], cursor[0]], area = tool === 'area' || tool === 'crop';
+    next.setLatLngs(area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]);
+    if (area) fill.setLatLngs([...at, c]);
+    const h = words(); if (h !== last) hint.textContent = last = h;
+  }
+  map.on('mousemove', e => { if (!tool || !pts.length) return; cursor = pair(e.latlng); if (!trailRaf) trailRaf = requestAnimationFrame(trail); });
   function finish() {
     const t = tool, p = pts; cursor = null;
     if (!t || !p.length) return;
@@ -167,9 +175,10 @@ const SHAPES = (() => {
   }
   function split(cut) {
     const p = picks(), out = new Map(); let n = 0;
+    const cutBox = boxOf(cut);
     return work(() => {
       for (const s of p.length ? p : SITES) {
-        if (siteHidden(s) || !far(s, cut)) continue;
+        if (siteHidden(s) || !far(s, cutBox)) continue;
         const rest = [], extra = [];
         for (const g of s.geoms) {
           const parts = g.type === 'line' ? splitLine(g.lonlat, cut).map(lonlat => ({ type: 'line', lonlat })) : g.type === 'point' ? [g] : splitArea(g, cut);
@@ -182,9 +191,17 @@ const SHAPES = (() => {
       swap(out); choose([...out.values()].flat()); toast(`Split ${out.size === 1 ? 'one shape' : out.size + ' shapes'} into ${n}`, 2200);
     });
   }
-  function far(s, line) {                                      // is any of the cut near the site?
-    const p = line.map(([x, y]) => SITES_UI.toPlane(y, x)), e = p.map(q => q[0]), n = p.map(q => q[1]), b = s.box, m = 50;
-    return !(Math.max(...e) < b[0] - m || Math.min(...e) > b[2] + m || Math.max(...n) < b[1] - m || Math.min(...n) > b[3] + m);
+  function boxOf(line) {
+    let e0 = Infinity, n0 = Infinity, e1 = -Infinity, n1 = -Infinity;
+    for (let i = 0; i < line.length; i++) {
+      const [e, n] = SITES_UI.toPlane(line[i][1], line[i][0]);
+      if (e < e0) e0 = e; if (e > e1) e1 = e; if (n < n0) n0 = n; if (n > n1) n1 = n;
+    }
+    return [e0, n0, e1, n1];
+  }
+  function far(s, cutBox) {                                    // is any of the cut near the site?
+    const b = s.box, m = 50;
+    return !!b && !(cutBox[2] < b[0] - m || cutBox[0] > b[2] + m || cutBox[3] < b[1] - m || cutBox[1] > b[3] + m);
   }
   function combine() {
     const p = picks(), all = p.flatMap(s => s.geoms), kinds = new Set(all.map(g => g.type));

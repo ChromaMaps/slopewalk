@@ -64,11 +64,13 @@ const BUSYCV = (() => {
   return { start() { if (!raf) { t0 = performance.now(); land.fill(0); raf = requestAnimationFrame(draw); } }, stop() { cancelAnimationFrame(raf); raf = 0; prog = null; },
            progress(p) { prog = p == null ? (prog != null ? prog : null) : Math.max(prog || 0, p); } };
 })();
-// slider fill (the steel part of the track) follows the value on every range input
-(() => { const f = el => { const lo = +el.min || 0, hi = +el.max || 100, pct = ((+el.value - lo) / (hi - lo || 1) * 100) + '%'; if (el._lastFill === pct) return; el._lastFill = pct; el.style.setProperty('--fill', pct); };
-  document.querySelectorAll('input[type=range]').forEach(f); addEventListener('input', e => { if (e.target.type === 'range') f(e.target); }, true);
-  new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.querySelectorAll) n.querySelectorAll('input[type=range]').forEach(f); }).observe(document.body, { childList: true, subtree: true });
-  setInterval(() => { if (!document.hidden) document.querySelectorAll('input[type=range]').forEach(f); }, 1000);   // values set from code (multiplayer, presets)
+// slider fill (the steel part of the track) follows the value on every range input without global MutationObserver/polling
+const syncRangeFill = el => { const lo = +el.min || 0, hi = +el.max || 100, pct = ((+el.value - lo) / (hi - lo || 1) * 100) + '%'; if (el._lastFill === pct) return; el._lastFill = pct; el.style.setProperty('--fill', pct); };
+const syncRangesIn = (root = document) => root.querySelectorAll('input[type=range]').forEach(syncRangeFill);
+(() => {
+  syncRangesIn();
+  addEventListener('input', e => { if (e.target.type === 'range') syncRangeFill(e.target); }, true);
+  addEventListener('change', e => { if (e.target.type === 'range') syncRangeFill(e.target); }, true);
 })();
 const LAYOUT = (() => {
   const body = document.body, h = (tag, attrs = {}, html = '') => { const e = document.createElement(tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.innerHTML = html; return e; };
@@ -229,7 +231,7 @@ const LAYOUT = (() => {
     }
     return rows;
   };
-  let lastLyrSig = '';
+  let lastListSig = '', lastCmpSig = '', lastAbSig = '';
   const paintLayers = (force = false) => {
     const chgHas = !!(CHG.files && CHG.files.length);
     const chgOn = $('colour').value === 'chg';
@@ -242,104 +244,113 @@ const LAYOUT = (() => {
       abSig = [s.pipes ? 1 : 0, s.hydro ? 1 : 0, s.fillWater ? 1 : 0, s.st, s.sub, s.co, s.pipeCount, s.hydroCount, s.busy ? 1 : 0, s.note, s.statuses.length, s.substances.length, s.operators.length, s.mbVisible, s.mbSource].join(',');
     } catch (e) {}
     const epSig = EPOCHS.list.map(e => `${e.id}:${e.label}:${e.entries.length}`).join(',');
-    const sig = [abSig, epSig, CHG.savedName || '', EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
-    if (!force && sig === lastLyrSig) return;
-    lastLyrSig = sig;
-    const rows = layerRows();
-    const listEl = lyrSec.querySelector('#layerList');
-    listEl.innerHTML = rows.map(r => {
-      const off = r.eye === false || r.muted;
-      return `<div class="lyrRow${off ? ' off' : ''}" data-lyr="${r.id}">` +
-        `<i class="lyrDot" style="background:${r.col}"></i>` +
-        `<div class="lyrInfo"><div class="lyrName" title="${esc(r.name)}">${esc(r.name)}${r.badge ? `<span class="lyrTag ${r.badgeCls}">${r.badge}</span>` : ''}</div><div class="lyrSub">${esc(r.sub)}</div></div>` +
-        `<div class="lyrActs">` +
-        (r.use ? `<button type="button" class="lyrAct" data-act="use" title="Set as Primary terrain" aria-label="Use ${esc(r.name)} as Primary">★</button>` : '') +
-        (r.eye !== undefined ? `<button type="button" class="lyrAct" data-act="eye" title="${r.eye ? 'Hide layer' : 'Show layer'}" aria-label="${r.eye ? 'Hide' : 'Show'} ${esc(r.name)}">${r.eye ? L_EYE : L_EYEOFF}</button>` : '') +
-        (r.zoom ? `<button type="button" class="lyrAct" data-act="zoom" title="Zoom to extent" aria-label="Zoom to ${esc(r.name)}">${L_ZOOM}</button>` : '') +
-        (r.rm ? `<button type="button" class="lyrAct rm" data-act="rm" title="Remove layer" aria-label="Remove ${esc(r.name)}">${L_RM}</button>` : '') +
-        `</div></div>`;
-    }).join('');
-    if (EPOCHS.list.length >= 2) {
-      const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
-      const newerId = CHG.sign > 0 ? pId : cId;
-      const baseId = CHG.sign > 0 ? cId : pId;
-      const optsHtml = selId => EPOCHS.list.map(e => `<option value="${e.id}"${e.id === selId ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
-      cmp.innerHTML = `<div class="chgStrip">` +
-        `<div class="chgHd"><span>Change Detection</span><span class="chgCnt">${EPOCHS.list.length} LiDAR sets</span></div>` +
-        `<div class="chgPick">` +
-        `<label><span>Newer</span><select id="chgNewer">${optsHtml(newerId)}</select></label>` +
-        `<label><span>Older</span><select id="chgBase">${optsHtml(baseId)}</select></label>` +
-        `</div>` +
-        `<div class="row">` +
-        `<button type="button" id="cmpToggle" class="${chgOn ? 'on' : ''}">${chgOn ? 'Change ON' : 'Show change'}</button>` +
-        `<button type="button" id="cmpSwap" title="Swap newer and baseline">⇄ Swap</button>` +
-        (PHONE ? `<button type="button" id="cmpAdd" title="Add another year of LiDAR">+ LiDAR</button>` : '') +
-        `</div></div>`;
-      const q = id => cmp.querySelector('#' + id);
-      const applySel = async () => {
-        const nId = +q('chgNewer').value, bId = +q('chgBase').value;
-        if (nId === bId) { toast('Pick two different LiDAR sets', 1600); paintLayers(true); return; }
-        await EPOCHS.setPair(nId, bId);
-        paintLayers(true);
-      };
-      q('chgNewer').onchange = applySel;
-      q('chgBase').onchange = applySel;
-      q('cmpToggle').onclick = e => {
-        e.currentTarget.blur();
-        if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
-        $('colour').value = $('colour').value === 'chg' ? 'hill' : 'chg';
-        $('colour').dispatchEvent(new Event('change'));
-        paintLayers(true);
-      };
-      q('cmpSwap').onclick = e => {
-        e.currentTarget.blur();
-        CHG.sign = -CHG.sign;
-        if (mesh) applyColour('chg');
-        else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
-        paintLayers(true);
-      };
-      if (PHONE) q('cmpAdd').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
-    } else if (chgHas) {
-      const pLabel = INDEX?.label || INDEX?.name || (T?.isPublic ? 'Public HRDEM' : 'Primary');
-      const cLabel = CHG.name || 'Comparison';
-      const newer = CHG.sign > 0 ? pLabel : cLabel;
-      const older = CHG.sign > 0 ? cLabel : pLabel;
-      cmp.innerHTML = `<div class="chgStrip">` +
-        `<div class="chgHd"><span>Change Detection</span><span class="chgPair" title="${esc(newer)} minus ${esc(older)}"><b>${esc(newer)}</b> − ${esc(older)}</span></div>` +
-        `<div class="row">` +
-        `<button type="button" id="cmpToggle" class="${chgOn ? 'on' : ''}">${chgOn ? 'Change ON' : 'Show change'}</button>` +
-        `<button type="button" id="cmpSwap" title="Swap newer and baseline">⇄ Swap</button>` +
-        `</div></div>`;
-      const q = id => cmp.querySelector('#' + id);
-      q('cmpToggle').onclick = e => {
-        e.currentTarget.blur();
-        if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
-        $('colour').value = $('colour').value === 'chg' ? 'hill' : 'chg';
-        $('colour').dispatchEvent(new Event('change'));
-        paintLayers(true);
-      };
-      q('cmpSwap').onclick = e => {
-        e.currentTarget.blur();
-        CHG.sign = -CHG.sign;
-        if (mesh) applyColour('chg');
-        else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
-        paintLayers(true);
-      };
-    } else {
-      cmp.innerHTML = !PHONE ? (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}” to see change</button></div>` : '') : `<div class="row"><button type="button" id="cmpFolder">+ 2nd LiDAR folder</button><button type="button" id="cmpFiles">Files</button></div>` +
-        (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}”</button></div>` : '') +
-        `<div class="stat">To see change, add a second LiDAR folder, or drop it anywhere.</div>`;
-      const q = id => cmp.querySelector('#' + id);
-      if (PHONE) q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
-      if (q('cmpAgain')) q('cmpAgain').onclick = e => { e.currentTarget.blur(); CHG.reopen(); };
-      if (PHONE) q('cmpFiles').onclick = e => { e.currentTarget.blur(); cmpGo('files'); };
+    if (PHONE) {
+      const listSig = [epSig, EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', INDEX?.tiles?.length || 0, T?.isPublic ? 1 : 0, T ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, SITES.length, sitesVisible ? 1 : 0, inN, inVis ? 1 : 0, phN, phVis ? 1 : 0].join('|');
+      if (force || listSig !== lastListSig) {
+        lastListSig = listSig;
+        const rows = layerRows();
+        const listEl = lyrSec.querySelector('#layerList');
+        listEl.innerHTML = rows.map(r => {
+          const off = r.eye === false || r.muted;
+          return `<div class="lyrRow${off ? ' off' : ''}" data-lyr="${r.id}">` +
+            `<i class="lyrDot" style="background:${r.col}"></i>` +
+            `<div class="lyrInfo"><div class="lyrName" title="${esc(r.name)}">${esc(r.name)}${r.badge ? `<span class="lyrTag ${r.badgeCls}">${r.badge}</span>` : ''}</div><div class="lyrSub">${esc(r.sub)}</div></div>` +
+            `<div class="lyrActs">` +
+            (r.use ? `<button type="button" class="lyrAct" data-act="use" title="Set as Primary terrain" aria-label="Use ${esc(r.name)} as Primary">★</button>` : '') +
+            (r.eye !== undefined ? `<button type="button" class="lyrAct" data-act="eye" title="${r.eye ? 'Hide layer' : 'Show layer'}" aria-label="${r.eye ? 'Hide' : 'Show'} ${esc(r.name)}">${r.eye ? L_EYE : L_EYEOFF}</button>` : '') +
+            (r.zoom ? `<button type="button" class="lyrAct" data-act="zoom" title="Zoom to extent" aria-label="Zoom to ${esc(r.name)}">${L_ZOOM}</button>` : '') +
+            (r.rm ? `<button type="button" class="lyrAct rm" data-act="rm" title="Remove layer" aria-label="Remove ${esc(r.name)}">${L_RM}</button>` : '') +
+            `</div></div>`;
+        }).join('');
+      }
+    }
+    const cmpSig = [epSig, CHG.savedName || '', EPOCHS.primaryId || '', EPOCHS.compareId || '', INDEX?.label || INDEX?.name || '', T?.isPublic ? 1 : 0, chgHas ? CHG.name : '', chgHas ? CHG.files.length : 0, CHG.sign, chgOn ? 1 : 0].join('|');
+    const cmpFocused = cmp.contains(document.activeElement) && document.activeElement.matches('select,input');
+    if ((force || cmpSig !== lastCmpSig) && !cmpFocused) {
+      lastCmpSig = cmpSig;
+      if (EPOCHS.list.length >= 2) {
+        const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
+        const newerId = CHG.sign > 0 ? pId : cId;
+        const baseId = CHG.sign > 0 ? cId : pId;
+        const optsHtml = selId => EPOCHS.list.map(e => `<option value="${e.id}"${e.id === selId ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
+        cmp.innerHTML = `<div class="chgStrip">` +
+          `<div class="chgHd"><span>Change Detection</span><span class="chgCnt">${EPOCHS.list.length} LiDAR sets</span></div>` +
+          `<div class="chgPick">` +
+          `<label><span>Newer</span><select id="chgNewer">${optsHtml(newerId)}</select></label>` +
+          `<label><span>Older</span><select id="chgBase">${optsHtml(baseId)}</select></label>` +
+          `</div>` +
+          `<div class="row">` +
+          `<button type="button" id="cmpToggle" class="${chgOn ? 'on' : ''}">${chgOn ? 'Change ON' : 'Show change'}</button>` +
+          `<button type="button" id="cmpSwap" title="Swap newer and baseline">⇄ Swap</button>` +
+          (PHONE ? `<button type="button" id="cmpAdd" title="Add another year of LiDAR">+ LiDAR</button>` : '') +
+          `</div></div>`;
+        const q = id => cmp.querySelector('#' + id);
+        const applySel = async () => {
+          const nId = +q('chgNewer').value, bId = +q('chgBase').value;
+          if (nId === bId) { toast('Pick two different LiDAR sets', 1600); paintLayers(true); return; }
+          await EPOCHS.setPair(nId, bId);
+          paintLayers(true);
+        };
+        q('chgNewer').onchange = applySel;
+        q('chgBase').onchange = applySel;
+        q('cmpToggle').onclick = e => {
+          e.currentTarget.blur();
+          if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
+          $('colour').value = $('colour').value === 'chg' ? 'hill' : 'chg';
+          $('colour').dispatchEvent(new Event('change'));
+          paintLayers(true);
+        };
+        q('cmpSwap').onclick = e => {
+          e.currentTarget.blur();
+          CHG.sign = -CHG.sign;
+          if (mesh) applyColour('chg');
+          else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+          paintLayers(true);
+        };
+        if (PHONE) q('cmpAdd').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
+      } else if (chgHas) {
+        const pLabel = INDEX?.label || INDEX?.name || (T?.isPublic ? 'Public HRDEM' : 'Primary');
+        const cLabel = CHG.name || 'Comparison';
+        const newer = CHG.sign > 0 ? pLabel : cLabel;
+        const older = CHG.sign > 0 ? cLabel : pLabel;
+        cmp.innerHTML = `<div class="chgStrip">` +
+          `<div class="chgHd"><span>Change Detection</span><span class="chgPair" title="${esc(newer)} minus ${esc(older)}"><b>${esc(newer)}</b> − ${esc(older)}</span></div>` +
+          `<div class="row">` +
+          `<button type="button" id="cmpToggle" class="${chgOn ? 'on' : ''}">${chgOn ? 'Change ON' : 'Show change'}</button>` +
+          `<button type="button" id="cmpSwap" title="Swap newer and baseline">⇄ Swap</button>` +
+          `</div></div>`;
+        const q = id => cmp.querySelector('#' + id);
+        q('cmpToggle').onclick = e => {
+          e.currentTarget.blur();
+          if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
+          $('colour').value = $('colour').value === 'chg' ? 'hill' : 'chg';
+          $('colour').dispatchEvent(new Event('change'));
+          paintLayers(true);
+        };
+        q('cmpSwap').onclick = e => {
+          e.currentTarget.blur();
+          CHG.sign = -CHG.sign;
+          if (mesh) applyColour('chg');
+          else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+          paintLayers(true);
+        };
+      } else {
+        cmp.innerHTML = !PHONE ? (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}” to see change</button></div>` : '') : `<div class="row"><button type="button" id="cmpFolder">+ 2nd LiDAR folder</button><button type="button" id="cmpFiles">Files</button></div>` +
+          (CHG.savedName ? `<div class="row"><button type="button" id="cmpAgain">Reopen “${esc(CHG.savedName)}”</button></div>` : '') +
+          `<div class="stat">To see change, add a second LiDAR folder, or drop it anywhere.</div>`;
+        const q = id => cmp.querySelector('#' + id);
+        if (PHONE) q('cmpFolder').onclick = e => { e.currentTarget.blur(); cmpGo('dir'); };
+        if (q('cmpAgain')) q('cmpAgain').onclick = e => { e.currentTarget.blur(); CHG.reopen(); };
+        if (PHONE) q('cmpFiles').onclick = e => { e.currentTarget.blur(); cmpGo('files'); };
+      }
     }
     // Alberta Public Infrastructure (AER Pipelines + AB Watercourses & Filled Channels)
     let abS = null;
     try { abS = AB_INFRA.state; } catch (e) {}
-    if (abS) {
-      const activeCo = document.activeElement?.id === 'abCo';
-      if (!activeCo) {
+    if (abS && (force || abSig !== lastAbSig)) {
+      const abFocused = document.activeElement?.id === 'abCo' || (abSec.contains(document.activeElement) && document.activeElement.matches('select'));
+      if (!abFocused) {
+        lastAbSig = abSig;
         const stOpts = '<option value="">All statuses</option>' + abS.statuses.map(v => `<option value="${esc(v)}"${abS.st.toLowerCase() === v.toLowerCase() ? ' selected' : ''}>${esc(v)}</option>`).join('');
         const subOpts = '<option value="">All substances</option>' + abS.substances.map(v => `<option value="${esc(v)}"${abS.sub === v ? ' selected' : ''}>${esc(v)}</option>`).join('');
         const opOpts = abS.operators.map(v => `<option value="${esc(v)}"></option>`).join('');
@@ -404,7 +415,9 @@ const LAYOUT = (() => {
         else if (INDEX) fitLatLngs([ll(INDEX.bounds.x0, INDEX.bounds.y0), ll(INDEX.bounds.x1, INDEX.bounds.y1)]);
         else if (T) fitLatLngs([ll(T.x0, T.y0), ll(T.x1, T.y1)]);
       } else if (id === 'sites' && SITES.length) {
-        fitLatLngs(SITES.flatMap(s => [ll(s.box[0], s.box[1]), ll(s.box[2], s.box[3])]));
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = 0; i < SITES.length; i++) { const b = SITES[i].box; if (!b) continue; if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3]; }
+        if (x0 <= x1) fitLatLngs([ll(x0, y0), ll(x1, y1)]);
       } else if (id === 'instr' && typeof INSTR !== 'undefined' && INSTR.stations.length) {
         fitLatLngs(INSTR.stations.map(o => [o.lat, o.lon]));
       } else if (id === 'photos' && typeof PHOTOS !== 'undefined' && PHOTOS.list.length) {
@@ -532,6 +545,7 @@ const LAYOUT = (() => {
     open = open === key ? null : key;
     if (!open) return;
     const { p, b } = panels[key]; p.classList.add('on'); b.classList.add('open');
+    syncRangesIn(p);
     if (!PHONE) { const r = b.getBoundingClientRect(), w = p.offsetWidth; p.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) + 'px'; }
   }
   const close = () => { if (open) show(open); };
@@ -663,8 +677,8 @@ const LAYOUT = (() => {
   document.body.appendChild(lidSunPop);
   function syncLidSun() {
     const az = lidSunPop.querySelector('#lsAz'), alt = lidSunPop.querySelector('#lsAlt'), m = lidSunPop.querySelector('#lsMulti');
-    if (az) { az.value = String(SUN.az); az.disabled = SUN.multi; }
-    if (alt) alt.value = String(SUN.alt);
+    if (az) { az.value = String(SUN.az); az.disabled = SUN.multi; syncRangeFill(az); }
+    if (alt) { alt.value = String(SUN.alt); syncRangeFill(alt); }
     const av = lidSunPop.querySelector('#lsAzV'); if (av) av.textContent = SUN.az + '°';
     const lv = lidSunPop.querySelector('#lsAltV'); if (lv) lv.textContent = SUN.alt + '°';
     if (m) m.classList.toggle('on', SUN.multi);
@@ -744,9 +758,9 @@ const LAYOUT = (() => {
     const col = $('colour').value, isChg = col === 'chg';
     for (const b of lidTools.querySelectorAll('.lseg button')) b.classList.toggle('on', b.dataset.c === col || (b.dataset.c === 'hill' && !['slope', 'chg'].includes(col)));
     lidTools.querySelector('#lidBlendW').classList.toggle('hidden', isChg);
-    const blIn = lidTools.querySelector('#lidBlend'); if (document.activeElement !== blIn && typeof LMAP !== 'undefined') blIn.value = String(LMAP.alpha ?? 1);
+    const blIn = lidTools.querySelector('#lidBlend'); if (document.activeElement !== blIn && typeof LMAP !== 'undefined') { blIn.value = String(LMAP.alpha ?? 1); syncRangeFill(blIn); }
     lidTools.querySelector('#lidOpW').classList.toggle('hidden', !isChg);
-    const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) opIn.value = String(CHG.opacity ?? 0.9);
+    const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) { opIn.value = String(CHG.opacity ?? 0.9); syncRangeFill(opIn); }
     const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.toggle('on', !lidSunPop.classList.contains('hidden'));
     const lb2 = mapNav.querySelector('#lidLbl'); if (lb2) { try { lb2.classList.toggle('on', PUB_LIDAR.labels); } catch (e) {} }
     const idb = mapNav.querySelector('#mapId'); if (idb) { try { idb.classList.toggle('on', AB_INFRA.identifyArmed); } catch (e) {} }
@@ -798,7 +812,9 @@ const LAYOUT = (() => {
   const mini = h('div', { id: 'mini', title: 'Open the map' }, '<canvas width="336" height="336"></canvas><span class="n">N</span>');
   document.body.appendChild(mini); mini.onclick = () => openMap();
   const cv = mini.querySelector('canvas'), cx = cv.getContext('2d'), nEl = mini.querySelector('.n');
-  let lastProbe = -Infinity;
+  let miniH = 168;
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(es => { const h2 = es[0]?.contentRect?.height; if (h2 > 0) miniH = h2; }).observe(mini);
+  let lastProbe = -Infinity, miniRev = -1, miniLen = -1, miniCX = NaN, miniCY = NaN, miniSites = [];
   let img = null, imgFor = null, last = 0, lastSig = ''; const extra = [];
   function bake() {                                     // hillshade of the loaded area, once per terrain
     const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), d = g.createImageData(S, S);
@@ -835,14 +851,30 @@ const LAYOUT = (() => {
       cx.strokeStyle = 'rgba(224,164,58,.85)'; cx.lineWidth = 2 / k; cx.strokeRect(T.x0 - E, -(T.y1 - N), T.x1 - T.x0, T.y1 - T.y0);
     }
     const dot = (e, n, r, fill, ring) => { cx.beginPath(); cx.arc(e - E, -(n - N), r / k, 0, 7); cx.fillStyle = fill; cx.fill(); if (ring) { cx.lineWidth = 1.5 / k; cx.strokeStyle = ring; cx.stroke(); } };
-    if (sitesVisible) for (const s of SITES) { if (!s.box || siteHidden(s)) continue; const e = (s.box[0] + s.box[2]) / 2, n = (s.box[1] + s.box[3]) / 2; if (Math.abs(e - E) < R_M() * 1.5 && Math.abs(n - N) < R_M() * 1.5) dot(e, n, 5, siteColor(s) || '#3aa0e0', '#fff'); }
+    if (sitesVisible && SITES.length) {
+      const rm = R_M(), reach = rm * 1.5;
+      if (SITES_UI.rev !== miniRev || SITES.length !== miniLen || !(Math.abs(E - miniCX) < 400 && Math.abs(N - miniCY) < 400)) {
+        miniRev = SITES_UI.rev; miniLen = SITES.length; miniCX = E; miniCY = N;
+        const pad = reach + 500; miniSites = [];
+        for (let i = 0; i < SITES.length; i++) {
+          const s = SITES[i]; if (!s.box || siteHidden(s)) continue;
+          const e = (s.box[0] + s.box[2]) / 2, n = (s.box[1] + s.box[3]) / 2;
+          if (Math.abs(e - E) < pad && Math.abs(n - N) < pad) miniSites.push(s);
+        }
+      }
+      for (let i = 0; i < miniSites.length; i++) {
+        const s = miniSites[i]; if (siteHidden(s)) continue;
+        const e = (s.box[0] + s.box[2]) / 2, n = (s.box[1] + s.box[3]) / 2;
+        if (Math.abs(e - E) < reach && Math.abs(n - N) < reach) dot(e, n, 5, siteColor(s) || '#3aa0e0', '#fff');
+      }
+    }
     try { for (const a of MP._avatars) if (a.vis) dot(a.x + T.cx, T.cy - a.z, 6, '#ffffff', '#0009'); } catch (e) {}
     for (const d of extra) for (const q of d()) dot(q[0], q[1], q[2], q[3], q[4]);
     cx.setTransform(1, 0, 0, 1, 0, 0);
     // you: an arrow pointing up (the map turns, you don't)
     cx.translate(W / 2, W / 2); cx.scale(1.7, 1.7); cx.beginPath(); cx.moveTo(0, -16); cx.lineTo(11, 12); cx.lineTo(0, 6); cx.lineTo(-11, 12); cx.closePath();
     cx.fillStyle = '#e0a43a'; cx.strokeStyle = '#fff'; cx.lineWidth = 3; cx.fill(); cx.stroke(); cx.setTransform(1, 0, 0, 1, 0, 0);
-    nEl.style.transformOrigin = `50% ${mini.clientHeight / 2 - 5}px`; nEl.style.transform = `translateX(-50%) rotate(${-hd}rad)`;
+    nEl.style.transformOrigin = `50% ${miniH / 2 - 5}px`; nEl.style.transform = `translateX(-50%) rotate(${-hd}rad)`;
   }
   return { layers: { rows: layerRows, act: layerAct, paint: paintLayers, fit: fitLatLngs, change: cmp, infra: abSec }, draw, head2d: v => head2d(v), show: k => show(k), close, dots: f => extra.push(f), openMap: k => openMap(k), sw: () => sw() };
 })();

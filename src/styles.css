@@ -273,7 +273,7 @@
   #bar{display:none!important}
   #top{position:fixed;z-index:25;top:calc(10px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));
        height:56px;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;border-radius:999px;
-       background:rgba(14,19,23,.42);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 30px -18px #000c}
+       background:rgba(14,19,23,.88);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 30px -18px #000c;contain:layout style}
   #top .brand{font-weight:500;letter-spacing:-.01em;font-size:15px;color:#fff;display:flex;align-items:center;gap:8px;margin-right:6px;white-space:nowrap}
   #top .brand span{color:inherit}
   #top .sp{flex:1}
@@ -294,7 +294,7 @@
   .seg button.on{color:#fff;font-weight:500;background:linear-gradient(180deg,#3a464e,#28323a 50%,#4a565e);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.4),0 0 0 1px rgba(10,14,18,.5)}
   body:not(.hasT) .seg{opacity:.45;pointer-events:none}
   .pnl{position:fixed;z-index:26;top:calc(74px + env(safe-area-inset-top));width:min(340px,calc(100vw - 20px));max-height:calc(100vh - 100px);overflow:auto;
-       padding:12px 14px;border-radius:20px;background:rgba(16,22,27,.86);backdrop-filter:blur(16px) saturate(1.3);-webkit-backdrop-filter:blur(16px) saturate(1.3);
+       padding:12px 14px;border-radius:20px;background:rgba(16,22,27,.94);
        border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 50px -24px #000;display:none}
   .pnl.on{display:block}
   .pnl h4{margin:2px 0 10px;font:600 11px system-ui,Segoe UI,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
@@ -319,7 +319,7 @@
   #mapOv #mapWrap,body.bigmap #mapWrap{position:absolute!important;inset:0!important;height:auto!important;border:0!important;border-radius:0!important;z-index:auto!important}
   #mapHead{position:absolute;z-index:600;left:14px;top:calc(68px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
   #mapHead > *{pointer-events:auto}
-  #mapHead .box{display:flex;gap:6px;align-items:center;padding:6px;border-radius:16px;background:rgba(16,22,27,.82);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.12)}
+  #mapHead .box{display:flex;gap:6px;align-items:center;padding:6px;border-radius:16px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12)}
   #mapHead #goRow{margin:0;width:min(420px,60vw)}
   #mapHead #goRes{position:absolute;top:52px;left:12px;width:min(420px,60vw);background:rgba(16,22,27,.92);border-radius:12px}
   #mapHead #goRes:empty{display:none}
@@ -334,13 +334,13 @@
   #mini .n{position:absolute;left:50%;top:5px;transform:translateX(-50%);font:700 10px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000}
   #legend{top:calc(262px + env(safe-area-inset-top))}
   /* tile info: collapsible */
-  #info{left:14px;bottom:14px;padding:6px 10px 8px;border-radius:14px;background:rgba(16,22,27,.84);backdrop-filter:blur(10px)}
+  #info{left:14px;bottom:14px;padding:6px 10px 8px;border-radius:14px;background:rgba(16,22,27,.92)}
   #infoHd{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--mute);font-size:11px;letter-spacing:.06em;text-transform:uppercase;user-select:none;padding:2px 0 4px}
   #infoHd b{margin-left:auto;font-size:13px;color:var(--ink);transition:transform .2s}
   #info.min{min-width:0;padding-bottom:4px}
   #info.min table{display:none}
   #info.min #infoHd b{transform:rotate(180deg)}
-  #read{border-radius:14px;background:rgba(16,22,27,.84);backdrop-filter:blur(10px)}
+  #read{border-radius:14px;background:rgba(16,22,27,.92);contain:layout style}
   body.bigmap #read{right:14px;bottom:28px;z-index:23}   /* map open: sits cleanly in the bottom-right above attribution */
   html:not(.phone) body.bigmap #fpanel{top:180px}   /* below the map's own buttons */
   body.bigmap #busy{z-index:35} body.bigmap #toast{z-index:36}
@@ -546,7 +546,7 @@
   #m2d .x{margin-left:4px}
   #m2d .mswitch button{border:0;border-radius:0;background:none;padding:4px 11px} #m2d .mswitch button.on,#mapHead .mswitch button.on{background:#4fd1c5;color:#0d1418;font-weight:600}
   #mapHead .mswitch{background:rgba(14,20,25,.85);align-self:center}
-  #mapNav{display:inline-flex;gap:4px;align-items:center;padding:3px 5px;border-radius:999px;background:rgba(16,22,27,.84);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.12);align-self:center}
+  #mapNav{display:inline-flex;gap:4px;align-items:center;padding:3px 5px;border-radius:999px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12);align-self:center}
   #mapNav .nbtn{display:inline-flex;align-items:center;gap:4px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);color:#e6ecef;border-radius:999px;padding:4px 9px;font:12px system-ui;cursor:pointer;white-space:nowrap}
   #mapNav .nbtn svg{width:13px;height:13px;flex:none}
   #mapNav .nbtn:hover:not(:disabled){background:rgba(255,255,255,.13)}
@@ -555,7 +555,7 @@
   /* make map */
   #mapHead #shapes:not(.on){display:none}
   /* georeferenced PDF: first a small window with the basics, then the box on the map, then the page beside its settings */
-  #maker{position:fixed;z-index:700;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 24px);display:flex;border-radius:20px;color:#e9eef1;font:13.5px/1.35 system-ui,Segoe UI,Roboto,sans-serif;background:rgba(16,22,27,.94);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.16);box-shadow:0 40px 90px -20px #000,0 0 0 100vmax rgba(6,10,14,.34)}
+  #maker{position:fixed;z-index:700;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 24px);display:flex;border-radius:20px;color:#e9eef1;font:13.5px/1.35 system-ui,Segoe UI,Roboto,sans-serif;background:rgba(16,22,27,.96);border:1px solid rgba(255,255,255,.16);box-shadow:0 40px 90px -20px #000,0 0 0 100vmax rgba(6,10,14,.34)}
   #maker.hidden{display:none} #maker form{flex:1;min-width:0;display:flex;flex-direction:column;padding:16px 18px 18px;gap:14px}
   #maker .hd{display:flex;justify-content:space-between;align-items:center;font-size:16px} #maker .hd button{width:32px;height:32px;padding:0;border:0;background:none;font-size:14px}
   #maker .mkBody{display:flex;gap:18px;min-height:0;flex:1} #maker .mkSet{flex:1;min-width:0;display:grid;grid-template-columns:84px minmax(0,1fr);gap:10px;align-items:center;align-content:start;overflow:auto;padding:3px;scrollbar-width:thin} #maker .mkSet>:is(label,span){color:#b9c5cc}
@@ -585,7 +585,7 @@
   #shapes .shHint{width:0;min-width:calc(100% - 12px);margin:1px 6px 2px;font-size:12.5px;line-height:1.35;color:#c4cfd6}
   .shDraw,.shDraw .leaflet-interactive{cursor:crosshair!important} .shDraw .leaflet-tooltip-pane{display:none}
   html:not(.phone) body.bigmap:has(#shapes.on) #fpanel{top:222px}
-  #lidTools{display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(16,22,27,.84);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.12);align-self:center}
+  #lidTools{display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12);align-self:center}
   body:not(.lidarMap) #lidTools{display:none!important}
   body.lidarMap #loadHere{display:none!important}
   #lidTools .lseg{display:inline-flex;border:1px solid rgba(255,255,255,.14);border-radius:999px;overflow:hidden}
@@ -601,7 +601,7 @@
   #lidTools .lop{display:inline-flex;align-items:center;gap:5px;padding:0 6px;font:11px system-ui;color:#cfd8dc}
   #lidTools .lop input[type=range]{width:66px;height:14px;accent-color:#ff9f6b;cursor:pointer}
   #lidTools #lidBlend{accent-color:#4fd1c5}
-  #lidSunPop{position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:38;width:236px;padding:10px 12px;border-radius:14px;background:rgba(14,20,25,.94);border:1px solid rgba(255,255,255,.16);color:#e6ecef;font:12px/1.35 system-ui;box-shadow:0 14px 32px rgba(0,0,0,.5);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+  #lidSunPop{position:fixed;top:58px;left:50%;transform:translateX(-50%);z-index:38;width:236px;padding:10px 12px;border-radius:14px;background:rgba(14,20,25,.95);border:1px solid rgba(255,255,255,.16);color:#e6ecef;font:12px/1.35 system-ui;box-shadow:0 14px 32px rgba(0,0,0,.5)}
   #lidSunPop.hidden,body:not(.bigmap) #lidSunPop,body:not(.lidarMap) #lidSunPop{display:none!important}
   #lidSunPop .shd{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;font-weight:600;font-size:12.5px}
   #lidSunPop .srow{display:flex;align-items:center;gap:7px;margin:5px 0;font-variant-numeric:tabular-nums}
@@ -616,7 +616,7 @@
   .swDot i{display:block;width:16px;height:16px;border-radius:50%;border:2px solid #4fd1c5;background:rgba(79,209,197,.22);box-shadow:0 0 0 2px rgba(10,16,20,.65),0 0 12px rgba(79,209,197,.55);position:relative;cursor:grab}
   .swDot i::after{content:'';position:absolute;left:50%;top:50%;width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:#fff}
   .swDot.chg i{border-color:#ff9f6b;background:rgba(255,159,107,.24);box-shadow:0 0 0 2px rgba(10,16,20,.65),0 0 12px rgba(255,159,107,.55)}
-  #mapAct{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:34;display:inline-flex;align-items:center;gap:6px;padding:5px 7px 5px 11px;border-radius:999px;background:rgba(14,20,25,.9);border:1px solid rgba(255,255,255,.15);color:#e6ecef;font:12px system-ui;box-shadow:0 10px 28px rgba(0,0,0,.45);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);white-space:nowrap}
+  #mapAct{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:34;display:inline-flex;align-items:center;gap:6px;padding:5px 7px 5px 11px;border-radius:999px;background:rgba(14,20,25,.94);border:1px solid rgba(255,255,255,.15);color:#e6ecef;font:12px system-ui;box-shadow:0 10px 28px rgba(0,0,0,.45);white-space:nowrap}
   #mapAct.hidden,body:not(.bigmap) #mapAct{display:none!important}
   #mapAct .maMeta{color:#9fb2bd;font:500 11.5px/1 system-ui;font-variant-numeric:tabular-nums;padding-right:2px}
   #mapAct .maPri{border:0;border-radius:999px;padding:5px 13px;background:#4fd1c5;color:#0b1318;font:600 12px system-ui;cursor:pointer}
@@ -1009,7 +1009,7 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   /* ===== Layers: the glass panel on the left (layers.js). Hidden until the Layers button is pressed ===== */
   #layers{--lyw:320px;position:fixed;z-index:24;left:calc(10px + env(safe-area-inset-left));top:calc(76px + env(safe-area-inset-top));bottom:calc(10px + env(safe-area-inset-bottom));width:var(--lyw);
     display:flex;flex-direction:column;border-radius:20px;overflow:hidden;color:#e9eef1;font:13.5px/1.35 system-ui,Segoe UI,Roboto,sans-serif;
-    background:rgba(14,19,23,.74);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 50px -24px #000c}
+    background:rgba(14,19,23,.93);border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 50px -24px #000c;contain:layout style paint}
   body.bigmap #layers{z-index:601}
   #layers.hidden,body.presenter #layers,body.mp-guest #layers{display:none}
   #layers .lyTop{display:flex;gap:8px;padding:12px 12px 10px}
@@ -1023,12 +1023,12 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   #lyMenu button[aria-pressed=true]{color:#4fd1c5} #lyMenu button:hover{background:rgba(255,255,255,.1)}
   #lyMenu p{margin:6px 12px 2px;font-size:12px;color:#aebbc3} #lyMenu hr{border:0;border-top:1px solid rgba(255,255,255,.12);margin:5px 8px} #lyMenu button:disabled{opacity:.45;cursor:default;background:none}
   #lyRe{padding:0 12px} #lyRe button{width:100%;margin-bottom:8px;border-radius:999px}
-  #lyList{flex:1;min-height:80px;overflow-y:auto;padding:0 8px 10px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent}
+  #lyList{flex:1;min-height:80px;overflow-y:auto;padding:0 8px 10px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.25) transparent;contain:layout style paint}
   .lyGrp{display:flex;align-items:center;padding:10px 4px 3px 8px}
   .lyGrp h3{flex:1;margin:0;font:600 12.5px system-ui,Segoe UI,Roboto,sans-serif;color:#b7c4cc}
   .lyGrp button{border:0;background:transparent;color:#b7c4cc;font:12.5px system-ui,Segoe UI,Roboto,sans-serif;padding:3px 7px;border-radius:8px;cursor:pointer;font-variant-numeric:tabular-nums}
   .lyGrp button:hover,.lyRow .lyEye:hover,.lyRow .lyFold:hover{background:rgba(255,255,255,.12);color:#fff}
-  .lyRow{display:flex;align-items:center;border-radius:12px}
+  .lyRow{display:flex;align-items:center;border-radius:12px;content-visibility:auto;contain-intrinsic-size:0 34px}
   .lyRow:hover{background:rgba(255,255,255,.07)}
   .lyRow.sel{background:linear-gradient(180deg,rgba(74,88,97,.85),rgba(44,55,63,.85) 55%,rgba(80,94,103,.85));box-shadow:inset 0 1.5px 0 rgba(255,255,255,.3),0 0 0 1px rgba(10,14,18,.4)}
   .lyRow.kid{margin-left:22px}
@@ -1063,7 +1063,7 @@ html.phone body.bigmap #top #tIdentify3,html.phone body.map2d #top #tIdentify3 {
   .lyPh{display:flex;align-items:center;gap:12px} .lyPh img{flex:none;width:84px;height:84px;border-radius:12px;background:rgba(255,255,255,.06)} .lyPh p{margin:0;font-size:12.5px;color:#c7d3da}
   .lyCtx button>i{flex:none;width:14px;height:14px;border-radius:50%}
   /* attribute table */
-  #attr{position:fixed;z-index:24;left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;border-radius:20px;overflow:hidden;color:#e9eef1;font:13px/1.35 system-ui,Segoe UI,Roboto,sans-serif;background:rgba(14,19,23,.84);backdrop-filter:blur(18px) saturate(1.3);-webkit-backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 50px -24px #000c}
+  #attr{position:fixed;z-index:24;left:calc(10px + env(safe-area-inset-left));right:calc(10px + env(safe-area-inset-right));bottom:calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;border-radius:20px;overflow:hidden;color:#e9eef1;font:13px/1.35 system-ui,Segoe UI,Roboto,sans-serif;background:rgba(14,19,23,.95);border:1px solid rgba(255,255,255,.14);box-shadow:0 24px 50px -24px #000c;contain:layout style paint}
   body.bigmap #attr{z-index:601} body.lyOpen:not(.presenter):not(.mp-guest) #attr{left:344px} #attr.hidden,body.presenter #attr,body.mp-guest #attr{display:none}
   .atSize{position:absolute;left:0;right:0;top:0;height:7px;cursor:ns-resize;z-index:3}
   .atTop{display:flex;align-items:center;gap:8px;padding:10px 12px 9px 16px;flex:none} .atTop b{font-size:14.5px;font-weight:600;color:#fff;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

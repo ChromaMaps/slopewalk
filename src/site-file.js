@@ -88,10 +88,10 @@ async function writeXlsx(doc, { cells, add = [], del = new Set(), heads = new Ma
   // Inside merged cells only the first one shows, so the others are left alone
   const joined = [...s.matchAll(/<(?:\w+:)?mergeCell\s[^>]*?ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)].map(m => [INDEX(m[1]), +m[2], INDEX(m[3]), +m[4]]), covered = (n, c) => joined.some(([a, b, x, y]) => n >= b && n <= y && c >= a && c <= x && (n !== b || c !== a));
   if (joined.length) for (const [n, m] of all) for (const c of [...m.keys()]) if (covered(n, c)) { kept.push([n, c]); m.delete(c); }
-  const known = new Map(doc.rows.map(r => [r.n, r])); let n = 0, prefix = '', style = new Map(), lastRow = '';
+  const known = doc.known || new Map(doc.rows.map(r => [r.n, r])), lastN = doc.lastN ?? doc.rows.at(-1)?.n; let n = 0, prefix = '', style = new Map(), lastRow = '';
   s = s.replace(/<((?:\w+:)?)row(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g, (src, p, a = '', body = '') => {
     n = +attr(a, 'r') || n + 1; prefix = p; const m = all.get(n), gone = del.has(n);
-    if (doc.rows.at(-1)?.n === n) lastRow = [a, body];
+    if (lastN === n) lastRow = [a, body];
     if (!m && !gone) return src;
     all.delete(n); const list = []; let i = -1;
     for (const [one, ca = '', inner = ''] of body.matchAll(/<(?:\w+:)?c(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
@@ -106,7 +106,7 @@ async function writeXlsx(doc, { cells, add = [], del = new Set(), heads = new Ma
   if (add.length) {
     if (lastRow) { let i = -1; for (const [, ca = ''] of lastRow[1].matchAll(/<(?:\w+:)?c(\s[^>]*?)?(?:\/>|>)/g)) { const ref = attr(ca, 'r'); i = ref ? INDEX(/^[A-Z]+/.exec(ref)[0]) : i + 1; if (attr(ca, 's')) style.set(i, ` s="${attr(ca, 's')}"`); } }
     let x = ''; const from = n; for (const m of add) { n++; rowsAt.push(n); x += `<${prefix}row r="${n}">${[...new Set([...m.keys(), ...style.keys()])].sort((a, b) => a - b).map(c => make(prefix, n, c, m.get(c), style.get(c))).join('')}</${prefix}row>`; }
-    s = s.replace(/<\/((?:\w+:)?)sheetData>/, end => x + end); await tables(zip, path, headRow, new Map(), doc.rows.at(-1)?.n === from ? [from, n] : null);
+    s = s.replace(/<\/((?:\w+:)?)sheetData>/, end => x + end); await tables(zip, path, headRow, new Map(), lastN === from ? [from, n] : null);
   }
   if (heads.size) await tables(zip, path, headRow, heads, null);
   zip.file(path, s.replace(/<(?:\w+:)?dimension\s[^>]*?(?:\/>|><\/(?:\w+:)?dimension>)/, ''));

@@ -2,7 +2,7 @@ import 'sw/change';   // keeps the start-up order: this file runs right after ch
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SiteLine } from '../site-geom.js?v=3';
+import { SiteLine } from '../site-geom.js?v=4';
 import { kmlDoc } from '../read-text.js?v=2';
 import { VECTOR, BESIDE, openZips } from '../vector-files.js?v=2';
 import { $, defineEPSG, WORK_EPSG, set_WORK_EPSG, set_toLL, toast, esc, overlay, kick, T, mode, vex } from 'sw/core';
@@ -13,7 +13,7 @@ import { frameOn } from 'sw/change';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { LAYOUT } from 'sw/layout';
-import { ll, utm, drawMini, miniFit, toggleBig, sitesChangedOnMap, lightOnMap } from 'sw/map';
+import { ll, utm, drawMini, miniFit, toggleBig, sitesChangedOnMap, lightOnMap, styleSetOnMap } from 'sw/map';
 import { setMode } from 'sw/view';
 import { apStop, apUI } from 'sw/heli';
 import { STREAM } from 'sw/autoload';
@@ -61,14 +61,27 @@ function groupBy(k, by) { if (k.by === by) return; k.by = by; if (k.off.size) { 
 const sitesRedrawn = () => { buildOverlay(); sitesChangedOnMap(); };
 function hideSets(ids, hide) { for (const id of ids) { const k = byId.get(id); if (k) k.hide = hide; } sitesRedrawn(); }
 function hideFolder(id, folder, hide) { byId.get(id)?.off[hide ? 'add' : 'delete'](folder); sitesRedrawn(); }
-// See-through of one layer in the 3D view, without drawing it again
+// See-through of one layer in 3D and on the 2D map, without drawing it again
 function fadeSet(id) {
   const a = byId.get(id)?.fade ?? 1;
   for (const o of overlay.children) if (o.userData.set === id) {
     if (o.isCSS2DObject) o.element.style.opacity = a < 1 ? a : '';
     else { const m = o.material; m.opacity = a; if (m.transparent !== a < 1) { m.transparent = a < 1; m.needsUpdate = true; } }
   }
+  styleSetOnMap(id);
   kick();
+}
+// Recolour one layer in place on 2D map and 3D pins/labels (rebuilds 3D only if lines/polys exist in loaded T)
+function recolorSet(id) {
+  styleSetOnMap(id);
+  if (!T) return;
+  let needRebuild = false;
+  for (const o of overlay.children) if (o.userData.set === id) {
+    if (o.isCSS2DObject) { const c = siteColor(o.userData.site); o.element.style.borderColor = c || ''; }
+    else if (o.isInstancedMesh && o.userData.pinSites) updatePinColors(o);
+    else if (o.isLineSegments) needRebuild = true;
+  }
+  if (needRebuild) buildOverlay(); else kick();
 }
 $('openKmz').onclick = () => $('kmzIn').click();
 $('kmzIn').onchange = async e => { const picked = [...e.target.files]; e.target.value = ''; const fs = await openZips(picked, JSZip, /\.(km[lz]|csv|tsv|xls[xm])$/i), vec = fs.filter(f => VECTOR.test(f.name) || BESIDE.test(f.name)), [first, ...rest] = fs.filter(f => !vec.includes(f)); if (vec.length) { await SITES_UI.loadVectors(vec); if (first) rest.unshift(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); return; } if (first) await loadKmz(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); };
@@ -165,10 +178,11 @@ function setWorkCRS(code, quiet) {
   projectSites();
   if (T && !quiet) toast(`Tiles use EPSG:${code} — reload an area to refresh the 3D view.`, 6000);
 }
-// KMZ lat/long → working CRS (re-run when the CRS changes)
-function projectSites() {
+// KMZ lat/long → working CRS (re-run when the CRS changes; pass a subset for incremental adds)
+function projectSites(subset = SITES) {
   const f = proj4('EPSG:4326', 'EPSG:' + WORK_EPSG);
-  for (const s of SITES) {
+  for (let idx = 0; idx < subset.length; idx++) {
+    const s = subset[idx];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const g of s.geoms) {
       if (g.flat) {
@@ -204,8 +218,11 @@ function lineCovered(pts) {
   }
   return false;
 }
-function markCoverage() {
-  for (const s of SITES) s.covered = INDEX ? (covered(s.E, s.N) || s.geoms.some(g => g.flat ? lineCovered(g.rough) : g.pts.some(p => covered(p[0], p[1])))) : null;
+function markCoverage(subset = SITES) {
+  for (let i = 0; i < subset.length; i++) {
+    const s = subset[i];
+    s.covered = INDEX ? (covered(s.E, s.N) || s.geoms.some(g => g.flat ? lineCovered(g.rough) : g.pts.some(p => covered(p[0], p[1])))) : null;
+  }
   renderSites();
 }
 
@@ -405,10 +422,15 @@ function buildOverlay() {
   }
   overlay.scale.y = vex;
 }
+let prevSel = null;
 function updateLabelSel() {
   lightSites();
   kick();
-  drawMini();
+  const ch = [];
+  if (prevSel && prevSel !== selected) ch.push(prevSel);
+  if (selected) ch.push(selected);
+  prevSel = selected;
+  if (ch.length) lightOnMap(ch);
 }
 function lightSites() {
   overlay.traverse(o => {
@@ -423,5 +445,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet
+  clearOverlay, geoBox, groundBox, buildOverlay, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet, recolorSet
 };

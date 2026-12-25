@@ -1,7 +1,7 @@
 // AER pipeline tiles: a PMTiles archive split into parts on GitHub Pages. Runs in pipe-worker.js, because unpacking
 // the archive's directory and tiles takes long enough to freeze the page.
 import { readRange } from './read-range.js';
-import { mercator, rankVertices } from './site-geom.js?v=3';
+import { mercator, rankVertices } from './site-geom.js?v=4';
 
 class ChunkedSource {
   constructor(key, parts) {

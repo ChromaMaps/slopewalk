@@ -27,7 +27,7 @@ const ATTR = (() => {
     <div class="atG" role="grid" tabindex="0" aria-label="Sites"><div class="atH" role="row"></div><div class="atR"></div></div>`;
   document.body.appendChild(el);
   const G = el.querySelector('.atG'), H = el.querySelector('.atH'), R = el.querySelector('.atR'), btn = k => el.querySelector(`[data-b="${k}"]`);
-  let open = false, id = '', folder = null, list = [], rows = [], cols = [], sort = null, q = '', rev = -1, editing = null, naming = '', anchor = 0, pickT = 0, last = [0, 0, 0];
+  let open = false, id = '', folder = null, list = [], rows = [], cols = [], sort = null, q = '', rev = -1, editing = null, naming = '', anchor = 0, pickT = 0, last = [-1, -1, 0];
   let act = [0, 0];                                            // the active cell: row and column in view
   const SEL = new Set(), stack = [], widths = new Map();
   let hay = new WeakMap();                                     // the text of a row, for the filter
@@ -77,11 +77,12 @@ const ATTR = (() => {
   }
   function settle(s) { const [lon, lat] = s.geoms[0].lonlat[0]; [s.E, s.N] = SITES_UI.toPlane(lat, lon); }      // the next cell of the same row needs the new position
   // 0: an attribute, 1: a name or folder, 2: a position
-  function store(kind) { if (kind < 2 && layer()?.by) groupLost(); if (kind === 2) SITES_UI.moved(); else if (kind === 1) { if (layer()?.off.size) SITES_UI.changed(); else SITES_UI.renamed(); } else SITES_UI.saveSoon(); rev = SITES_UI.rev; SYNC.hint(id); }
+  function store(kind) { if (kind < 2 && layer()?.by) groupLost(); if (kind === 2) SITES_UI.moved(id); else if (kind === 1) { if (layer()?.off.size) SITES_UI.changed(); else SITES_UI.renamed(id); } else SITES_UI.saveSoon(id); rev = SITES_UI.rev; SYNC.hint(id); }
   function groupLost() { const k = layer(), c = k.by.slice(2); if (k.by !== 'folder' && !SITES.some(s => s.set === id && s.data && c in s.data)) { groupBy(k, ''); folder = null; } }      // its column is gone
   function remember(back) { stack.push({ id, folder, back }); if (stack.length > 100) stack.shift(); }
   function undo() {
     const u = stack.pop(); if (!u) return;
+    last = [-1, -1, 0];
     const kind = u.back(); hay = new WeakMap(); if (kind !== undefined) store(kind);
     if (u.id !== id || u.folder !== folder) { id = u.id; folder = u.folder; q = $('atQ').value = ''; }
     build(true); toast('Undone', 1000);
@@ -112,14 +113,19 @@ const ATTR = (() => {
     if (cut) light();
     act = [Math.max(0, Math.min(act[0], rows.length - 1)), Math.min(act[1], cols.length - 1)];
     if (!keep) G.scrollTop = 0;
-    head(); draw();
+    last = [-1, -1, 0];
+    head(); draw(true);
   }
   const width = c => widths.get(id + c.k), wide = () => NUM + cols.reduce((n, c) => n + width(c), 0);
-  function head() {
+  function syncBar() {
     const k = layer(), n = rows.length, all = list.length, two = v => v.toLocaleString();
     el.querySelector('.atTop b').textContent = k ? k.name : 'Removed layer'; groupBar(k);
     el.querySelector('.atN').textContent = (n === all ? `${two(all)} row${all === 1 ? '' : 's'}` : `${two(n)} of ${two(all)} rows`) + (SEL.size ? ` · ${two(SEL.size)} selected` : '');
     btn('go').hidden = btn('del').hidden = !SEL.size; btn('undo').hidden = !stack.length; btn('row').hidden = btn('col').hidden = !k; btn('out').hidden = !n;
+  }
+  function head() {
+    const n = rows.length;
+    syncBar();
     H.style.width = R.style.width = wide() + 'px'; R.style.height = n * RH + 'px'; G.setAttribute('aria-rowcount', n + 1);
     H.innerHTML = `<div class="atC num" style="width:${NUM}px"></div>` + cols.map((c, i) => `<div class="atC" role="columnheader" data-c="${i}" style="width:${width(c)}px" aria-sort="${sort?.k === c.k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="${esc(c.t)}">` +
       (naming === c.k ? `<input id="atNew" value="${esc(c.t)}" aria-label="Column name" autocomplete="off">` : `<span>${esc(c.t)}</span>${sort?.k === c.k ? `<em>${sort.dir > 0 ? '▲' : '▼'}</em>` : ''}`) + '<i></i></div>').join('') +
@@ -130,9 +136,13 @@ const ATTR = (() => {
   let barSig = '';
   const title = by => by === 'folder' ? 'Folder' : by.slice(2);
   // What a layer can be grouped by: the folders of its file, and columns in which values come back
-  let asked = {};
+  const askedMap = new WeakMap();
   function choices(k) {
-    if (asked.k === k && asked.rev === SITES_UI.rev) return asked.out; asked = { k, rev: SITES_UI.rev, out: choicesOf(k) }; return asked.out;
+    const hit = askedMap.get(k);
+    if (hit && hit.rev === SITES_UI.rev && hit.len === SITES.length) return hit.out;
+    const out = choicesOf(k);
+    askedMap.set(k, { rev: SITES_UI.rev, len: SITES.length, out });
+    return out;
   }
   function choicesOf(k) {
     const all = SITES.filter(s => s.set === k.id), out = [], seen = new Map(), most = Math.max(2, all.length * .7);
@@ -149,19 +159,82 @@ const ATTR = (() => {
     B.hidden = !opts.length; I.hidden = !k?.by; if (opts.length) B.innerHTML = '<option value="">Not grouped</option>' + opts.map(o => `<option value="${esc(o)}"${o === k.by ? ' selected' : ''}>By ${esc(title(o))}</option>`).join('');
     if (k?.by) { const n = new Map(); for (const x of SITES) if (x.set === id) { const g = groupOf(x, k); n.set(g, (n.get(g) || 0) + 1); } I.innerHTML = '<option value="*">All groups</option>' + [...n].sort((a, b) => order.compare(a[0], b[0])).map(([g, c]) => `<option value="=${esc(g)}"${g === folder ? ' selected' : ''}>${esc(g || 'Blank')} (${c.toLocaleString()})</option>`).join(''); }
   }
-  let from = -1, to = -1;
-  function draw() {
-    if (editing) return;
-    from = Math.max(0, Math.floor(G.scrollTop / RH) - 4); to = Math.min(rows.length, Math.ceil((G.scrollTop + G.clientHeight) / RH) + 4);
-    let h = '';
-    for (let i = from; i < to; i++) {
-      const s = rows[i];
-      h += `<div class="atL${SEL.has(s) ? ' sel' : ''}${siteHidden(s) ? ' off' : ''}" role="row" aria-rowindex="${i + 2}" aria-selected="${SEL.has(s)}" data-r="${i}" style="top:${i * RH}px"><div class="atC num" style="width:${NUM}px" title="Double-click to go there">${i + 1}</div>` +
-        cols.map((c, j) => { const v = read(s, c); return `<div class="atC${locked(s, c) ? ' ro' : ''}${i === act[0] && j === act[1] ? ' act' : ''}" role="gridcell" data-c="${j}"${v.length > 24 ? ` title="${esc(v.slice(0, 700))}"` : ''} style="width:${width(c)}px">${esc(v.length > 200 ? v.slice(0, 200) : v)}</div>`; }).join('') + '</div>';
+  let from = -1, to = -1, poolCols = -1;
+  const poolMap = new Map();
+  function clearPool() { poolMap.clear(); poolCols = -1; from = to = -1; }
+  function makeRow() {
+    const row = document.createElement('div');
+    row.className = 'atL'; row.setAttribute('role', 'row');
+    const num = document.createElement('div');
+    num.className = 'atC num'; num.style.width = NUM + 'px'; num.title = 'Double-click to go there';
+    row.appendChild(num);
+    const cells = new Array(cols.length);
+    for (let j = 0; j < cols.length; j++) {
+      const cell = document.createElement('div');
+      cell.className = 'atC'; cell.setAttribute('role', 'gridcell'); cell.dataset.c = j;
+      cell.style.width = width(cols[j]) + 'px';
+      row.appendChild(cell); cells[j] = cell;
     }
-    R.innerHTML = h || `<p class="atNone">${list.length ? 'No row has that text.' : layer() ? 'No rows.' : 'This layer was removed.'}</p>`;
+    row._num = num; row._cells = cells;
+    return row;
   }
-  G.addEventListener('scroll', () => { if (Math.floor(G.scrollTop / RH) < from + 1 && from || Math.ceil((G.scrollTop + G.clientHeight) / RH) > to - 1 && to < rows.length) draw(); });
+  function patchRowState(node, i) {
+    const s = rows[i], sel = SEL.has(s), off = siteHidden(s);
+    node.classList.toggle('sel', sel); node.classList.toggle('off', off);
+    node.setAttribute('aria-selected', sel);
+    const isActRow = i === act[0], cells = node._cells;
+    for (let j = 0; j < cells.length; j++) cells[j].classList.toggle('act', isActRow && j === act[1]);
+  }
+  function fillRow(node, i) {
+    const s = rows[i];
+    node.dataset.r = i;
+    node.setAttribute('aria-rowindex', i + 2);
+    node.style.top = (i * RH) + 'px';
+    node._num.textContent = i + 1;
+    const sel = SEL.has(s), off = siteHidden(s), isActRow = i === act[0], cells = node._cells;
+    node.className = 'atL' + (sel ? ' sel' : '') + (off ? ' off' : '');
+    node.setAttribute('aria-selected', sel);
+    for (let j = 0; j < cols.length; j++) {
+      const c = cols[j], cell = cells[j], v = read(s, c);
+      cell.className = 'atC' + (locked(s, c) ? ' ro' : '') + (isActRow && j === act[1] ? ' act' : '');
+      cell.style.width = width(c) + 'px';
+      cell.textContent = v.length > 200 ? v.slice(0, 200) : v;
+      if (v.length > 24) cell.title = v.slice(0, 700); else if (cell.title) cell.removeAttribute('title');
+    }
+  }
+  function draw(full = false) {
+    if (editing) return;
+    if (!rows.length) {
+      clearPool();
+      R.innerHTML = `<p class="atNone">${list.length ? 'No row has that text.' : layer() ? 'No rows.' : 'This layer was removed.'}</p>`;
+      return;
+    }
+    const nFrom = Math.max(0, Math.floor(G.scrollTop / RH) - 4), nTo = Math.min(rows.length, Math.ceil((G.scrollTop + (G.clientHeight || 300)) / RH) + 4);
+    if (poolCols !== cols.length || !poolMap.size) {
+      R.textContent = ''; poolMap.clear(); poolCols = cols.length; full = true;
+    }
+    const free = [];
+    for (const [idx, node] of poolMap) {
+      if (idx < nFrom || idx >= nTo) { poolMap.delete(idx); free.push(node); }
+    }
+    let frag = null;
+    for (let i = nFrom; i < nTo; i++) {
+      let node = poolMap.get(i);
+      if (node) {
+        if (full) fillRow(node, i);
+        else patchRowState(node, i);
+      } else {
+        node = free.pop();
+        if (!node) { node = makeRow(); (frag ||= document.createDocumentFragment()).appendChild(node); }
+        poolMap.set(i, node);
+        fillRow(node, i);
+      }
+    }
+    if (frag) R.appendChild(frag);
+    for (let i = 0; i < free.length; i++) free[i].remove();
+    from = nFrom; to = nTo;
+  }
+  G.addEventListener('scroll', () => { if (Math.floor(G.scrollTop / RH) < from + 1 && from || Math.ceil((G.scrollTop + G.clientHeight) / RH) > to - 1 && to < rows.length) draw(false); });
 
   // ---- selecting: the same rows light up on the map and in 3D ----
   function light() { clearTimeout(pickT); pickT = setTimeout(() => pickSites(open ? [...SEL] : []), 40); }
@@ -175,7 +248,7 @@ const ATTR = (() => {
   function move(r, c, how) {
     act = [Math.max(0, Math.min(rows.length - 1, r)), Math.max(0, Math.min(cols.length - 1, c))];
     if (how !== false) select(act[0], how);
-    show1(); head(); draw();
+    show1(); syncBar(); draw(false);
   }
   function show1() {                                           // the active cell in view
     const y = act[0] * RH, h = G.clientHeight - RH; if (y < G.scrollTop) G.scrollTop = y; else if (y + RH > G.scrollTop + h) G.scrollTop = y + RH - h;
@@ -187,8 +260,9 @@ const ATTR = (() => {
   function edit(first) {
     const s = rows[act[0]], c = cols[act[1]]; if (!s || editing) return;
     if (locked(s, c)) return toast(c.pos ? 'Only points have one position' : 'This cell cannot be edited', 1800);
-    show1(); draw();
-    const cell = R.querySelector(`[data-r="${act[0]}"] [data-c="${act[1]}"]`); if (!cell) return;
+    last = [-1, -1, 0];
+    show1(); draw(false);
+    const cell = poolMap.get(act[0])?._cells[act[1]]; if (!cell) return;
     const old = read(s, c), long = !c.pos && (old.includes('\n') || old.length > 60);      // long text gets a box of its own, and keeps its lines
     const inp = document.createElement(long ? 'textarea' : 'input'); inp.className = 'atE' + (long ? ' big' : ''); inp.autocomplete = 'off'; inp.setAttribute('aria-label', c.t); inp.value = first ?? old;
     if (long) {
@@ -198,7 +272,7 @@ const ATTR = (() => {
     editing = { s, c, inp, was: first === undefined ? inp.value : null }; inp.focus(); if (first === undefined && !long) inp.select();
     inp.onblur = () => finish(true);
   }
-  function finish(keep) { if (!editing) return false; const { s, c, inp, was } = editing; editing = null; let ok = true; if (inp.classList.contains('big')) inp.remove(); if (keep && inp.value !== was && inp.value !== read(s, c)) ok = apply([{ s, c, v: inp.value }]) > 0; head(); draw(); return ok; }
+  function finish(keep) { if (!editing) return false; const { s, c, inp, was } = editing; editing = null; last = [-1, -1, 0]; let ok = true; if (inp.classList.contains('big')) inp.remove(); if (keep && inp.value !== was && inp.value !== read(s, c)) ok = apply([{ s, c, v: inp.value }]) > 0; syncBar(); draw(true); return ok; }
 
   // ---- columns ----
   function nameBox() {
@@ -232,7 +306,7 @@ const ATTR = (() => {
     if (!at) return toast('Load an area or open the map first', 2000);
     const s = { i: SITES.length, name: `Site ${list.length + 1}`, id: '', desc: '', data: Object.fromEntries(cols.filter(c => c.data).map(c => [c.data, ''])), folder: layer().by === 'folder' && folder || '', color: '', set: id, kind: 'point', geoms: [{ type: 'point', lonlat: [[at[1], at[0]]] }] };
     const by = k.by; if (folder && by.startsWith('d:')) s.data[by.slice(2)] = folder;
-    SITES.push(s); SITES_UI.moved(); remember(() => { LAYERS.takeOut([s]); });
+    SITES.push(s); SITES_UI.moved(id); remember(() => { LAYERS.takeOut([s]); });
     q = $('atQ').value = ''; build(true); const i = rows.indexOf(s); if (i >= 0) { move(i, 0); G.focus({ preventScroll: true }); }
     toast('Added in the middle of the view', 1800);
   }
@@ -242,7 +316,11 @@ const ATTR = (() => {
     toast(`Deleted ${gone.length} row${gone.length === 1 ? '' : 's'}`, 1600);
   }
   const chosen = () => SEL.size > 1 ? rows.filter(s => SEL.has(s)) : rows;
-  const fit = L => LAYOUT.layers.fit(L.flatMap(s => [ll(s.box[0], s.box[1]), ll(s.box[2], s.box[3])]));
+  const fit = L => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < L.length; i++) { const b = L[i].box; if (!b) continue; if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1]; if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3]; }
+    if (x0 <= x1) LAYOUT.layers.fit([ll(x0, y0), ll(x1, y1)]);
+  };
 
   // ---- mouse ----
   el.addEventListener('click', e => { if (!e.target.closest('.atTop')) return;
@@ -252,21 +330,27 @@ const ATTR = (() => {
     else if (k === 'col') { naming = '+'; head(); G.scrollLeft = 1e6; $('atNew')?.focus(); }
     else if (k === 'out') { const L = chosen(), some = L.length < list.length; LAYERS.exportMenu({ list: L, name: (layer()?.name || 'Sites') + (folder ? ' ' + folder : '') }, b.getBoundingClientRect(), some ? `${L.length.toLocaleString()} ${SEL.size > 1 ? 'selected' : 'filtered'} rows` : ''); }
   });
-  $('atBy').onchange = e => { const k = layer(), was = [...SEL]; if (!k) return; groupBy(k, e.target.value); folder = null; e.target.blur(); SITES_UI.changed(); build(); for (const s of was) SEL.add(s); light(); head(); draw(); };
+  $('atBy').onchange = e => { const k = layer(), was = [...SEL]; if (!k) return; groupBy(k, e.target.value); folder = null; e.target.blur(); SITES_UI.metaChanged(false); build(); for (const s of was) SEL.add(s); light(); syncBar(); draw(true); };
   $('atIn').onchange = e => { const v = e.target.value; e.target.blur(); show(id, v === '*' ? null : v.slice(1)); };
   $('atQ').oninput = e => { q = e.target.value; view(); };
   R.addEventListener('mousedown', e => { if (e.target.closest('.atE')) return; if (e.shiftKey || e.detail > 1) e.preventDefault(); });
   R.addEventListener('click', e => {
     if (e.target.closest('.atE')) return; if (editing) finish(true);
     const r = e.target.closest('.atL'); if (!r) return; const i = +r.dataset.r, c = e.target.closest('[data-c]'), j = c ? +c.dataset.c : -1;
-    const twice = last[0] === i && last[1] === j && e.timeStamp - last[2] < 450; last = [i, j, e.timeStamp];
+    const mod = e.shiftKey || e.ctrlKey || e.metaKey;
+    const twice = !mod && last[0] === i && last[1] === j && e.timeStamp - last[2] < 450;
+    last = mod || twice ? [-1, -1, 0] : [i, j, e.timeStamp];
     G.focus({ preventScroll: true });
-    if (twice) { if (j < 0) return void goSite(rows[i]); move(i, j); return edit(); }      // the cell under the mouse, not the one that Enter moved to
+    if (twice) {
+      if (j < 0) return void goSite(rows[i]);
+      if (act[0] !== i || act[1] !== j) move(i, j);
+      return edit();
+    }
     move(i, j < 0 ? act[1] : j, e.shiftKey ? 'to' : e.ctrlKey || e.metaKey ? 'add' : undefined);
   });
   R.addEventListener('contextmenu', e => {
     const r = e.target.closest('.atL'); if (!r || e.target.closest('.atE')) return; e.preventDefault(); finish(true);
-    const i = +r.dataset.r, c = e.target.closest('[data-c]'); if (!SEL.has(rows[i])) move(i, c ? +c.dataset.c : act[1]); else { act = [i, c ? +c.dataset.c : act[1]]; draw(); }
+    const i = +r.dataset.r, c = e.target.closest('[data-c]'); if (!SEL.has(rows[i])) move(i, c ? +c.dataset.c : act[1]); else { act = [i, c ? +c.dataset.c : act[1]]; draw(false); }
     const n = SEL.size, one = rows[i];
     LAYERS.menu([{ t: 'Edit', key: 'F2', off: locked(one, cols[act[1]]), go: () => edit() }, { t: 'Copy', key: 'Ctrl C', go: () => navigator.clipboard?.writeText(copyText()).catch(() => {}) }, { t: 'Go to', go: () => n > 1 ? fit([...SEL]) : goSite(one) }, { hr: 1 }, { t: n > 1 ? `Delete ${n} rows` : 'Delete row', key: 'Delete', red: 1, go: delRows }], { left: e.clientX, top: e.clientY });
   });
@@ -277,11 +361,27 @@ const ATTR = (() => {
       ...(c.data ? [{ hr: 1 }, { t: 'Rename', go: () => { naming = c.k; head(); } }, { t: 'Delete column', red: 1, go: () => { swap(c.data, ''); if (sort?.k === c.k) sort = null; build(true); toast(`Deleted “${c.data}”`, 1600); } }] : [])], { left: e.clientX, top: e.clientY });
   });
   const drag = (e, step, done) => { e.preventDefault(); const mv = x => step(x), up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); done?.(); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); };
-  H.addEventListener('pointerdown', e => { if (e.target.tagName !== 'I') return; const c = cols[+e.target.parentNode.dataset.c], x = e.clientX, w = width(c); drag(e, m => { widths.set(id + c.k, Math.max(48, Math.min(700, w + m.clientX - x))); head(); draw(); }); });
+  H.addEventListener('pointerdown', e => {
+    if (e.target.tagName !== 'I') return;
+    const hdr = e.target.parentNode, ci = +hdr.dataset.c, c = cols[ci], x = e.clientX, w = width(c);
+    let raf = 0, pending = w;
+    const flushW = () => {
+      raf = 0;
+      const nw = pending, px = nw + 'px';
+      H.style.width = R.style.width = wide() + 'px';
+      hdr.style.width = px;
+      for (const node of poolMap.values()) node._cells[ci].style.width = px;
+    };
+    drag(e, m => {
+      pending = Math.max(48, Math.min(700, w + m.clientX - x));
+      widths.set(id + c.k, pending);
+      if (!raf) raf = requestAnimationFrame(flushW);
+    }, () => { if (raf) { cancelAnimationFrame(raf); flushW(); } });
+  });
   let tall = 300; try { tall = +localStorage.getItem('sw.attrH') || 300; } catch (e) {}
   const size = () => { const h = Math.max(190, Math.min(innerHeight - 230, tall)); el.style.height = h + 'px'; document.body.style.setProperty('--at', open ? h + 10 + 'px' : '0px'); };
-  el.querySelector('.atSize').addEventListener('pointerdown', e => { const y = e.clientY, h = el.offsetHeight; drag(e, m => { tall = h + y - m.clientY; size(); draw(); }, () => { tall = el.offsetHeight; try { localStorage.setItem('sw.attrH', tall); } catch (e) {} }); });
-  addEventListener('resize', () => { if (open) { size(); draw(); } });
+  el.querySelector('.atSize').addEventListener('pointerdown', e => { const y = e.clientY, h = el.offsetHeight; drag(e, m => { tall = h + y - m.clientY; size(); draw(false); }, () => { tall = el.offsetHeight; try { localStorage.setItem('sw.attrH', tall); } catch (e) {} }); });
+  addEventListener('resize', () => { if (open) { size(); draw(false); } });
 
   // ---- keys: only while the table has the focus, and then nothing else hears them ----
   const copyText = () => SEL.size > 1 ? rows.filter(s => SEL.has(s)).map(s => cols.map(c => read(s, c).replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n') : rows[act[0]] ? read(rows[act[0]], cols[act[1]]) : '';
@@ -299,12 +399,12 @@ const ATTR = (() => {
     }
     if (e.target !== G) return;
     const [r, c] = act, ctrl = e.ctrlKey || e.metaKey, page = Math.max(1, Math.floor(G.clientHeight / RH) - 2), to = { ArrowUp: [r - 1, c], ArrowDown: [r + 1, c], ArrowLeft: [r, c - 1], ArrowRight: [r, c + 1], PageUp: [r - page, c], PageDown: [r + page, c], Home: ctrl ? [0, 0] : [r, 0], End: ctrl ? [rows.length - 1, c] : [r, cols.length - 1] }[e.key];
-    if (to) move(...to, e.shiftKey && to[0] !== r ? 'to' : to[0] === r ? false : undefined);
+    if (to) { last = [-1, -1, 0]; move(...to, e.shiftKey && to[0] !== r ? 'to' : to[0] === r ? false : undefined); }
     else if (e.key === 'Enter' || e.key === 'F2') edit();
     else if (e.key === 'Delete') { if (SEL.size) delRows(); }
     else if (ctrl && e.key.toLowerCase() === 'z') undo();
-    else if (ctrl && e.key.toLowerCase() === 'a') { for (const s of rows) SEL.add(s); light(); head(); draw(); }
-    else if (e.key === 'Escape') { if (!SEL.size) return; SEL.clear(); light(); head(); draw(); }
+    else if (ctrl && e.key.toLowerCase() === 'a') { for (const s of rows) SEL.add(s); light(); syncBar(); draw(false); }
+    else if (e.key === 'Escape') { if (!SEL.size) return; SEL.clear(); light(); syncBar(); draw(false); }
     else if (e.key.length === 1 && !ctrl && !e.altKey) { if (!locked(rows[r] || {}, cols[c])) edit(e.key); }
     else return;
     e.preventDefault();
@@ -316,14 +416,15 @@ const ATTR = (() => {
     const grid = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(l => l.split('\t')), [r, c] = act, cells = [];
     if (grid.length === 1 && grid[0].length === 1 && SEL.size > 1) for (const s of rows) { if (SEL.has(s)) cells.push({ s, c: cols[c], v: grid[0][0] }); }
     else grid.forEach((l, i) => l.forEach((v, j) => { const s = rows[r + i], k = cols[c + j]; if (s && k) cells.push({ s, c: k, v }); }));
-    const n = apply(cells); if (n) toast(`Pasted ${n} cell${n === 1 ? '' : 's'}`, 1400); head(); draw();
+    const n = apply(cells); if (n) toast(`Pasted ${n} cell${n === 1 ? '' : 's'}`, 1400); syncBar(); draw(true);
   });
 
   // ---- open and close ----
   function toggle(v) {
     if (!v) { finish(true); naming = ''; }
+    last = [-1, -1, 0];
     open = v; el.classList.toggle('hidden', !v); document.body.classList.toggle('atOpen', v); size();
-    if (!v) { SEL.clear(); light(); list = rows = []; R.innerHTML = ''; }
+    if (!v) { SEL.clear(); light(); list = rows = []; clearPool(); R.innerHTML = ''; }
   }
   function show(k, f = null) {                                 // a layer, or one folder of it
     finish(true); const same = open && k === id && f === folder; id = k; folder = f;
