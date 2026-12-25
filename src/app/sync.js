@@ -63,7 +63,7 @@ const SYNC = (() => {
       if (check.base.size < base.size - gone + rows.length - 1) throw new Error('the new file did not read back the same, so nothing was written');
       if (stampOf(await l.handle.getFile()) !== l.stamp) { l.again = true; return; }      // saved by someone else in the meantime: merge first
       l.first ||= { blob: new Blob([doc.bytes || await (await l.handle.getFile()).arrayBuffer()]) };
-      const w = await l.handle.createWritable(); try { await w.write(blob); await w.close(); } catch (e) { await w.abort?.().catch(() => {}); throw e; }
+      let w; try { w = await l.handle.createWritable(); await w.write(blob); await w.close(); } catch (e) { await w?.abort?.().catch(() => {}); if (!/NotAllowed|Quota|NotFound|Security/.test(e.name)) l.shut = true; throw e; }
       l.stamp = stampOf(await l.handle.getFile()); l.now = check; l.pick = again(l.pick, ch, parsed);
       // Rows that went: their sites start as new ones if Undo brings them back. In a CSV the rows below move up.
       if (gone) { const del = [...ch.edits.del].sort((a, b) => a - b); for (const n of del) { const s = l.objs?.get(n); if (s && !list.includes(s)) delete s.row; } if (doc.kind === 'csv') for (const s of list) if (s.row) s.row -= del.filter(n => n < s.row).length; }
@@ -73,10 +73,10 @@ const SYNC = (() => {
       for (const s of list) { const b = check.base.get(s.row), p = s.geoms[0]?.lonlat?.[0], q = b?.geoms[0].lonlat[0]; if (q && p && (p[0] !== q[0] || p[1] !== q[1]) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5) s.geoms[0].lonlat[0] = [...q]; }
       l.objs = rowsOf(k); l.pending = false; if (moved) SITES_UI.renamed(); else SITES_UI.saveSoon(); l.rev = SITES_UI.rev; keep();
       tell(l, `Synced with ${name(l)}`, 'ok');
-      if (kept.length) toast(kept.length === 1 ? 'That cell is a formula in Excel, so it was put back' : `${kept.length} cells are formulas in Excel, so they were put back`, 3500);
+      if (kept.length) toast(kept.length === 1 ? 'That cell is a formula or merged in Excel, so it was put back' : `${kept.length} cells are formulas or merged in Excel, so they were put back`, 3500);
       if (ch.lost && !l.told) { l.told = true; toast('Lines and polygons stay in SlopeWalk: a table file holds only points', 3500); }
     } catch (e) {
-      const open = e.name === 'NoModificationAllowedError' || e.name === 'InvalidStateError'; l.late = Date.now() + (open ? 4000 : 15000);
+      const open = l.shut; l.shut = false; l.late = Date.now() + (open ? 4000 : 15000);
       if (e.name === 'NotAllowedError') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); }
       else { if (!open) console.warn('site file', e); tell(l, open ? `Close ${name(l)} in Excel to save` : e.name === 'NotFoundError' ? `${name(l)} was moved or deleted` : `Not synced: ${e.message}`, 'bad'); }
     } finally { l.busy = false; }
@@ -119,7 +119,8 @@ const SYNC = (() => {
   let look = 0;
   setInterval(() => {
     if (document.hidden) return; const peek = ++look % 4 === 0;      // edits here: after a second. The file: every three seconds
-    for (const [k, l] of L) if (l.on && !l.wait && !l.ask && !l.busy && SETS.includes(k) && Date.now() > (l.late || 0) && (peek || l.rev !== SITES_UI.rev)) { if (l.rev !== SITES_UI.rev && l.seen !== SITES_UI.rev) { l.seen = SITES_UI.rev; continue; } l.rev = SITES_UI.rev; step(k, l); }
+    for (const [k, l] of L) if (l.on && !l.wait && !l.ask && !l.busy && SETS.includes(k) && Date.now() > (l.late || 0) && (peek || l.rev !== SITES_UI.rev)) { if (l.rev !== SITES_UI.rev) { if (l.seen !== SITES_UI.rev) { l.seen = SITES_UI.rev; l.since = Date.now(); continue; } if (l.now?.base.size > 5000 && Date.now() - l.since < 6000) continue; }      // a long list waits until the typing stops
+      l.rev = SITES_UI.rev; step(k, l); }
   }, 750);
   return { link, restore, state, press, hint };
 })();

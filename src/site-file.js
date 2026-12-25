@@ -85,6 +85,9 @@ async function writeXlsx(doc, { cells, add = [], del = new Set(), heads = new Ma
     return `${a} t="inlineStr"><${p}is><${p}t xml:space="preserve">${xml(v)}</${p}t></${p}is></${p}c>`;
   };
   const all = new Map([...cells].map(([n, m]) => [n, new Map(m)])); if (heads.size) all.set(headRow, new Map([...(all.get(headRow) || []), ...heads]));
+  // Inside merged cells only the first one shows, so the others are left alone
+  const joined = [...s.matchAll(/<(?:\w+:)?mergeCell\s[^>]*?ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)].map(m => [INDEX(m[1]), +m[2], INDEX(m[3]), +m[4]]), covered = (n, c) => joined.some(([a, b, x, y]) => n >= b && n <= y && c >= a && c <= x && (n !== b || c !== a));
+  if (joined.length) for (const [n, m] of all) for (const c of [...m.keys()]) if (covered(n, c)) { kept.push([n, c]); m.delete(c); }
   const known = new Map(doc.rows.map(r => [r.n, r])); let n = 0, prefix = '', style = new Map(), lastRow = '';
   s = s.replace(/<((?:\w+:)?)row(\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g, (src, p, a = '', body = '') => {
     n = +attr(a, 'r') || n + 1; prefix = p; const m = all.get(n), gone = del.has(n);
@@ -109,7 +112,7 @@ async function writeXlsx(doc, { cells, add = [], del = new Set(), heads = new Ma
   zip.file(path, s.replace(/<(?:\w+:)?dimension\s[^>]*?(?:\/>|><\/(?:\w+:)?dimension>)/, ''));
   // Formulas that use the changed cells are worked out again when Excel opens the file
   const bp = 'xl/workbook.xml', b = await zip.file(bp).async('string'); if (zip.file('xl/calcChain.xml') || /<(?:\w+:)?f[\s>]/.test(s)) zip.file(bp, /<(?:\w+:)?calcPr\b/.test(b) ? b.replace(/<((?:\w+:)?)calcPr\b([^>]*?)(\/?)>/, (_, p, a, e) => `<${p}calcPr${a.replace(/\sfullCalcOnLoad="[^"]*"/, '')} fullCalcOnLoad="1"${e}>`) : b.replace(/<\/((?:\w+:)?)definedNames>|<\/((?:\w+:)?)sheets>(?![\s\S]*<\/(?:\w+:)?definedNames>)/, (e, p, q) => `${e}<${p || q || ''}calcPr fullCalcOnLoad="1"/>`));
-  return { blob: await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), rows: rowsAt, kept };
+  return { blob: await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: doc.bytes.byteLength > 3e6 ? 2 : 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), rows: rowsAt, kept };
 }
 const headLook = body => { const s = [...body.matchAll(/<(?:\w+:)?c(\s[^>]*?)?(?:\/>|>)/g)].map(m => attr(m[1], 's')).filter(Boolean).at(-1); return s ? ` s="${s}"` : ''; };
 // A range made with "Format as Table" keeps a list of its column names, and its size. Excel calls the file damaged when they differ from the cells.
@@ -150,7 +153,7 @@ export function changesFor(sites, base, parsed, cfg, place, skip = new Set()) {
   for (const [n, s] of here) {
     const b = base.get(n);
     for (const [f, c] of Object.entries(core)) if (c >= 0 && get(s, f) !== get(b, f)) { set(n, c, get(s, f)); sent.push([s, f, get(s, f)]); }
-    for (const [k, c] of names) { const v = get(s, 'd:' + k); if (v !== get(b, 'd:' + (old.get(k) ?? k))) { set(n, c, v); sent.push([s, 'd:' + k, v]); } }
+    for (const [k, c] of names) { if (s.data?.[k] === b.data?.[old.get(k) ?? k]) continue; const v = get(s, 'd:' + k); if (v !== get(b, 'd:' + (old.get(k) ?? k))) { set(n, c, v); sent.push([s, 'd:' + k, v]); } }
     if (!same(spot(s), spot(b))) for (const [c, v] of place(s, b.raw)) set(n, c, v);
   }
   for (const s of extra) { const m = new Map(place(s, null)); for (const [f, c] of Object.entries(core)) if (c >= 0 && get(s, f)) m.set(c, get(s, f)); for (const [k, c] of names) { const v = get(s, 'd:' + k); if (v) m.set(c, v); } add.push(m); fresh.push(s); }

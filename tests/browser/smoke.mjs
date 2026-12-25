@@ -1234,14 +1234,15 @@ await check('Sites from a table are not grouped until asked, open down to each s
 await check('Two-way sync: edits in the table go into the CSV and Excel file, and changes in the file come back', {}, async ({ page }) => {
   await app.openFiles(page); const [la, lo] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]), row = (i, t) => `S${i},"Site, ${i}",${t},${(la + i * 1e-4).toFixed(6)},${lo.toFixed(6)}`;
   const csv = ['Site ID,Site Name,Type,Latitude,Longitude', row(1, 'Creek'), row(2, 'Slope'), row(3, 'Slope')].join('\r\n') + '\r\n', says = re => page.waitForFunction(s => new RegExp(s).test(document.querySelector('.atS').textContent), re, { timeout: 15000 });
+  const holds = async re => { for (let i = 0; i < 50; i++) { if (re.test(String(await onDisk(page, 'made-up.csv')))) return; await page.waitForTimeout(300); } assert.fail('The file never held ' + re); };
   await disk(page, 'made-up.csv', csv); await page.click('#tLidar'); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
   await page.click('#layers [data-k^="n:k:"]'); await page.click('#lySel [data-a=table]'); await editCell(page, 1, 'Type', 'Creek'); await page.waitForTimeout(1800);
   assert.equal(String(await onDisk(page, 'made-up.csv')), csv, 'Nothing is written before Sync is pressed'); assert.match(await page.textContent('#toast'), /press Sync with file/);
   await page.click('.atS'); await says('^Synced'); assert.equal(String(await onDisk(page, 'made-up.csv')), csv.replace(row(2, 'Slope'), row(2, 'Creek')));
-  await editCell(page, 0, 'Name', 'Renamed'); await page.waitForFunction(async () => /Renamed/.test(await (await window.disk['made-up.csv'].getFile()).text()), null, { timeout: 15000 });
+  await editCell(page, 0, 'Name', 'Renamed'); await holds(/Renamed/);
   // Someone else changes the file: one edit, one new row on top
   await page.waitForTimeout(400); const now = String(await onDisk(page, 'made-up.csv')).replace(row(3, 'Slope'), row(3, 'Mine')).replace('S1,', row(9, 'Road') + '\r\nS1,'); await disk(page, 'made-up.csv', now);
-  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4 && window.__slopeWalk.SITES.some(s => s.data.Type === 'Mine'), null, { timeout: 15000 }); await editCell(page, 0, 'Type', 'River'); await page.waitForFunction(async () => /S1,Renamed,River/.test(await (await window.disk['made-up.csv'].getFile()).text()), null, { timeout: 15000 });
+  await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4 && window.__slopeWalk.SITES.some(s => s.data.Type === 'Mine'), null, { timeout: 15000 }); await editCell(page, 0, 'Type', 'River'); await holds(/S1,Renamed,River/);
   // A removed layer leaves the file alone
   await page.click('#layers [data-k^="n:k:"]'); await page.keyboard.press('Delete'); await page.waitForTimeout(4000); assert.equal(String(await onDisk(page, 'made-up.csv')).trim().split('\r\n').length, 5); await page.click('#lyUndo button'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4);
   // Excel, made by the app itself and then given a look and a formula of its own

@@ -130,7 +130,11 @@ const ATTR = (() => {
   let barSig = '';
   const title = by => by === 'folder' ? 'Folder' : by.slice(2);
   // What a layer can be grouped by: the folders of its file, and columns in which values come back
+  let asked = {};
   function choices(k) {
+    if (asked.k === k && asked.rev === SITES_UI.rev) return asked.out; asked = { k, rev: SITES_UI.rev, out: choicesOf(k) }; return asked.out;
+  }
+  function choicesOf(k) {
     const all = SITES.filter(s => s.set === k.id), out = [], seen = new Map(), most = Math.max(2, all.length * .7);
     if (all.some(s => s.folder)) out.push('folder');
     for (const s of all) for (const c in s.data) { let m = seen.get(c); if (!m) seen.set(c, m = new Set()); if (m.size <= 200) { const v = String(s.data[c] ?? '').trim(); if (v) m.add(v); } }
