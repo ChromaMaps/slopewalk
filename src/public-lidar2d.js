@@ -87,19 +87,25 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   let workers = null, wRr = 0, jobId = 1;
   const pending = new Map();
 
-  function getWorker() {
+  function keyHash(k) {
+    let h = 0;
+    for (let i = 0; i < k.length; i++) h = ((h << 5) - h + k.charCodeAt(i)) | 0;
+    return h < 0 ? -h : h;
+  }
+
+  function getWorker(affinityKey = null) {
     if (!canWorker) return null;
     if (!workers) {
       try {
         const nW = Math.min(phone ? 2 : 4, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
         workers = Array.from({ length: nW }, () => {
-          const w = new Worker(new URL('./pub-lidar-worker.js?v=5', import.meta.url));
+          const w = new Worker(new URL('./pub-lidar-worker.js?v=6', import.meta.url));
           w.onmessage = e => {
-            const { id, ok, sz, h, rgba } = e.data;
+            const { id, ok, miss, sz, h, rgba } = e.data;
             const cb = pending.get(id);
             if (!cb) return;
             pending.delete(id);
-            cb(ok ? { sz, h, rgba } : null);
+            cb(ok ? { sz, h, rgba } : miss ? { miss: true } : null);
           };
           w.onerror = w.onmessageerror = () => {
             for (const worker of workers || []) worker.terminate();
@@ -111,24 +117,67 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
         });
       } catch (e) { workers = []; }
     }
-    return workers.length ? workers[(wRr++) % workers.length] : null;
+    if (!workers.length) return null;
+    return affinityKey != null ? workers[keyHash(affinityKey) % workers.length] : workers[(wRr++) % workers.length];
   }
 
-  function decodeInWorker(url, res, mode, sun, zRange) {
-    const w = getWorker();
+  function decodeInWorker(url, res, mode, sun, zRange, key = null) {
+    const w = getWorker(key);
     if (!w) return null;
     const id = jobId++;
     return {
       id,
       promise: new Promise(resolve => {
         pending.set(id, resolve);
-        w.postMessage({ id, url, res, mode, sun, zRange });
+        w.postMessage({ id, key, url, res, mode, sun, zRange });
       }),
       cancel() {
         const cb = pending.get(id);
         if (cb) { pending.delete(id); cb(null); w.postMessage({cancel: id}); }
       },
     };
+  }
+
+  // Re-shade a cached DEM tile off-thread (reuses worker-side DEM cache by key affinity when available)
+  async function shadeInWorker(key, rec, mode, sun, zRange) {
+    const w = getWorker(key);
+    if (!w) return null;
+    const ask = withH => new Promise(resolve => {
+      const id = jobId++;
+      pending.set(id, resolve);
+      w.postMessage({
+        id, op: 'shade', key, mode, sun, zRange,
+        ...(withH ? { h: rec.h, sz: rec.sz, res: rec.res } : {}),
+      });
+    });
+    let out = await ask(false);
+    if (out && out.miss) out = await ask(true);
+    return out && out.rgba ? out : null;
+  }
+
+  async function shadeTileAsync(cv, rec, key, entry) {
+    const style = currentStyle();
+    if (cv._shadeStyle === style) return;
+    const hit = shaded.get(key);
+    if (hit?.style === style) {
+      cv.getContext('2d').putImageData(hit.image, 0, 0);
+      cv._shadeStyle = style;
+      remember(key, style, hit.image);
+      return;
+    }
+    const mode = activeMode();
+    const zRange = mode === 'elev' ? autoElevRange() : null;
+    const sun = getSun ? { ...getSun() } : { az: 315, alt: 45, multi: false };
+    const out = await shadeInWorker(key, rec, mode, sun, zRange);
+    if (entry && activeTiles.get(key) !== entry) return;
+    if (out && out.rgba) {
+      const img = new ImageData(out.rgba, out.sz, out.sz);
+      cv.getContext('2d').putImageData(img, 0, 0);
+      cv._shadeStyle = style;
+      remember(key, style, img);
+    } else {
+      shadeCanvas(cv, rec, key);
+    }
   }
 
   // Reusable temp canvas for main-thread fallback (only if OffscreenCanvas unavailable)
@@ -241,12 +290,21 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
       if (isCovered(tileBounds(z, x, y))) { entry.skipped = true; setTimeout(() => done(null, cv), 0); return cv; }
       return this.loadTile(entry, key, done);
     },
-    loadTile({ cv, z, x, y }, key, done) {
+    loadTile(entry, key, done) {
+      const { cv, z, x, y } = entry;
       const hit = demCache.get(key);
       if (hit) {
         putDem(key, hit);
-        shadeCanvas(cv, hit, key);
-        setTimeout(() => done(null, cv), 0);
+        const style = currentStyle();
+        const sh = shaded.get(key);
+        if (sh?.style === style) {
+          cv.getContext('2d').putImageData(sh.image, 0, 0);
+          cv._shadeStyle = style;
+          remember(key, style, sh.image);
+          setTimeout(() => done(null, cv), 0);
+        } else {
+          shadeTileAsync(cv, hit, key, entry).then(() => done(null, cv), () => done(null, cv));
+        }
         return cv;
       }
       const res = tileResM(z, y);
@@ -255,8 +313,8 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
       const sun = getSun ? getSun() : { az: 315, alt: 45, multi: false };
       const url = `${MAPTERHORN}/${key}.webp`;
 
-      // Fast path: 2-worker off-main-thread decode + shade
-      const job = decodeInWorker(url, res, mode, { ...sun }, zRange);
+      // Fast path: worker pool off-main-thread decode + shade
+      const job = decodeInWorker(url, res, mode, { ...sun }, zRange, key);
       if (job) {
         const requestedStyle = styleKey(mode, sun, zRange);
         cv._cancel = job.cancel;
@@ -265,13 +323,14 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
           if (!out) { done(null, cv); return; }
           putDem(key, { h: out.h, sz: out.sz, res });
           const style = requestedStyle;
-          if (style !== currentStyle()) shadeCanvas(cv, demCache.get(key), key);
-          else {
-            const img = new ImageData(out.rgba, out.sz, out.sz);
-            cv.getContext('2d').putImageData(img, 0, 0);
-            cv._shadeStyle = style;
-            remember(key, style, img);
+          if (style !== currentStyle()) {
+            shadeTileAsync(cv, demCache.get(key), key, entry).then(() => { notifyTiles(); done(null, cv); });
+            return;
           }
+          const img = new ImageData(out.rgba, out.sz, out.sz);
+          cv.getContext('2d').putImageData(img, 0, 0);
+          cv._shadeStyle = style;
+          remember(key, style, img);
           notifyTiles();
           done(null, cv);
         });
@@ -453,27 +512,40 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     syncLabels();
   }
 
-  let paintFrame = 0;
+  let paintFrame = 0, refreshGen = 0;
   function refresh() {
     if (!on) return;
     syncLayers();
-    // Coalesce rapid sun changes and yield between expensive groups of tiles.
+    // Coalesce rapid sun/mode changes and run re-shading off-thread across the worker pool.
     if (paintFrame) cancelAnimationFrame(paintFrame);
-    const style = currentStyle();
-    const queue = [...activeTiles].filter(([, entry]) => entry.cv._shadeStyle !== style);
-    function paint() {
+    const myGen = ++refreshGen;
+    paintFrame = requestAnimationFrame(() => {
       paintFrame = 0;
-      if (!on) return;
-      const end = performance.now() + (phone ? 3 : 5);
-      while (queue.length) {
-        const [key, entry] = queue.shift();
-        const rec = demCache.get(key);
-        if (rec && activeTiles.get(key) === entry) shadeCanvas(entry.cv, rec, key);
-        if (performance.now() >= end) break;
+      if (!on || myGen !== refreshGen) return;
+      const style = currentStyle();
+      const queue = [...activeTiles].filter(([, entry]) => entry.cv._shadeStyle !== style);
+      if (!queue.length) return;
+      if (canWorker && (!workers || workers.length)) {
+        for (const [key, entry] of queue) {
+          const rec = demCache.get(key);
+          if (rec && activeTiles.get(key) === entry) shadeTileAsync(entry.cv, rec, key, entry);
+        }
+        return;
       }
-      if (queue.length) paintFrame = requestAnimationFrame(paint);
-    }
-    if (queue.length) paintFrame = requestAnimationFrame(paint);
+      function paintFallback() {
+        paintFrame = 0;
+        if (!on || myGen !== refreshGen) return;
+        const end = performance.now() + (phone ? 3 : 5);
+        while (queue.length) {
+          const [key, entry] = queue.shift();
+          const rec = demCache.get(key);
+          if (rec && activeTiles.get(key) === entry) shadeCanvas(entry.cv, rec, key);
+          if (performance.now() >= end) break;
+        }
+        if (queue.length) paintFrame = requestAnimationFrame(paintFallback);
+      }
+      paintFallback();
+    });
   }
 
   // Tiles fetched for a profile line, which may run outside the view or where the public layer is hidden.

@@ -69,6 +69,14 @@ const TILECACHE = (() => {
 $('tileCache').value = String(TILECACHE.budget / 2 ** 20);
 $('tileCache').onchange = e => { TILECACHE.setBudgetMB(+e.target.value); renderInfo(); };
 
+// Lightweight GeoTIFF header/IFD metadata cache so repeat window/tier reads skip main-thread GeoTIFF.fromBlob IFD seeks
+const TIFF_META = new Map();
+const TIFF_META_MAX = 96;
+function putTiffMeta(k, v) {
+  TIFF_META.delete(k); TIFF_META.set(k, v);
+  if (TIFF_META.size > TIFF_META_MAX) TIFF_META.delete(TIFF_META.keys().next().value);
+}
+
 // Read one tile for the window [wx0,wy0,wx1,wy1] (null = whole tile); uses the built-in overview level when it's
 // coarse enough for the requested cell size (much less to decode). Cached tiles come back whole (see TILECACHE).
 async function readTileWindow(file, name, win, wantCell, path, opts) {
@@ -88,26 +96,45 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
     }
     return { name, epsg: rec.epsg, nd: null, rx: rec.rx, ry: rec.ry, native: rec.native, w: rec.w, h: rec.h, data: rec.data, cached: false, x0: rec.x0, x1: rec.x1, y1: rec.y1, y0: rec.y0 };
   }
-  const tiff = await GeoTIFF.fromBlob(file);
-  const base = await tiff.getImage();
-  const [ox, oy] = base.getOrigin();
-  const [rx0] = base.getResolution();
-  const baseRes = Math.abs(rx0);
-  const geo = base.getGeoKeys() || {};
-  const epsg = geo.ProjectedCSTypeGeoKey || null;
-  if (!epsg && geo.GeographicTypeGeoKey) throw new Error(name + ': lat/long CRS — needs a projected CRS in metres.');
-  const nd = base.getGDALNoData();
-  let img = base, res = baseRes, lvl = 0;
-  // Skip overview IFD walks completely when requesting native resolution (avoids 4-7 sequential disk seeks per tile)
+  let tm = file.lastModified ? TIFF_META.get(baseKey) : null;
+  let img = null;
+  if (!tm || (wantCell > tm.baseRes * 1.05 && !tm.ovLoaded)) {
+    const tiff = await GeoTIFF.fromBlob(file);
+    const base = await tiff.getImage();
+    const [ox, oy] = base.getOrigin();
+    const [rx0] = base.getResolution();
+    const baseRes = Math.abs(rx0);
+    const geo = base.getGeoKeys() || {};
+    const epsg = geo.ProjectedCSTypeGeoKey || null;
+    if (!epsg && geo.GeographicTypeGeoKey) throw new Error(name + ': lat/long CRS — needs a projected CRS in metres.');
+    const nd = base.getGDALNoData();
+    const bpp0 = base.getBytesPerPixel ? base.getBytesPerPixel() : 4;
+    const levels = [{ lvl: 0, W: base.getWidth(), H: base.getHeight(), res: baseRes, bpp: bpp0 }];
+    let ovLoaded = false;
+    if (wantCell > baseRes * 1.05) {
+      const n = await tiff.getImageCount();
+      for (let i = 1; i < n; i++) {
+        const ov = await tiff.getImage(i);
+        const r = baseRes * base.getWidth() / ov.getWidth();
+        levels.push({ lvl: i, W: ov.getWidth(), H: ov.getHeight(), res: r, bpp: ov.getBytesPerPixel ? ov.getBytesPerPixel() : bpp0 });
+      }
+      ovLoaded = true;
+    }
+    tm = { ox, oy, baseRes, epsg, nd, levels, ovLoaded };
+    if (file.lastModified) putTiffMeta(baseKey, tm);
+    if (levels.length === 1) img = base;
+  } else {
+    putTiffMeta(baseKey, tm);
+  }
+  const { ox, oy, baseRes, epsg, nd, levels } = tm;
+  let chosen = levels[0];
   if (wantCell > baseRes * 1.05) {
-    const n = await tiff.getImageCount();
-    for (let i = 1; i < n; i++) {
-      const ov = await tiff.getImage(i);
-      const r = baseRes * base.getWidth() / ov.getWidth();
-      if (r <= wantCell * 1.01 && r > res) { img = ov; res = r; lvl = i; }
+    for (let i = 1; i < levels.length; i++) {
+      if (levels[i].res <= wantCell * 1.01 && levels[i].res > chosen.res) chosen = levels[i];
     }
   }
-  const W = img.getWidth(), H = img.getHeight();
+  const { lvl, W, H, res, bpp } = chosen;
+  if (lvl !== 0) img = null;
   let c0 = 0, r0 = 0, c1 = W, r1 = H;
   if (win) {
     c0 = Math.max(0, Math.floor((win[0] - ox) / res)); c1 = Math.min(W, Math.ceil((win[2] - ox) / res));
@@ -119,7 +146,6 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
   const whole = (data, cached) => ({ ...meta, w: W, h: H, data, cached, x0: ox, x1: ox + W * res, y1: oy, y0: oy - H * res });
   const hit = TILECACHE.get(key);
   if (hit) return whole(hit.data, true);
-  const bpp = img.getBytesPerPixel ? img.getBytesPerPixel() : 4;
   const fullBytes = W * H * bpp;
   const winFrac = ((c1 - c0) * (r1 - r0)) / Math.max(1, W * H);
   // Only decode + cache the full tile when allowed and covering >=35% (or small <=8 MB overview);
@@ -583,6 +609,25 @@ async function buildGrid(parts, box) {
     const c0 = Math.max(0, Math.floor((t.x0 - x0) / cell)), c1 = Math.min(nx, Math.ceil((t.x1 - x0) / cell));
     const r0 = Math.max(0, Math.floor((y1 - t.y1) / cell)), r1 = Math.min(ny, Math.ceil((y1 - t.y0) / cell));
     if (c1 <= c0 || r1 <= r0) { t.data = null; continue; }
+    // Fast path 1: exact 1:1 grid-aligned tile copy (e.g. 1 m tile into 1 m grid, 0.5 m into 0.5 m)
+    const sameRes = Math.abs(t.rx - cell) <= cell * 1e-4 && Math.abs(t.ry - cell) <= cell * 1e-4;
+    const fx0 = (x0 + (c0 + 0.5) * cell - t.x0) / t.rx - 0.5;
+    const fy0 = (t.y1 - (y1 - (r0 + 0.5) * cell)) / t.ry - 0.5;
+    const sc0 = Math.round(fx0), sr0 = Math.round(fy0);
+    if (sameRes && Math.abs(fx0 - sc0) < 0.01 && Math.abs(fy0 - sr0) < 0.01) {
+      const rStart = Math.max(r0, r0 - sr0), rEnd = Math.min(r1, r0 + th - sr0);
+      const cStart = Math.max(c0, c0 - sc0), cEnd = Math.min(c1, c0 + tw - sc0);
+      const dc = sc0 - c0, dr = sr0 - r0;
+      for (let r = rStart; r < rEnd; r++) {
+        const sRow = (r + dr) * tw + dc, dRow = r * nx;
+        for (let c = cStart; c < cEnd; c++) {
+          const v = data[sRow + c];
+          if (v !== ndv && v > -1000 && v === v) H[dRow + c] = v;
+        }
+      }
+      t.data = null;
+      continue;
+    }
     // Coarse grids average four points per cell. Work out each column's and row's place in the tile once.
     const super2 = cell >= t.rx * 1.8, q = cell * 0.25;
     const place = (n, from, at, size) => {
@@ -595,7 +640,37 @@ async function buildGrid(parts, box) {
       }
       return { first, frac, near };
     };
-    const shifts = super2 ? [-q, q] : [0];
+    if (!super2) {
+      // Fast path 2: hoisted single-sample bilinear interpolation (no inner shift loops or accumulator)
+      const C = place(c1 - c0, c0, c => (x0 + (c + 0.5) * cell - t.x0) / t.rx - 0.5, tw);
+      const R = place(r1 - r0, r0, r => (t.y1 - (y1 - (r + 0.5) * cell)) / t.ry - 0.5, th);
+      const rFirst = R.first, rFrac = R.frac, rNear = R.near;
+      const cFirst = C.first, cFrac = C.frac, cNear = C.near;
+      for (let r = r0; r < r1; r++) {
+        if ((r & 255) === 255 && performance.now() - rested > 40) { await tick(); rested = performance.now(); }
+        const j = r - r0, fr = rFirst[j];
+        if (fr < 0) continue;
+        const w = rFrac[j], wOk = w >= 0 && w <= 1, omw = 1 - w;
+        const rowA = fr * tw, rowN = rNear[j] * tw, dRow = r * nx;
+        for (let c = c0; c < c1; c++) {
+          const i = c - c0, fc = cFirst[i];
+          if (fc < 0) continue;
+          const u = cFrac[i];
+          if (wOk && u >= 0 && u <= 1) {
+            const at = rowA + fc, a = data[at], b = data[at + 1], d = data[at + tw], e = data[at + tw + 1];
+            if (a !== ndv && b !== ndv && d !== ndv && e !== ndv && a > -1000 && b > -1000 && d > -1000 && e > -1000) {
+              H[dRow + c] = (a * (1 - u) + b * u) * omw + (d * (1 - u) + e * u) * w;
+              continue;
+            }
+          }
+          const v = data[rowN + cNear[i]];
+          if (v !== ndv && v > -1000 && v === v) H[dRow + c] = v;
+        }
+      }
+      t.data = null;
+      continue;
+    }
+    const shifts = [-q, q];
     const cols = shifts.map(d => place(c1 - c0, c0, c => (x0 + (c + 0.5) * cell + d - t.x0) / t.rx - 0.5, tw));
     const rows = shifts.map(d => place(r1 - r0, r0, r => (t.y1 - (y1 - (r + 0.5) * cell + d)) / t.ry - 0.5, th));
     for (let r = r0; r < r1; r++) {
@@ -636,17 +711,36 @@ function finishGrid(H, nx, ny, cell, box, meta) {
 
   // gradients and slope per cell, from true heights (hillshade is derived from these on demand)
   const GX = new Float32Array(nx * ny), GY = new Float32Array(nx * ny);   // slope/aspect derived on demand (saves 4 B/cell)
-  const inv2 = 1 / (2 * cell);
+  const inv2 = 1 / (2 * cell), cLast = nx - 1;
   for (let r = 0; r < ny; r++) {
-    const ru = r > 0 ? r - 1 : r, rd = r < ny - 1 ? r + 1 : r;
-    for (let c = 0; c < nx; c++) {
-      const i = r * nx + c, z = H[i];
+    const ro = r * nx, ruo = (r > 0 ? r - 1 : r) * nx, rdo = (r < ny - 1 ? r + 1 : r) * nx;
+    // Left border c = 0
+    {
+      const z = H[ro];
+      if (z !== z) { GX[ro] = NaN; GY[ro] = NaN; }
+      else {
+        const zr = cLast > 0 && H[ro + 1] === H[ro + 1] ? H[ro + 1] : z;
+        const zu = H[ruo] === H[ruo] ? H[ruo] : z, zd = H[rdo] === H[rdo] ? H[rdo] : z;
+        GX[ro] = (zr - z) * inv2; GY[ro] = (zu - zd) * inv2;
+      }
+    }
+    // Interior columns: zero bounds ternaries
+    for (let c = 1; c < cLast; c++) {
+      const i = ro + c, z = H[i];
       if (z !== z) { GX[i] = NaN; GY[i] = NaN; continue; }
-      let zl = H[r * nx + (c > 0 ? c - 1 : c)], zr = H[r * nx + (c < nx - 1 ? c + 1 : c)];
-      let zu = H[ru * nx + c], zd = H[rd * nx + c];
+      let zl = H[i - 1], zr = H[i + 1], zu = H[ruo + c], zd = H[rdo + c];
       if (zl !== zl) zl = z; if (zr !== zr) zr = z; if (zu !== zu) zu = z; if (zd !== zd) zd = z;
-      const dzdx = (zr - zl) * inv2, dzdy = (zu - zd) * inv2;   // +x east, +y north
-      GX[i] = dzdx; GY[i] = dzdy;
+      GX[i] = (zr - zl) * inv2; GY[i] = (zu - zd) * inv2;
+    }
+    // Right border c = cLast
+    if (cLast > 0) {
+      const i = ro + cLast, z = H[i];
+      if (z !== z) { GX[i] = NaN; GY[i] = NaN; }
+      else {
+        const zl = H[i - 1] === H[i - 1] ? H[i - 1] : z;
+        const zu = H[ruo + cLast] === H[ruo + cLast] ? H[ruo + cLast] : z, zd = H[rdo + cLast] === H[rdo + cLast] ? H[rdo + cLast] : z;
+        GX[i] = (z - zl) * inv2; GY[i] = (zu - zd) * inv2;
+      }
     }
   }
   if (imgTex) { imgTex.dispose(); set_imgTex(null); set_imgFor(null); }

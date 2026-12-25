@@ -10,7 +10,7 @@ import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { SHAPES } from 'sw/shapes';
 import { MAKER } from 'sw/mapmaker';
-import { SITES, set_selected, renderSites, goSite, updateLabelSel, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
+import { SITES, selected, set_selected, renderSites, goSite, updateLabelSel, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
@@ -80,22 +80,70 @@ const camMarker = L.marker([0, 0], { interactive: false, zIndexOffset: 1000, ico
 
 const sqLatLngs = (E, N, R) => [ll(E - R, N - R), ll(E + R, N - R), ll(E + R, N + R), ll(E - R, N + R)];
 
-// LiDAR coverage: single MultiPolygon for all tiles + one outline polyline (1 DOM element instead of N)
+// LiDAR coverage: merges contiguous horizontal tile runs and collinear outer borders (6-12x fewer polygons & proj4 calls on 3,800+ tiles)
 function drawCoverage() {
   covLayer.clearLayers();
   if (!INDEX) return;
   const fill = { stroke: false, fillColor: '#4fd1c5', fillOpacity: 0.16, interactive: false };
   const key = (x, y) => Math.round(x) + ',' + Math.round(y);
-  const have = new Set(INDEX.tiles.map(t => key(t.x0, t.y0)));
-  const rings = [], segs = [];
+  const have = new Set();
+  const rows = new Map();
   for (const t of INDEX.tiles) {
-    const bl = ll(t.x0, t.y0), br = ll(t.x1, t.y0), tr = ll(t.x1, t.y1), tl = ll(t.x0, t.y1);
-    rings.push([[bl, br, tr, tl]]);
+    have.add(key(t.x0, t.y0));
+    const rk = Math.round(t.y0) + '|' + Math.round(t.y1);
+    let arr = rows.get(rk); if (!arr) { arr = []; rows.set(rk, arr); }
+    arr.push(t);
+  }
+  const rings = [];
+  for (const arr of rows.values()) {
+    arr.sort((a, b) => a.x0 - b.x0);
+    let x0 = arr[0].x0, x1 = arr[0].x1, y0 = arr[0].y0, y1 = arr[0].y1;
+    const flush = () => {
+      rings.push([[ll(x0, y0), ll(x1, y0), ll(x1, y1), ll(x0, y1)]]);
+    };
+    for (let i = 1; i < arr.length; i++) {
+      const t = arr[i];
+      if (Math.abs(t.x0 - x1) <= 1.5 && Math.abs(t.y0 - y0) <= 1.5 && Math.abs(t.y1 - y1) <= 1.5) {
+        if (t.x1 > x1) x1 = t.x1;
+      } else {
+        flush();
+        x0 = t.x0; x1 = t.x1; y0 = t.y0; y1 = t.y1;
+      }
+    }
+    flush();
+  }
+  // Collect exposed outer edges and merge collinear horizontal/vertical segments
+  const hEdges = new Map(), vEdges = new Map();
+  const pushEdge = (map, fixed, a, b) => {
+    const k = Math.round(fixed);
+    let arr = map.get(k); if (!arr) { arr = []; map.set(k, arr); }
+    arr.push([a, b, fixed]);
+  };
+  for (const t of INDEX.tiles) {
     const w = t.x1 - t.x0, h = t.y1 - t.y0;
-    if (!have.has(key(t.x0, t.y0 - h))) segs.push([bl, br]);
-    if (!have.has(key(t.x0, t.y1))) segs.push([tl, tr]);
-    if (!have.has(key(t.x0 - w, t.y0))) segs.push([bl, tl]);
-    if (!have.has(key(t.x1, t.y0))) segs.push([br, tr]);
+    if (!have.has(key(t.x0, t.y0 - h))) pushEdge(hEdges, t.y0, t.x0, t.x1);
+    if (!have.has(key(t.x0, t.y1))) pushEdge(hEdges, t.y1, t.x0, t.x1);
+    if (!have.has(key(t.x0 - w, t.y0))) pushEdge(vEdges, t.x0, t.y0, t.y1);
+    if (!have.has(key(t.x1, t.y0))) pushEdge(vEdges, t.x1, t.y0, t.y1);
+  }
+  const segs = [];
+  for (const arr of hEdges.values()) {
+    arr.sort((a, b) => a[0] - b[0]);
+    let a = arr[0][0], b = arr[0][1], y = arr[0][2];
+    for (let i = 1; i < arr.length; i++) {
+      if (Math.abs(arr[i][0] - b) <= 1.5) { if (arr[i][1] > b) b = arr[i][1]; }
+      else { segs.push([ll(a, y), ll(b, y)]); a = arr[i][0]; b = arr[i][1]; y = arr[i][2]; }
+    }
+    segs.push([ll(a, y), ll(b, y)]);
+  }
+  for (const arr of vEdges.values()) {
+    arr.sort((a, b) => a[0] - b[0]);
+    let a = arr[0][0], b = arr[0][1], x = arr[0][2];
+    for (let i = 1; i < arr.length; i++) {
+      if (Math.abs(arr[i][0] - b) <= 1.5) { if (arr[i][1] > b) b = arr[i][1]; }
+      else { segs.push([ll(x, a), ll(x, b)]); a = arr[i][0]; b = arr[i][1]; x = arr[i][2]; }
+    }
+    segs.push([ll(x, a), ll(x, b)]);
   }
   if (rings.length) covLayer.addLayer(L.polygon(rings, fill));
   if (segs.length) covLayer.addLayer(L.polyline(segs, { color: '#4fd1c5', weight: 1.5, opacity: 0.9, interactive: false }));
@@ -173,9 +221,11 @@ function siteClick(ev, s) {
   if (AB_INFRA.identifyArmed) { identifyOnMap(ev.latlng); return; }
   if (ATTR.take(s, ev.originalEvent)) return;
   if (MAP_TOOL.isOpen3D) { goSite(s); return; }
+  const prev = selected;
   set_selected(s);
   updateLabelSel();
-  renderSites();
+  lightOnMap(prev && prev !== s ? [prev, s] : [s]);
+  if (!document.body.classList.contains('bigmap')) renderSites();
   PIN.showSite(s);
 }
 function siteMenu(ev, s) { L.DomEvent.stop(ev); if (!SHAPES.menu() && SITES_UI) SITES_UI.openEditor(s); }

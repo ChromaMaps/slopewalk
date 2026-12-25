@@ -51,14 +51,20 @@ function workerPool(url, size) {
   }
   return { ask, size, get ok() { return ok; } };
 }
-// Decodes one image of a GeoTIFF in a worker, or here if that fails
-const TIFF_POOL = workerPool('./src/tiff-worker.js?v=2', TILE_CONCURRENCY);
+// Decodes one image or compact overview of a GeoTIFF in a worker, or here if that fails
+const TIFF_POOL = workerPool('./src/tiff-worker.js?v=3', TILE_CONCURRENCY);
 async function readRastersFast(file, level, img, opts) {
   if (TIFF_POOL.ok) {
     try { return [await TIFF_POOL.ask({ file, level, opts })]; }
     catch (err) { console.warn('LiDAR worker, reading on the page instead:', err); }
   }
-  return img.readRasters(opts);
+  const target = img || await (await GeoTIFF.fromBlob(file)).getImage(level);
+  return target.readRasters(opts);
+}
+async function readOverviewFast(file, w, h) {
+  if (!TIFF_POOL.ok) return null;
+  try { return await TIFF_POOL.ask({ file, overview: true, w, h }); }
+  catch (err) { return null; }
 }
 
 // Tile headers and overview heights
@@ -451,6 +457,6 @@ async function openDirHandle(dir) {
 export function set_INDEX(v) { return INDEX = v; }
 
 export {
-  INDEX, DEM_RE, walkHandle, runPool, readRastersFast, LIDAR_FILES, readHeader, isElevation, elevationCrs, withPrj, prjCodes,
+  INDEX, DEM_RE, walkHandle, runPool, readRastersFast, readOverviewFast, LIDAR_FILES, readHeader, isElevation, elevationCrs, withPrj, prjCodes,
   nameOfFiles, workerPool, verifiedHeaders, indexEntries, EPOCHS, tilesIn, covered, openDirHandle
 };

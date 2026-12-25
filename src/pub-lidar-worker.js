@@ -81,12 +81,30 @@ function shade(h, sz, res, mode, sun, zRange) {
 }
 
 const active = new Map();
+const demMap = new Map();
+const DEM_KEEP = 18;
+function keepDem(key, rec) {
+  if (!key) return;
+  demMap.delete(key);
+  demMap.set(key, rec);
+  if (demMap.size > DEM_KEEP) demMap.delete(demMap.keys().next().value);
+}
+
 self.onmessage = async e => {
   if (e.data.cancel != null) {
     active.get(e.data.cancel)?.abort();
     return;
   }
-  const { id, url, res, mode, sun, zRange } = e.data;
+  const { id, op, key, url, res, mode, sun, zRange, h: inH, sz: inSz } = e.data;
+  if (op === 'shade') {
+    let rec = inH ? { h: inH, sz: inSz, res } : demMap.get(key);
+    if (!rec) { self.postMessage({ id, ok: false, miss: true }); return; }
+    if (inH && key) keepDem(key, rec);
+    else if (key) keepDem(key, rec);
+    const rgba = shade(rec.h, rec.sz, rec.res, mode, sun, zRange);
+    self.postMessage({ id, ok: true, sz: rec.sz, rgba }, [rgba.buffer]);
+    return;
+  }
   const controller = new AbortController();
   active.set(id, controller);
   try {

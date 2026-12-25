@@ -95,8 +95,9 @@ export function createLidar2D(ctx) {
       contourAlpha = Math.max(0.1, Math.min(1, +v || 1));
       if (ctCv && on && +($('contours')?.value || 0) > 0) ctCv.style.opacity = String(contourAlpha);
     }
-    // Cached 2D marching-squares contour extraction in normalized [0..1] tile UV coords
-    function extractContours2D(d, sw, sh, ok, iv) {
+    // Cached 2D marching-squares contour extraction in normalized [0..1] tile UV coords.
+    // Supports direct Int16Array (q + z0) reads with zero Float32Array unpacking allocation!
+    function extractContours2D(d, sw, sh, ok, iv, qArr = null, z0 = 0) {
       const maxDim = PHONE ? 140 : 220;
       const step = Math.max(1, Math.ceil(Math.max(sw, sh) / maxDim));
       const gx = Math.floor((sw - 1) / step) + 1, gy = Math.floor((sh - 1) / step) + 1;
@@ -108,6 +109,7 @@ export function createLidar2D(ctx) {
       };
       const minor = grow(), major = grow(), majorEvery = iv * 5;
       const invW = 1 / Math.max(1, sw - 1), invH = 1 / Math.max(1, sh - 1);
+      const useQ = !!(qArr && qArr.length);
       let segs = 0;
       const MAX_SEGS = PHONE ? 6000 : 18000;
       outer: for (let j = 0; j < gy - 1; j++) {
@@ -116,8 +118,15 @@ export function createLidar2D(ctx) {
         const off0 = r0 * sw, off1 = r1 * sw;
         for (let i = 0; i < gx - 1; i++) {
           const c0 = Math.min(sw - 1, i * step), c1 = Math.min(sw - 1, (i + 1) * step);
-          const a = d[off0 + c0], b = d[off0 + c1], c = d[off1 + c1], e = d[off1 + c0];
-          if (!ok(a) || !ok(b) || !ok(c) || !ok(e)) continue;
+          let a, b, c, e;
+          if (useQ) {
+            const qa = qArr[off0 + c0], qb = qArr[off0 + c1], qc = qArr[off1 + c1], qe = qArr[off1 + c0];
+            if (qa === -32768 || qb === -32768 || qc === -32768 || qe === -32768) continue;
+            a = z0 + qa * 0.02; b = z0 + qb * 0.02; c = z0 + qc * 0.02; e = z0 + qe * 0.02;
+          } else {
+            a = d[off0 + c0]; b = d[off0 + c1]; c = d[off1 + c1]; e = d[off1 + c0];
+            if (!ok(a) || !ok(b) || !ok(c) || !ok(e)) continue;
+          }
           const lo = Math.min(a, b, c, e), hi = Math.max(a, b, c, e);
           const startL = Math.ceil(lo / iv) * iv;
           if (startL > hi) continue;
@@ -146,10 +155,10 @@ export function createLidar2D(ctx) {
       }
       return { minor: minor.a.subarray(0, minor.n), major: major.a.subarray(0, major.n) };
     }
-    function cachedContours(key, d, sw, sh, ok, iv) {
+    function cachedContours(key, d, sw, sh, ok, iv, qArr = null, z0 = 0) {
       const hit = contourCache.get(key);
       if (hit) { contourCache.delete(key); contourCache.set(key, hit); return hit; }
-      const segs = extractContours2D(d, sw, sh, ok, iv);
+      const segs = extractContours2D(d, sw, sh, ok, iv, qArr, z0);
       contourCache.set(key, segs);
       while (contourCache.size > CONTOUR_CACHE_MAX) contourCache.delete(contourCache.keys().next().value);
       return segs;
@@ -458,6 +467,7 @@ export function createLidar2D(ctx) {
         const visAll = tilesIn(x0, y0, x1, y1).sort((a, b) => Math.hypot((a.x0 + a.x1) / 2 - E, (a.y0 + a.y1) / 2 - N) - Math.hypot((b.x0 + b.x1) / 2 - E, (b.y0 + b.y1) / 2 - N));
         let zRng = wantElev ? computeElevRange(visAll) : null;
         let elevKey = zRng ? `${curSun}|${zRng[0]}|${zRng[1]}` : '';
+        let elevDirty = false;
         // Load every tile in view, nearest first, up to what the tile cache can hold.
         const list = visAll.slice(0, SRCS_MAX).filter(t => {
           const s = srcs.get(t);
@@ -481,12 +491,16 @@ export function createLidar2D(ctx) {
                 const r = await MAP2D.ovRaster(tile);
                 if (getINDEX() !== INDEX) continue;
                 s = putSrc(tile, r); noteHoles(tile, r);
+                if (wantElev && zRng && isFinite(r.zmin) && isFinite(r.zmax) && (r.zmin < zRng[0] || r.zmax > zRng[1])) elevDirty = true;
               }
               if (wantSlope && !(s.r.slopeCv && s.r.slopeCv.width > 0 && s.r.slopeSunKey === curSun)) {
                 await MAP2D.ovPreShadeSlope(s.r);
               } else if (wantElev) {
-                zRng = computeElevRange(visAll);
-                elevKey = `${curSun}|${zRng[0]}|${zRng[1]}`;
+                if (elevDirty) {
+                  elevDirty = false;
+                  zRng = computeElevRange(visAll);
+                  elevKey = `${curSun}|${zRng[0]}|${zRng[1]}`;
+                }
                 if (!(s.r.elevCv && s.r.elevCv.width > 0 && s.r.elevKey === elevKey)) {
                   await MAP2D.ovPreShadeElev(s.r, zRng[0], zRng[1]);
                 }
@@ -556,7 +570,7 @@ export function createLidar2D(ctx) {
             const hList = visAll.slice(0, HI2D.capForTier(tier)).filter(t => HI2D.needsWork(t, tier, hiMode, zRng));
             if (hList.length) {
               let hNext = 0, hDone = 0;
-              const hTotal = hList.length, hConc = Math.min(2, hTotal);
+              const hTotal = hList.length, hConc = Math.min(PHONE ? 2 : 4, hTotal);
               const tLbl = HI2D.labelForTier(tier);
               setChgProg(`${tLbl} 0 / ${hTotal}…`, true);
               await Promise.all(Array.from({ length: hConc }, async () => {
@@ -616,7 +630,15 @@ export function createLidar2D(ctx) {
         if (!q) continue;
         const cCv = wantChg ? CHG2D.getCanvas(tile) : null;
         const hiCv = !cCv && HI2D ? HI2D.getCanvas(tile, wantChg ? 'hill' : hiMode, wantElev ? elevRange : null) : null;
-        const tileCv = cCv || hiCv || (wantSlope ? MAP2D.ovSlope(s.r) : wantElev ? MAP2D.ovElev(s.r, elevRange[0], elevRange[1]) : s.r.cv);
+        let tileCv = cCv || hiCv;
+        if (!tileCv) {
+          // Never stall the main thread running sync ovSlope/ovElev across 200+ tiles when workers are available:
+          // display the latest cached canvas while gather() shades visible tiles off-thread in parallel.
+          const asyncShade = MAP2D.hasWorker && MAP2D.hasWorker();
+          if (wantSlope) tileCv = (s.r.slopeCv && s.r.slopeCv.width > 0) ? s.r.slopeCv : (asyncShade ? s.r.cv : MAP2D.ovSlope(s.r));
+          else if (wantElev) tileCv = (s.r.elevCv && s.r.elevCv.width > 0) ? s.r.elevCv : (asyncShade ? s.r.cv : MAP2D.ovElev(s.r, elevRange[0], elevRange[1]));
+          else tileCv = s.r.cv;
+        }
         blit(q, tileCv);
         if (drawCt) visLocalQuads.push([tile, s, q]);
       }
@@ -637,11 +659,11 @@ export function createLidar2D(ctx) {
           }
         }
         for (const [tile, s, q] of visLocalQuads) {
-          const hi = HI2D && HI2D.getHeights ? HI2D.getHeights(tile) : null;
-          if (hi && hi.d) {
-            const nd = hi.nd;
+          const meta = HI2D && HI2D.getContourMeta ? HI2D.getContourMeta(tile) : null;
+          if (meta && (meta.q || meta.d)) {
+            const nd = meta.nd;
             const okHi = v => v === v && v !== nd && v > -1000;
-            const segs = cachedContours(`hi:${tile.path || tile.name}|t${hi.tier}|${effIv}`, hi.d, hi.sw, hi.sh, okHi, effIv);
+            const segs = cachedContours(`hi:${tile.path || tile.name}|t${meta.tier}|${effIv}`, meta.d, meta.sw, meta.sh, okHi, effIv, meta.q, meta.z0);
             strokeContours(q, segs, dpr);
           } else if (s.r && s.r.d) {
             const segs = cachedContours(`ov:${tile.path || tile.name}|${effIv}`, s.r.d, s.r.sw, s.r.sh, s.r.ok, effIv);

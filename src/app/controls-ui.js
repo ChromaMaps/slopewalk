@@ -1,9 +1,9 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=9';
-import { createLidar2DHi } from '../lidar2d-hi.js?v=2';
-import { createPublicLidar2D } from '../public-lidar2d.js?mobile=10';
-import { createAlbertaInfra } from '../ab-infra.js?qa=15';
+import { createLidar2D } from '../lidar2d.js?public=10';
+import { createLidar2DHi } from '../lidar2d-hi.js?v=3';
+import { createPublicLidar2D } from '../public-lidar2d.js?mobile=11';
+import { createAlbertaInfra } from '../ab-infra.js?qa=16';
 import { createChg2D } from '../chg2d.js?v=2';
 import { createSitesTool } from '../sites.js?table=14';
 import { lineDistance, sitesAt } from '../site-pick.js';

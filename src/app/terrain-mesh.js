@@ -253,7 +253,7 @@ const MESH_W = (() => {
     if (broken) return null;
     if (!w) {
       try {
-        w = new Worker(new URL('./src/mesh-worker.js?v=2', location.href));
+        w = new Worker(new URL('./src/mesh-worker.js?v=3', location.href));
         w.onmessage = e => {
           const m = e.data, p = pend.get(m.reqId);
           if (!p) return;
@@ -275,10 +275,11 @@ const MESH_W = (() => {
     const wk = ensure(); if (!wk || !t) return null;
     if (!t._gid) t._gid = ++gidSeq;
     if (sentGid !== t._gid) {
+      // Send only H (cuts structured-clone payload 3x; worker derives GX/GY from H off-thread)
       wk.postMessage({
         op: 'setGrid', gridId: t._gid, nx: t.nx, ny: t.ny, cell: t.cell,
         x0: t.x0, y1: t.y1, cx: t.cx, cy: t.cy, z0: t.z0, zmin: t.zmin, zmax: t.zmax,
-        H: t.H, GX: t.GX, GY: t.GY,
+        H: t.H,
       });
       sentGid = t._gid;
     }

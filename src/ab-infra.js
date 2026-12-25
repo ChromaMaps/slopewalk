@@ -54,9 +54,9 @@ function pipeColorInt(p) {
 function pipeReader() {
   let worker = null, here = null, n = 0;
   const jobs = new Map();
-  const local = () => here ||= import('./pipe-tiles.js?v=4').then(m => m.pipeTiles(PIPELINES_MANIFEST));
+  const local = () => here ||= import('./pipe-tiles.js?v=5').then(m => m.pipeTiles(PIPELINES_MANIFEST));
   try {
-    worker = new Worker(new URL('./pipe-worker.js?v=4', import.meta.url), { type: 'module' });
+    worker = new Worker(new URL('./pipe-worker.js?v=5', import.meta.url), { type: 'module' });
     worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j.fail(Error(data.error)) : j.done(data.out); };
     worker.onerror = () => {
       worker = null;
@@ -1332,11 +1332,14 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     hiGroup.clearLayers();
     const pt = map.latLngToContainerPoint(latlng);
     const tol = 14;
+    const corner = map.containerPointToLatLng([pt.x + tol + 4, pt.y + tol + 4]);
+    const dLon = Math.abs(corner.lng - latlng.lng), dLat = Math.abs(corner.lat - latlng.lat);
+    const iw = latlng.lng - dLon, ie = latlng.lng + dLon, is = latlng.lat - dLat, in0 = latlng.lat + dLat;
     const pipeHits = [];
     const seenPipe = new Set();
     if (state.pipes) {
       for (const p of lastPipes) {
-        if (!matchesFilter(p.props)) continue;
+        if (!matchesFilter(p.props) || !intersects(p, iw, is, ie, in0)) continue;
         const d = distToPolylinePx(pt, p.coords);
         if (d <= tol) {
           const k = `${p.props?.src || 'AER'}|${p.props?.lic || '?'}|${p.props?.line || '?'}`;
@@ -1350,6 +1353,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     const seenWater = new Set();
     if (state.hydro) {
       for (const s of lastHydroLines) {
+        if (!intersects(s, iw, is, ie, in0)) continue;
         const d = distToPolylinePx(pt, s.coords);
         if (d <= tol) {
           const k = `L|${s.name || ''}|${s.ftype || ''}`;
@@ -1357,6 +1361,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
         }
       }
       for (const poly of lastHydroPolys) {
+        if (!intersects(poly, latlng.lng, latlng.lat, latlng.lng, latlng.lat)) continue;
         if (poly.rings[0] && pointInRing(latlng.lng, latlng.lat, poly.rings[0]) && !poly.rings.some((r,i) => i && pointInRing(latlng.lng, latlng.lat, r))) {
           const k = `P|${poly.name || ''}|${poly.ftype || ''}`;
           if (!seenWater.has(k)) { seenWater.add(k); waterHits.push({ d: 0, kind: 'poly', poly }); }

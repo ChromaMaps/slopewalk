@@ -89,9 +89,9 @@ export function pipeTiles(manifest) {
       }
     }
   }
-  const lonlat = (p, x, y, size, z) => {
-    const world = size * 2 ** z;
-    return [(p.x + size * x) * 360 / world - 180, 360 / Math.PI * Math.atan(Math.exp((1 - (p.y + size * y) * 2 / world) * Math.PI)) - 90];
+  const pushLonLat = (out, p, x, y, size, z) => {
+    const world = size * (2 ** z);
+    out.push((p.x + size * x) * 360 / world - 180, 360 / Math.PI * Math.atan(Math.exp((1 - (p.y + size * y) * 2 / world) * Math.PI)) - 90);
   };
   return {
     // All pieces of one licence, followed from tile to tile out of the place [lon, lat]. About 3 m accurate.
@@ -106,7 +106,7 @@ export function pipeTiles(manifest) {
           const read = () => linesOf(z, x, y, (run, f) => {
             const p = f.properties;
             if (String(p.lic) !== lic || p.co !== co) return;
-            for (const q of run) pts.push(...lonlat(q, x, y, f.extent, z));
+            for (const q of run) pushLonLat(pts, q, x, y, f.extent, z);
             ends.push(pts.length);
             // The licence goes on in the next tile, or stops just short of the edge (a station) and may
             const near = f.extent * 0.05;
@@ -133,7 +133,7 @@ export function pipeTiles(manifest) {
     async tile(z, x, y) {
       const pts = [], ends = [], props = [];
       await linesOf(z, x, y, (run, f) => {
-        for (const p of run) pts.push(...lonlat(p, x, y, f.extent, z));
+        for (const p of run) pushLonLat(pts, p, x, y, f.extent, z);
         ends.push(pts.length); props.push(f.properties || {});
       });
       const flat = Float64Array.from(pts), merc = mercator(flat), rank = new Float32Array(flat.length / 2);

@@ -1,6 +1,6 @@
 import 'sw/instruments';   // keeps the start-up order: this file runs right after instruments.js
 import { PHONE, kv } from 'sw/core';
-import { INDEX, runPool, readRastersFast, LIDAR_FILES } from 'sw/tiles';
+import { INDEX, runPool, readRastersFast, readOverviewFast, LIDAR_FILES } from 'sw/tiles';
 import { SUN, SLOPE_CLASSES, ELEV_LUT } from 'sw/terrain-mesh';
 import { toggleBig } from 'sw/map';
 import { LAYOUT } from 'sw/layout';
@@ -96,8 +96,7 @@ const MAP2D = (() => {
         const SL_COL = ${JSON.stringify(SLOPE_CLASSES.map(c => c[2]))};
         const EL_COL = ${JSON.stringify(ELEV_LUT)};
         const T10 = Math.tan(10*Math.PI/180)**2, T20 = Math.tan(20*Math.PI/180)**2, T30 = Math.tan(30*Math.PI/180)**2;
-        self.onmessage = e => {
-          const { id, mode, d, sw, sh, cx, cy, nd, sun, zRange } = e.data;
+        function shadePixels(d, q, z0, sw, sh, cx, cy, nd, mode, sun, zRange) {
           const px = new Uint8ClampedArray(sw * sh * 4);
           const alt = ((sun && sun.alt) || 45) * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
           const multi = !!(sun && sun.multi);
@@ -106,17 +105,23 @@ const MAP2D = (() => {
           const nL = Ls.length;
           const zmin = zRange ? zRange[0] : 0, span = zRange ? Math.max(1e-6, zRange[1] - zRange[0]) : 1000;
           const invSpan255 = 255 / span;
+          const useQ = !!(q && q.length);
           const ok = v => v !== nd && v > -1000 && v === v;
+          const read = idx => {
+            if (useQ) { const v = q[idx]; return v === -32768 ? NaN : z0 + v * 0.02; }
+            const v = d[idx]; return ok(v) ? v : NaN;
+          };
           for (let r = 0; r < sh; r++) {
             const rU = r > 0 ? r - 1 : 0, rD = r < sh - 1 ? r + 1 : sh - 1;
             const iy = (r > 0 && r < sh - 1) ? 0.5 / cy : 1 / cy;
+            const ro = r * sw, roU = rU * sw, roD = rD * sw;
             for (let c = 0; c < sw; c++) {
-              const i = r * sw + c, v = d[i]; if (!ok(v)) continue;
+              const i = ro + c, v = read(i); if (!(v === v)) continue;
               const cL = c > 0 ? c - 1 : 0, cR = c < sw - 1 ? c + 1 : sw - 1;
-              const xL = d[r * sw + cL], xR = d[r * sw + cR], yU = d[rU * sw + c], yD = d[rD * sw + c];
+              const xL = read(ro + cL), xR = read(ro + cR), yU = read(roU + c), yD = read(roD + c);
               const ix = (c > 0 && c < sw - 1) ? 0.5 / cx : 1 / cx;
-              const dx = ((ok(xR) ? xR : v) - (ok(xL) ? xL : v)) * ix;
-              const dy = ((ok(yU) ? yU : v) - (ok(yD) ? yD : v)) * iy;
+              const dx = ((xR === xR ? xR : v) - (xL === xL ? xL : v)) * ix;
+              const dy = ((yU === yU ? yU : v) - (yD === yD ? yD : v)) * iy;
               const g2 = dx * dx + dy * dy, inv = 1 / Math.sqrt(g2 + 1), nx = -dx * inv, ny = -dy * inv, nz = inv;
               let hs = 0;
               for (let j = 0; j < nL; j++) { const L = Ls[j], dot = nx * L[0] + ny * L[1] + nz * L[2]; if (dot > 0) hs += dot; }
@@ -138,6 +143,81 @@ const MAP2D = (() => {
               }
             }
           }
+          return px;
+        }
+        function resampleAndPack(src, tw, th, rx, ry, wM, hM, nd, maxSide) {
+          const ok = v => v !== nd && v > -1000 && v === v;
+          let d, sw, sh, cx, cy, outNd = nd;
+          if (tw <= maxSide && th <= maxSide) {
+            d = src instanceof Float32Array ? src : Float32Array.from(src);
+            sw = tw; sh = th; cx = rx; cy = ry;
+          } else {
+            const scale = maxSide / Math.max(tw, th);
+            sw = Math.max(8, Math.round(tw * scale)); sh = Math.max(8, Math.round(th * scale));
+            const sx = tw / sw, sy = th / sh;
+            d = new Float32Array(sw * sh);
+            const val = (c, r) => {
+              if (c < 0 || r < 0 || c >= tw || r >= th) return NaN;
+              const v = src[r * tw + c]; return ok(v) ? v : NaN;
+            };
+            const bil = (fc, fr) => {
+              const c0 = Math.max(0, Math.min(tw - 2, Math.floor(fc)));
+              const r0 = Math.max(0, Math.min(th - 2, Math.floor(fr)));
+              const u = fc - c0, w = fr - r0;
+              if (u >= 0 && u <= 1 && w >= 0 && w <= 1) {
+                const i0 = r0 * tw + c0;
+                const a = src[i0], b = src[i0 + 1], c = src[i0 + tw], e = src[i0 + tw + 1];
+                if (ok(a) && ok(b) && ok(c) && ok(e)) return (a * (1 - u) + b * u) * (1 - w) + (c * (1 - u) + e * u) * w;
+              }
+              return val(Math.max(0, Math.min(tw - 1, Math.round(fc))), Math.max(0, Math.min(th - 1, Math.round(fr))));
+            };
+            const super2 = Math.max(sx, sy) >= 1.8, qx = sx * 0.25, qy = sy * 0.25;
+            for (let r = 0; r < sh; r++) {
+              const fr = (r + 0.5) * sy - 0.5, ro = r * sw;
+              for (let c = 0; c < sw; c++) {
+                const fc = (c + 0.5) * sx - 0.5;
+                if (super2) {
+                  let s = 0, k = 0;
+                  const v1 = bil(fc - qx, fr - qy); if (v1 === v1) { s += v1; k++; }
+                  const v2 = bil(fc + qx, fr - qy); if (v2 === v2) { s += v2; k++; }
+                  const v3 = bil(fc - qx, fr + qy); if (v3 === v3) { s += v3; k++; }
+                  const v4 = bil(fc + qx, fr + qy); if (v4 === v4) { s += v4; k++; }
+                  d[ro + c] = k ? s / k : NaN;
+                } else {
+                  d[ro + c] = bil(fc, fr);
+                }
+              }
+            }
+            cx = wM / sw; cy = hM / sh; outNd = NaN;
+          }
+          const okOut = v => v !== outNd && v > -1000 && v === v;
+          let zmin = Infinity, zmax = -Infinity;
+          for (let i = 0; i < d.length; i++) { const v = d[i]; if (okOut(v)) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
+          let q = null, z0 = 0, keepD = null;
+          if (isFinite(zmin) && zmax - zmin <= 600) {
+            z0 = (zmin + zmax) * 0.5; q = new Int16Array(d.length);
+            for (let i = 0; i < d.length; i++) {
+              const v = d[i];
+              q[i] = okOut(v) ? Math.max(-32767, Math.min(32767, Math.round((v - z0) * 50))) : -32768;
+            }
+          } else {
+            keepD = d === src ? new Float32Array(d) : d;
+          }
+          return { d, q, keepD, z0, sw, sh, cx, cy, nd: q ? NaN : outNd };
+        }
+        self.onmessage = e => {
+          const m = e.data;
+          if (m.op === 'hiPrepare') {
+            const p = resampleAndPack(m.src, m.tw, m.th, m.rx, m.ry, m.wM, m.hM, m.nd, m.maxSide);
+            const px = shadePixels(p.d, null, 0, p.sw, p.sh, p.cx, p.cy, p.nd, m.mode, m.sun, m.zRange);
+            const transfers = [px.buffer];
+            if (p.q) transfers.push(p.q.buffer);
+            else if (p.keepD) transfers.push(p.keepD.buffer);
+            self.postMessage({ id: m.id, hi: { sw: p.sw, sh: p.sh, cx: p.cx, cy: p.cy, nd: p.nd, q: p.q, d: p.keepD, z0: p.z0, buf: px.buffer } }, transfers);
+            return;
+          }
+          const { id, mode, d, q, z0, sw, sh, cx, cy, nd, sun, zRange } = m;
+          const px = shadePixels(d, q, z0 || 0, sw, sh, cx, cy, nd, mode, sun, zRange);
           self.postMessage({ id, buf: px.buffer }, [px.buffer]);
         };`;
         const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
@@ -145,8 +225,8 @@ const MAP2D = (() => {
         ovWPool = Array.from({ length: OV_W_MAX }, (_, idx) => {
           const w = new Worker(url);
           w.onmessage = ev => {
-            const { id, buf } = ev.data, rec = ovWPending.get(id);
-            if (rec) { ovWPending.delete(id); ovWLoad[rec.idx]--; rec.res(buf); }
+            const { id, buf, hi } = ev.data, rec = ovWPending.get(id);
+            if (rec) { ovWPending.delete(id); ovWLoad[rec.idx]--; rec.res(hi || buf); }
           };
           w.onerror = () => {
             for (const x of ovWPool || []) try { x.terminate(); } catch (e) {}
@@ -177,6 +257,19 @@ const MAP2D = (() => {
       else slot.w.postMessage(msg);
     });
   }
+  function hiPrepareInWorker(payload, transferSrc = false) {
+    const slot = getOvWorker();
+    if (!slot) return Promise.resolve(null);
+    return new Promise(res => {
+      const id = ++ovWSeq;
+      ovWPending.set(id, { res, idx: slot.idx });
+      ovWLoad[slot.idx]++;
+      const msg = { id, op: 'hiPrepare', sun: { az: SUN.az, alt: SUN.alt, multi: SUN.multi }, ...payload };
+      if (transferSrc && payload.src && payload.src.buffer) slot.w.postMessage(msg, [payload.src.buffer]);
+      else slot.w.postMessage(msg);
+    });
+  }
+  const hasWorker = () => ovWPool !== false && typeof Worker !== 'undefined';
   function buildOvHill(d, sw, sh, cx, cy, ok, reuseCv) {
     const cv = reuseCv && reuseCv.width === sw && reuseCv.height === sh ? reuseCv : document.createElement('canvas');
     if (cv.width !== sw || cv.height !== sh) { cv.width = sw; cv.height = sh; }
@@ -332,6 +425,14 @@ const MAP2D = (() => {
       ovIdbPut(idbKey, { ...packOvData(d, ok), sw, sh, cx, cy, nd: null });
       return { d, sw, sh, cx, cy, nd: null, ok };
     }
+    // Fast off-thread single-open GeoTIFF overview path (zero main-thread GeoTIFF.fromBlob IFD opens + fast LZW/uncompressed block sampling)
+    const fastOv = await readOverviewFast(file, w, h);
+    if (fastOv && fastOv.d && fastOv.sw && fastOv.sh) {
+      const { d, sw, sh, cx, cy, nd } = fastOv;
+      const ok = v => v !== nd && v > -1000 && v === v;
+      ovIdbPut(idbKey, { ...packOvData(d, ok), sw, sh, cx, cy, nd });
+      return { d, sw, sh, cx, cy, nd, ok };
+    }
     const tiff = await GeoTIFF.fromBlob(file), n = await tiff.getImageCount(), img = await tiff.getImage(n - 1);
     let nd = img.getGDALNoData();
     if (nd == null && n > 1) { try { nd = (await tiff.getImage(0)).getGDALNoData(); } catch (e) {} }
@@ -461,7 +562,7 @@ const MAP2D = (() => {
     rec.elevCv = cv; rec.elevKey = ek;
     return cv;
   }
-  return { toggle, ovRaster, ovSlope, ovPreShadeSlope, ovElev, ovPreShadeElev, ovReshadeHill, shadeInWorker, sunKey, get on() { return false; }, get busy() { return false; } };
+  return { toggle, ovRaster, ovSlope, ovPreShadeSlope, ovElev, ovPreShadeElev, ovReshadeHill, shadeInWorker, hiPrepareInWorker, hasWorker, sunKey, get on() { return false; }, get busy() { return false; } };
 })();
 
 export { MAP2D };

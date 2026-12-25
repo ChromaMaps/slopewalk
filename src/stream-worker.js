@@ -4,7 +4,7 @@
 try { importScripts('./dem-ascii.js'); } catch (e) {}
 let geoReady = false, geoErr = null;
 try {
-  importScripts('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js', './tiff-raster.js?v=1');
+  importScripts('https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js', './tiff-raster.js?v=2');
   geoReady = typeof GeoTIFF !== 'undefined';
 } catch (err) { geoErr = String(err.message || err); }
 

@@ -501,4 +501,92 @@ test('mesh-worker partitions large grids into 4x4 culled tiles and computes curv
   assert.ok(last.curvLim > 0 && last.curvC?.length === N, 'Curvature array and limit returned off-thread');
   self.onmessage({ data: { op: 'contours', reqId: 2, gridId: 1, iv: 2, lift: 0.1 } });
   assert.ok(last.minor.length > 0 && last.major.length > 0, 'Both minor and major 3D contour segments generated off-thread');
+  // H-only setGrid derives GX/GY off-thread with identical shading
+  self.onmessage({ data: { op: 'setGrid', gridId: 2, nx, ny, cell, x0: 0, y1: 80, cx: 40, cy: 40, z0: 90, zmin: 90, zmax: 130, H } });
+  self.onmessage({ data: { op: 'tex', reqId: 3, gridId: 2, kind: 'hill', sun: { az: 315, alt: 45, multi: false } } });
+  assert.equal(last.rgba.length, N * 4);
+  assert.ok(last.rgba[3] === 255 && last.rgba[0] > 40, 'H-only setGrid should compute valid hillshade off-thread');
+});
+
+test('tiff-raster decodes LZW Predictors 1, 2 and 3 and supports direct downsampled overview reads', async () => {
+  const trSrc = read('src/tiff-raster.js');
+  const { decodeLzwBlock, unpredictBlock, rasterOf } = fixture(trSrc, 'decodeLzwBlock,unpredictBlock,rasterOf', {});
+  // Minimal TIFF MSB-first early-change LZW encoder for exact round-trip verification
+  function encodeLzw(bytes) {
+    const out = []; let bitBuf = 0, bitCnt = 0;
+    const emit = (code, bits) => {
+      bitBuf = (bitBuf << bits) | code; bitCnt += bits;
+      while (bitCnt >= 8) { bitCnt -= 8; out.push((bitBuf >>> bitCnt) & 0xff); }
+    };
+    let dict = new Map(), next = 258, codeLen = 9;
+    const reset = () => { dict = new Map(); for (let i = 0; i < 256; i++) dict.set(String.fromCharCode(i), i); next = 258; codeLen = 9; };
+    reset(); emit(256, codeLen);
+    let w = '';
+    for (let i = 0; i < bytes.length; i++) {
+      const ch = String.fromCharCode(bytes[i]), wc = w + ch;
+      if (dict.has(wc)) { w = wc; }
+      else {
+        emit(dict.get(w), codeLen);
+        if (next < 4094) {
+          dict.set(wc, next++);
+          if (next === 512) codeLen = 10; else if (next === 1024) codeLen = 11; else if (next === 2048) codeLen = 12;
+        } else { emit(256, codeLen); reset(); }
+        w = ch;
+      }
+    }
+    if (w) emit(dict.get(w), codeLen);
+    emit(257, codeLen);
+    if (bitCnt > 0) out.push((bitBuf << (8 - bitCnt)) & 0xff);
+    return new Uint8Array(out);
+  }
+
+  // 1) Predictor 1 (raw Float32)
+  const W = 16, H = 12, rawF = new Float32Array(W * H);
+  for (let i = 0; i < rawF.length; i++) rawF[i] = 450.25 + Math.sin(i * 0.3) * 12;
+  const rawU8 = new Uint8Array(rawF.buffer.slice(0));
+  const dec1 = decodeLzwBlock(encodeLzw(rawU8), rawU8.length);
+  assert.deepEqual(new Float32Array(dec1.buffer), rawF);
+
+  // 2) Predictor 2 (Int16 horizontal differencing)
+  const rawI = new Int16Array(W * H);
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) rawI[r * W + c] = 1000 + r * 5 + c * 3;
+  const diffI = new Int16Array(rawI);
+  for (let r = 0; r < H; r++) for (let c = W - 1; c >= 1; c--) diffI[r * W + c] -= diffI[r * W + c - 1];
+  const dec2 = decodeLzwBlock(encodeLzw(new Uint8Array(diffI.buffer)), diffI.byteLength);
+  assert.equal(unpredictBlock(dec2, W, H, 2, 2, Int16Array, true), true);
+  assert.deepEqual(new Int16Array(dec2.buffer), rawI);
+
+  // 3) Predictor 3 (Float32 IEEE-754 byte-plane horizontal delta)
+  const pred3 = new Uint8Array(W * H * 4);
+  for (let r = 0; r < H; r++) {
+    const ro = r * W * 4;
+    for (let b = 0; b < 4; b++) {
+      for (let c = 0; c < W; c++) pred3[ro + b * W + c] = rawU8[ro + c * 4 + (3 - b)];
+    }
+    for (let i = W * 4 - 1; i >= 1; i--) pred3[ro + i] = (pred3[ro + i] - pred3[ro + i - 1]) & 0xff;
+  }
+  const comp3 = encodeLzw(pred3);
+  const dec3 = decodeLzwBlock(comp3, pred3.length);
+  assert.equal(unpredictBlock(dec3, W, H, 4, 3, Float32Array, true), true);
+  assert.deepEqual(new Float32Array(dec3.buffer), rawF);
+
+  // 4) rasterOf full, windowed, and direct downsampled overview reads on LZW Predictor 3
+  const fileBuf = new Uint8Array(16 + comp3.length);
+  fileBuf.set(comp3, 16);
+  const file = new Blob([fileBuf]);
+  const mockImg = {
+    littleEndian: true,
+    getWidth: () => W,
+    getHeight: () => H,
+    fileDirectory: { BitsPerSample: [32], SampleFormat: [3], Compression: 5, Predictor: 3, SamplesPerPixel: 1, RowsPerStrip: H, StripOffsets: [16], StripByteCounts: [comp3.length] },
+    readRasters: async () => { throw new Error('Should not fall back to geotiff.js'); },
+  };
+  const full = await rasterOf(mockImg, file);
+  assert.deepEqual(full, rawF);
+  const win = await rasterOf(mockImg, file, [2, 3, 10, 9]);
+  assert.equal(win.length, 8 * 6);
+  assert.equal(win[0], rawF[3 * W + 2]);
+  const down = await rasterOf(mockImg, file, null, { width: 8, height: 6 });
+  assert.equal(down.length, 8 * 6);
+  assert.equal(down[0], rawF[Math.floor(0.5 * H / 6) * W + Math.floor(0.5 * W / 8)]);
 });

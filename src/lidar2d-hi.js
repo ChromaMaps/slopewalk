@@ -156,7 +156,7 @@ export function createLidar2DHi(ctx) {
     return { d: out, sw, sh, cx: (t.x1 - t.x0) / sw, cy: (t.y1 - t.y0) / sh, nd: NaN };
   }
 
-  async function decodeTile(tile, tier) {
+  async function decodeTile(tile, tier, mode = 'hill', zRange = null) {
     const myIdx = getINDEX();
     const { maxSide } = TIERS[tier];
     const wM = tile.x1 - tile.x0, hM = tile.y1 - tile.y0;
@@ -164,6 +164,32 @@ export function createLidar2DHi(ctx) {
     const t = await readTileWindow(await tile.getFile(), tile.name, null, wantCell, tile.path, { noCache: true });
     if (!t || getINDEX() !== myIdx) return null;
     const isNative = t.rx <= (t.native || t.rx) * 1.05 && t.w <= maxSide && t.h <= maxSide;
+    const m = normMode(mode);
+    const sk = MAP2D.sunKey ? MAP2D.sunKey() : '';
+    const ek = m === 'elev' ? `${sk}|${zRange ? zRange[0] : 0}|${zRange ? zRange[1] : 1000}` : sk;
+    // Fast off-thread path: resample + Int16 pack + initial shade in one worker round-trip (zero main-thread jank)
+    if (MAP2D.hiPrepareInWorker) {
+      const ndIn = t.nd == null ? null : Number(t.nd);
+      const prep = await MAP2D.hiPrepareInWorker({
+        src: t.data, tw: t.w, th: t.h, rx: t.rx, ry: t.ry, wM, hM, nd: ndIn, maxSide, mode: m, zRange,
+      }, !t.cached);
+      if (getINDEX() !== myIdx) return null;
+      if (prep && prep.buf) {
+        const cv = document.createElement('canvas');
+        cv.width = prep.sw; cv.height = prep.sh;
+        cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(prep.buf), prep.sw, prep.sh), 0, 0);
+        const rec = {
+          tier, isNative, sw: prep.sw, sh: prep.sh, cx: prep.cx, cy: prep.cy, nd: prep.nd,
+          q: prep.q, d: prep.d, z0: prep.z0,
+          x0: tile.x0, y0: tile.y0, x1: tile.x1, y1: tile.y1,
+          cv: m === 'hill' ? cv : null, sunKey: m === 'hill' ? sk : '',
+          slopeCv: m === 'slope' ? cv : null, slopeSunKey: m === 'slope' ? sk : '',
+          elevCv: m === 'elev' ? cv : null, elevKey: m === 'elev' ? ek : '',
+        };
+        putCache(tier, tile, rec);
+        return rec;
+      }
+    }
     const { d, sw, sh, cx, cy, nd } = resampleTile(t, maxSide);
     const packed = packHeights(d, nd);
     const rec = {
@@ -190,10 +216,14 @@ export function createLidar2DHi(ctx) {
     } else {
       if (rec.cv && rec.cv.width === rec.sw && rec.sunKey === sk) return rec.cv;
     }
-    const { arr, owned } = unpackHeights(rec);
-    if (!arr) return null;
+    // Pass Int16Array q + z0 directly to worker (half the bytes, zero main-thread Float32Array unpack allocation!)
     const buf = MAP2D.shadeInWorker
-      ? await MAP2D.shadeInWorker({ mode: m, d: arr, sw: rec.sw, sh: rec.sh, cx: rec.cx, cy: rec.cy, nd: rec.nd, zRange }, owned)
+      ? await MAP2D.shadeInWorker(
+          rec.q
+            ? { mode: m, q: rec.q, z0: rec.z0, sw: rec.sw, sh: rec.sh, cx: rec.cx, cy: rec.cy, nd: rec.nd, zRange }
+            : { mode: m, d: rec.d, sw: rec.sw, sh: rec.sh, cx: rec.cx, cy: rec.cy, nd: rec.nd, zRange },
+          false
+        )
       : null;
     if (!rec.q && !rec.d) return null; // evicted while shading
     if (!buf) return null;
@@ -228,7 +258,7 @@ export function createLidar2DHi(ctx) {
       const rec = await inflight[tier].get(tile);
       return rec ? await shadeRec(rec, mode, zRange) : null;
     }
-    const p = decodeTile(tile, tier).finally(() => inflight[tier].delete(tile));
+    const p = decodeTile(tile, tier, mode, zRange).finally(() => inflight[tier].delete(tile));
     inflight[tier].set(tile, p);
     const rec = await p;
     return rec ? await shadeRec(rec, mode, zRange) : null;
@@ -259,6 +289,15 @@ export function createLidar2DHi(ctx) {
       if (m === 'elev' && ek && rec.elevKey !== ek) continue;
       const cv = m === 'slope' ? rec.slopeCv : m === 'elev' ? rec.elevCv : rec.cv;
       if (cv && cv.width > 0) return cv;
+    }
+    return null;
+  }
+
+  function getContourMeta(tile) {
+    for (const t of TIER_DESC) {
+      const rec = caches[t].get(tile);
+      if (!rec || (!rec.q && !rec.d)) continue;
+      return { q: rec.q, d: rec.d, z0: rec.z0 || 0, sw: rec.sw, sh: rec.sh, nd: rec.nd, tier: t };
     }
     return null;
   }
@@ -318,5 +357,5 @@ export function createLidar2DHi(ctx) {
 
   addEventListener('pagehide', e => { if (!e.persisted) clear(); });
 
-  return { tierForMpp, tierForZoom, capForTier, labelForTier, ensureTile, needsWork, getCanvas, getHeights, sampleAt, clear, syncIndex };
+  return { tierForMpp, tierForZoom, capForTier, labelForTier, ensureTile, needsWork, getCanvas, getContourMeta, getHeights, sampleAt, clear, syncIndex };
 }
