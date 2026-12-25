@@ -29,8 +29,9 @@ const LAYERS = (() => {
   const el = document.createElement('aside');
   el.id = 'layers'; el.className = 'hidden'; el.setAttribute('aria-label', 'Layers');
   el.innerHTML = `<div class="lyTop"><input type="search" id="lyQ" placeholder="Find a layer or site" aria-label="Find a layer or site" autocomplete="off">
-      <button type="button" class="gb" id="lyAdd" aria-haspopup="true" aria-expanded="false">Add</button></div>
-    <div id="lyMenu" class="hidden"></div><div id="lyRe"></div>
+      <button type="button" class="gb" id="lyAdd" aria-haspopup="true" aria-expanded="false">Add</button>
+      <button type="button" class="gb" id="lyTool" aria-haspopup="true" aria-expanded="false">Tools</button></div>
+    <div id="lyMenu" class="hidden"></div><div id="lyTools" class="hidden"></div><div id="lyRe"></div>
     <div id="lyList"></div><div id="lyUndo" class="hidden" role="status"><span></span><button type="button">Undo</button></div><section id="lySel" aria-label="Selected layer"></section>`;
   document.body.appendChild(el);
   $('lyRe').appendChild($('reopen'));                        // "Reopen last folder" shows itself when the browser needs a click
@@ -39,9 +40,13 @@ const LAYERS = (() => {
   const menu = v => { $('lyMenu').classList.toggle('hidden', !v); $('lyAdd').setAttribute('aria-expanded', v); };
   $('lyAdd').onclick = e => { e.currentTarget.blur(); menu($('lyMenu').classList.contains('hidden')); };
   $('lyMenu').onclick = e => { const b = e.target.closest('[data-go]'); if (b) { menu(false); const id = b.dataset.go; if (id === 'pack') return PACK.pick(); $(id === 'openKmz' && SITES.length ? 'appendSiteBtn' : id).click(); } };   // more sites are added to what is there
-  addEventListener('pointerdown', e => { if (!e.target.closest('#lyMenu,#lyAdd')) menu(false); });
+  // Tools: Draw and Make map put their buttons here (shapes.js, mapmaker.js), so the map itself stays clear
+  const tools = v => { $('lyTools').classList.toggle('hidden', !v); $('lyTool').setAttribute('aria-expanded', v); };
+  $('lyTool').onclick = e => { e.currentTarget.blur(); menu(false); tools($('lyTools').classList.contains('hidden')); };
+  $('lyTools').addEventListener('click', e => { if (e.target.closest('button')) tools(false); });
+  addEventListener('pointerdown', e => { if (!e.target.closest('#lyMenu,#lyAdd')) menu(false); if (!e.target.closest('#lyTools,#lyTool')) tools(false); });
   addEventListener('keydown', e => {                          // Esc closes the menu, and only the menu
-    if (e.key === 'Escape' && !$('lyMenu').classList.contains('hidden')) { menu(false); e.preventDefault(); e.stopImmediatePropagation(); }
+    if (e.key === 'Escape' && !($('lyMenu').classList.contains('hidden') && $('lyTools').classList.contains('hidden'))) { menu(false); tools(false); e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   // Tab moves through the panel here (elsewhere it opens the top-down map), and Space or Enter press a button without also making you jump
   el.addEventListener('keydown', e => { if (e.key === 'Tab' || e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) e.stopPropagation(); });

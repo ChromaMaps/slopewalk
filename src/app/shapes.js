@@ -19,14 +19,14 @@ import { splitLine, splitArea, joinAreas, joinLines, cropShapes, size } from '..
 const SHAPES = (() => {
   if (PHONE) return { on: false, tool: '', start() {}, close() {}, mapClick() {}, doubleClick() {}, siteClick() {}, menu() {} };
   const box = document.createElement('div'); box.id = 'shapes'; box.className = 'box';
-  box.innerHTML = `<button type="button" id="shOpen" aria-expanded="false" title="Draw on the map, or split, combine and crop shapes"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16l.8-3.6L13.5 3.7l2.8 2.8L7.6 15.2 4 16z"/></svg>Draw</button>
-    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
+  box.innerHTML = `    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
       <button type="button" data-t="point">Point</button><button type="button" data-t="line">Line</button><button type="button" data-t="area">Polygon</button><i></i>
       <button type="button" data-t="split">Split</button><button type="button" data-t="combine">Combine</button><button type="button" data-t="crop" aria-haspopup="true">Crop</button><i></i>
       <button type="button" data-t="delete">Delete</button><button type="button" data-t="undo">Undo</button><button type="button" data-t="done">Done</button>
       <p class="shHint" role="status"></p></div>`;
   $('mapHead').appendChild(box);
-  const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), openB = $('shOpen'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
+  const openB = document.createElement('button'); openB.type = 'button'; openB.id = 'shOpen'; openB.textContent = 'Draw and edit shapes'; openB.setAttribute('aria-pressed', 'false'); $('lyTools').appendChild(openB);      // in the Layers panel, under Tools
+  const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
   let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null;     // goal: the layer new shapes go to; crop: { name, sites }
   const undo = [];                                             // ways back, newest last
   const LINE = { color: '#ffd166', weight: 2.5, interactive: false }, draft = L.layerGroup();
@@ -48,7 +48,7 @@ const SHAPES = (() => {
   function toggle(v = !on) {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true);
     if (v && !document.body.classList.contains('bigmap')) return;            // a guest in a room has no map
-    on = v; box.classList.toggle('on', v); openB.classList.toggle('hidden', v); openB.setAttribute('aria-expanded', v); bar.classList.toggle('hidden', !v); arm('');
+    on = v; box.classList.toggle('on', v); openB.setAttribute('aria-pressed', v); bar.classList.toggle('hidden', !v); arm('');
     if (v) { MAKER.close(); quiet(); } else { clear(); goal = null; }
   }
   function arm(t) {
@@ -78,7 +78,7 @@ const SHAPES = (() => {
     btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
   }
   btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
-  openB.onclick = e => { e.currentTarget.blur(); toggle(true); };
+  openB.onclick = e => { e.currentTarget.blur(); toggle(); };
   bar.addEventListener('click', e => {
     const b = e.target.closest('[data-t]'), t = b?.dataset.t; if (!t) return; b.blur();
     if (t === 'done') toggle(false); else if (t === 'undo') takeBack(); else if (t === 'delete') remove(); else if (t === 'combine') { arm(''); combine(); }

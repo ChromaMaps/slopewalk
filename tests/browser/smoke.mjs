@@ -18,6 +18,13 @@ async function check(name, options, body) {
   await session.context.close();
 }
 
+// Draw and Make map are in the Layers panel, under Tools
+async function openTool(page, id) {
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  if (await page.locator('#lyTools').evaluate(e => e.classList.contains('hidden'))) await page.click('#lyTool');
+  await page.click('#' + id);
+}
+
 await check('3D terrain loads from the folder index with streaming off', {}, async ({ page }) => {
   await app.openFiles(page);
   assert.equal(await app.loadArea(page), true);
@@ -1076,7 +1083,7 @@ await check('Draw: a polygon and a line on the 2D map, split, combine and Undo, 
   await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); await page.waitForTimeout(400);
   const list = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => [s.name, s.kind, s.geoms.length].join(' '))), tool = t => page.click(`#shapes [data-t="${t}"]`), { width, height } = page.viewportSize(), X = Math.round(width / 2), Y = Math.round(height / 2);
   const path = async pts => { for (const [x, y] of pts) { await page.mouse.click(X + x, Y + y); await page.waitForTimeout(320); } await page.keyboard.press('Enter'); await page.waitForTimeout(250); };
-  await page.click('#shOpen'); await tool('area'); await path([[0, 0], [120, 0], [120, 90], [0, 90]]);
+  await openTool(page, 'shOpen'); await tool('area'); await path([[0, 0], [120, 0], [120, 90], [0, 90]]);
   assert.deepEqual(await list(), ['Polygon 1 poly 1']);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'seName'); await page.keyboard.type('Slide');
   await tool('split'); await path([[-20, 40], [140, 50]]); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2, null, { timeout: 5000 }); assert.deepEqual(await list(), ['Slide 1 poly 1', 'Slide 2 poly 1']);
@@ -1086,7 +1093,7 @@ await check('Draw: a polygon and a line on the 2D map, split, combine and Undo, 
   // A line that starts on the end of another one touches it, so the two combine into one
   await tool('line'); await path([[-98, 43], [-60, -20]]);
   const ends = await page.evaluate(() => window.__slopeWalk.SITES.slice(1).map(s => s.geoms[0].lonlat)); assert.deepEqual(ends[1][0], ends[0][1], 'It snaps to the corner that is there');
-  await tool('done'); assert.ok(await page.locator('#shOpen').isVisible());
+  await tool('done'); assert.ok(!await page.locator('.shBar').isVisible());
   await page.waitForFunction(() => document.getElementById('siteSaveStatus').textContent === 'Saved on this device');
   await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 3); assert.deepEqual(await list(), ['Slide poly 1', 'Line 1 line 1', 'Line 2 line 1']);
 });
@@ -1149,7 +1156,7 @@ await check('Crop LiDAR: only the ground inside a polygon stays, on the map and 
   const ring = [await at(420, 420), await at(580, 420), await at(580, 580), await at(420, 580), await at(420, 420)].join(' ');
   await page.setInputFiles('#kmzIn', { name: 'made-up.kml', mimeType: 'application/xml', buffer: Buffer.from(`<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>Inner</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Document></kml>`) });
   await page.waitForFunction(() => window.__slopeWalk.SITES.length === 1); await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
-  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#shOpen');
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await openTool(page, 'shOpen');
   const state = () => page.evaluate(([X, Y]) => { const s = window.__slopeWalk, t = s.T, v = (e, n) => { const c = Math.round((e - t.x0) / t.cell), r = Math.round((t.y1 - n) / t.cell); return c < 0 || r < 0 || c >= t.nx || r >= t.ny ? null : t.H[r * t.nx + c]; }; return { sets: s.EPOCHS.list.map(e => e.entries.length), box: [t.x0, t.y0, t.x1, t.y1], mid: v(X + 500, Y + 500), corner: Number.isFinite(v(X + 330, Y + 330)) && v(X + 330, Y + 330) !== null, z: s.map.getZoom() }; }, [AREA.x0, AREA.y0]);
   const before = await state(); assert.deepEqual([before.sets, before.corner], [[16], true]);
   const mid = await page.evaluate(([e, n]) => { const s = window.__slopeWalk, p = s.map.latLngToContainerPoint(s.ll(e, n)), r = s.map.getContainer().getBoundingClientRect(); return [p.x + r.x, p.y + r.y]; }, [AREA.x0 + 560, AREA.y0 + 440]);
@@ -1171,12 +1178,13 @@ await check('Make map: a PDF with its place in the world, a preview, and plain w
   const [lat, lon] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
   await page.setInputFiles('#kmzIn', { name: 'made-up.csv', mimeType: 'text/csv', buffer: Buffer.from(`name,lat,lon\nMiddle,${lat},${lon}\n`) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 1);
   await page.evaluate(() => { delete window.showSaveFilePicker; if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); await page.waitForTimeout(400);
-  await page.click('#mkOpen'); await page.fill('#mkTitle', 'Made: up'); await page.selectOption('#mkScale', '2500');
+  assert.equal(await page.locator('#mapHead #maker:visible, #mapHead #shapes:visible').count(), 0, 'The map shows no Draw or Make map until asked');
+  await openTool(page, 'mkOpen'); await page.fill('#mkTitle', 'Made: up'); await page.selectOption('#mkScale', '2500');
   const before = await page.evaluate(() => window.__slopeWalk.SITES.length); await page.mouse.click(900, 600); assert.ok(!await page.locator('#mapAct').isVisible(), 'A click on the map drops no pin while the page is there');
   await page.click('#maker [data-a="look"]'); await page.waitForSelector('#mkView canvas', { timeout: 60000 });
   const [d] = await Promise.all([page.waitForEvent('download'), page.click('#mkView [data-a="save"]')]); assert.equal(d.suggestedFilename(), 'Made_ up.pdf');
   const { readFile } = await import('node:fs/promises'), pdf = (await readFile(await d.path())).toString('latin1'), num = k => new RegExp(`/${k} \\[([^\\]]+)\\]`).exec(pdf)[1].split(' ').map(Number), g = num('GPTS'), b = num('BBox');
-  assert.match(pdf, /\/EPSG 26912/); assert.match(pdf, /\/Subtype \/Image/); assert.equal(await page.locator('#mkView').count(), 0);
+  assert.match(pdf, /\/EPSG 26912/); assert.match(pdf, /\/Subtype \/Image/); assert.match(pdf, /\/Width 2[0-9]{2} \/Height 1[0-9]{2} /, 'The overview map is on the page'); assert.equal(await page.locator('#mkView').count(), 0);
   // The frame on the page and the corners in the world agree with the scale
   const wide = await page.evaluate(([a, o, c, p]) => { const f = proj4('EPSG:4326', 'EPSG:26912').forward, x = f([o, a]), y = f([p, c]); return [Math.hypot(x[0] - y[0], x[1] - y[1]), x[1] - y[1]]; }, [g[2], g[3], g[4], g[5]]);
   assert.ok(Math.abs(wide[0] - (b[2] - b[0]) / 72 * .0254 * 2500) < .01 && Math.abs(wide[1]) < .01, `${wide}`);
@@ -1189,7 +1197,7 @@ await check('Make map: a PDF with its place in the world, a preview, and plain w
   for (let i = 0; i < 2; i++) { await page.click('#maker .pri'); await page.waitForFunction(() => /no room/.test(document.getElementById('toast').textContent), null, { timeout: 60000 }); await page.evaluate(() => { document.getElementById('toast').textContent = ''; }); }
   assert.deepEqual(await page.evaluate(() => { delete window.showSaveFilePicker; return window.gone; }), [0], 'Only an empty file is taken away');
   await page.selectOption('#mkBack', 'base'); await page.click('#maker .pri'); await page.waitForFunction(() => /Canada base map did not answer/.test(document.querySelector('#maker .stat').textContent), null, { timeout: 60000 });
-  await page.keyboard.press('Escape'); assert.ok(await page.locator('#mkOpen').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap'))); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), before);
+  await page.keyboard.press('Escape'); assert.ok(!await page.locator('#maker').isVisible()); assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap'))); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), before);
 });
 
 await check('Dropping files: a folder and loose files together, a site list that mentions a piezometer, and a plain word about files it cannot read', {}, async ({ page, context }) => {
@@ -1204,7 +1212,7 @@ await check('Dropping files: a folder and loose files together, a site list that
   // The map's tool row stays at the top while Make map is open
   await page.setViewportSize({ width: 1366, height: 680 });
   await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); }); const top = () => page.evaluate(() => [...document.querySelectorAll('#mapHead button')].find(b => b.textContent.trim() === 'Labels').getBoundingClientRect().top);
-  const was = await top(); await page.click('#mkOpen'); assert.ok(Math.abs(await top() - was) < 12);
+  const was = await top(); await openTool(page, 'mkOpen'); assert.ok(Math.abs(await top() - was) < 12);
   // and the page lies beside the panel, not under it
   if (await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#maker [data-a="fit"]'); await page.waitForTimeout(200);
   const [panel, grip] = await page.evaluate(() => ['#maker', '.mkGrip'].map(q => { const r = document.querySelector(q)?.getBoundingClientRect(); return r && [r.left, r.right]; })); assert.ok(grip[1] < panel[0] - 60 || grip[0] > panel[1] + 60, `${grip} ${panel}`);

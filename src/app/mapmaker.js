@@ -22,18 +22,18 @@ import { Pdf, pdfPen, canvasPen, layout, PAGES, SCALES, PT, nice, textW, fit, wr
 const MAKER = (() => {
   if (PHONE) return { on: false, close() {} };
   const box = document.createElement('div'); box.id = 'maker'; box.className = 'box';
-  box.innerHTML = `<button type="button" id="mkOpen" aria-expanded="false" title="Make a PDF map that knows where it is"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5l4.5-2 5 2L17 3v12l-4.500 2-5-2L3 17z M7.500 3v12 M12.500 5v12"/></svg>Make map</button>
-    <form class="mkForm hidden" aria-label="Make map"><div class="hd"><b>Make map</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
+  box.innerHTML = `    <form class="mkForm hidden" aria-label="Make map"><div class="hd"><b>Make map</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
       <label for="mkTitle">Title</label><input type="text" id="mkTitle" autocomplete="off" maxlength="120"><label for="mkSub">Subtitle</label><input type="text" id="mkSub" autocomplete="off" maxlength="160" placeholder="Optional">
       <label for="mkPage">Page</label><div class="two"><select id="mkPage">${Object.entries(PAGES).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join('')}</select><div class="seg" role="group" aria-label="Page direction"><button type="button" data-w="1">Wide</button><button type="button" data-w="0">Tall</button></div></div>
       <label for="mkScale">Scale</label><div class="two"><select id="mkScale">${SCALES.map(s => `<option value="${s}">1:${s.toLocaleString('en-CA')}</option>`).join('')}</select><button type="button" data-a="fit">Fit to view</button></div>
       <label for="mkBack">Background</label><select id="mkBack"></select>
-      <span>Show</span><div class="mkShow">${[['names', 'Names'], ['grid', 'Grid'], ['legend', 'Legend'], ['photos', 'Photos']].map(([k, t]) => `<label><input type="checkbox" data-s="${k}">${t}</label>`).join('')}</div>
+      <span>Show</span><div class="mkShow">${[['names', 'Names'], ['grid', 'Grid'], ['legend', 'Legend'], ['over', 'Overview'], ['photos', 'Photos']].map(([k, t]) => `<label><input type="checkbox" data-s="${k}">${t}</label>`).join('')}</div>
       <p class="stat" role="status"></p><div class="ft"><button type="button" data-a="look">Preview</button><button type="submit" class="pri">Save PDF</button></div></form>`;
   $('mapHead').appendChild(box);
-  const form = box.querySelector('form'), openB = $('mkOpen'), say = t => { form.querySelector('.stat').textContent = t; };
+  const openB = document.createElement('button'); openB.type = 'button'; openB.id = 'mkOpen'; openB.textContent = 'Make a PDF map'; openB.setAttribute('aria-pressed', 'false'); $('lyTools').appendChild(openB);      // in the Layers panel, under Tools
+  const form = box.querySelector('form'), say = t => { form.querySelector('.stat').textContent = t; };
   const HINT = 'Drag the middle handle to move the page.';
-  const O = { page: 'letter', wide: true, back: 'hill', names: true, grid: true, legend: true, photos: true }; try { Object.assign(O, JSON.parse(localStorage.getItem('sw.maker')) || {}); } catch (e) {}
+  const O = { page: 'letter', wide: true, back: 'hill', names: true, grid: true, legend: true, over: true, photos: true }; try { Object.assign(O, JSON.parse(localStorage.getItem('sw.maker')) || {}); } catch (e) {}
   if (!PAGES[O.page]) O.page = 'letter';
   const keep = () => { try { localStorage.setItem('sw.maker', JSON.stringify(O)); } catch (e) {} };
   let on = false, at = null, scale = 5000, made = null, run = null;             // at: the middle of the page, [lat, lon]
@@ -71,13 +71,13 @@ const MAKER = (() => {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true); if (v && !document.body.classList.contains('bigmap')) return;
     if (!v && run) return stop();
     on = v; if (v) { SHAPES.close(); if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false); for (const t of [MEAS2D, PROF2D, ZBOX, BOX2D]) if (t.armed || t.open || t.hasBox) t.cancel(); SITES_UI.cancelModes(); SITES_UI.closeEditor(); PIN.hide(); }
-    box.classList.toggle('on', v); openB.classList.toggle('hidden', v); openB.setAttribute('aria-expanded', v); form.classList.toggle('hidden', !v); if (v) lay.addTo(map); else { map.removeLayer(lay); made = null; return; }
+    box.classList.toggle('on', v); openB.setAttribute('aria-pressed', v); form.classList.toggle('hidden', !v); if (v) lay.addTo(map); else { map.removeLayer(lay); made = null; return; }
     if (!$('mkTitle').value) $('mkTitle').value = ([INDEX?.label, SETS[0]?.name].find(n => n && !/^\d+ files?$/.test(n)) || 'Map').replace(/\.\w{2,5}$/, '');
     $('mkPage').value = O.page; for (const b of form.querySelectorAll('[data-w]')) b.setAttribute('aria-pressed', !!+b.dataset.w === O.wide); for (const c of form.querySelectorAll('[data-s]')) c.checked = O[c.dataset.s]; form.querySelector('[data-s=photos]').closest('label').classList.toggle('hidden', !PHOTOS.list.length);
     backs(); say(HINT);
     const s = map.getSize(), r = room(); map.panBy([s.x / 2 - (r.x0 + r.x1) / 2, s.y / 2 - (r.y0 + r.y1) / 2], { animate: false }); fitView();      // what was in the middle stays in sight beside the panel
   }
-  openB.onclick = e => { e.currentTarget.blur(); toggle(true); };
+  openB.onclick = e => { e.currentTarget.blur(); toggle(); };
   form.addEventListener('change', e => { const s = e.target.dataset.s; if (s) O[s] = e.target.checked; else if (e.target.id === 'mkPage') { O.page = e.target.value; } else if (e.target.id === 'mkBack') O.back = e.target.value; else if (e.target.id === 'mkScale') scale = +e.target.value; keep(); if (e.target.id === 'mkPage') fitView(); else paint(); });
   form.addEventListener('click', e => {
     const w = e.target.closest('[data-w]'), a = e.target.closest('[data-a]')?.dataset.a; if (w) { O.wide = !!+w.dataset.w; for (const b of form.querySelectorAll('[data-w]')) b.setAttribute('aria-pressed', b === w); keep(); fitView(); }
@@ -129,6 +129,7 @@ const MAKER = (() => {
   const M0 = 20037508.342789244, WEB = {
     sat: { name: 'Satellite', max: 19, px: 256, url: (z, x, y) => `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, credit: 'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community. Map image is the intellectual property of Esri and is used herein under license.' },
     base: { name: 'Canada base map', max: 17, px: 256, url: (z, x, y) => `https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_CBCT_GEOM_3857/MapServer/tile/${z}/${y}/${x}`, over: (z, x, y) => `https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_TXT_3857/MapServer/tile/${z}/${y}/${x}`, credit: 'Canada Base Map © Natural Resources Canada, Open Government Licence – Canada.' },
+    topo: { name: 'Esri topographic map', max: 17, px: 256, url: (z, x, y) => `https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`, credit: 'Overview: Esri, HERE, Garmin, NRCan and the GIS User Community.' },
     nrcan: { name: 'Canada LiDAR hillshade', min: 10, max: 16, px: 512, url: (z, x, y) => { const s = 2 * M0 / 2 ** z, a = x * s - M0, b = M0 - y * s; return `https://datacube.services.geo.ca/ows/elevation?service=WMS&request=GetMap&layers=dtm-hillshade&styles=&format=image%2Fpng&transparent=true&version=1.3.0&width=512&height=512&crs=EPSG%3A3857&bbox=${a},${b - s},${a + s},${b}`; }, credit: 'Hillshade outside the LiDAR © Natural Resources Canada (HRDEM), Open Government Licence – Canada.' } };
   const picture = async (url, r) => { for (let k = 0; ; k++) try { halt(r); const c = new AbortController(), t = setTimeout(() => c.abort(), 20000); r.waits.add(c); try { const a = await fetch(url, { signal: c.signal }); if (!a.ok) throw new Error(a.status); return await createImageBitmap(await a.blob()); } finally { clearTimeout(t); r.waits.delete(c); } } catch (e) { if (k || e.stopped) throw e; } };
   async function web(g, S, F, w, h, res, r) {                   // map tiles from the web, turned to fit the page. Returns the share that did not come.
@@ -144,8 +145,18 @@ const MAKER = (() => {
     for (const [im, x, y] of tops) { put(im, x, y); im.close(); } return lost / jobs.length;
   }
   // Everything the picture depends on. Names, lines and the title are drawn afresh each time.
-  const facts = () => [INDEX, T, T?.CH, CHG.revision, CHG.sign, CHG.lim, CHG.thr, CHG.style, CHG.smooth, CHG.minA, CHG.align, CHG.coreg, CHG.slopeAware, SUN.az, SUN.alt, O.page, O.wide, scale, at.join(), $('mkBack').value];
+  const facts = () => [INDEX, T, T?.CH, CHG.revision, CHG.sign, CHG.lim, CHG.thr, CHG.style, CHG.smooth, CHG.minA, CHG.align, CHG.coreg, CHG.slopeAware, SUN.az, SUN.alt, O.page, O.wide, scale, at.join(), $('mkBack').value, O.over];
   const words = () => ({ title: $('mkTitle').value.trim() || 'Map', sub: $('mkSub').value.trim(), o: { ...O } });
+  // The overview: a small map of a large area, with the page marked on it. About 100 km across or more, so that towns and roads show.
+  async function overview(F, r, credits, notes) {
+    const { map: M, u } = F.pg, W = Math.min(132 * u, M.w * .27), H = W * .78, wide = F.x1 - F.x0, span = nice(Math.max(8e4, wide * 12), 1); if (span > 1.6e6) return null;
+    const res = span / (W / 72 * 130), w = Math.round(span / res), h = Math.round(w * H / W), A = { f: F.f, x0: F.E - span / 2, x1: F.E + span / 2, y0: F.N - span * H / W / 2, y1: F.N + span * H / W / 2 };
+    for (const S of [WEB.base, WEB.topo]) {
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high';
+      if (await web(g, S, A, w, h, res, r) < .3) { if (!credits.includes(S.credit)) credits.push(S.credit); return { cv, W, H, span }; }
+    }
+    notes.push('The overview map did not answer, so it was left out'); return null;
+  }
   const yieldNow = () => new Promise(ok => setTimeout(ok, 0));
   async function build(r) {
     const key = facts(), F = frame(), { pg, m } = F, dpi = O.page === 'archd' ? 150 : 200, w = Math.round(pg.map.w / 72 * dpi), h = Math.round(pg.map.h / 72 * dpi), res = (F.x1 - F.x0) / w, back = $('mkBack').value, credits = [], notes = [];
@@ -181,7 +192,8 @@ const MAKER = (() => {
       }
       credits.unshift(`LiDAR: ${INDEX.label}${back === 'chg' && CHG.name ? `, compared with ${CHG.name}` : ''}.`);
     }
-    return { key, F, cv, back, credits, notes, feats: features(F), date: new Date(), ...words() };
+    const over = O.over ? await overview(F, r, credits, notes) : null; halt(r);
+    return { key, F, cv, back, over, credits, notes, feats: features(F), date: new Date(), ...words() };
   }
 
   // ---- lines, names and the foot of the page ----
@@ -213,8 +225,14 @@ const MAKER = (() => {
     for (const f of feats.out) if (f.kind === 'line') { D.poly(f.paths, { stroke: '#ffffff', lw: 2.900 * u }); D.poly(f.paths, { stroke: f.color, lw: 1.7 * u }); }
     if (o.photos) for (const p of feats.photos) D.circle(...p, 2.4 * u, { fill: '#ffc93c', stroke: '#222222', lw: .7 * u });
     for (const f of feats.out) if (f.kind === 'point') mark(D, 'point', f.color, ...f.at, u);
-    // the legend first takes its corner; names then stay clear of it and of each other
+    // the overview and the legend first take their corners; names then stay clear of them and of each other
     const taken = [], clear = (x, y, w, h) => { if (x < M.x + 2 || x + w > M.x + M.w - 2 || y < M.y + 2 || y + h > M.y + M.h - 2 || taken.some(t => x < t[0] + t[2] && x + w > t[0] && y < t[1] + t[3] && y + h > t[1])) return false; taken.push([x, y, w, h]); return true; };
+    if (R.over && D.photo) {
+      const { W: w, H: h, span } = R.over, x = M.x + 6 * u, y = M.y + M.h - h - 6 * u, k = w / span, cx = x + w / 2, cy = y + h / 2, a = (F.x1 - F.x0) * k, b = (F.y1 - F.y0) * k, red = '#d81b1b';
+      D.rect(x - 1.6 * u, y - 1.6 * u, w + 3.2 * u, h + 3.2 * u, { fill: '#ffffff' }); D.photo(x, y, w, h); D.rect(x, y, w, h, { stroke: '#111111', lw: .8 * u });
+      if (a > 9 * u) D.rect(cx - a / 2, cy - b / 2, a, b, { stroke: red, lw: 1.4 * u }); else { D.circle(cx, cy, 5.5 * u, { stroke: '#ffffff', lw: 2.8 * u }); D.circle(cx, cy, 5.5 * u, { stroke: red, lw: 1.5 * u }); D.circle(cx, cy, 1.5 * u, { fill: red }); }
+      D.text(x + 4 * u, y + h - 4 * u, `${(span / 1000).toLocaleString('en-CA')} km across`, { size: 6 * u, bold: true, halo: '#ffffff' }); taken.push([x - 3 * u, y - 3 * u, w + 6 * u, h + 6 * u]);
+    }
     const rows = [];
     if (o.legend) {
       for (const s of feats.sets.slice(0, 9)) for (const [t, color] of s.kinds) rows.push([s.kinds.size > 1 ? `${fit(s.name, 7 * u, false, 110 * u)}, ${{ point: 'points', line: 'lines', area: 'polygons' }[t]}` : s.name, [t, color]]); if (feats.sets.length > 9) rows.push([`and ${feats.sets.length - 9} more layers`]); if (o.photos && feats.photos.length) rows.push(['Photos', ['photo']]);
@@ -251,7 +269,7 @@ const MAKER = (() => {
   async function look() {
     const R = await make(); if (!R || !on) return; const v = document.createElement('div'), { W, H, map: M } = R.F.pg; v.id = 'mkView'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true'); v.setAttribute('aria-label', 'Preview');
     v.innerHTML = '<div class="pg"><canvas></canvas></div><div class="ft"><button type="button" data-a="x">Back</button><button type="button" class="pri" data-a="save">Save PDF</button></div>'; document.body.appendChild(v);
-    const c = v.querySelector('canvas'), k = Math.min(2.6, 2600 / Math.max(W, H)); c.width = W * k; c.height = H * k; c.style.aspectRatio = `${W}/${H}`; const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(R.cv, M.x * k, M.y * k, M.w * k, M.h * k); draw(canvasPen(g, k), R);
+    const c = v.querySelector('canvas'), k = Math.min(2.6, 2600 / Math.max(W, H)); c.width = W * k; c.height = H * k; c.style.aspectRatio = `${W}/${H}`; const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(R.cv, M.x * k, M.y * k, M.w * k, M.h * k); draw(Object.assign(canvasPen(g, k), { photo: (x, y, w, h) => g.drawImage(R.over.cv, x * k, y * k, w * k, h * k) }), R);
     const shut = () => { v.remove(); $('mkTitle').focus(); }; v.addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'save') save().then(ok => { if (ok) shut(); }); else if (a === 'x' || e.target === v || e.target.className === 'pg') shut(); }); v.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') shut(); }); v.querySelector('.pri').focus();
   }
   let packer = null;
@@ -270,7 +288,8 @@ const MAKER = (() => {
       const list = []; for (let y = 0; y < R.cv.height; y += S) for (let x = 0; x < R.cv.width; x += S) list.push([x, y, Math.min(S, R.cv.width - x), Math.min(S, R.cv.height - y)]);
       await runPool(list, 2, async p => { p.push(await jpeg(R.cv, ...p)); });
       for (const [x, y, w, h, b] of list) d.image(b, w, h, M.x + x * pw, M.y + y * ph, w * pw + .02, h * ph + .02, H);
-      draw(pdfPen(d.ops, H), R); d.place(M, H, ring(F), F.zone); const blob = await d.build(W, H);
+      const O2 = R.over?.cv, small = O2 && await jpeg(O2, 0, 0, O2.width, O2.height);
+      draw(Object.assign(pdfPen(d.ops, H), { photo: (x, y, w, h) => d.image(small, O2.width, O2.height, x, y, w, h, H) }), R); d.place(M, H, ring(F), F.zone); const blob = await d.build(W, H);
       if (handle) { const o = await handle.createWritable(); await o.write(blob); await o.close(); } else saveBlob(blob, name);
       toast(`Saved ${handle?.name || name}, ${(blob.size / 1e6).toFixed(1)} MB. Open it in Avenza, ChromaMaps or Global Mapper`, 5000); return true;
     } catch (e) { console.error(e); PACK.unmade(handle); toast('Could not save the PDF: ' + (e.name === 'QuotaExceededError' ? 'the disk is full' : e.message), 6000); }
