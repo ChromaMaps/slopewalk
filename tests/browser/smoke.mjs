@@ -1352,6 +1352,7 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await page.fill('#lyQ', '');
   // Keys: Tab walks through the panel without opening the top-down map; Space presses a button without making you jump
   await page.focus('#lyAdd'); await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'lyTool'); await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.closest('#lyList') !== null), true);
   assert.equal(await page.evaluate(() => window.__slopeWalk.MAP2D?.on ?? false), false);
   await page.evaluate(() => { window.__sp = 0; addEventListener('keydown', e => { if (e.code === 'Space') window.__sp++; }); });
@@ -1380,6 +1381,7 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   assert.ok(left >= edge, `Fit put the LiDAR at ${left}, under the panel that ends at ${edge}`);
   await page.click('#lyAdd'); await page.keyboard.press('Escape');
   assert.equal(await page.locator('#lyMenu').isVisible(), false);
+  await page.click('#lyTool'); assert.ok(await page.locator('#shOpen').isVisible() && await page.locator('#mkOpen').isVisible()); await page.keyboard.press('Escape'); assert.equal(await page.locator('#lyTools').isVisible(), false);
   assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), true);
   await page.click('#tLidar');
   assert.equal(await visible(), false);
