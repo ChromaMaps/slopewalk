@@ -261,7 +261,7 @@ const ATTR = (() => {
     const r = e.target.closest('.atL'); if (!r) return; const i = +r.dataset.r, c = e.target.closest('[data-c]'), j = c ? +c.dataset.c : -1;
     const twice = last[0] === i && last[1] === j && e.timeStamp - last[2] < 450; last = [i, j, e.timeStamp];
     G.focus({ preventScroll: true });
-    if (twice) return j < 0 ? void goSite(rows[i]) : edit();
+    if (twice) { if (j < 0) return void goSite(rows[i]); move(i, j); return edit(); }      // the cell under the mouse, not the one that Enter moved to
     move(i, j < 0 ? act[1] : j, e.shiftKey ? 'to' : e.ctrlKey || e.metaKey ? 'add' : undefined);
   });
   R.addEventListener('contextmenu', e => {

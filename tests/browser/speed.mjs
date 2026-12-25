@@ -32,7 +32,7 @@ async function measure() { const all = sides.map(() => ({})); for (let i = 0; i 
 const slower = all => Object.keys(ACTIONS).flatMap(a => all.slice(1).flatMap((o, i) => { const n = all[0][a], b = o[a]; if (!n || !b) return []; const x = median(n), y = median(b); return x > y * TIMES && x - y > MS ? [`${a}|${sides[i + 1].name}`] : []; }));
 let all = await measure(), bad = slower(all); if (bad.length) { console.log('Slower, measuring again: ' + bad.join(', ')); all = await measure(); const again = slower(all); bad = bad.filter(b => again.includes(b)); }
 const ms = v => v ? Math.round(median(v)).toLocaleString('en-CA') + ' ms' : 'not measured';
-const table = [`| Action | ${sides.map(s => s.name).join(' | ')} |`, `| --- |${' ---: |'.repeat(sides.length)}`, ...Object.keys(ACTIONS).map(a => `| ${a} | ${all.map((o, i) => ms(o[a]) + (bad.includes(`${a}|${sides[i].name}`) ? ' **slower now**' : '')).join(' | ')} |`)].join('\n');
+const table = [`| Action | ${sides.map(s => s.name).join(' | ')} |`, `| --- |${' ---: |'.repeat(sides.length)}`, ...Object.keys(ACTIONS).map(a => `| ${a} | ${all.map((o, i) => ms(o[a]) + (!i && bad.some(b => b.startsWith(a + '|')) ? ' **slower**' : '')).join(' | ')} |`)].join('\n');
 console.log(table); const lost = Object.entries(all[0].why || {}); for (const [a, w] of lost) console.log(`${a} did not work: ${w}`);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Speed\n\n${table}\n\nMedians without a graphics card. Compare the columns with each other, not with your own computer.\n`);
 for (const b of bad) { const [a, than] = b.split('|'), o = all[sides.findIndex(s => s.name === than)]; console.log(`::error title=Slower than the ${than}::${a}: ${ms(all[0][a])}, was ${ms(o[a])}`); }

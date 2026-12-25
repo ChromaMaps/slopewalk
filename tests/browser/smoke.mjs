@@ -986,6 +986,9 @@ await check('Attribute table: sort, edit with Undo, move a point, columns, rows,
   await head('Priority').click(); assert.equal((await column('Priority')).at(-1), '', 'Empty cells stay last');
   await head('Priority').click(); assert.equal((await column('Priority')).at(-1), ''); await head('Priority').click();
   assert.deepEqual(await column('Name'), ['Site 10', 'Site 2', 'Site 1'], 'A third click gives the order of the file');
+  // Two edits of the same cell right after each other: Enter moved to the row below, and the second one must not land there
+  await page.evaluate(c => { const at = () => document.querySelector(`#attr .atL[data-r="1"] [data-c="${c}"]`), go = v => { for (const d of [1, 2]) at().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: d })); const i = document.querySelector('#attr .atE'); i.value = v; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }; go('First'); go('Second'); }, H.indexOf('Priority'));
+  assert.deepEqual([await site('Site 2', 'Priority'), await site('Site 1', 'Priority') || ''], ['Second', '']); await type(1, 'Priority', 'Low');
   await type(1, 'Priority', 'Urgent'); assert.equal(await site('Site 2', 'Priority'), 'Urgent');
   await page.keyboard.press('Control+z'); assert.equal(await site('Site 2', 'Priority'), 'Low');
   await type(1, 'Priority', 'Urgent');
