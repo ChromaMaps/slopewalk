@@ -1230,7 +1230,8 @@ await check('Sites from a table are not grouped until asked, open down to each s
   // The table shows one group, or all
   await key('n:f:a1/Steep terrain').click(); await page.click('#lySel [data-a=table]'); assert.equal(await page.locator('#attr .atL').count(), 2); await page.selectOption('#atIn', '*'); assert.equal(await page.locator('#attr .atL').count(), 5); await page.selectOption('#atBy', ''); assert.equal(await page.locator('#atIn').isVisible(), false); await page.click('#attr .atX'); await key('o:k:a1').click();
   // A folder of layers
-  const drag = async (a, b, f) => { const A = await key('n:' + a).boundingBox(), B = await key('n:' + b).boundingBox(); await page.mouse.move(A.x + 50, A.y + 10); await page.mouse.down(); await page.mouse.move(A.x + 50, A.y + 30, { steps: 3 }); await page.mouse.move(B.x + 50, B.y + B.height * f, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(150); }, order = async () => (await rows()).slice(0, 4);
+  const drag = async (a, b, f) => { const box = async k => { for (let i = 0; i < 40; i++) { const r = await key('n:' + k).boundingBox(); if (r) return r; await page.waitForTimeout(50); } }, A = await box(a), B = await box(b);      // the list may be redrawn just then
+    await page.mouse.move(A.x + 50, A.y + 10); await page.mouse.down(); await page.mouse.move(A.x + 50, A.y + 30, { steps: 3 }); await page.mouse.move(B.x + 50, B.y + B.height * f, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(150); }, order = async () => (await rows()).slice(0, 4);
   await key('n:k:a1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Move to folder' }).click(); await page.locator('.lyCtx').nth(1).locator('button', { hasText: 'New folder' }).click(); await page.keyboard.type('Project'); await page.keyboard.press('Enter');
   assert.deepEqual(await order(), ['east.csv', 'south.csv', 'Project', 'north.csv']); await drag('k:a3', 'd:Project', .7); assert.deepEqual(await order(), ['south.csv', 'Project', 'north.csv', 'east.csv']);
   await drag('d:Project', 'k:a2', .1); assert.deepEqual(await order(), ['Project', 'north.csv', 'east.csv', 'south.csv']); await drag('k:a1', 'k:a2', .9); assert.deepEqual(await order(), ['Project', 'east.csv', 'south.csv', 'north.csv']);
@@ -1387,8 +1388,7 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
   const labels = () => page.evaluate(() => window.__slopeWalk.scene.children.flatMap(o => o.children).filter(o => o.isCSS2DObject && /Alpha|Bravo|Charlie/.test(o.element.textContent)).length);
   const key = k => page.locator(`#layers [data-k="${k}"]`);
-  await page.click('#tLidar');
-  assert.equal(await visible(), true);
+  await page.click('#tLidar'); await page.locator('#layers').waitFor();
   assert.equal(await labels(), 3);
   await key('o:k:a1').click(); await key('e:f:a1/North').click();
   assert.equal(await labels(), 1);
@@ -1423,9 +1423,9 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await key('e:k:a1').press('Space');
   // Pipelines and change detection keep their own settings here
   await key('e:pipes').click(); await key('n:pipes').click();
-  assert.equal(await page.locator('#lySel #abSt').isVisible(), true);
+  await page.locator('#lySel #abSt').waitFor();
   await page.locator('#layers .lyName[data-k^="n:ep_"]').first().click();
-  assert.equal(await page.locator('#lySel [data-a=export]').isVisible(), true);
+  await page.locator('#lySel [data-a=export]').waitFor();
   // Adding a site keeps hidden folders hidden; a search result brings its site back into view
   await key('e:f:a1/North').click();
   await page.evaluate(() => document.getElementById('appendSiteBtn').click());
