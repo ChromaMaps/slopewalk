@@ -3,7 +3,7 @@
 // ======================================================================
 import { numOf, angleOf, detectColumns, readWorkbook, bestSheet } from './table.js';
 import { readText, readDelimited, utf8Kml } from './read-text.js?v=1';
-import { readShp, readDbf, shpFeatures, readDxf, groups } from './vector-files.js?v=1';
+import { readShp, readDbf, shpFeatures, readDxf, groups } from './vector-files.js?v=2';
 import { runExport, saveBlob } from './export-run.js?v=1';
 import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=3';
 

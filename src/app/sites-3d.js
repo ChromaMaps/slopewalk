@@ -4,7 +4,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SiteLine } from '../site-geom.js?v=3';
 import { kmlDoc } from '../read-text.js?v=1';
-import { VECTOR, BESIDE } from '../vector-files.js?v=1';
+import { VECTOR, BESIDE, openZips } from '../vector-files.js?v=2';
 import { $, defineEPSG, WORK_EPSG, set_WORK_EPSG, set_toLL, toast, esc, overlay, kick, T, mode, vex } from 'sw/core';
 import { INDEX, tilesIn, covered } from 'sw/tiles';
 import { loadPublicArea, loadArea, heightAt, toWorld } from 'sw/load-terrain';
@@ -67,7 +67,7 @@ function fadeSet(id) {
   kick();
 }
 $('openKmz').onclick = () => $('kmzIn').click();
-$('kmzIn').onchange = async e => { const fs = [...e.target.files], vec = fs.filter(f => VECTOR.test(f.name) || BESIDE.test(f.name)), [first, ...rest] = fs.filter(f => !vec.includes(f)); e.target.value = ''; if (vec.length) { await SITES_UI.loadVectors(vec); if (first) rest.unshift(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); return; } if (first) await loadKmz(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); };
+$('kmzIn').onchange = async e => { const picked = [...e.target.files]; e.target.value = ''; const fs = await openZips(picked, JSZip, /\.(km[lz]|csv|tsv|xls[xm])$/i), vec = fs.filter(f => VECTOR.test(f.name) || BESIDE.test(f.name)), [first, ...rest] = fs.filter(f => !vec.includes(f)); if (vec.length) { await SITES_UI.loadVectors(vec); if (first) rest.unshift(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); return; } if (first) await loadKmz(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); };
 $('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []; selected = null; pruneSets(); SITES_UI?.saveSites(); renderSites(); buildOverlay(); drawMini(); $('kmzStat').textContent = 'No sites loaded'; $('clearKmz').classList.add('hidden'); if ($('sitesExpRow')) $('sitesExpRow').classList.add('hidden'); sitesChanged(); };
 // patrol line list follows the KMZ (the dropdown is disabled when empty, so it can't refresh itself on focus)
 function sitesChanged() { apStop(false, 'Autopilot off: sites changed'); if (mode === 'heli') apUI.refresh(); else apUI.invalidate(); }

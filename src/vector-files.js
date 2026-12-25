@@ -127,7 +127,7 @@ export async function readDxf(text) {
     if (code === 0) { done(); thing = { type: L[i + 1].trim().toUpperCase(), pairs: [] }; if (thing.type === 'EOF') break; } else if (thing) thing.pairs.push([code, code === 1 || code === 3 ? L[i + 1] : L[i + 1].trim()]);
     if ((i & 0x3ffff) === 0) await breathe();
   }
-  done(); if (!main.length) throw new Error('nothing is drawn in its model space.');
+  done(); if (!text.includes('SECTION')) throw new Error('this is not a DXF drawing, or it is damaged.'); if (!main.length) throw new Error('nothing is drawn in its model space.');
 
   // 2) shapes. at: where a block is placed
   const add = (layer, type, xy, z, more = {}) => { if (xy.length && xy.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1])) && (type === 'point' || xy.length > 1)) { const f = { name: '', desc: '', folder: layer, data: z ? { Elevation_m: String(+z.toFixed(3)) } : {}, geoms: [{ type, xy }], ...more }; feats.push(f); return f; } };
@@ -171,6 +171,18 @@ export async function readDxf(text) {
   if (!feats.length) throw new Error('it has no points, lines or areas.');
   for (const f of feats) f.name ||= f.folder;
   return { feats, left: Object.entries(left).map(([k, n]) => `${k} (${n.toLocaleString()})`) };
+}
+
+// ---- zips: what is in them, for a zip that holds more than shapefiles and drawings (those stay zipped for loadVectors) ----
+export async function openZips(files, JSZip, known) {
+  const out = [];
+  for (const f of files) {
+    if (!/\.zip$/i.test(f.name) || /\.slopewalk\.zip$/i.test(f.name) || f.size > 1.5e9) { out.push(f); continue; }
+    const zip = await JSZip.loadAsync(f).catch(() => null), all = zip ? Object.values(zip.files).filter(e => !e.dir && !/(^|\/)(__MACOSX|\.)/.test(e.name)) : [];
+    if (!all.some(e => known.test(e.name))) { out.push(f); continue; }
+    for (const e of all) if (known.test(e.name) || /\.(shp|dbf|prj|cpg|dxf)$/i.test(e.name)) out.push(new File([await e.async('blob')], e.name.replace(/^.*\//, ''), { lastModified: +e.date || 0 }));
+  }
+  return out;
 }
 
 // ---- which files belong together ----

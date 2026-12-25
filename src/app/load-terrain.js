@@ -2,7 +2,7 @@ import 'sw/tiles';   // keeps the start-up order: this file runs right after til
 import * as THREE from 'three';
 import { readKml } from '../site-geom.js?v=3';
 import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=1';
-import { VECTOR, BESIDE } from '../vector-files.js?v=1';
+import { VECTOR, BESIDE, openZips } from '../vector-files.js?v=2';
 import { readWorkbook, bestSheet, toCsv } from '../table.js';
 import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
 import {
@@ -10,7 +10,7 @@ import {
   set_T
 } from 'sw/core';
 import {
-  INDEX, set_INDEX, DEM_RE, walkHandle, runPool, readRastersFast, readHeader, elevationCrs, withPrj, prjCodes,
+  INDEX, set_INDEX, DEM_RE, walkHandle, runPool, readRastersFast, readHeader, isElevation, elevationCrs, withPrj, prjCodes,
   nameOfFiles, indexEntries, EPOCHS, tilesIn, openDirHandle
 } from 'sw/tiles';
 import { buildContours, DRAIN, buildMeshAsync } from 'sw/terrain-mesh';
@@ -282,7 +282,7 @@ async function loadArea(E, N, R, focus, keep, customWin, opts) {
 
 // Manual: open/drop CSV, KMZ, KML or GeoTIFFs anywhere on the page (3D view or 2D map)
 $('openFiles').onclick = () => $('fileIn').click();
-$('fileIn').onchange = e => { if (e.target.files.length) loadFiles([...e.target.files]); e.target.value = ''; };
+$('fileIn').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) loadFiles(await openZips(fs, JSZip, DEM_RE)); };
 let dragDepth = 0;
 const hasDropFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
 addEventListener('dragenter', e => { if (!hasDropFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); }, true);
@@ -360,7 +360,7 @@ addEventListener('drop', async e => {
   e.preventDefault(); e.stopPropagation();
   dragDepth = 0; document.body.classList.remove('dragging');
   const items = [...(e.dataTransfer.items || [])];
-  const plainFiles = [...(e.dataTransfer.files || [])];
+  let plainFiles = [...(e.dataTransfer.files || [])];
 
   // 1) Check for dropped directories first (modern FileSystemDirectoryHandle, with webkitGetAsEntry fallback)
   const dirHandles = [];
@@ -429,6 +429,7 @@ addEventListener('drop', async e => {
     }
   }
   // Files dropped together with a folder are read too. The browser lists the folders among them.
+  plainFiles = await openZips(plainFiles, JSZip, /\.(tiff?|asc|xyz|km[lz]|csv|tsv|xls[xm]|jpe?g)$/i);
   for (const d of [...dirHandles, ...webkitDirs]) { const k = plainFiles.findIndex(f => f.name === d.name); if (k >= 0) plainFiles.splice(k, 1); }
 
   for (const f of plainFiles) if (PACK.RE.test(f.name)) await PACK.open(f, packs.get(f.name));
@@ -459,6 +460,10 @@ async function loadFiles(files) {
   const projections = files._prjs || files.filter(f => /\.prj$/i.test(f.name));
   files = files.filter(f => DEM_RE.test(f.name));
   if (!files.length) return toast('Choose at least one elevation file.');
+  if (files.length <= MAX_TILES) {                             // pictures among the tiles are left out
+    const bad = new Map(); await Promise.all(files.map(f => isElevation(f).catch(err => bad.set(f, err))));
+    if (bad.size) { const [err] = bad.values(); toast(err.message, 7000); files = files.filter(f => !bad.has(f)); if (!files.length) return; }
+  }
   // Too many to open as one area: index them, as with a folder, and open areas from the map
   if (files.length > MAX_TILES) {
     try { await indexEntries(withPrj(files.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, file: f, getFile: async () => f })), projections), nameOfFiles(files)); }

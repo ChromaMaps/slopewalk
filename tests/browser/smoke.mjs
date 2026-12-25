@@ -1227,6 +1227,20 @@ await check('Shapefile and DXF: what the Layers panel exports opens again in the
   await page.click('#csvMapDlg .pri'); await page.waitForFunction(() => window.__slopeWalk.SITES.some(s => Math.round(s.geoms[0].lonlat[0][0]) === -116 || Math.round(s.geoms[0].lonlat[0][0]) === -115));
 });
 
+await check('LiDAR exports open again: an ASCII grid in its zip, and a hillshade picture is left out by name', {}, async ({ page, context }) => {
+  await app.openFiles(page); await app.loadArea(page); const { mkdtemp } = await import('node:fs/promises'), { join } = await import('node:path'), { tmpdir } = await import('node:os'), dir = await mkdtemp(join(tmpdir(), 'sw-')), at = {};
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  for (const t of ['ASCII grid', 'Hillshade GeoTIFF', 'GeoTIFF elevation']) {
+    await page.locator('#layers [data-k="n:ep_1"]').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Export' }).first().click();
+    const [d] = await Promise.all([page.waitForEvent('download'), page.locator('.lyCtx button', { hasText: t }).first().click()]); await d.saveAs(at[t] = join(dir, d.suggestedFilename()));
+  }
+  const h = await page.evaluate(() => window.__slopeWalk.T.H[4321]), cdp = await context.newCDPSession(page);
+  await page.evaluate(() => { const E = window.__slopeWalk.EPOCHS; E.remove(E.list[0].id); }); await page.setInputFiles('#fileIn', at['ASCII grid']);
+  await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list.length === 1 && window.__slopeWalk.T, null, { timeout: 60000 }); assert.ok(Math.abs(await page.evaluate(() => window.__slopeWalk.T.H[4321]) - h) < .01);
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x: 700, y: 400, data: { items: [], files: [at['Hillshade GeoTIFF']], dragOperationsMask: 1 } });
+  await page.waitForFunction(() => /is a picture/.test(document.getElementById('toast').textContent), null, { timeout: 60000 }); assert.equal(await page.evaluate(() => window.__slopeWalk.EPOCHS.list.length), 1);
+});
+
 await check('Photos add up, one without a location can be dragged onto the ground, and Undo brings photos back', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });

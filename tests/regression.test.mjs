@@ -30,13 +30,20 @@ const crs = {
 };
 const crsSource = section(html,'function elevationCrs(', 'function withPrj(');
 
+test('A picture and a ZSTD file are named instead of read as ground', async () => {
+  const { isElevation } = fixture(section(html,'async function isElevation(', '// Verify each tile'), 'isElevation', {});
+  const { geotiff } = await import('../src/export-core.js'), g = {nx:4,ny:4,x0:0,y1:4,cx:1,cy:1,epsg:26912,data:new Float32Array(16)}, file = async b => new File([await b.arrayBuffer()],'t.tif');
+  await isElevation(await file(await geotiff(g))); await assert.rejects(isElevation(await file(await geotiff(g,{byte:new Uint8Array(16)}))), /is a picture/);
+  const b = new Uint8Array(await (await geotiff(g)).arrayBuffer()), v = new DataView(b.buffer); for (let p = 10; ; p += 12) if (v.getUint16(p, true) === 259) { v.setUint16(p + 8, 50000, true); break; }
+  await assert.rejects(isElevation(new File([b],'z.tif')), /ZSTD/); await isElevation(new File(['junk'],'j.tif'));
+});
 test('CRS scan reuses identical headers, checks replacements and rejects mixed or geographic data', async () => {
   const cache = new Map();
   let reads = 0;
   const api = fixture(section(html,'async function runPool(', '// A few workers that take')+
     section(html,'function elevationCrs(', 'async function indexEntries('),
     'verifiedHeaders,elevationCrs', {
-      ...crs, PHONE:false, kv:{get:k=>cache.get(k),set:(k,v)=>cache.set(k,v)},
+      ...crs, PHONE:false, kv:{get:k=>cache.get(k),set:(k,v)=>cache.set(k,v)}, isElevation:async()=>{},
       readHeader:async entry => {
         reads++;
         return {x0:1,x1:2,y0:3,y1:4,epsg:(await entry.getFile()).epsg};

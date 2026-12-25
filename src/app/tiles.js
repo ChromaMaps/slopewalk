@@ -77,6 +77,23 @@ async function readHeader(e) {
   const [x0, y0, x1, y1] = img.getBoundingBox(), geo = img.getGeoKeys() || {};
   return { x0, y0, x1, y1, epsg: geo.ProjectedCSTypeGeoKey || (geo.GTModelTypeGeoKey === 2 ? (geo.GeographicTypeGeoKey || 4326) : null) };
 }
+// A picture (8 bits) is not elevation, and browsers cannot unpack ZSTD. Looks only at the start of a GeoTIFF.
+async function isElevation(file) {
+  if (!/\.tiff?$/i.test(file.name)) return;
+  let bits = 32, packed = 1;
+  try {
+    const at = async (a, n) => new DataView(await file.slice(a, a + n).arrayBuffer()), h = await at(0, 16), le = h.getUint16(0) === 0x4949, big = h.getUint16(2, le) === 43;
+    const ifd = big ? Number(h.getBigUint64(8, le)) : h.getUint32(4, le), v = await at(ifd, 8 + 60 * 20), n = big ? Number(v.getBigUint64(0, le)) : v.getUint16(0, le), size = big ? 20 : 12;
+    for (let i = 0, p = big ? 8 : 2; i < n && p + size <= v.byteLength; i++, p += size) {
+      const tag = v.getUint16(p, le), count = big ? Number(v.getBigUint64(p + 4, le)) : v.getUint32(p + 4, le), val = p + (big ? 12 : 8);
+      if (tag === 259) packed = v.getUint16(val, le);
+      if (tag === 258) bits = count <= (big ? 4 : 2) ? v.getUint16(val, le) : (await at(big ? Number(v.getBigUint64(val, le)) : v.getUint32(val, le), 2)).getUint16(0, le);
+    }
+  } catch (err) { return; }                                    // the reader gives its own message
+  const no = text => { throw Object.assign(Error(text), { plain: true }); };
+  if (packed === 50000 || packed === 50001) no(`“${file.name}” is packed with ${packed === 50000 ? 'ZSTD' : 'WebP'}, which cannot be read here. Save it with LZW or DEFLATE.`);
+  if (bits <= 8) no(`“${file.name}” is a picture, such as a hillshade or a photo. It holds no heights.`);
+}
 // Verify each tile before indexing. Filenames can encode XY but not a reliable CRS.
 function elevationCrs(values) {
   const codes = [...new Set(values.filter(v => v != null && v !== '').map(Number))].sort((a,b) => a-b);
@@ -104,11 +121,11 @@ async function prjCodes(entries) {
   return codes;
 }
 async function verifiedHeaders(entries, label) {
-  const key = 'crsHeadersV1:' + label + ':' + entries.length;
+  const key = 'crsHeadersV2:' + label + ':' + entries.length;
   let prior = new Map();
   try { prior = new Map((await kv.get(key)) || []); }
   catch { /* Corrupt cache. Rebuild from the files. */ }
-  const saved = [], headers = new Array(entries.length);
+  const saved = [], headers = new Array(entries.length); let why = null;
   const codes = await prjCodes(entries);
   let count = 0;
   await runPool(entries, PHONE ? 5 : 12, async (entry,i) => {
@@ -119,18 +136,19 @@ async function verifiedHeaders(entries, label) {
       const valid = h => h && [h.x0,h.y0,h.x1,h.y1].every(Number.isFinite) && h.x1 > h.x0 && h.y1 > h.y0;
       const hit = prev && file.lastModified && file.size === prev.size &&
         file.lastModified === prev.modified && valid(prev.header);
+      if (!hit) await isElevation(file);
       const h = hit ? prev.header : await readHeader({name: entry.name, getFile: async () => file});
       if (!valid(h)) throw Error('Invalid bounds');
       headers[i] = h;
       saved.push([name, {size:file.size, modified:file.lastModified, header:h}]);
       if (h.epsg != null) codes.push(h.epsg);
     } catch (err) {
-      headers[i] = null;
+      headers[i] = null; if (err.plain) why ||= err;
       console.warn('Unreadable LiDAR tile', name, err);
     }
     if (++count % 32 === 0 && isBusy) busy('Checking tile coordinates ' + count + '/' + entries.length + '…');
   });
-  if (!saved.length) throw Error('No readable elevation tiles in this selection.');
+  if (!saved.length) throw why || Error('No readable elevation tiles in this selection.');
   const epsg = elevationCrs(codes);
   if (saved.length !== entries.length) toast('Skipped ' + (entries.length - saved.length) + ' unreadable elevation tiles.', 6000);
   if (!epsg) toast('No CRS found. Assuming EPSG:' + WORK_EPSG + '. Verify the coordinates before use.', 7000);
@@ -425,6 +443,6 @@ async function openDirHandle(dir) {
 export function set_INDEX(v) { return INDEX = v; }
 
 export {
-  INDEX, DEM_RE, walkHandle, runPool, readRastersFast, LIDAR_FILES, readHeader, elevationCrs, withPrj, prjCodes,
+  INDEX, DEM_RE, walkHandle, runPool, readRastersFast, LIDAR_FILES, readHeader, isElevation, elevationCrs, withPrj, prjCodes,
   nameOfFiles, workerPool, verifiedHeaders, indexEntries, EPOCHS, tilesIn, covered, openDirHandle
 };
