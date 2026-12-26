@@ -151,3 +151,71 @@ export function size(pts, area) {
   const D = Math.PI / 180, R = 6371008.8, k = Math.cos(pts.reduce((n, p) => n + p[1], 0) / pts.length * D), m = pts.map(([x, y]) => [(x - pts[0][0]) * D * R * k, (y - pts[0][1]) * D * R]);
   return area ? Math.abs(turn(m)) : m.slice(1).reduce((n, p, i) => n + Math.hypot(p[0] - m[i][0], p[1] - m[i][1]), 0);
 }
+
+// ---- buffer: true-metre buffer around points, lines and polygons (Global Mapper-style, with optional dissolve) ----
+function circleRing(cx, cy, r, segs = 20) {
+  const out = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    out.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  out.push(out[0]);
+  return out;
+}
+function capsuleRing(ax, ay, bx, by, r, halfSegs = 8) {
+  const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy);
+  if (d < 1e-3) return circleRing(ax, ay, r, halfSegs * 2);
+  const a0 = Math.atan2(dy, dx), out = [];
+  for (let i = 0; i <= halfSegs; i++) {
+    const a = a0 - Math.PI / 2 + (i / halfSegs) * Math.PI;
+    out.push([bx + Math.cos(a) * r, by + Math.sin(a) * r]);
+  }
+  for (let i = 0; i <= halfSegs; i++) {
+    const a = a0 + Math.PI / 2 + (i / halfSegs) * Math.PI;
+    out.push([ax + Math.cos(a) * r, ay + Math.sin(a) * r]);
+  }
+  out.push(out[0]);
+  return out;
+}
+function bufferOnePlane(geoms, r, toPlane) {
+  const pieces = [];
+  for (const g of geoms) {
+    if (!g.lonlat?.length) continue;
+    const pts = g.lonlat.map(([lon, lat]) => toPlane(lat, lon));
+    if (g.type === 'point') {
+      pieces.push([[circleRing(pts[0][0], pts[0][1], r, 24)]]);
+    } else if (g.type === 'line') {
+      for (let i = 0; i < pts.length - 1; i++) pieces.push([[capsuleRing(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], r, 8)]]);
+    } else {
+      const outer = shut(pts);
+      const holes = (g.holes || []).map(h => shut(h.map(([lon, lat]) => toPlane(lat, lon))));
+      pieces.push([[outer, ...holes]]);
+      for (let i = 0; i < outer.length - 1; i++) pieces.push([[capsuleRing(outer[i][0], outer[i][1], outer[i + 1][0], outer[i + 1][1], r, 6)]]);
+    }
+  }
+  if (!pieces.length) return [];
+  let acc = pieces[0];
+  for (let i = 1; i < pieces.length; i++) acc = union(acc, pieces[i]);
+  return acc;
+}
+const planeToGeom = (poly, toLonLat) => {
+  const conv = ring => shut(ring.map(([e, n]) => { const [lat, lon] = toLonLat(e, n); return [lon, lat]; }));
+  const [outer, ...holes] = poly.map(conv);
+  return { type: 'poly', lonlat: outer, ...(holes.length && { holes }) };
+};
+// Returns array of { geoms, src } — single dissolved item if combine=true, else one per input site.
+export function bufferSites(sites, distM, combine, toPlane, toLonLat) {
+  const r = Math.max(0.5, Number(distM) || 0);
+  const perSite = [];
+  for (const s of sites) {
+    const mp = bufferOnePlane(s.geoms, r, toPlane);
+    if (mp.length) perSite.push({ mp, src: s });
+  }
+  if (!perSite.length) return [];
+  if (combine) {
+    let acc = perSite[0].mp;
+    for (let i = 1; i < perSite.length; i++) acc = union(acc, perSite[i].mp);
+    return [{ geoms: acc.map(p => planeToGeom(p, toLonLat)), src: perSite.length === 1 ? perSite[0].src : null }];
+  }
+  return perSite.map(({ mp, src }) => ({ geoms: mp.map(p => planeToGeom(p, toLonLat)), src }));
+}

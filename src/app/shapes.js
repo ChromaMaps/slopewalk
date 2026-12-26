@@ -1,6 +1,6 @@
 import 'sw/sync';   // keeps the start-up order: this file runs right after sync.js
-import { $, PHONE, T, toast, busy, tick } from 'sw/core';
-import { map, toggleBig, PIN, MAP_TOOL } from 'sw/map';
+import { $, PHONE, T, esc, toast, busy, tick } from 'sw/core';
+import { ll, map, toggleBig, PIN, MAP_TOOL } from 'sw/map';
 import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
 import { AB_INFRA, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
@@ -24,7 +24,7 @@ const SHAPES = (() => {
   box.innerHTML = `    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
       <span class="shGrip" title="Drag to move toolbar" aria-hidden="true">⋮⋮</span><button type="button" data-t="flip" title="Switch vertical / horizontal" aria-label="Switch vertical or horizontal">${shIco('<path d="M7 4v12M7 4L4.5 6.5M7 4l2.5 2.5M13 16V4M13 16l-2.5-2.5M13 16l2.5-2.5"/>')}</button><i></i>
       <button type="button" data-t="point" title="Draw point" aria-label="Point">${shIco('<circle cx="10" cy="8.5" r="3"/><path d="M10 17s5-4.7 5-8.5a5 5 0 1 0-10 0C5 12.3 10 17 10 17z"/>')}</button><button type="button" data-t="line" title="Draw line" aria-label="Line">${shIco('<path d="M3.5 15.5l4.5-6 4 3 4.5-7"/><circle cx="3.5" cy="15.5" r="1.4" fill="currentColor"/><circle cx="8" cy="9.5" r="1.4" fill="currentColor"/><circle cx="12" cy="12.5" r="1.4" fill="currentColor"/><circle cx="16.5" cy="5.5" r="1.4" fill="currentColor"/>')}</button><button type="button" data-t="area" title="Draw polygon" aria-label="Polygon">${shIco('<path d="M4 7l6-3.5 6.5 3.5-2 8.5-8.5 1z"/>')}</button><i></i>
-      <button type="button" data-t="edit" title="Edit / Move feature" aria-label="Edit or move">${shIco('<path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/>')}</button><button type="button" data-t="select" title="Select features by polygon" aria-label="Polygon select">${shIco('<path d="M4.5 6.5l5-3 6 3-1.5 6.5-7 1.5z" stroke-dasharray="2.5 2"/><path d="M11.5 11.5l5.5 2.2-2.4.9-.9 2.4z" fill="currentColor" stroke="none"/>')}</button><button type="button" data-t="split" title="Split line or polygon" aria-label="Split">${shIco('<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="14" r="2.2"/><path d="M7.8 7.4L16.5 14M7.8 12.6L16.5 6"/>')}</button><button type="button" data-t="combine" title="Combine selected shapes" aria-label="Combine">${shIco('<rect x="3.5" y="4.5" width="8" height="8" rx="1.5"/><rect x="8.5" y="7.5" width="8" height="8" rx="1.5"/>')}</button><button type="button" data-t="crop" title="Crop layer to polygon" aria-label="Crop" aria-haspopup="true">${shIco('<path d="M6 3v11h11M3 6h11v11"/>')}</button><i></i>
+      <button type="button" data-t="edit" title="Edit / Move feature" aria-label="Edit or move">${shIco('<path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/>')}</button><button type="button" data-t="select" title="Select features by polygon" aria-label="Polygon select">${shIco('<path d="M4.5 6.5l5-3 6 3-1.5 6.5-7 1.5z" stroke-dasharray="2.5 2"/><path d="M11.5 11.5l5.5 2.2-2.4.9-.9 2.4z" fill="currentColor" stroke="none"/>')}</button><button type="button" data-t="buffer" title="Create buffer zone around selected" aria-label="Buffer zone">${shIco('<circle cx="10" cy="10" r="7" stroke-dasharray="2.5 2"/><circle cx="10" cy="10" r="3"/>')}</button><button type="button" data-t="split" title="Split line or polygon" aria-label="Split">${shIco('<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="14" r="2.2"/><path d="M7.8 7.4L16.5 14M7.8 12.6L16.5 6"/>')}</button><button type="button" data-t="combine" title="Combine selected shapes" aria-label="Combine">${shIco('<rect x="3.5" y="4.5" width="8" height="8" rx="1.5"/><rect x="8.5" y="7.5" width="8" height="8" rx="1.5"/>')}</button><button type="button" data-t="crop" title="Crop layer to polygon" aria-label="Crop" aria-haspopup="true">${shIco('<path d="M6 3v11h11M3 6h11v11"/>')}</button><i></i>
       <button type="button" data-t="delete" title="Delete selected" aria-label="Delete">${shIco('<path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 10h6.6L14 6"/>')}</button><button type="button" data-t="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${shIco('<path d="M6.5 7.5H3.5v-3"/><path d="M4 7.5a6.5 6.5 0 1 1 1 7.2"/>')}</button><button type="button" data-t="done" title="Close Draw bar (Esc)" aria-label="Done">${shIco('<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>')}</button>
       <p class="shHint" role="status"></p></div>`;
   ($('mapOv') || document.body).appendChild(box);
@@ -122,14 +122,14 @@ const SHAPES = (() => {
     const n = picks().length, h = words(); if (h !== last) hint.textContent = last = h;
     hint.classList.toggle('empty', !tool && !n);
     for (const b of bar.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === tool);
-    btn('edit').disabled = !SITES.length; btn('select').disabled = !SITES.length; btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
+    btn('edit').disabled = !SITES.length; btn('select').disabled = !SITES.length; btn('buffer').disabled = !n; btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
   }
-  btn('edit').title = 'Move a point, line or polygon, or drag its corners'; btn('select').title = 'Draw a polygon to select features inside it'; btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
+  btn('edit').title = 'Move a point, line or polygon, or drag its corners'; btn('select').title = 'Draw a polygon to select features inside it'; btn('buffer').title = 'Create buffer zone around selected feature(s)'; btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
   openB.onclick = e => { e.currentTarget.blur(); toggle(); };
   bar.addEventListener('click', e => {
     const b = e.target.closest('[data-t]'), t = b?.dataset.t; if (!t) return; b.blur();
     if (t === 'flip') { vert = !vert; applyVert(); try { localStorage.setItem('sw.shVert', vert ? '1' : '0'); } catch (err) {} requestAnimationFrame(clampBox); return; }
-    if (t === 'done') toggle(false); else if (t === 'undo') takeBack(); else if (t === 'delete') remove(); else if (t === 'combine') { arm(''); combine(); }
+    if (t === 'done') toggle(false); else if (t === 'undo') takeBack(); else if (t === 'delete') remove(); else if (t === 'buffer') { arm(''); askBuffer(picks()); } else if (t === 'combine') { arm(''); combine(); }
     else if (t === 'crop') { arm(''); askCrop(b.getBoundingClientRect()); } else arm(tool === t ? '' : t);
   });
   for (const t of ['click', 'dblclick', 'wheel', 'pointerdown']) box.addEventListener(t, e => e.stopPropagation());
@@ -500,7 +500,95 @@ const SHAPES = (() => {
     const k = SETS.find(x => x.id === id); goal = id;
     if (t === 'crop') startCrop({ name: `“${short(k.name)}”`, sites: () => SITES.filter(s => s.set === id && !siteHidden(s)) }); else arm(t);
   }
-  return { get on() { return on; }, get tool() { return tool; }, start, disarm: () => arm(''), close: () => toggle(false), mapClick, siteClick, doubleClick: e => { if (!on || !tool && others()) return false; if (tool) finish(!!e?.originalEvent?.shiftKey); return true; }, menu: () => { if (!tool) return false; finish(); return true; } };
+  // ---- Global Mapper-style Buffer Zone dialog (distance in m + combine overlapping buffers) ----
+  let bufDlg = null;
+  function askBuffer(targets, label = '') {
+    const list = (targets || []).filter(live);
+    if (!list.length) return toast('Select a point, line or polygon first', 1800);
+    if (bufDlg) bufDlg.remove();
+    const dlg = bufDlg = document.createElement('div'); dlg.id = 'csvMapDlg'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-label', 'Create buffer zone');
+    const title = label || (list.length === 1 ? list[0].name : `${list.length} selected features`);
+    dlg.innerHTML = `<form class="card"><div class="hd"><b>Create buffer zone</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
+      <div class="stat">Buffer around ${esc(short(title))}</div>
+      <div class="cmGrid"><label for="bufDist">Distance (m)</label><input type="number" id="bufDist" value="50" min="0.5" max="50000" step="any" required>
+      <label for="bufComb">Overlap</label><label style="display:flex;align-items:center;gap:7px;cursor:pointer"><input type="checkbox" id="bufComb" checked><span>Combine overlapping buffers</span></label></div>
+      <div class="ft"><span></span><div class="row" style="gap:6px"><button type="button" data-a="x">Cancel</button><button class="pri">Create</button></div></div></form>`;
+    document.body.appendChild(dlg);
+    const close = () => { dlg.remove(); if (bufDlg === dlg) bufDlg = null; };
+    dlg.querySelectorAll('[data-a=x]').forEach(b => { b.onclick = close; });
+    dlg.addEventListener('pointerdown', e => { if (e.target === dlg) close(); });
+    dlg.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') close(); });
+    dlg.addEventListener('keyup', e => e.stopPropagation());
+    dlg.querySelector('form').onsubmit = e => {
+      e.preventDefault();
+      const dist = parseFloat(dlg.querySelector('#bufDist').value), combine = dlg.querySelector('#bufComb').checked;
+      if (!(dist > 0)) return toast('Enter a distance greater than 0 m', 1800);
+      close();
+      work(() => {
+        const res = ops.bufferSites(list, dist, combine, (lat, lon) => SITES_UI.toPlane(lat, lon), (E, N) => ll(E, N));
+        if (!res.length) return toast('Could not create buffer', 1800);
+        const layerName = `Buffer ${dist} m`, created = res.map((r, i) => ({
+          name: r.src ? `${r.src.name} (${dist} m)` : `${layerName}${res.length > 1 ? ' ' + (i + 1) : ''}`,
+          id: '', desc: `Buffer ${dist} m`, data: r.src?.data ? { ...r.src.data } : {}, folder: r.src?.folder || '', color: '',
+          kind: 'poly', geoms: r.geoms.map(unpackGeom),
+        }));
+        addSet(layerName, created);
+        swap(new Map(), created);
+        choose(created);
+        toast(`Created ${created.length} buffer polygon${created.length === 1 ? '' : 's'} (${dist} m)`, 2400);
+      });
+    };
+    const inp = dlg.querySelector('#bufDist'); inp.focus(); inp.select();
+  }
+
+  // ---- Spatial Join: copy non-empty attributes from source layer polygons/features into target sites ----
+  function copyAttrsFrom(targets, sources, srcName) {
+    if (!targets.length || !sources.length) return toast('Need features in both layers', 1800);
+    const srcPolys = sources.filter(s => s.geoms?.some(g => g.type === 'poly'));
+    const pool = srcPolys.length ? srcPolys : sources;
+    const before = targets.map(s => ({ s, desc: s.desc, folder: s.folder, data: { ...(s.data || {}) } }));
+    let updated = 0;
+    const matchOf = s => {
+      const g0 = s.geoms?.[0], p = g0?.lonlat?.[0];
+      if (!p) return null;
+      if (srcPolys.length) {
+        const [E, N] = SITES_UI.toPlane(p[1], p[0]);
+        for (const src of srcPolys) {
+          const b = src.box; if (b && (E < b[0] - 1 || E > b[2] + 1 || N < b[1] - 1 || N > b[3] + 1)) continue;
+          for (const g of src.geoms) if (g.type === 'poly' && g.lonlat?.length > 2 && ptInPoly(p[0], p[1], g.lonlat)) return src;
+        }
+        return null;
+      }
+      // Fallback: nearest source feature within 25 m
+      const [E, N] = SITES_UI.toPlane(p[1], p[0]);
+      let best = null, bestD = 25;
+      for (const src of pool) {
+        const sp = src.geoms?.[0]?.lonlat?.[0]; if (!sp) continue;
+        const [se, sn] = SITES_UI.toPlane(sp[1], sp[0]), d = Math.hypot(se - E, sn - N);
+        if (d < bestD) { bestD = d; best = src; }
+      }
+      return best;
+    };
+    for (const t of targets) {
+      const src = matchOf(t); if (!src) continue;
+      let hit = false;
+      t.data ||= {};
+      for (const [k, v] of Object.entries(src.data || {})) {
+        if (v === '' || v == null) continue;
+        if (t.data[k] === undefined || t.data[k] === '') { t.data[k] = v; hit = true; }
+      }
+      if (!t.desc && src.desc) { t.desc = src.desc; hit = true; }
+      if (!t.folder && src.folder) { t.folder = src.folder; hit = true; }
+      if (hit) updated++;
+    }
+    if (!updated) return toast(`No overlapping features in “${short(srcName)}” had new attributes to copy`, 2600);
+    SITES_UI.renamed();
+    undo.push(() => { for (const b of before) { b.s.desc = b.desc; b.s.folder = b.folder; b.s.data = b.data; } SITES_UI.renamed(); });
+    if (undo.length > 30) undo.shift();
+    toast(`Copied attributes from “${short(srcName)}” to ${updated.toLocaleString()} feature${updated === 1 ? '' : 's'}`, 2800);
+  }
+
+  return { get on() { return on; }, get tool() { return tool; }, start, buffer: askBuffer, copyAttrsFrom, disarm: () => arm(''), close: () => toggle(false), mapClick, siteClick, doubleClick: e => { if (!on || !tool && others()) return false; if (tool) finish(!!e?.originalEvent?.shiftKey); return true; }, menu: () => { if (!tool) return false; finish(); return true; } };
 })();
 
 export { SHAPES };

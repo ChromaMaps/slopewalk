@@ -1073,7 +1073,11 @@ await check('Layers panel: Delete in a table opened from the panel takes the cho
   if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
   await page.click('#layers [data-k^="n:k:"]'); await page.click('#lySel [data-a=table]');
   const names = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => s.name).join());
-  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Delete');
+  // Delete on a data cell clears only the cell, not the row; Delete on row-number selection deletes the row
+  await page.locator('#attr .atL[data-r="1"] [data-c="1"]').click(); await page.keyboard.press('Delete');
+  assert.equal(await names(), 'A,B,C', 'Delete on a cell clears cell only, keeping the row');
+  await page.keyboard.press('Control+z');
+  await page.locator('#attr .atL[data-r="1"] .atC.num').click(); await page.keyboard.press('Delete');
   assert.equal(await names(), 'A,C'); assert.ok(await page.locator('#attr').isVisible());
   await page.keyboard.press('Control+z'); assert.equal(await names(), 'A,B,C');
   const c = await page.evaluate(() => [...document.querySelectorAll('#attr .atH [data-c] span')].findIndex(e => e.textContent === 'Weather')), cell = page.locator(`#attr .atL[data-r="0"] [data-c="${c}"]`);

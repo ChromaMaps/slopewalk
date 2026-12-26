@@ -112,10 +112,11 @@ const PACK = (() => {
       line = line.then(async () => { j.set.tiles.push(await w.add(`LiDAR/${j.set.dir}/${safe(j.entry.name.replace(/\.[^.]+$/, ''), 'tile')}.tif`, t.blob, { crc: t.crc })); }); await line;
     }).catch(err => { dead = true; throw err; });
     man.lidar = man.lidar.filter(s => s.tiles.length); for (const s of man.lidar) s.tiles.sort();
-    if (!man.lidar.length) throw new Error('there is no LiDAR in that area');
+    if (o.sets.length && !man.lidar.length) throw new Error('there is no LiDAR in that area');
     if (o.sites) {
       halt(); step('Sites and drawings…', .93); const ops = o.area ? await loadOps() : null;
-      const keep = s => !o.area || ops.cropShapes(s.geoms, o.area).length > 0, list = SITES.filter(keep);
+      const setOk = o.siteSetId ? s => s.set === o.siteSetId : () => true;
+      const keep = s => setOk(s) && (!o.area || ops.cropShapes(s.geoms, o.area).length > 0), list = SITES.filter(keep);
       man.sites = SITES_UI.pack(keep);
       if (list.length) try { const { runExport } = await loadRun(); const [k] = await runExport(SITES_UI.exporter.job('kmz', +WORK_EPSG, list, o.name), { proj4, JSZip, defineEPSG }); await w.add('Sites and drawings.kmz', k.blob); } catch (err) { console.warn('KMZ in the package', err); }
     }
@@ -159,27 +160,33 @@ const PACK = (() => {
     const f = proj4('EPSG:' + (T.epsg || WORK_EPSG), 'EPSG:4326'); return [[T.x0, T.y0], [T.x1, T.y0], [T.x1, T.y1], [T.x0, T.y1]].map(p => f.forward(p));
   }
   function ask(id) {
-    if (dlg || !EPOCHS.list.length) return;
+    const isObj = id && typeof id === 'object';
+    const siteSetId = isObj ? (id.setId || '') : '';
+    const epId = isObj ? id.epId : id;
+    if (dlg || (!EPOCHS.list.length && !SITES.length && !PHOTOS.list.length)) return;
     loadCore();
-    const { list, pick } = polygons(), main = EPOCHS.byId(id) || EPOCHS.byId(EPOCHS.primaryId) || EPOCHS.list[0], photo = PHOTOS.list.reduce((n, p) => n + p.file.size, 0), big = document.body.classList.contains('bigmap');
+    const { list, pick } = polygons(), main = EPOCHS.byId(epId) || EPOCHS.byId(EPOCHS.primaryId) || EPOCHS.list[0], photo = PHOTOS.list.reduce((n, p) => n + p.file.size, 0), big = document.body.classList.contains('bigmap');
+    const defName = isObj && id.name ? id.name : main ? main.label.replace(/\.(tiff?|asc|xyz)$/i, '') : 'SlopeWalk';
+    const siteCount = siteSetId ? SITES.filter(s => s.set === siteSetId).length : SITES.length;
+    const siteLabel = siteSetId && isObj && id.name ? id.name : 'Sites and drawings';
     const row = (k, name, sub, on = true) => `<label class="pkRow"><input type="checkbox" data-w="${k}"${on ? ' checked' : ''}><span>${esc(name)}</span><small>${sub}</small></label>`;
     dlg = document.createElement('div'); dlg.id = 'packDlg'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Save as package');
     dlg.innerHTML = `<form class="card"><div class="hd"><b>Save as package</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
       <p>One file you can drop back onto SlopeWalk. No folder to pick.</p>
-      <div class="pkForm"><label for="pkName">Name</label><input type="text" id="pkName" value="${esc(safeName(main.label.replace(/\.(tiff?|asc|xyz)$/i, '')))}" autocomplete="off">
-        <span>Include</span><div class="pkList">${EPOCHS.list.map(e => row(e.id, e.label, plural(e.entries.length, 'tile'))).join('')}${SITES.length ? row('sites', 'Sites and drawings', SITES.length.toLocaleString()) : ''}${PHOTOS.list.length ? row('photos', 'Photos', `${PHOTOS.list.length.toLocaleString()}, ${mb(photo)}`) : ''}</div>
+      <div class="pkForm"><label for="pkName">Name</label><input type="text" id="pkName" value="${esc(safeName(defName, 'SlopeWalk'))}" autocomplete="off">
+        <span>Include</span><div class="pkList">${EPOCHS.list.map(e => row(e.id, e.label, plural(e.entries.length, 'tile'), !siteSetId)).join('')}${siteCount ? row('sites', siteLabel, siteCount.toLocaleString(), true) : ''}${PHOTOS.list.length ? row('photos', 'Photos', `${PHOTOS.list.length.toLocaleString()}, ${mb(photo)}`, !siteSetId) : ''}</div>
         <label for="pkArea">Area</label><select id="pkArea"><option value="all">Everything</option>${big ? '<option value="view">What the map shows now</option>' : ''}${T ? '<option value="box">The loaded area</option>' : ''}${list.map((s, i) => `<option value="${i}"${s === pick ? ' selected' : ''}>Inside “${esc(s.name.slice(0, 40))}”</option>`).join('')}</select>
-        <label for="pkZ">Heights</label><select id="pkZ"><option value="exact">Exact</option><option value="small">Rounded to 1 cm, smaller file</option></select></div>
+        ${EPOCHS.list.length ? '<label for="pkZ">Heights</label><select id="pkZ"><option value="exact">Exact</option><option value="small">Rounded to 1 cm, smaller file</option></select>' : ''}</div>
       <div class="pkBar hidden"><i></i></div><div class="ft"><span class="stat" role="status">Made on your device. Nothing is uploaded.</span><button type="submit" class="pri">Save</button></div></form>`;
     document.body.appendChild(dlg);
     const q = s => dlg.querySelector(s), say = q('.stat'), go = q('.pri'), me = dlg; let run = false, stop = false;
     const shut = () => { if (run) { stop = true; say.textContent = 'Stopping…'; } else { me.remove(); dlg = null; } };
-    const want = k => !!q(`[data-w="${k}"]`)?.checked, sync = () => { go.disabled = !run && !EPOCHS.list.some(e => want(e.id)); if (!run) say.textContent = go.disabled ? 'Tick at least one LiDAR layer.' : 'Made on your device. Nothing is uploaded.'; };
+    const want = k => !!q(`[data-w="${k}"]`)?.checked, sync = () => { const any = EPOCHS.list.some(e => want(e.id)) || want('sites') || want('photos'); go.disabled = !run && !any; if (!run) say.textContent = go.disabled ? 'Tick at least one item.' : 'Made on your device. Nothing is uploaded.'; };
     dlg.addEventListener('change', sync); q('[data-a=x]').onclick = shut; dlg.addEventListener('pointerdown', e => { if (e.target === dlg && !run) shut(); });
     dlg.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') shut(); }); dlg.addEventListener('keyup', e => e.stopPropagation());
     q('form').onsubmit = async e => {
       e.preventDefault(); if (run) return shut(); if (go.disabled) return;
-      const name = safeName($('pkName').value.replace(RE, ''), 'LiDAR'), a = $('pkArea').value, o = { name, sets: EPOCHS.list.filter(x => want(x.id)), sites: want('sites'), photos: want('photos'), small: $('pkZ').value === 'small',
+      const name = safeName($('pkName').value.replace(RE, ''), 'SlopeWalk'), a = $('pkArea').value, o = { name, sets: EPOCHS.list.filter(x => want(x.id)), sites: want('sites'), siteSetId, photos: want('photos'), small: $('pkZ')?.value === 'small',
         area: a === 'all' ? null : a === 'view' || a === 'box' ? { type: 'poly', lonlat: box(a) } : list[+a].geoms[0] };
       let handle = null, out = null; const parts = [];
       if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ id: 'slopewalk-pack', suggestedName: name + '.swp', types: [{ description: 'SlopeWalk package (.swp)', accept: { 'application/octet-stream': ['.swp', '.slopewalk'] } }] }); }

@@ -273,7 +273,7 @@ const LAYERS = (() => {
     box.innerHTML = `<div class="lyHd"><b title="${esc(r.name)}">${esc(sel === 'ground' ? 'Ground colour' : r.name)}</b><span>${r.eye === undefined ? '' : r.eye ? 'Showing' : 'Hidden'}</span></div>` +
       (sel === 'ground' ? pick(base, 'lyCol', 'Colour by', in2dLidar ? col2dOk : null) + groundNote : '') + (sel === 'outside' ? '<p class="lyNote">Fills areas without local LiDAR on the 2D map (NRCan 1–2 m HRDEM + Mapterhorn).</p>' : '') + (sel === 'contours' ? pick(cont, 'lyCont', 'Every') + contNote : '') +
       instrNote +
-      (canFade ? `<label class="lyF"><span>See-through</span><input type="range" id="lyFade" min="0" max="90" step="5" value="${Math.round(fade * 100)}"><output>${Math.round(fade * 100)}%</output></label>` : '') +
+      (canFade ? `<label class="lyF"><span>Opacity</span><input type="range" id="lyFade" min="10" max="100" step="5" value="${Math.round((1 - fade) * 100)}"><output>${Math.round((1 - fade) * 100)}%</output></label>` : '') +
       (set ? `<div class="lyF"><span>Colour</span><div class="lyCols" role="group" aria-label="Colour">${SET_COLORS.map((c, i) => `<button type="button" data-c="${c}" class="${c === set.color ? 'on' : ''}" style="--c:${c || 'conic-gradient(#3aa0e0 33%,#e8603c 0 66%,#4fd1c5 0)'}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"></button>`).join('')}</div></div>` : '') +
       (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
@@ -282,7 +282,7 @@ const LAYERS = (() => {
     if (sel === 'change' && LAYOUT.layers.change.textContent.trim()) box.appendChild(LAYOUT.layers.change);
     if (sel === 'pipes' || sel === 'water') { LAYOUT.layers.infra.dataset.for = sel; box.appendChild(LAYOUT.layers.infra); }
     if (pho) { const im = box.querySelector('.lyPh img'); PHOTOS.thumb(pho).then(u => { im.src = u; }, () => im.remove()); }
-    const f = $('lyFade'); if (f) f.style.setProperty('--fill', f.value / 90 * 100 + '%');
+    const f = $('lyFade'); if (f) f.style.setProperty('--fill', (f.value - 10) / 90 * 100 + '%');
   }
   box.addEventListener('change', e => {
     if (e.target.id === 'lyBy') { const k = setOfRow(sel), v = e.target.value; e.target.blur(); return regroup(k, v); }
@@ -291,17 +291,18 @@ const LAYERS = (() => {
     else if (e.target.id === 'lyBg') change(bg, e.target.value);
     else if (e.target.id === 'lyCont') change(cont, e.target.value);
     else if (e.target.id === 'lyFade' && setOfRow(sel)) { SITES_UI.saveMeta(); }
-    else if (e.target.id === 'lyFade' && sel === 'change') { CHG.opacity = 1 - e.target.value / 100; if (base.value === 'chg') change(base, 'chg'); }
+    else if (e.target.id === 'lyFade' && sel === 'change') { CHG.opacity = e.target.value / 100; if (base.value === 'chg') change(base, 'chg'); }
     else return;
     e.target.blur(); selSig = ''; paint();
   });
   box.addEventListener('input', e => {
     if (e.target.id !== 'lyFade') return;
     e.target.nextElementSibling.textContent = e.target.value + '%';
+    e.target.style.setProperty('--fill', (e.target.value - 10) / 90 * 100 + '%');
     const set = setOfRow(sel);
-    if (set) { set.fade = 1 - e.target.value / 100; fadeSet(set.id); }
+    if (set) { set.fade = e.target.value / 100; fadeSet(set.id); }
     else if (sel !== 'change') {
-      fades[sel] = 1 - e.target.value / 100;
+      fades[sel] = e.target.value / 100;
       if (sel === 'contours' && LMAP.setContourAlpha) LMAP.setContourAlpha(fades[sel]);
       apply(sel, true);
     }
@@ -607,8 +608,16 @@ else if (id.startsWith('ep_')) {
       return items.filter(it => ok.has(it.t));
     } });
     if (id === 'contours') m.push({ t: 'Every', sub: () => radio(cont, v => change(cont, v)) });
-    if (can.color && !PHONE) m.push({ hr: 1 }, { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([k, t]) => ({ t, go: () => SHAPES.start(k, id.slice(2)) })) }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id.slice(2)) });
-    if (id.startsWith('ep_')) m.push({ hr: 1 }, ...(!PHONE ? [{ t: 'Crop to a polygon', go: () => SHAPES.start('crop', id) }] : []), { t: 'Save as package', go: () => PACK.ask(+id.slice(3)) });
+    if (can.color && !PHONE) {
+      const setId = id.slice(2), k = setOfRow(id), others = SETS.filter(x => x.id !== setId);
+      m.push({ hr: 1 },
+        { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([d, t]) => ({ t, go: () => SHAPES.start(d, setId) })) },
+        { t: 'Create buffer', go: () => SHAPES.buffer(sitesOf(id), k?.name || '') },
+        ...(others.length ? [{ t: 'Copy attributes from', sub: () => others.map(o => ({ t: o.name, go: () => SHAPES.copyAttrsFrom(sitesOf(id), SITES.filter(s => s.set === o.id), o.name) })) }] : []),
+        { t: 'Crop to a polygon', go: () => SHAPES.start('crop', setId) });
+    }
+    if (id.startsWith('ep_')) m.push({ hr: 1 }, ...(!PHONE ? [{ t: 'Crop to a polygon', go: () => SHAPES.start('crop', id) }] : []), { t: 'Save as package (.swp)', go: () => PACK.ask(+id.slice(3)) });
+    else if ((isSites(id) || isDir(id) || id === 'photos') && !PHONE) m.push({ hr: 1 }, { t: 'Save as package (.swp)', go: () => PACK.ask(id.startsWith('k:') ? { setId: id.slice(2), name: setOfRow(id)?.name || '' } : {}) });
     if (can.formats) m.push({ hr: 1 }, { t: 'Export', sub: () => formats(id) });
     if (can.rm) m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
     return m[0]?.hr ? m.slice(1) : m;

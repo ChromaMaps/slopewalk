@@ -769,7 +769,7 @@ const ATTR = (() => {
     if (to) { last = [-1, -1, 0]; move(...to, e.shiftKey ? 'to' : to[0] === r ? false : undefined); }
     else if (e.key === 'Enter' || e.key === 'F2') edit();
     else if (e.key === 'Backspace') clearCells();
-    else if (e.key === 'Delete') { if (isCellRange()) clearCells(); else if (SEL.size) delRows(); }
+    else if (e.key === 'Delete') { if (rng?.rowsOnly && SEL.size) delRows(); else clearCells(); }
     else if (ctrl && e.key.toLowerCase() === 'd') fillDown();
     else if (ctrl && e.key.toLowerCase() === 'h') openFind(FBar.classList.contains('hidden'));
     else if (ctrl && e.key.toLowerCase() === 'z') undo();
