@@ -19,14 +19,48 @@ const SHAPES = (() => {
   if (PHONE) return { on: false, tool: '', start() {}, close() {}, mapClick() {}, doubleClick() {}, siteClick() {}, menu() {} };
   let ops = null, opsP = null;
   const loadOps = () => opsP ||= import('../shape-ops.js').then(m => { ops = m; if (on) paint(); return m; });
-  const box = document.createElement('div'); box.id = 'shapes'; box.className = 'box';
+  const box = document.createElement('div'); box.id = 'shapes'; box.className = 'box shFloat';
   const shIco = d => `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   box.innerHTML = `    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
+      <span class="shGrip" title="Drag to move toolbar" aria-hidden="true">⋮⋮</span><button type="button" data-t="flip" title="Switch vertical / horizontal" aria-label="Switch vertical or horizontal">${shIco('<path d="M7 4v12M7 4L4.5 6.5M7 4l2.5 2.5M13 16V4M13 16l-2.5-2.5M13 16l2.5-2.5"/>')}</button><i></i>
       <button type="button" data-t="point" title="Draw point" aria-label="Point">${shIco('<circle cx="10" cy="8.5" r="3"/><path d="M10 17s5-4.7 5-8.5a5 5 0 1 0-10 0C5 12.3 10 17 10 17z"/>')}</button><button type="button" data-t="line" title="Draw line" aria-label="Line">${shIco('<path d="M3.5 15.5l4.5-6 4 3 4.5-7"/><circle cx="3.5" cy="15.5" r="1.4" fill="currentColor"/><circle cx="8" cy="9.5" r="1.4" fill="currentColor"/><circle cx="12" cy="12.5" r="1.4" fill="currentColor"/><circle cx="16.5" cy="5.5" r="1.4" fill="currentColor"/>')}</button><button type="button" data-t="area" title="Draw polygon" aria-label="Polygon">${shIco('<path d="M4 7l6-3.5 6.5 3.5-2 8.5-8.5 1z"/>')}</button><i></i>
       <button type="button" data-t="edit" title="Edit / Move feature" aria-label="Edit or move">${shIco('<path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/>')}</button><button type="button" data-t="split" title="Split line or polygon" aria-label="Split">${shIco('<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="14" r="2.2"/><path d="M7.8 7.4L16.5 14M7.8 12.6L16.5 6"/>')}</button><button type="button" data-t="combine" title="Combine selected shapes" aria-label="Combine">${shIco('<rect x="3.5" y="4.5" width="8" height="8" rx="1.5"/><rect x="8.5" y="7.5" width="8" height="8" rx="1.5"/>')}</button><button type="button" data-t="crop" title="Crop layer to polygon" aria-label="Crop" aria-haspopup="true">${shIco('<path d="M6 3v11h11M3 6h11v11"/>')}</button><i></i>
       <button type="button" data-t="delete" title="Delete selected" aria-label="Delete">${shIco('<path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 10h6.6L14 6"/>')}</button><button type="button" data-t="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${shIco('<path d="M6.5 7.5H3.5v-3"/><path d="M4 7.5a6.5 6.5 0 1 1 1 7.2"/>')}</button><button type="button" data-t="done" title="Close Draw bar (Esc)" aria-label="Done">${shIco('<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>')}</button>
       <p class="shHint" role="status"></p></div>`;
-  $('mapHead').appendChild(box);
+  ($('mapOv') || document.body).appendChild(box);
+  // Vertical / horizontal toggle + draggable floating dock (defaults vertical on right edge)
+  let vert = true; try { if (localStorage.getItem('sw.shVert') === '0') vert = false; } catch (e) {}
+  const applyVert = () => { box.classList.toggle('vert', vert); };
+  applyVert();
+  function clampBox() {
+    if (!box.style.left) return;
+    const r = box.getBoundingClientRect();
+    const x = Math.max(8, Math.min(innerWidth - Math.max(44, r.width) - 8, parseFloat(box.style.left) || 8));
+    const y = Math.max(66, Math.min(innerHeight - Math.max(44, r.height) - 8, parseFloat(box.style.top) || 120));
+    box.style.left = x + 'px'; box.style.top = y + 'px'; box.style.right = 'auto';
+  }
+  try {
+    const p = JSON.parse(localStorage.getItem('sw.shPos') || 'null');
+    if (p && isFinite(p.x) && isFinite(p.y)) { box.style.left = p.x + 'px'; box.style.top = p.y + 'px'; box.style.right = 'auto'; }
+  } catch (e) {}
+  addEventListener('resize', clampBox);
+  const grip = box.querySelector('.shGrip');
+  grip.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = box.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+    grip.setPointerCapture(e.pointerId);
+    const move = ev => {
+      const x = Math.max(8, Math.min(innerWidth - r.width - 8, ev.clientX - ox));
+      const y = Math.max(66, Math.min(innerHeight - r.height - 8, ev.clientY - oy));
+      box.style.left = x + 'px'; box.style.top = y + 'px'; box.style.right = 'auto';
+    };
+    const up = ev => {
+      grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+      try { localStorage.setItem('sw.shPos', JSON.stringify({ x: Math.round(parseFloat(box.style.left)), y: Math.round(parseFloat(box.style.top)) })); } catch (err) {}
+    };
+    grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+  });
   const openB = document.createElement('button'); openB.type = 'button'; openB.id = 'shOpen'; openB.className = 'gb'; openB.textContent = 'Draw'; openB.title = 'Draw and edit points, lines and polygons'; openB.setAttribute('aria-pressed', 'false'); document.querySelector('#layers .lyTop').appendChild(openB);      // at the top of the Layers panel
   const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
   let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null, editSite = null;     // goal: the layer new shapes go to; crop: { name, sites }; editSite: site being reshaped/moved
@@ -52,7 +86,7 @@ const SHAPES = (() => {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true);
     if (v && !document.body.classList.contains('bigmap')) return;            // a guest in a room has no map
     on = v; box.classList.toggle('on', v); openB.setAttribute('aria-pressed', v); bar.classList.toggle('hidden', !v); arm('');
-    if (v) { loadOps(); MAKER.close(); quiet(); } else { clear(); goal = null; }
+    if (v) { loadOps(); MAKER.close(); quiet(); requestAnimationFrame(clampBox); } else { clear(); goal = null; }
   }
   function arm(t) {
     tool = t; pts = []; cursor = null; if (t !== 'crop') crop = null;
@@ -86,6 +120,7 @@ const SHAPES = (() => {
   function paint() {
     if (!on) return;
     const n = picks().length, h = words(); if (h !== last) hint.textContent = last = h;
+    hint.classList.toggle('empty', !tool && !n);
     for (const b of bar.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === tool);
     btn('edit').disabled = !SITES.length; btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
   }
@@ -93,6 +128,7 @@ const SHAPES = (() => {
   openB.onclick = e => { e.currentTarget.blur(); toggle(); };
   bar.addEventListener('click', e => {
     const b = e.target.closest('[data-t]'), t = b?.dataset.t; if (!t) return; b.blur();
+    if (t === 'flip') { vert = !vert; applyVert(); try { localStorage.setItem('sw.shVert', vert ? '1' : '0'); } catch (err) {} requestAnimationFrame(clampBox); return; }
     if (t === 'done') toggle(false); else if (t === 'undo') takeBack(); else if (t === 'delete') remove(); else if (t === 'combine') { arm(''); combine(); }
     else if (t === 'crop') { arm(''); askCrop(b.getBoundingClientRect()); } else arm(tool === t ? '' : t);
   });

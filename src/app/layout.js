@@ -93,6 +93,8 @@ const LAYOUT = (() => {
   const btn = (id, ico, text, title) => { const b = h('button', { id, class: 'gb', type: 'button', title: title || text, 'aria-label': text }, ICO[ico] + `<span class="t">${text}</span>`); top.appendChild(b); return b; };
   const bL = btn('tLidar', 'layers', 'Layers', 'Show or hide the layers panel');
   const bM = btn('tMap', 'map', 'Map', 'Map (M)');
+  const top2d = h('div', { id: 'top2d', class: 'top2d' });
+  if (!PHONE) top.appendChild(top2d);
   const identify3 = btn('tIdentify3', 'identify', 'Identify', 'Identify pipelines, watercourses and KMZ features in 3D (I)');
   identify3.setAttribute('aria-pressed', 'false');
   identify3.onclick = e => { e.currentTarget.blur(); ID3D.toggle(); };
@@ -586,7 +588,8 @@ const LAYOUT = (() => {
     } else openMap();
   };
   const swHtml = '<button type="button" data-k="sat">Satellite</button><button type="button" data-k="lidar">LiDAR</button>';
-  const sw1 = h('div', { class: 'mswitch', title: 'Satellite map or the LiDAR from above' }, swHtml); head.insertBefore(sw1, head.firstChild);
+  const sw1 = h('div', { class: 'mswitch', title: 'Satellite map or the LiDAR from above' }, swHtml);
+  if (PHONE) head.insertBefore(sw1, head.firstChild); else top2d.appendChild(sw1);
   // Global Mapper-style map navigation & pointer toolbar (visible in both Satellite & 2D LiDAR)
   const mapNav = h('div', { id: 'mapNav', role: 'toolbar', 'aria-label': 'Map tools', title: 'Map pointer, zoom & view tools' },
     '<button type="button" class="nbtn on" id="mapPan" aria-pressed="true" title="Pan map &amp; select sites (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3.5l10 6.5-4.6 1.2-2.2 4.3z"/></svg>Pan</button>' +
@@ -597,7 +600,7 @@ const LAYOUT = (() => {
     '<button type="button" class="nbtn" id="mapBack" disabled title="Previous map view (Backspace)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 10H5M9.5 5.5L5 10l4.5 4.5"/></svg></button>' +
     '<button type="button" class="nbtn" id="lidLbl" aria-pressed="false" title="Toggle map place names">Labels</button>' +
     '<button type="button" class="nbtn" id="mapId" aria-pressed="false" title="Identify pipelines, watercourses &amp; KMZ features (I)"><svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v4M10 6.5h.01"/></svg>Identify</button>');
-  head.insertBefore(mapNav, sw1.nextSibling);
+  if (PHONE) head.insertBefore(mapNav, sw1.nextSibling); else top2d.appendChild(mapNav);
   // Bottom-right readout: UTM / Lat-Lon toggle
   try { window.__swCoordFmt = localStorage.getItem('sw.coordFmt') === 'll' ? 'll' : 'utm'; } catch (e) { window.__swCoordFmt = 'utm'; }
   const coordB = $('rCoordBtn');
@@ -660,7 +663,7 @@ const LAYOUT = (() => {
     '<button type="button" class="lbtn" id="lidSun" title="Adjust 2D LiDAR sun angle &amp; multi-direction hillshade">Sun</button>' +
     '<button type="button" class="lbtn" id="lidProf" title="Click two points anywhere on the 2D LiDAR map to plot an elevation &amp; Change profile">Profile</button>' +
     '<button type="button" class="lbtn" id="lidMeas" title="Click two points on the 2D LiDAR map to measure distance, bearing, elevation &amp; grade">Measure</button>');
-  head.insertBefore(lidTools, mapNav.nextSibling);
+  if (PHONE) head.insertBefore(lidTools, mapNav.nextSibling); else head.insertBefore(lidTools, head.firstChild);
   // Global Mapper-style compact 2D Sun Angle & Multi-Direction Hillshade popover
   const lidSunPop = h('div', { id: 'lidSunPop', class: 'hidden' },
     '<div class="shd"><span>Hillshade lighting</span><button type="button" id="lsMulti" class="lbtn" style="padding:2px 9px;font-size:11px">Multi-dir</button></div>' +
