@@ -24,14 +24,16 @@ const ATTR = (() => {
     <div class="atTop two"><select id="atBy" aria-label="Group by" title="Group by"></select><select id="atIn" aria-label="Show group" title="Show one group"></select><select id="atLbl" aria-label="2D map labels" title="2D map labels"></select><input type="search" id="atQ" placeholder="Filter rows" aria-label="Filter rows" autocomplete="off"><button type="button" data-b="selOnly" title="Show only selected rows" hidden>Selected</button>
       <span class="atB"><button type="button" data-b="go">Go to</button><button type="button" data-b="del">Delete rows</button><button type="button" data-b="undo">Undo</button></span>
       <span class="atB"><button type="button" data-b="row">Add row</button><button type="button" data-b="col">Add column</button></span></div>
+    <div class="atFind hidden"><input type="text" id="atFindIn" placeholder="Find" autocomplete="off"><input type="text" id="atRepIn" placeholder="Replace with" autocomplete="off"><select id="atFindSc" aria-label="Replace scope"><option value="all">All rows</option><option value="sel">Selected rows</option><option value="col">This column</option></select><button type="button" data-b="repAll">Replace all</button><button type="button" class="atX" data-b="findX" aria-label="Close find and replace">✕</button></div>
     <div class="atG" role="grid" tabindex="0" aria-label="Sites"><div class="atH" role="row"></div><div class="atR"></div></div>`;
   document.body.appendChild(el);
-  const G = el.querySelector('.atG'), H = el.querySelector('.atH'), R = el.querySelector('.atR'), btn = k => el.querySelector(`[data-b="${k}"]`);
+  const G = el.querySelector('.atG'), H = el.querySelector('.atH'), R = el.querySelector('.atR'), FBar = el.querySelector('.atFind'), btn = k => el.querySelector(`[data-b="${k}"]`);
   let open = false, id = '', folder = null, list = [], rows = [], cols = [], sort = null, q = '', rev = -1, editing = null, naming = '', anchor = 0, anchorC = 0, pickT = 0, last = [-1, -1, 0];
-  let act = [0, 0], rng = null, selOnly = false, fillEnd = -1; // rng: { r0, r1, c0, c1, rowsOnly }
-  const SEL = new Set(), stack = [], widths = new Map();
+  let act = [0, 0], rng = null, selOnly = false, fillEnd = -1, freezeFirst = true; // rng: { r0, r1, c0, c1, rowsOnly }
+  const SEL = new Set(), stack = [], widths = new Map(), hiddenCols = new Map(), colFilters = new Map();
   let hay = new WeakMap();                                     // the text of a row, for the filter
-  const fillHandle = document.createElement('span'); fillHandle.className = 'atFill'; fillHandle.title = 'Drag down to fill';
+  const fillHandle = document.createElement('span'); fillHandle.className = 'atFill'; fillHandle.title = 'Drag down to fill (Alt+drag to number)';
+  const filtPop = document.createElement('div'); filtPop.id = 'atFiltPop'; filtPop.className = 'hidden'; document.body.appendChild(filtPop);
 
   // ---- cells ----
   const point = s => s.kind === 'point' && s.geoms.length === 1 && s.geoms[0].lonlat?.length === 1;
@@ -98,15 +100,20 @@ const ATTR = (() => {
     const keys = []; let pts = false; const seen = new Set();
     for (const s of list) { pts ||= point(s); for (const k in s.data) if (!seen.has(k)) { seen.add(k); if (!CORE.test(k)) keys.push(k); } }
     const dirs = layer()?.by === 'folder' || SITES.some(s => s.set === id && s.folder);      // no empty Folder column
-    cols = [...BASE.filter(c => c.k === 'folder' ? dirs : c.k !== 'kind' || list.some(s => s.kind !== 'point')), ...keys.map(k => ({ k: 'd:' + k, t: k, data: k })), ...(pts ? POS : [])];
+    const allCols = [...BASE.filter(c => c.k === 'folder' ? dirs : c.k !== 'kind' || list.some(s => s.kind !== 'point')), ...keys.map(k => ({ k: 'd:' + k, t: k, data: k })), ...(pts ? POS : [])];
+    const hid = hiddenCols.get(id);
+    cols = hid?.size ? allCols.filter(c => !hid.has(c.k)) : allCols;
+    if (!cols.length && allCols.length) cols = [allCols[0]];
     for (const c of cols) { const w = id + c.k; if (!widths.has(w)) { let n = c.t.length + 2; for (const s of list.slice(0, 60)) n = Math.max(n, read(s, c).length); widths.set(w, Math.max(76, Math.min(260, Math.round(n * 7.9 + 26)))); } }
     view(keep);
   }
   function view(keep) {
     const find = q.trim().toLowerCase();
+    const cf = colFilters.get(id), activeF = cf && cf.size ? [...cf.entries()].map(([ck, set]) => [cols.find(c => c.k === ck), set]).filter(x => x[0]) : null;
     if (selOnly && !SEL.size) selOnly = false;
     rows = list.filter(s => {
       if (selOnly && !SEL.has(s)) return false;
+      if (activeF) for (let i = 0; i < activeF.length; i++) if (!activeF[i][1].has(read(s, activeF[i][0]))) return false;
       if (!find) return true;
       let t = hay.get(s); if (t === undefined) hay.set(s, t = cols.map(c => read(s, c)).join('\n').toLowerCase());
       return t.includes(find);
@@ -130,18 +137,38 @@ const ATTR = (() => {
     head(); draw(true);
   }
   const width = c => widths.get(id + c.k), wide = () => NUM + cols.reduce((n, c) => n + width(c), 0);
+  const fmtStat = v => Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 1 }) : Number(v.toFixed(2)).toString();
+  function selStats() {
+    if (!isCellRange() && SEL.size < 2) return '';
+    let cnt = 0, sum = 0, min = Infinity, max = -Infinity;
+    const addV = (s, col) => {
+      if (!s || !col) return;
+      const t = read(s, col).trim(); if (!t) return;
+      const v = col.pos ? Number(t) : numOf(t);
+      if (!Number.isFinite(v)) return;
+      cnt++; sum += v; if (v < min) min = v; if (v > max) max = v;
+    };
+    if (isCellRange()) {
+      for (let i = rng.r0; i <= rng.r1; i++) for (let j = rng.c0; j <= rng.c1; j++) addV(rows[i], cols[j]);
+    } else {
+      const col = cols[act[1]];
+      for (const s of rows) if (SEL.has(s)) addV(s, col);
+    }
+    return cnt >= 2 ? ` · Avg ${fmtStat(sum / cnt)} · Min ${fmtStat(min)} · Max ${fmtStat(max)} · Sum ${fmtStat(sum)}` : '';
+  }
   function syncBar() {
     const k = layer(), n = rows.length, all = list.length, two = v => v.toLocaleString();
     el.querySelector('.atTop b').textContent = k ? k.name : 'Removed layer'; groupBar(k);
-    el.querySelector('.atN').textContent = (n === all ? `${two(all)} row${all === 1 ? '' : 's'}` : `${two(n)} of ${two(all)} rows`) + (SEL.size ? ` · ${two(SEL.size)} selected` : '');
+    el.querySelector('.atN').textContent = (n === all ? `${two(all)} row${all === 1 ? '' : 's'}` : `${two(n)} of ${two(all)} rows`) + (SEL.size ? ` · ${two(SEL.size)} selected` : '') + selStats();
     btn('go').hidden = btn('del').hidden = !SEL.size; btn('undo').hidden = !stack.length; btn('row').hidden = btn('col').hidden = !k; btn('out').hidden = !n;
     const sb = btn('selOnly'); if (sb) { sb.hidden = !SEL.size && !selOnly; sb.classList.toggle('on', selOnly); sb.textContent = selOnly ? `Selected (${two(SEL.size)})` : 'Selected'; }
   }
+  const pinnedFirst = () => freezeFirst && cols[0]?.k === 'name';
   function head() {
-    const n = rows.length;
+    const n = rows.length, cf = colFilters.get(id), pin0 = pinnedFirst();
     syncBar();
     H.style.width = R.style.width = wide() + 'px'; R.style.height = n * RH + 'px'; G.setAttribute('aria-rowcount', n + 1);
-    H.innerHTML = `<div class="atC num" style="width:${NUM}px"></div>` + cols.map((c, i) => `<div class="atC" role="columnheader" data-c="${i}" style="width:${width(c)}px" aria-sort="${sort?.k === c.k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="${esc(c.t)}">` +
+    H.innerHTML = `<div class="atC num" style="width:${NUM}px"></div>` + cols.map((c, i) => `<div class="atC${pin0 && i === 0 ? ' pin' : ''}${cf?.has(c.k) ? ' flt' : ''}" role="columnheader" data-c="${i}" style="width:${width(c)}px" aria-sort="${sort?.k === c.k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="${esc(c.t)}">` +
       (naming === c.k ? `<input id="atNew" value="${esc(c.t)}" aria-label="Column name" autocomplete="off">` : `<span>${esc(c.t)}</span>${sort?.k === c.k ? `<em>${sort.dir > 0 ? '▲' : '▼'}</em>` : ''}`) + '<i></i></div>').join('') +
       (naming === '+' ? '<div class="atC" style="width:170px"><input id="atNew" placeholder="Column name" aria-label="Column name" autocomplete="off"></div>' : '');
     if (naming) nameBox();
@@ -256,12 +283,12 @@ const ATTR = (() => {
     node.setAttribute('aria-rowindex', i + 2);
     node.style.top = (i * RH) + 'px';
     node._num.textContent = i + 1;
-    const sel = SEL.has(s), off = siteHidden(s), isActRow = i === act[0], cells = node._cells;
+    const sel = SEL.has(s), off = siteHidden(s), isActRow = i === act[0], cells = node._cells, pin0 = pinnedFirst();
     node.className = 'atL' + (sel ? ' sel' : '') + (off ? ' off' : '');
     node.setAttribute('aria-selected', sel);
     for (let j = 0; j < cols.length; j++) {
       const c = cols[j], cell = cells[j], v = read(s, c);
-      cell.className = 'atC' + (locked(s, c) ? ' ro' : '') + (isActRow && j === act[1] ? ' act' : '') + (inRng(i, j) ? ' rng' : '') + (inFill(i, j) ? ' fillTgt' : '');
+      cell.className = 'atC' + (pin0 && j === 0 ? ' pin' : '') + (locked(s, c) ? ' ro' : '') + (isActRow && j === act[1] ? ' act' : '') + (inRng(i, j) ? ' rng' : '') + (inFill(i, j) ? ' fillTgt' : '');
       cell.style.width = width(c) + 'px';
       cell.textContent = v.length > 200 ? v.slice(0, 200) : v;
       if (v.length > 24) cell.title = v.slice(0, 700); else if (cell.title) cell.removeAttribute('title');
@@ -331,14 +358,42 @@ const ATTR = (() => {
     show1(); syncBar(); draw(false);
   }
   function isCellRange() { return !!rng && !rng.rowsOnly && (rng.r1 > rng.r0 || rng.c1 > rng.c0); }
-  function fillDown(toRow = -1) {
+  function parseSeries(v1, v2 = null) {
+    const m1 = String(v1 ?? '').match(/^(.*?)(\d+)$/);
+    if (!m1) return null;
+    const pre = m1[1], pad = m1[2].length, n1 = parseInt(m1[2], 10);
+    if (v2 !== null) {
+      const m2 = String(v2 ?? '').match(/^(.*?)(\d+)$/);
+      if (!m2 || m2[1] !== pre) return null;
+      return { pre, pad: Math.max(pad, m2[2].length), start: n1, step: parseInt(m2[2], 10) - n1 };
+    }
+    return { pre, pad, start: n1, step: 1 };
+  }
+  const fmtSeries = (ser, k) => ser.pre + String(Math.max(0, ser.start + ser.step * k)).padStart(ser.pad, '0');
+  function numberSeries() {
+    const col = cols[act[1]]; if (!col) return;
+    const picked = rng && !rng.rowsOnly && rng.r1 > rng.r0 ? rows.slice(rng.r0, rng.r1 + 1) : SEL.size > 1 ? rows.filter(s => SEL.has(s)) : rows.slice(act[0]);
+    if (picked.length < 2) return toast('Select 2 or more rows to number', 1600);
+    const v0 = read(picked[0], col).trim(), v1 = read(picked[1], col).trim();
+    const ser = parseSeries(v0, v1) || parseSeries(v0) || { pre: '', pad: 1, start: 1, step: 1 };
+    const cells = [];
+    for (let i = 0; i < picked.length; i++) if (!locked(picked[i], col)) cells.push({ s: picked[i], c: col, v: fmtSeries(ser, i) });
+    const n = apply(cells);
+    if (n) toast(`Numbered ${n} cell${n === 1 ? '' : 's'}`, 1400);
+    syncBar(); draw(true);
+  }
+  function fillDown(toRow = -1, forceSeries = false) {
     const cells = [];
     if (toRow > (rng ? rng.r1 : act[0])) {
-      const r0 = rng && !rng.rowsOnly ? rng.r0 : act[0], c0 = rng && !rng.rowsOnly ? rng.c0 : act[1], c1 = rng && !rng.rowsOnly ? rng.c1 : act[1];
+      const r0 = rng && !rng.rowsOnly ? rng.r0 : act[0], r1 = rng && !rng.rowsOnly ? rng.r1 : act[0], c0 = rng && !rng.rowsOnly ? rng.c0 : act[1], c1 = rng && !rng.rowsOnly ? rng.c1 : act[1];
       for (let j = c0; j <= c1; j++) {
         const col = cols[j]; if (!col) continue;
-        const val = read(rows[r0], col);
-        for (let i = r0 + 1; i <= toRow; i++) if (rows[i] && !locked(rows[i], col)) cells.push({ s: rows[i], c: col, v: val });
+        const v0 = read(rows[r0], col);
+        const ser = r1 > r0 ? parseSeries(v0, read(rows[r0 + 1], col)) : forceSeries ? parseSeries(v0) : null;
+        for (let i = r1 + 1; i <= toRow; i++) {
+          if (!rows[i] || locked(rows[i], col)) continue;
+          cells.push({ s: rows[i], c: col, v: ser ? fmtSeries(ser, i - r0) : read(rows[r0 + ((i - r0) % (r1 - r0 + 1))], col) });
+        }
       }
       if (cells.length) setRange(r0, c0, toRow, c1, false);
     } else if (rng && rng.r1 > rng.r0) {
@@ -362,6 +417,70 @@ const ATTR = (() => {
     if (n) toast(`Filled ${n} cell${n === 1 ? '' : 's'}`, 1400);
     syncBar(); draw(true);
   }
+  // ---- Find & Replace (Ctrl+H) ----
+  function openFind(show = true) {
+    FBar.classList.toggle('hidden', !show);
+    if (show) { const inp = $('atFindIn'); inp.focus(); inp.select(); }
+    else G.focus({ preventScroll: true });
+  }
+  function runReplaceAll() {
+    const needle = $('atFindIn').value; if (!needle) return toast('Enter text to find', 1500);
+    const rep = $('atRepIn').value, sc = $('atFindSc').value;
+    const re = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    const targetRows = sc === 'sel' && SEL.size ? rows.filter(s => SEL.has(s)) : rows;
+    const targetCols = sc === 'col' && cols[act[1]] ? [cols[act[1]]] : cols;
+    const cells = [];
+    for (const s of targetRows) for (const col of targetCols) {
+      if (locked(s, col)) continue;
+      const cur = read(s, col);
+      if (!cur || !re.test(cur)) continue;
+      re.lastIndex = 0;
+      const next = cur.replace(re, () => rep);
+      if (next !== cur) cells.push({ s, c: col, v: next });
+    }
+    const n = apply(cells);
+    toast(n ? `Replaced in ${n} cell${n === 1 ? '' : 's'}` : 'No matches found', 1800);
+    syncBar(); draw(true);
+  }
+  // ---- Column Filter popover (Excel AutoFilter) ----
+  function openColFilter(c, at) {
+    const counts = new Map();
+    for (const s of list) { const v = read(s, c); counts.set(v, (counts.get(v) || 0) + 1); }
+    const vals = [...counts.entries()].sort((a, b) => !a[0] - !b[0] || order.compare(a[0], b[0])).slice(0, 400);
+    const cf = colFilters.get(id), cur = cf?.get(c.k);
+    const checked = new Set(cur ? [...cur] : vals.map(x => x[0]));
+    filtPop.innerHTML = `<div class="afHd"><b>Filter: ${esc(c.t)}</b></div>` +
+      `<input type="search" class="afQ" placeholder="Search values" autocomplete="off">` +
+      `<div class="afBar"><button type="button" data-af="all">All</button><button type="button" data-af="none">None</button></div>` +
+      `<div class="afList"></div>` +
+      `<div class="afFt"><button type="button" data-af="clr">Clear</button><button type="button" class="pri" data-af="ok">Apply</button></div>`;
+    const listEl = filtPop.querySelector('.afList'), qEl = filtPop.querySelector('.afQ');
+    const renderVals = () => {
+      const f = qEl.value.trim().toLowerCase();
+      listEl.innerHTML = vals.filter(([v]) => !f || v.toLowerCase().includes(f)).map(([v, cnt], idx) =>
+        `<label><input type="checkbox" data-i="${idx}" value="${esc(v)}"${checked.has(v) ? ' checked' : ''}><span>${esc(v || '(Blank)')}</span><em>${cnt}</em></label>`
+      ).join('');
+    };
+    renderVals();
+    qEl.oninput = renderVals;
+    listEl.onchange = e => { if (e.target.type !== 'checkbox') return; if (e.target.checked) checked.add(e.target.value); else checked.delete(e.target.value); };
+    filtPop.onclick = e => {
+      const a = e.target.closest('[data-af]')?.dataset.af; if (!a) return;
+      if (a === 'all') { for (const [v] of vals) checked.add(v); renderVals(); }
+      else if (a === 'none') { checked.clear(); renderVals(); }
+      else if (a === 'clr') { cf?.delete(c.k); filtPop.classList.add('hidden'); view(false); }
+      else if (a === 'ok') {
+        if (checked.size >= vals.length) cf?.delete(c.k);
+        else { let m = cf; if (!m) colFilters.set(id, m = new Map()); m.set(c.k, new Set(checked)); }
+        filtPop.classList.add('hidden'); view(false);
+      }
+    };
+    filtPop.classList.remove('hidden');
+    filtPop.style.left = Math.max(10, Math.min(innerWidth - 250, at.left)) + 'px';
+    filtPop.style.top = Math.max(10, Math.min(innerHeight - 310, at.top - 290)) + 'px';
+    qEl.focus();
+  }
+  addEventListener('pointerdown', e => { if (!filtPop.classList.contains('hidden') && !e.target.closest('#atFiltPop')) filtPop.classList.add('hidden'); });
   function clearCells() {
     const cells = [];
     if (rng && !rng.rowsOnly) {
@@ -469,11 +588,13 @@ const ATTR = (() => {
   };
 
   // ---- mouse ----
-  el.addEventListener('click', e => { if (!e.target.closest('.atTop')) return;
+  el.addEventListener('click', e => { if (!e.target.closest('.atTop,.atFind')) return;
     const b = e.target.closest('[data-b]'); if (!b) return; const k = b.dataset.b;
     if (e.detail) b.blur(); finish(true);
     if (k === 'x') toggle(false); else if (k === 'go') fit([...SEL]); else if (k === 'del') delRows(); else if (k === 'undo') undo(); else if (k === 'row') addRow(); else if (k === 'sync') SYNC.press(layer(), b.getBoundingClientRect());
     else if (k === 'selOnly') { selOnly = !selOnly; view(false); }
+    else if (k === 'repAll') runReplaceAll();
+    else if (k === 'findX') openFind(false);
     else if (k === 'col') { naming = '+'; head(); G.scrollLeft = 1e6; $('atNew')?.focus(); }
     else if (k === 'out') { const L = chosen(), some = L.length < list.length; LAYERS.exportMenu({ list: L, name: (layer()?.name || 'Sites') + (folder ? ' ' + folder : '') }, b.getBoundingClientRect(), some ? `${L.length.toLocaleString()} ${SEL.size > 1 ? 'selected' : 'filtered'} rows` : ''); }
   });
@@ -509,10 +630,10 @@ const ATTR = (() => {
         const ri = +rEl.dataset.r;
         if (ri !== fillEnd) { fillEnd = Math.max(rng.r1, ri); draw(false); }
       };
-      const onUp = () => {
+      const onUp = m => {
         removeEventListener('mousemove', onMv); removeEventListener('mouseup', onUp);
         const end = fillEnd; fillEnd = -1;
-        if (end > rng.r1) fillDown(end); else draw(false);
+        if (end > rng.r1) fillDown(end, !!(m.altKey || m.ctrlKey)); else draw(false);
       };
       addEventListener('mousemove', onMv); addEventListener('mouseup', onUp);
       return;
@@ -561,6 +682,8 @@ const ATTR = (() => {
     LAYERS.menu([
       { t: 'Edit', key: 'F2', off: locked(one, cols[act[1]]), go: () => edit() },
       { t: 'Fill down', key: 'Ctrl D', go: () => fillDown() },
+      { t: 'Number series', go: numberSeries },
+      { t: 'Find & replace', key: 'Ctrl H', go: () => openFind(true) },
       { t: 'Copy', key: 'Ctrl C', go: () => navigator.clipboard?.writeText(copyText()).catch(() => {}) },
       { t: 'Paste', key: 'Ctrl V', go: () => navigator.clipboard?.readText().then(pasteText).catch(() => toast('Press Ctrl+V to paste', 1600)) },
       { t: 'Clear cells', key: 'Bksp', go: clearCells },
@@ -574,9 +697,23 @@ const ATTR = (() => {
     const h = e.target.closest('[data-c]'); if (!h || e.target.closest('input')) return; e.preventDefault(); finish(true); const c = cols[+h.dataset.c];
     const k = layer(), lblMode = c.k === 'name' || c.k === 'folder' || c.k === 'desc' || c.data ? c.k : '';
     const isLbl = !!(k && lblMode && k.labels === lblMode);
-    LAYERS.menu([{ t: 'Sort up', on: sort?.k === c.k && sort.dir > 0, go: () => order1(c.k, 1) }, { t: 'Sort down', on: sort?.k === c.k && sort.dir < 0, go: () => order1(c.k, -1) }, ...(sort ? [{ t: 'File order', go: () => order1() }] : []),
+    const cf = colFilters.get(id), hasF = !!cf?.has(c.k), hid = hiddenCols.get(id);
+    const r = h.getBoundingClientRect();
+    LAYERS.menu([
+      { t: 'Sort up', on: sort?.k === c.k && sort.dir > 0, go: () => order1(c.k, 1) },
+      { t: 'Sort down', on: sort?.k === c.k && sort.dir < 0, go: () => order1(c.k, -1) },
+      ...(sort ? [{ t: 'File order', go: () => order1() }] : []),
+      { hr: 1 },
+      { t: hasF ? 'Edit filter' : 'Filter column', on: hasF, go: () => openColFilter(c, { left: r.left, top: r.top }) },
+      ...(hasF ? [{ t: 'Clear column filter', go: () => { cf.delete(c.k); view(false); } }] : []),
+      ...(cf?.size > 1 ? [{ t: 'Clear all filters', go: () => { cf.clear(); view(false); } }] : []),
+      { hr: 1 },
+      ...(c.k === 'name' ? [{ t: 'Freeze Name column', on: freezeFirst, go: () => { freezeFirst = !freezeFirst; head(); draw(true); } }] : []),
+      ...(cols.length > 1 ? [{ t: 'Hide column', go: () => { let s = hid; if (!s) hiddenCols.set(id, s = new Set()); s.add(c.k); build(true); } }] : []),
+      ...(hid?.size ? [{ t: `Show hidden (${hid.size})`, go: () => { hid.clear(); build(true); } }] : []),
       ...(lblMode ? [{ hr: 1 }, { t: 'Use as 2D map label', on: isLbl, go: () => setLayerLabel(isLbl ? '' : lblMode) }] : []),
-      ...(c.data ? [{ hr: 1 }, { t: 'Rename', go: () => { naming = c.k; head(); } }, { t: 'Delete column', red: 1, go: () => { swap(c.data, ''); if (sort?.k === c.k) sort = null; build(true); toast(`Deleted “${c.data}”`, 1600); } }] : [])], { left: e.clientX, top: e.clientY });
+      ...(c.data ? [{ hr: 1 }, { t: 'Rename', go: () => { naming = c.k; head(); } }, { t: 'Delete column', red: 1, go: () => { swap(c.data, ''); if (sort?.k === c.k) sort = null; build(true); toast(`Deleted “${c.data}”`, 1600); } }] : [])
+    ], { left: e.clientX, top: e.clientY });
   });
   const drag = (e, step, done) => { e.preventDefault(); const mv = x => step(x), up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); done?.(); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); };
   H.addEventListener('pointerdown', e => {
@@ -618,6 +755,7 @@ const ATTR = (() => {
     if (e.target.id === 'atNew') return;
     e.stopPropagation(); if (e.target.tagName === 'SELECT') return;
     if (e.target.id === 'atQ') { if (e.key === 'Escape' && q) { q = e.target.value = ''; view(); } else if (e.key === 'ArrowDown') { e.preventDefault(); G.focus(); if (rows.length) move(0, act[1]); } return; }
+    if (e.target.closest('.atFind')) { if (e.key === 'Escape') { e.preventDefault(); openFind(false); } else if (e.key === 'Enter') { e.preventDefault(); runReplaceAll(); } return; }
     if (editing) {
       const [r, c] = act;
       if (e.key === 'Enter' && e.shiftKey && editing.inp.tagName === 'TEXTAREA') return;
@@ -633,6 +771,7 @@ const ATTR = (() => {
     else if (e.key === 'Backspace') clearCells();
     else if (e.key === 'Delete') { if (isCellRange()) clearCells(); else if (SEL.size) delRows(); }
     else if (ctrl && e.key.toLowerCase() === 'd') fillDown();
+    else if (ctrl && e.key.toLowerCase() === 'h') openFind(FBar.classList.contains('hidden'));
     else if (ctrl && e.key.toLowerCase() === 'z') undo();
     else if (ctrl && e.key.toLowerCase() === 'a') { for (const s of rows) SEL.add(s); rng = rows.length ? { r0: 0, r1: rows.length - 1, c0: 0, c1: cols.length - 1, rowsOnly: true } : null; light(); syncBar(); draw(false); }
     else if (e.key === 'Escape') { if (!SEL.size && !selOnly) return; SEL.clear(); rng = null; if (selOnly) { selOnly = false; view(true); } else { light(); syncBar(); draw(false); } }
@@ -650,7 +789,7 @@ const ATTR = (() => {
 
   // ---- open and close ----
   function toggle(v) {
-    if (!v) { finish(true); naming = ''; }
+    if (!v) { finish(true); naming = ''; FBar.classList.add('hidden'); filtPop.classList.add('hidden'); }
     last = [-1, -1, 0];
     open = v; el.classList.toggle('hidden', !v); document.body.classList.toggle('atOpen', v); size();
     if (!v) { SEL.clear(); rng = null; selOnly = false; light(); list = rows = []; clearPool(); R.innerHTML = ''; }

@@ -1135,3 +1135,22 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   .atC.rng{background:rgba(79,209,197,.22);box-shadow:inset 0 0 0 1px rgba(79,209,197,.42)}
   .atC.fillTgt{background:rgba(79,209,197,.14);box-shadow:inset 0 0 0 1px dashed #4fd1c5}
   .atFill{position:absolute;right:0;bottom:0;width:8px;height:8px;background:#4fd1c5;border:1px solid #0d1418;cursor:crosshair;z-index:3}
+  .atC.pin{position:sticky;left:52px;z-index:1;background:#141b20;border-right:1px solid rgba(255,255,255,.14)}
+  .atH .atC.pin{z-index:3;background:#1b242a}
+  .atL.sel .atC.pin{background:#1b383b}
+  .atH .atC.flt::before{content:"";width:6px;height:6px;border-radius:50%;background:#4fd1c5;flex:none;align-self:center}
+  .atFind{display:flex;align-items:center;gap:6px;padding:0 12px 9px 14px;flex:none} .atFind.hidden{display:none}
+  .atFind input{height:30px;padding:0 11px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.28);color:#fff;font:inherit;flex:1 1 130px;max-width:210px;min-width:90px}
+  .atFind select{height:30px;padding:0 8px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:#1d262c;color:#e6ecef;font:inherit}
+  .atFind button{height:30px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:linear-gradient(180deg,#36424a,#28323a);color:#eef2f4;font:500 12px system-ui;cursor:pointer}
+  .atFind .atX{width:30px;padding:0}
+  #atFiltPop{position:fixed;z-index:735;width:240px;padding:10px;border-radius:14px;background:rgba(18,25,30,.98);border:1px solid rgba(255,255,255,.16);box-shadow:0 18px 40px -14px #000;color:#eef2f4;font:12.5px system-ui;display:flex;flex-direction:column;gap:7px}
+  #atFiltPop.hidden{display:none}
+  #atFiltPop .afHd b{font-size:12.5px;color:#fff}
+  #atFiltPop .afQ{height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(0,0,0,.3);color:#fff;font:inherit}
+  #atFiltPop .afBar,#atFiltPop .afFt{display:flex;gap:6px;justify-content:flex-end} #atFiltPop .afBar{justify-content:flex-start}
+  #atFiltPop button{height:26px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:#263138;color:#e6ecef;font:12px system-ui;cursor:pointer}
+  #atFiltPop button.pri{background:#4fd1c5;border-color:#4fd1c5;color:#0d1418;font-weight:600}
+  #atFiltPop .afList{max-height:175px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
+  #atFiltPop .afList label{display:flex;align-items:center;gap:7px;padding:3px 5px;border-radius:6px;cursor:pointer} #atFiltPop .afList label:hover{background:rgba(255,255,255,.08)}
+  #atFiltPop .afList span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #atFiltPop .afList em{font-style:normal;color:#93a2ab;font-size:11px}

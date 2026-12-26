@@ -1096,6 +1096,13 @@ await check('Layers panel: Delete in a table opened from the panel takes the cho
   await page.click('#attr [data-b="selOnly"]');
   await page.click('#shOpen');
   assert.equal(await page.locator('#shapes [data-t="select"]').isEnabled(), true, 'Poly Select tool is available in Draw bar');
+  // Ctrl+H Find & Replace + Freeze Name column
+  await page.locator(`#attr .atL[data-r="1"] [data-c="${c}"]`).click();
+  await page.keyboard.press('Control+h');
+  await page.fill('#atFindIn', 'x'); await page.fill('#atRepIn', 'Rain');
+  await page.click('#attr [data-b="repAll"]');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES[1].data.Weather), 'Rain', 'Ctrl+H replaces text across table');
+  assert.equal(await page.locator('#attr .atH .atC.pin').count(), 1, 'Name column is frozen by default');
 });
 
 await check('Layers panel: a long list stays quick, with a short list in Sites and search for the rest', {}, async ({ page }) => {
