@@ -509,6 +509,11 @@ const MAP2D = (() => {
     ovIdbPut(idbKey, { ...packOvData(d, ok), sw, sh, cx, cy, nd });
     return { d, sw, sh, cx, cy, nd, ok };
   }
+  function ovTouch(t) {
+    const OVR = getOVR(), tk = t.path || t.name || t;
+    if (OVR.has(tk)) { const hit = OVR.get(tk); OVR.delete(tk); OVR.set(tk, hit); return true; }
+    return false;
+  }
   async function ovRaster(t) {
     const OVR = getOVR(), tk = t.path || t.name || t;
     if (OVR.has(tk)) { const hit = OVR.get(tk); OVR.delete(tk); OVR.set(tk, hit); return hit; }
@@ -576,7 +581,7 @@ const MAP2D = (() => {
     rec.elevCv = cv; rec.elevKey = ek;
     return cv;
   }
-  return { toggle, ovRaster, ovSlope, ovPreShadeSlope, ovElev, ovPreShadeElev, ovReshadeHill, shadeInWorker, hiPrepareInWorker, hasWorker, sunKey, get on() { return false; }, get busy() { return false; } };
+  return { toggle, ovTouch, ovRaster, ovSlope, ovPreShadeSlope, ovElev, ovPreShadeElev, ovReshadeHill, shadeInWorker, hiPrepareInWorker, hasWorker, sunKey, get on() { return false; }, get busy() { return false; } };
 })();
 
 export { MAP2D };

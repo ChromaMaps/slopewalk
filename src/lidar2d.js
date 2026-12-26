@@ -19,7 +19,7 @@ export function createLidar2D(ctx) {
 
   // ---- LMAP: LiDAR layer on Leaflet (exact view sync with satellite + full-map Hillshade/Slope/Elevation/Change + 2D Contours) ----
   const LMAP = (() => {
-    let on = false, loaded = null, building = false, dirty = false, gatherGen = 0, pane = null, cv = null, gctx = null, ctCv = null, ctCtx = null, phL = null, phFor = null, zooming = false, idxFor = null, shrinkT = 0;
+    let on = false, loaded = null, building = false, dirty = false, gatherGen = 0, pane = null, cv = null, gctx = null, ctCv = null, ctCtx = null, phL = null, phFor = null, zooming = false, dragging = false, idxFor = null, shrinkT = 0;
     let paintOrigin = null, paintOriginLL = null, paintZoom = null;
     let elevRange = [0, 1000], contourAlpha = 1;
     const contourCache = new Map();
@@ -28,7 +28,15 @@ export function createLidar2D(ctx) {
     let alpha = 1;
     try { const a0 = parseFloat(localStorage.getItem('sw.lidAlpha')); if (isFinite(a0)) alpha = Math.max(0.15, Math.min(1, a0)); } catch (e) {}
     const srcs = new Map(), SRCS_MAX = PHONE ? 120 : 600;
-    const cornersOf = (x0, y0, x1, y1) => ({ nw: ll(x0, y1), ne: ll(x1, y1), sw: ll(x0, y0), se: ll(x1, y0) });
+    const mercOf = ([lat, lon]) => {
+      const s = Math.sin(Math.max(-85.0511287798, Math.min(85.0511287798, lat)) * Math.PI / 180);
+      return [lon / 360 + 0.5, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)];
+    };
+    const cornersOf = (x0, y0, x1, y1) => {
+      const nw = ll(x0, y1), ne = ll(x1, y1), sw = ll(x0, y0), se = ll(x1, y0);
+      const m0 = mercOf(nw), m1 = mercOf(ne), m2 = mercOf(sw), m3 = mercOf(se);
+      return { nw, ne, sw, se, m: new Float64Array([m0[0], m0[1], m1[0], m1[1], m2[0], m2[1], m3[0], m3[1]]) };
+    };
     function freeLoaded() {
       if (loaded && loaded.cv) { loaded.cv.width = 0; loaded.cv.height = 0; }
       loaded = null;
@@ -327,7 +335,7 @@ export function createLidar2D(ctx) {
     const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     let lastHover = 0;
     map.on('mousemove', e => {
-      if (!document.body.classList.contains('bigmap')) return;
+      if (!document.body.classList.contains('bigmap') || dragging || zooming) return;
       const now = performance.now();
       if (now - lastHover < 65) return;
       lastHover = now;
@@ -386,6 +394,13 @@ export function createLidar2D(ctx) {
         L.DomUtil.setTransform(cv, off, sc);
         L.DomUtil.setTransform(ctCv, off, sc);
       });
+      map.on('dragstart', () => {
+        dragging = true;
+        if (!on) return;
+        gatherGen++;
+        clearTimeout(gatherT); gatherT = 0;
+      });
+      map.on('dragend', () => { dragging = false; });
       map.on('zoomend', () => { zooming = false; redraw(); if (on) covVis(); });
       // Zero-redraw smooth panning: Leaflet GPU-translates lidarPane during drag; only re-composite if panned near overscan edge
       map.on('move', () => {
@@ -474,7 +489,8 @@ export function createLidar2D(ctx) {
           if (!s || !s.r.cv.width) return true;   // never loaded, or freed by the overview cache
           // Mark it as recently used in both caches, so loading the rest cannot push it out.
           srcs.delete(t); srcs.set(t, s);
-          MAP2D.ovRaster(t).catch(() => {});
+          if (MAP2D.ovTouch) MAP2D.ovTouch(t);
+          else MAP2D.ovRaster(t).catch(() => {});
           if (wantSlope) return !(s.r && s.r.slopeCv && s.r.slopeCv.width > 0 && s.r.slopeSunKey === curSun);
           if (wantElev) return !(s.r && s.r.elevCv && s.r.elevCv.width > 0 && s.r.elevKey === elevKey);
           return !!(curSun && s.r && s.r.sunKey !== curSun);
@@ -507,9 +523,10 @@ export function createLidar2D(ctx) {
               } else if (!wantSlope && curSun && s.r.sunKey !== curSun && MAP2D.ovReshadeHill) {
                 await MAP2D.ovReshadeHill(s.r);
               }
-              if (on && myGen === gatherGen) {
+              if (on && myGen === gatherGen && !dragging) {
                 const now = performance.now();
-                if (now - lastPaint > 55) { lastPaint = now; redraw(); }
+                const paintGap = srcs.size > 150 ? 110 : 55;
+                if (now - lastPaint > paintGap) { lastPaint = now; redraw(); }
               }
             } catch (e) { console.warn('lidar map tile', tile.name, e); }
           }
@@ -595,11 +612,19 @@ export function createLidar2D(ctx) {
       } finally { if (myGen === gatherGen) setChgProg(''); building = false; if (dirty && on) { dirty = false; gather(); } }
     }
     function draw() {
-      if (!on || !cv) return; const sz = map.getSize(), dpr = Math.min(2, devicePixelRatio || 1);
+      if (!on || !cv) return; const sz = map.getSize();
+      const rawDpr = Math.min(2, devicePixelRatio || 1);
+      const mppNow = currentMpp();
+      const dpr = (srcs.size > 150 && mppNow > 15) ? 1 : rawDpr;
       const cwCss = sz.x + PAD * 2, chCss = sz.y + PAD * 2;
-      paintOrigin = map.containerPointToLayerPoint([0, 0]).subtract([PAD, PAD]);
+      const topLeftLayer = map.containerPointToLayerPoint([0, 0]);
+      paintOrigin = topLeftLayer.subtract([PAD, PAD]);
       paintOriginLL = map.layerPointToLatLng(paintOrigin);
       paintZoom = map.getZoom();
+      const pxOrigin = map.getPixelOrigin();
+      const mercScale = 256 * Math.pow(2, paintZoom);
+      const orgX = pxOrigin.x + topLeftLayer.x - PAD;
+      const orgY = pxOrigin.y + topLeftLayer.y - PAD;
       L.DomUtil.setPosition(cv, paintOrigin);
       if (ctCv) L.DomUtil.setPosition(ctCv, paintOrigin);
       const bw = Math.round(cwCss * dpr), bh = Math.round(chCss * dpr);
@@ -612,7 +637,7 @@ export function createLidar2D(ctx) {
       const wantChg = col === 'chg' && CHG && CHG.files && CHG.files.length > 0 && !!CHG2D;
       const rawIv = +($('contours')?.value || 0);
       const drawCt = rawIv > 0 && !!ctCv;
-      const effIv = drawCt ? effectiveContourIv(rawIv, currentMpp()) : 0;
+      const effIv = drawCt ? effectiveContourIv(rawIv, mppNow) : 0;
       if (ctCv) {
         if (drawCt) {
           if (ctCv.width !== bw || ctCv.height !== bh) { ctCv.width = bw; ctCv.height = bh; ctCv.style.width = cwCss + 'px'; ctCv.style.height = chCss + 'px'; }
@@ -624,9 +649,11 @@ export function createLidar2D(ctx) {
         }
       }
       const visLocalQuads = [];
+      const W = cwCss * dpr, H = chCss * dpr;
+      const asyncShade = MAP2D.hasWorker && MAP2D.hasWorker();
       for (const [tile, s] of srcs.entries()) {
-        // Skip tiles outside the canvas first: choosing a slope/elev canvas can shade the whole tile.
-        const q = screenQuad(s, cwCss, chCss, dpr);
+        // Skip tiles outside the canvas first using zero-alloc Web Mercator math.
+        const q = screenQuadFast(s, mercScale, orgX, orgY, W, H, dpr, cwCss, chCss);
         if (!q) continue;
         const cCv = wantChg ? CHG2D.getCanvas(tile) : null;
         const hiCv = !cCv && HI2D ? HI2D.getCanvas(tile, wantChg ? 'hill' : hiMode, wantElev ? elevRange : null) : null;
@@ -634,17 +661,16 @@ export function createLidar2D(ctx) {
         if (!tileCv) {
           // Never stall the main thread running sync ovSlope/ovElev across 200+ tiles when workers are available:
           // display the latest cached canvas while gather() shades visible tiles off-thread in parallel.
-          const asyncShade = MAP2D.hasWorker && MAP2D.hasWorker();
           if (wantSlope) tileCv = (s.r.slopeCv && s.r.slopeCv.width > 0) ? s.r.slopeCv : (asyncShade ? s.r.cv : MAP2D.ovSlope(s.r));
           else if (wantElev) tileCv = (s.r.elevCv && s.r.elevCv.width > 0) ? s.r.elevCv : (asyncShade ? s.r.cv : MAP2D.ovElev(s.r, elevRange[0], elevRange[1]));
           else tileCv = s.r.cv;
         }
         blit(q, tileCv);
-        if (drawCt) visLocalQuads.push([tile, s, q]);
+        if (drawCt) visLocalQuads.push([tile, s, { a: { x: q.a.x, y: q.a.y }, b: { x: q.b.x, y: q.b.y }, c: { x: q.c.x, y: q.c.y } }]);
       }
       const T0 = getT();
-      const skipCoarseLoaded = (wantChg && T0 && T0.cell > 1.8) || (!wantChg && HI2D && HI2D.tierForMpp(currentMpp()) > 0 && T0 && T0.cell > 2.2);
-      if (loaded && !skipCoarseLoaded) blit(screenQuad(loaded, cwCss, chCss, dpr), loaded.cv);
+      const skipCoarseLoaded = (wantChg && T0 && T0.cell > 1.8) || (!wantChg && HI2D && HI2D.tierForMpp(mppNow) > 0 && T0 && T0.cell > 2.2);
+      if (loaded && !skipCoarseLoaded) blit(screenQuadFast(loaded, mercScale, orgX, orgY, W, H, dpr, cwCss, chCss), loaded.cv);
       gctx.setTransform(1, 0, 0, 1, 0, 0);
 
       // Draw crisp 2D contour lines over Public HRDEM / Mapterhorn AND Local LiDAR.
@@ -691,6 +717,23 @@ export function createLidar2D(ctx) {
       }
     }
     // Canvas positions of a tile's corners, or null when the tile is outside the canvas.
+    const _qScratch = { a: { x: 0, y: 0 }, b: { x: 0, y: 0 }, c: { x: 0, y: 0 } };
+    function screenQuadFast(s, mercScale, orgX, orgY, W, H, dpr, cwCss, chCss) {
+      const m = s.m;
+      if (!m) return screenQuad(s, cwCss, chCss, dpr);
+      const ax = (m[0] * mercScale - orgX) * dpr, ay = (m[1] * mercScale - orgY) * dpr;
+      const bx = (m[2] * mercScale - orgX) * dpr, by = (m[3] * mercScale - orgY) * dpr;
+      const cx = (m[4] * mercScale - orgX) * dpr, cy = (m[5] * mercScale - orgY) * dpr;
+      const dx = (m[6] * mercScale - orgX) * dpr, dy = (m[7] * mercScale - orgY) * dpr;
+      const maxX = Math.max(ax, bx, cx, dx), minX = Math.min(ax, bx, cx, dx);
+      if (maxX < 0 || minX > W) return null;
+      const maxY = Math.max(ay, by, cy, dy), minY = Math.min(ay, by, cy, dy);
+      if (maxY < 0 || minY > H) return null;
+      _qScratch.a.x = ax; _qScratch.a.y = ay;
+      _qScratch.b.x = bx; _qScratch.b.y = by;
+      _qScratch.c.x = cx; _qScratch.c.y = cy;
+      return _qScratch;
+    }
     function screenQuad(s, cwCss, chCss, dpr) {
       const pt = latlng => { const q = map.latLngToContainerPoint(latlng); return { x: (q.x + PAD) * dpr, y: (q.y + PAD) * dpr }; };
       const a = pt(s.nw), b = pt(s.ne), c = pt(s.sw), d = pt(s.se);

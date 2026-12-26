@@ -1,6 +1,6 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=11';
+import { createLidar2D } from '../lidar2d.js?public=12';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=3';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createAlbertaInfra } from '../ab-infra.js?qa=17';
