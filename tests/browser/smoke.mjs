@@ -1082,6 +1082,20 @@ await check('Layers panel: Delete in a table opened from the panel takes the cho
   await page.keyboard.press('Enter'); assert.equal(await value(), 'First line\nSecond line', 'Opening a cell changes nothing');
   await cell.dblclick(); await page.keyboard.press('Control+End'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('Third'); await page.keyboard.press('Enter');
   assert.equal(await value(), 'First line\nSecond line\nThird');
+  // Excel-style multi-cell range + Ctrl+D fill down + Backspace clear + Selected filter + Poly Select tool
+  await page.locator(`#attr .atL[data-r="1"] [data-c="${c}"]`).click();
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Control+d');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES[2].data.Weather), 'x', 'Ctrl+D fills down across selected range');
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES[1].data.Weather || ''), '', 'Backspace clears selected cells');
+  assert.equal(await names(), 'A,B,C', 'Backspace clears cells without deleting rows');
+  await page.keyboard.press('Control+z');
+  await page.click('#attr [data-b="selOnly"]');
+  assert.equal(await page.locator('#attr .atL').count(), 2, 'Selected filter shows only selected rows');
+  await page.click('#attr [data-b="selOnly"]');
+  await page.click('#shOpen');
+  assert.equal(await page.locator('#shapes [data-t="select"]').isEnabled(), true, 'Poly Select tool is available in Draw bar');
 });
 
 await check('Layers panel: a long list stays quick, with a short list in Sites and search for the rest', {}, async ({ page }) => {

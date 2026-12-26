@@ -24,7 +24,7 @@ const SHAPES = (() => {
   box.innerHTML = `    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
       <span class="shGrip" title="Drag to move toolbar" aria-hidden="true">⋮⋮</span><button type="button" data-t="flip" title="Switch vertical / horizontal" aria-label="Switch vertical or horizontal">${shIco('<path d="M7 4v12M7 4L4.5 6.5M7 4l2.5 2.5M13 16V4M13 16l-2.5-2.5M13 16l2.5-2.5"/>')}</button><i></i>
       <button type="button" data-t="point" title="Draw point" aria-label="Point">${shIco('<circle cx="10" cy="8.5" r="3"/><path d="M10 17s5-4.7 5-8.5a5 5 0 1 0-10 0C5 12.3 10 17 10 17z"/>')}</button><button type="button" data-t="line" title="Draw line" aria-label="Line">${shIco('<path d="M3.5 15.5l4.5-6 4 3 4.5-7"/><circle cx="3.5" cy="15.5" r="1.4" fill="currentColor"/><circle cx="8" cy="9.5" r="1.4" fill="currentColor"/><circle cx="12" cy="12.5" r="1.4" fill="currentColor"/><circle cx="16.5" cy="5.5" r="1.4" fill="currentColor"/>')}</button><button type="button" data-t="area" title="Draw polygon" aria-label="Polygon">${shIco('<path d="M4 7l6-3.5 6.5 3.5-2 8.5-8.5 1z"/>')}</button><i></i>
-      <button type="button" data-t="edit" title="Edit / Move feature" aria-label="Edit or move">${shIco('<path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/>')}</button><button type="button" data-t="split" title="Split line or polygon" aria-label="Split">${shIco('<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="14" r="2.2"/><path d="M7.8 7.4L16.5 14M7.8 12.6L16.5 6"/>')}</button><button type="button" data-t="combine" title="Combine selected shapes" aria-label="Combine">${shIco('<rect x="3.5" y="4.5" width="8" height="8" rx="1.5"/><rect x="8.5" y="7.5" width="8" height="8" rx="1.5"/>')}</button><button type="button" data-t="crop" title="Crop layer to polygon" aria-label="Crop" aria-haspopup="true">${shIco('<path d="M6 3v11h11M3 6h11v11"/>')}</button><i></i>
+      <button type="button" data-t="edit" title="Edit / Move feature" aria-label="Edit or move">${shIco('<path d="M10 3v14M3 10h14M10 3l-2 2M10 3l2 2M10 17l-2-2M10 17l2-2M3 10l2-2M3 10l2 2M17 10l-2-2M17 10l-2 2"/>')}</button><button type="button" data-t="select" title="Select features by polygon" aria-label="Polygon select">${shIco('<path d="M4.5 6.5l5-3 6 3-1.5 6.5-7 1.5z" stroke-dasharray="2.5 2"/><path d="M11.5 11.5l5.5 2.2-2.4.9-.9 2.4z" fill="currentColor" stroke="none"/>')}</button><button type="button" data-t="split" title="Split line or polygon" aria-label="Split">${shIco('<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="14" r="2.2"/><path d="M7.8 7.4L16.5 14M7.8 12.6L16.5 6"/>')}</button><button type="button" data-t="combine" title="Combine selected shapes" aria-label="Combine">${shIco('<rect x="3.5" y="4.5" width="8" height="8" rx="1.5"/><rect x="8.5" y="7.5" width="8" height="8" rx="1.5"/>')}</button><button type="button" data-t="crop" title="Crop layer to polygon" aria-label="Crop" aria-haspopup="true">${shIco('<path d="M6 3v11h11M3 6h11v11"/>')}</button><i></i>
       <button type="button" data-t="delete" title="Delete selected" aria-label="Delete">${shIco('<path d="M4.5 6h11M8 6V4.5h4V6M6 6l.7 10h6.6L14 6"/>')}</button><button type="button" data-t="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${shIco('<path d="M6.5 7.5H3.5v-3"/><path d="M4 7.5a6.5 6.5 0 1 1 1 7.2"/>')}</button><button type="button" data-t="done" title="Close Draw bar (Esc)" aria-label="Done">${shIco('<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>')}</button>
       <p class="shHint" role="status"></p></div>`;
   ($('mapOv') || document.body).appendChild(box);
@@ -112,7 +112,7 @@ const SHAPES = (() => {
       if (n) { const all = cursor ? [...pts, cursor] : pts; return `${ops ? len(ops.size(all)) + '. ' : ''}${n > 1 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; }
       const p = tool === 'split' && picks().length; return tool === 'line' ? `Click to start the line. ${into}` : `Draw a line across ${p ? (p > 1 ? `the ${p} selected shapes` : `“${short(picks()[0].name)}”`) : 'the lines or polygons to split'}.`;
     }
-    if (tool) { const all = cursor && n ? [...pts, cursor] : pts; if (n) return `${ops && all.length > 2 ? sq(ops.size(all, true)) + '. ' : ''}${n > 2 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; return tool === 'crop' ? `Draw around what to keep of ${crop.name}.` : `Click the corners of the polygon. ${into}`; }
+    if (tool) { const all = cursor && n ? [...pts, cursor] : pts; if (n) return `${ops && all.length > 2 ? sq(ops.size(all, true)) + '. ' : ''}${n > 2 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; return tool === 'select' ? 'Draw a polygon around features to select (Shift+Enter to add).' : tool === 'crop' ? `Draw around what to keep of ${crop.name}.` : `Click the corners of the polygon. ${into}`; }
     const p = picks(); return p.length ? `${p.length === 1 ? `“${short(p[0].name)}” is` : p.length + ' are'} selected. Shift+click adds more.` : '';
   }
   const short = n => n.length > 32 ? n.slice(0, 20) + '…' + n.slice(-10) : n;
@@ -122,9 +122,9 @@ const SHAPES = (() => {
     const n = picks().length, h = words(); if (h !== last) hint.textContent = last = h;
     hint.classList.toggle('empty', !tool && !n);
     for (const b of bar.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === tool);
-    btn('edit').disabled = !SITES.length; btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
+    btn('edit').disabled = !SITES.length; btn('select').disabled = !SITES.length; btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
   }
-  btn('edit').title = 'Move a point, line or polygon, or drag its corners'; btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
+  btn('edit').title = 'Move a point, line or polygon, or drag its corners'; btn('select').title = 'Draw a polygon to select features inside it'; btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
   openB.onclick = e => { e.currentTarget.blur(); toggle(); };
   bar.addEventListener('click', e => {
     const b = e.target.closest('[data-t]'), t = b?.dataset.t; if (!t) return; b.blur();
@@ -149,15 +149,15 @@ const SHAPES = (() => {
     return best || pair(at);
   }
   function add(at) {
-    const area = tool === 'area' || tool === 'crop';
+    const area = tool === 'area' || tool === 'crop' || tool === 'select';
     if (tool === 'point') return made('point', [pair(at)]);
     if (area && pts.length > 2 && map.latLngToContainerPoint([pts[0][1], pts[0][0]]).distanceTo(map.latLngToContainerPoint(at)) < 10) return finish();
-    const p = tool === 'split' || tool === 'crop' ? pair(at) : snap(at), l = pts.at(-1);
+    const p = tool === 'split' || tool === 'crop' || tool === 'select' ? pair(at) : snap(at), l = pts.at(-1);
     if (!l || l[0] !== p[0] || l[1] !== p[1]) pts.push(p);
     show();
   }
   function show() {
-    const at = pts.map(([x, y]) => [y, x]), c = cursor && pts.length ? [cursor[1], cursor[0]] : null, area = tool === 'area' || tool === 'crop';
+    const at = pts.map(([x, y]) => [y, x]), c = cursor && pts.length ? [cursor[1], cursor[0]] : null, area = tool === 'area' || tool === 'crop' || tool === 'select';
     path.setLatLngs(at); next.setLatLngs(c ? (area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]) : area && at.length > 2 ? [at.at(-1), at[0]] : []); fill.setLatLngs(area ? (c ? [...at, c] : at) : []);
     draft.eachLayer(l => { if (l instanceof L.CircleMarker) draft.removeLayer(l); });
     for (const p of at) draft.addLayer(L.circleMarker(p, { radius: 4, color: '#1a1205', weight: 1.5, fillColor: '#ffd166', fillOpacity: 1, interactive: false }));
@@ -167,17 +167,61 @@ const SHAPES = (() => {
   function trail() {
     trailRaf = 0;
     if (!tool || !pts.length || !cursor) return;
-    const at = pts.map(([x, y]) => [y, x]), c = [cursor[1], cursor[0]], area = tool === 'area' || tool === 'crop';
+    const at = pts.map(([x, y]) => [y, x]), c = [cursor[1], cursor[0]], area = tool === 'area' || tool === 'crop' || tool === 'select';
     next.setLatLngs(area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]);
     if (area) fill.setLatLngs([...at, c]);
     const h = words(); if (h !== last) hint.textContent = last = h;
   }
   map.on('mousemove', e => { if (!tool || !pts.length) return; cursor = pair(e.latlng); if (!trailRaf) trailRaf = requestAnimationFrame(trail); });
-  function finish() {
+  // Fast point-in-polygon + segment intersection for Poly Select (lon/lat)
+  function ptInPoly(x, y, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  function segHit(ax, ay, bx, by, cx, cy, dx, dy) {
+    const ccw = (px, py, qx, qy, rx, ry) => (ry - py) * (qx - px) > (qy - py) * (rx - px);
+    return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) && ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+  }
+  function siteInPoly(s, poly, pBox) {
+    if (!far(s, pBox)) return false;
+    for (const g of s.geoms) {
+      const pts2 = g.lonlat; if (!pts2?.length) continue;
+      for (let i = 0; i < pts2.length; i++) if (ptInPoly(pts2[i][0], pts2[i][1], poly)) return true;
+      if (g.type !== 'point') {
+        if (g.type === 'poly' && ptInPoly(poly[0][0], poly[0][1], pts2)) return true;
+        for (let i = 0; i < pts2.length - 1; i++) {
+          const [ax, ay] = pts2[i], [bx, by] = pts2[i + 1];
+          for (let j = 0, k = poly.length - 1; j < poly.length; k = j++) {
+            if (segHit(ax, ay, bx, by, poly[k][0], poly[k][1], poly[j][0], poly[j][1])) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+  function selectByPoly(poly, addMore) {
+    const pBox = boxOf(poly), hits = [];
+    for (const s of SITES) if (!siteHidden(s) && siteInPoly(s, poly, pBox)) hits.push(s);
+    const out = addMore ? [...new Set([...picks(), ...hits])] : hits;
+    choose(out);
+    if (out.length) {
+      ATTR.selectSites?.(out);
+      toast(`Selected ${out.length.toLocaleString()} feature${out.length === 1 ? '' : 's'}`, 1800);
+    } else {
+      toast('No features inside polygon', 1600);
+    }
+    paint();
+  }
+  function finish(addMore = false) {
     const t = tool, p = pts; cursor = null;
     if (!t || !p.length) return;
     if (t === 'line' && p.length > 1) made('line', p);
     else if (t === 'area' && p.length > 2) made('area', [...p, p[0]]);
+    else if (t === 'select' && p.length > 2) { arm(''); selectByPoly(p, addMore); }
     else if (t === 'split' && p.length > 1) { arm(''); split(p); }
     else if (t === 'crop' && p.length > 2) { const c = crop; arm(''); cropTo({ type: 'poly', lonlat: [...p, p[0]] }, c); }
     else { show(); toast(t === 'line' || t === 'split' ? 'A line needs two corners' : 'A polygon needs three corners', 1600); }
@@ -440,7 +484,7 @@ const SHAPES = (() => {
     if (!on || !document.body.classList.contains('bigmap') || document.querySelector('.lyCtx') || e.target.closest?.('input,textarea,select,[contenteditable],#attr,#layers,dialog,[role=dialog]')) return;
     const ctrl = e.ctrlKey || e.metaKey;
     if (e.key === 'Escape') { if (tool) arm(''); else if (SITES_UI.editing || others() || ZBOX.armed) return; else if (picks().length) { clear(); paint(); } else toggle(false); }
-    else if (e.key === 'Enter' && tool) finish();
+    else if (e.key === 'Enter' && tool) finish(e.shiftKey);
     else if (e.key === 'Backspace' && tool) takeBack();
     else if (e.key === 'Delete' && (!tool || tool === 'edit') && picks().length) remove();
     else if (ctrl && e.key.toLowerCase() === 'z' && (undo.length || pts.length)) takeBack();
@@ -456,7 +500,7 @@ const SHAPES = (() => {
     const k = SETS.find(x => x.id === id); goal = id;
     if (t === 'crop') startCrop({ name: `“${short(k.name)}”`, sites: () => SITES.filter(s => s.set === id && !siteHidden(s)) }); else arm(t);
   }
-  return { get on() { return on; }, get tool() { return tool; }, start, disarm: () => arm(''), close: () => toggle(false), mapClick, siteClick, doubleClick: () => { if (!on || !tool && others()) return false; if (tool) finish(); return true; }, menu: () => { if (!tool) return false; finish(); return true; } };
+  return { get on() { return on; }, get tool() { return tool; }, start, disarm: () => arm(''), close: () => toggle(false), mapClick, siteClick, doubleClick: e => { if (!on || !tool && others()) return false; if (tool) finish(!!e?.originalEvent?.shiftKey); return true; }, menu: () => { if (!tool) return false; finish(); return true; } };
 })();
 
 export { SHAPES };
