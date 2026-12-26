@@ -93,7 +93,21 @@ function recolorSet(id) {
   }
   if (needRebuild) buildOverlay(); else kick();
 }
-$('openKmz').onclick = () => $('kmzIn').click();
+$('openKmz').onclick = async () => {
+  if (window.showOpenFilePicker) {
+    try {
+      const hs = await window.showOpenFilePicker({ id: 'slopewalk-sites', multiple: true, types: [{ description: 'Sites (CSV, Excel, KML, KMZ, Shapefile, DXF)', accept: { 'text/csv': ['.csv', '.tsv'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx', '.xlsm'], 'application/vnd.google-earth.kml+xml': ['.kml'], 'application/vnd.google-earth.kmz': ['.kmz'], 'application/octet-stream': ['.shp', '.dbf', '.prj', '.cpg', '.dxf', '.zip'] } }] });
+      const handles = new Map(hs.map(h => [h.name, h]));
+      const picked = await Promise.all(hs.map(h => h.getFile()));
+      const fs = await openZips(picked, JSZip, /\.(km[lz]|csv|tsv|xls[xm])$/i), vec = fs.filter(f => VECTOR.test(f.name) || BESIDE.test(f.name)), [first, ...rest] = fs.filter(f => !vec.includes(f));
+      if (vec.length) { await SITES_UI.loadVectors(vec); if (first) rest.unshift(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true, handle: handles.get(f.name) }); return; }
+      if (first) await SITES_UI.loadFile(first, { handle: handles.get(first.name) });
+      for (const f of rest) await SITES_UI.loadFile(f, { append: true, handle: handles.get(f.name) });
+      return;
+    } catch (err) { if (err.name === 'AbortError') return; if (err.name !== 'SecurityError') console.warn('openKmz picker', err); }
+  }
+  $('kmzIn').click();
+};
 $('kmzIn').onchange = async e => { const picked = [...e.target.files]; e.target.value = ''; const fs = await openZips(picked, JSZip, /\.(km[lz]|csv|tsv|xls[xm])$/i), vec = fs.filter(f => VECTOR.test(f.name) || BESIDE.test(f.name)), [first, ...rest] = fs.filter(f => !vec.includes(f)); if (vec.length) { await SITES_UI.loadVectors(vec); if (first) rest.unshift(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); return; } if (first) await loadKmz(first); for (const f of rest) await SITES_UI.loadFile(f, { append: true }); };
 $('clearKmz').onclick = () => { if (SITES_UI) SITES_UI.closeEditor(); SITES = []; selected = null; pruneSets(); SITES_UI?.saveSites(); renderSites(); buildOverlay(); drawMini(); $('kmzStat').textContent = 'No sites loaded'; $('clearKmz').classList.add('hidden'); if ($('sitesExpRow')) $('sitesExpRow').classList.add('hidden'); sitesChanged(); };
 // patrol line list follows the KMZ (the dropdown is disabled when empty, so it can't refresh itself on focus)

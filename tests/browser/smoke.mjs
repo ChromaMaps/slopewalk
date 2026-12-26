@@ -1257,8 +1257,9 @@ await check('Two-way sync: edits in the table go into the CSV and Excel file, an
   const holds = async re => { for (let i = 0; i < 50; i++) { if (re.test(String(await onDisk(page, 'made-up.csv')))) return; await page.waitForTimeout(300); } assert.fail('The file never held ' + re); };
   await disk(page, 'made-up.csv', csv); await page.click('#tLidar'); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
   await page.click('#layers [data-k^="n:k:"]'); await page.click('#lySel [data-a=table]'); await editCell(page, 1, 'Type', 'Creek'); await page.waitForTimeout(1800);
-  assert.equal(String(await onDisk(page, 'made-up.csv')), csv, 'Nothing is written before Sync is pressed'); assert.match(await page.textContent('#toast'), /press Sync with file/);
+  assert.equal(String(await onDisk(page, 'made-up.csv')), csv, 'Nothing is written before Sync is pressed'); assert.match(await page.textContent('#toast'), /click Sync: Off/);
   await page.click('.atS'); await says('^Synced'); assert.equal(String(await onDisk(page, 'made-up.csv')), csv.replace(row(2, 'Slope'), row(2, 'Creek')));
+  assert.equal(await page.locator('#layers .lyRow .lySync.ok').count(), 1, 'Synced layer shows green dot in Layers');
   await editCell(page, 0, 'Name', 'Renamed'); await holds(/Renamed/);
   // Someone else changes the file: one edit, one new row on top
   await page.waitForTimeout(400); const now = String(await onDisk(page, 'made-up.csv')).replace(row(3, 'Slope'), row(3, 'Mine')).replace('S1,', row(9, 'Road') + '\r\nS1,'); await disk(page, 'made-up.csv', now);

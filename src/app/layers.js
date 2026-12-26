@@ -13,6 +13,7 @@ import { INSTR } from 'sw/instruments';
 import { PHOTOS } from 'sw/photos';
 import { CONVERT } from 'sw/start';
 import { ATTR } from 'sw/attr';
+import { SYNC } from 'sw/sync';
 import { SHAPES } from 'sw/shapes';
 import { PACK } from 'sw/package';
 import { openAny } from 'sw/load-terrain';
@@ -96,7 +97,8 @@ const LAYERS = (() => {
     const bySet = gsMap;
     const dirs = new Set(), put = (k, d) => {                   // one row for each file, its groups and sites below it
       const list = bySet.get(k.id) || [], id = 'k:' + k.id, sym = gsSym.get(k.id) || 'point';
-      mine.push({ id, name: k.name, sub: list.length.toLocaleString(), sym, col: k.color || KIND[sym], eye: !k.hide, folds: true, kid: d, drag: true });
+      const sy = typeof SYNC !== 'undefined' && SYNC.state?.(k.id);
+      mine.push({ id, name: k.name, sub: list.length.toLocaleString(), sym, col: k.color || KIND[sym], eye: !k.hide, folds: true, kid: d, drag: true, ...(sy?.on && { sync: sy.tone || 'ok', syncSay: sy.say }) });
       if (!opened.has(id)) return; if (!k.by) return sites(list, d + 1, k.hide);
       const orderedEntries = orderedGroupsOf(k, list);
       const subSym = k.by === 'folder' ? 'folder' : 'tag';
@@ -196,7 +198,8 @@ const LAYERS = (() => {
     if (!open || naming || carry) return;
     if (base.value !== 'chg') lastCol = base.value;             // Change off goes back to the colour you had
     const ab = AB_INFRA.state;
-    const fk = `${sel}|${q}|${opened.size}|${SITES_UI.rev}|${SITES.length}|${SETS.length}|${EPOCHS.list.length}|${EPOCHS.primaryId}|${EPOCHS.compareId}|${PHOTOS.list.length}|${PHOTOS.visible}|${PINS.list.length}|${PINS.visible}|${INSTR.stations.length}|${INSTR.visible}|${INSTR.name}|${base.value}|${cont.value}|${bg.value}|${ab.pipes}|${ab.pipeCount}|${ab.hydro}|${ab.hydroCount}|${CHG.files?.length || 0}|${CHG.sign}|${LMAP.on}|${PUB_LIDAR.on}|${PUB_LIDAR.wmsActive}|${document.body.classList.contains('bigmap')}|${!!INDEX}`;
+    const syRev = typeof SYNC !== 'undefined' ? SYNC.rev : 0;
+    const fk = `${sel}|${q}|${opened.size}|${SITES_UI.rev}|${SITES.length}|${SETS.length}|${EPOCHS.list.length}|${EPOCHS.primaryId}|${EPOCHS.compareId}|${PHOTOS.list.length}|${PHOTOS.visible}|${PINS.list.length}|${PINS.visible}|${INSTR.stations.length}|${INSTR.visible}|${INSTR.name}|${base.value}|${cont.value}|${bg.value}|${ab.pipes}|${ab.pipeCount}|${ab.hydro}|${ab.hydroCount}|${CHG.files?.length || 0}|${CHG.sign}|${LMAP.on}|${PUB_LIDAR.on}|${PUB_LIDAR.wmsActive}|${document.body.classList.contains('bigmap')}|${!!INDEX}|${syRev}`;
     if (poll && !force && fk === fastSig) return;
     fastSig = fk;
     const G = groups(), s = JSON.stringify([G, sel, q, [...opened], q.trim() ? SITES_UI.rev : 0, q.trim() ? PHOTOS.list.length : 0]);
@@ -207,7 +210,7 @@ const LAYERS = (() => {
       const row = r => r.more ? `<p class="lyNone kid${r.kid}">${r.more}</p>` : `<div class="lyRow${r.id === sel ? ' sel' : ''}${r.eye === false || r.off ? ' off' : ''}${r.kid ? ' kid kid' + r.kid : ''}${r.drag && !find ? ' drag' : ''}">` +
         (r.drag && !find ? '<span class="lyGrip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>' : '') +
         (r.folds ? `<button type="button" class="lyFold" data-k="o:${esc(r.id)}" aria-expanded="${opened.has(r.id)}" aria-label="Open ${esc(r.name)}">${svg(opened.has(r.id) ? 'M5 8l5 5 5-5' : 'M8 5l5 5-5 5', 1.9)}</button>` : '') +
-        `<button type="button" class="lyName" data-k="n:${esc(r.id)}" aria-pressed="${r.id === sel}"><i style="color:${r.col}">${svg(SYM[r.sym], 1.8)}</i>${nameOf(r.name)}<span class="sb">${esc(r.sub)}</span></button>` +
+        `<button type="button" class="lyName" data-k="n:${esc(r.id)}" aria-pressed="${r.id === sel}"><i style="color:${r.col}">${svg(SYM[r.sym], 1.8)}</i>${nameOf(r.name)}${r.sync ? `<span class="lySync ${r.sync}" title="${esc(r.syncSay || 'Synced')}"></span>` : ''}<span class="sb">${esc(r.sub)}</span></button>` +
         (r.eye === undefined ? '' : `<button type="button" class="lyEye" data-k="e:${esc(r.id)}" aria-pressed="${!!r.eye}" aria-label="Show ${esc(r.name)}" title="${r.eye ? 'Hide' : 'Show'}">${r.eye ? EYE : SHUT}</button>`) + '</div>';
       let html = '';
       for (const [name, rows, empty] of G) {
@@ -682,7 +685,7 @@ else if (id.startsWith('ep_')) {
   }
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
   setInterval(() => { if (open && !document.hidden) paint(false, true); }, 500);
-  return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut,
+  return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut, refresh: () => { if (open) paint(true); },
     exportMenu: (some, at, note) => popup([...(note ? [{ note }] : []), ...VEC.map(([fmt, t]) => ({ t, go: () => save('', fmt, some) }))], at, true),
     get target() { return !open ? '' : sel.startsWith('k:') ? sel.slice(2) : fold(sel) ? parts(sel)[0] : ''; } };       // the layer new sites go to
 })();

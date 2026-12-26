@@ -195,7 +195,7 @@ const ATTR = (() => {
   }
   function groupBar(k) {
     const B = $('atBy'), I = $('atIn'), y = k && SYNC.state(id), sync = btn('sync');
-    sync.hidden = !y; if (y) { sync.className = 'atS ' + y.tone; sync.lastChild.textContent = y.say; sync.title = y.on ? y.say : `Save edits in ${y.name} too, and take over what is changed there`; }
+    sync.hidden = !y; if (y) { sync.className = 'atS ' + y.tone; sync.lastChild.textContent = y.say; sync.title = !y.linked ? 'Pick a CSV, Excel, KML or KMZ file on disk to enable 2-way sync' : y.on ? y.say : `Turn on 2-way sync with ${y.name}`; }
     const L = $('atLbl');
     const s = JSON.stringify([id, k?.by, k?.labels, folder, SITES_UI.rev]); if (s === barSig) return; barSig = s; const opts = k ? choices(k) : [];
     B.hidden = !opts.length; I.hidden = !k?.by; if (opts.length) B.innerHTML = '<option value="">Not grouped</option>' + opts.map(o => `<option value="${esc(o)}"${o === k.by ? ' selected' : ''}>By ${esc(title(o))}</option>`).join('');

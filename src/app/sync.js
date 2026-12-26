@@ -12,14 +12,14 @@ import { ATTR } from 'sw/attr';
 //  dropped, such as one from an older browser, has no way back to the disk; its layer works as before.
 // ======================================================================
 const SYNC = (() => {
-  const none = { link() {}, restore() {}, state: () => null, press() {}, hint() {} };
+  const none = { rev: 0, link() {}, restore() {}, state: () => null, press() {}, hint() {} };
   if (PHONE || typeof FileSystemFileHandle === 'undefined') return none;
-  let sf = null, sfP = null;
+  let sf = null, sfP = null, syncRev = 0;
   const loadSf = () => sfP ||= import('../site-file.js?v=2').then(m => sf = m);
   const L = new Map();                                         // set → { handle, pick, stamp, on, now: what the file held when it was last read, say, tone, ask }
   const sitesOf = k => SITES.filter(s => s.set === k.id), stampOf = f => f.size + ':' + f.lastModified, name = l => l.handle.name;
   const rowsOf = k => new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, s]));      // which site stood for which row
-  const tell = (l, say, tone = '') => { if (l.say === say && l.tone === tone) return; l.say = say; l.tone = tone; ATTR.refresh(); };
+  const tell = (l, say, tone = '') => { if (l.say === say && l.tone === tone) return; l.say = say; l.tone = tone; syncRev++; ATTR.refresh(); LAYERS.refresh?.(); };
   const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k]) => SETS.includes(k)).map(([k, l]) => [k.file, { kind: l.kind || 'table', handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending }])));
 
   const JSZIP_LIB = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
@@ -88,7 +88,7 @@ const SYNC = (() => {
     } else {
       L.set(k, { kind: 'table', handle, pick, stamp, on: false, now: { doc, parsed, cfg, base }, objs: rowsOf(k), say: '', tone: '' });
     }
-    SITES_UI.saveMeta(); keep(); ATTR.refresh();
+    syncRev++; SITES_UI.saveMeta(); keep(); ATTR.refresh(); LAYERS.refresh?.();
   }
   // After a reload. The browser may want a click before the file can be used again.
   async function restore() {
@@ -203,15 +203,40 @@ const SYNC = (() => {
   }
 
   // ---- the button in the table ----
+  async function attach(k) {
+    if (!k || typeof window.showOpenFilePicker !== 'function') return;
+    let handle;
+    try {
+      [handle] = await window.showOpenFilePicker({ id: 'slopewalk-sync', types: [{ description: 'CSV, Excel, KML or KMZ', accept: { 'text/csv': ['.csv', '.tsv'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx', '.xlsm'], 'application/vnd.google-earth.kml+xml': ['.kml'], 'application/vnd.google-earth.kmz': ['.kmz'] } }] });
+    } catch (e) { if (e.name !== 'AbortError') toast('Could not pick file: ' + e.message, 3500); return; }
+    try {
+      const f = await handle.getFile(), stamp = stampOf(f);
+      if (/\.km[lz]$/i.test(f.name)) {
+        link(k, { kind: /\.kmz$/i.test(f.name) ? 'kmz' : 'kml', handle, stamp });
+      } else {
+        const now = await SITES_UI.readSiteTable(f, null), mine = sitesOf(k), used = new Set();
+        const baseArr = [...now.base.values()];
+        // Match existing unlinked sites to rows in the picked file so edits update rows instead of duplicating them
+        for (const s of mine) {
+          if (s.row && now.base.has(s.row) && !used.has(s.row)) { used.add(s.row); continue; }
+          const p = s.geoms?.[0]?.lonlat?.[0];
+          const hit = baseArr.find(b => !used.has(b.row) && b.name === s.name && (!p || !b.geoms?.[0]?.lonlat?.[0] || Math.hypot(p[0] - b.geoms[0].lonlat[0][0], p[1] - b.geoms[0].lonlat[0][1]) < 1e-4));
+          if (hit) { s.row = hit.row; used.add(hit.row); }
+        }
+        link(k, { kind: 'table', handle, doc: now.doc, parsed: now.parsed, cfg: now.cfg, base: now.base, pick: now.pick, stamp });
+      }
+      const l = L.get(k); if (l) await allow(k, l);
+    } catch (e) { toast('Could not link file: ' + e.message, 5000); }
+  }
   async function allow(k, l) {
     let p = 'denied'; try { p = await l.handle.requestPermission({ mode: 'readwrite' }); } catch (e) { console.warn('file access', e); }
     if (p !== 'granted') return toast(`SlopeWalk may not change ${name(l)} until you allow it`, 3000);
-    l.on = true; l.wait = false; l.late = 0; await step(k, l); keep();
+    l.on = true; l.wait = false; l.late = 0; syncRev++; await step(k, l); keep(); LAYERS.refresh?.();
   }
   function press(k, at) {
-    const l = L.get(k); if (!l) return;
+    const l = L.get(k); if (!l) return void attach(k);
     if (!l.on || l.wait) return void allow(k, l);
-    const off = () => { l.on = false; l.ask = ''; tell(l, ''); keep(); }, go = (now, base) => { l.ask = ''; l.now = base ? { ...now, base } : now; l.stamp = l.next.stamp; return now; };
+    const off = () => { l.on = false; l.ask = ''; syncRev++; tell(l, ''); keep(); }, go = (now, base) => { l.ask = ''; l.now = base ? { ...now, base } : now; l.stamp = l.next.stamp; return now; };
     if (l.ask === 'rows') return LAYERS.menu([{ note: `${l.gone.toLocaleString()} rows are gone here` }, { t: 'Delete them in the file too', red: 1, go: () => { l.ask = ''; step(k, l, true); } }, { t: 'Stop syncing', go: off }], at, true);
     if (l.ask === 'both') return LAYERS.menu([{ note: 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: async () => {
       if (isKml(l)) { const { fresh, stamp } = l.next; for (const s of fresh) s.set = k.id; l.ask = ''; SITES_UI.replaceAll([...SITES.filter(s => s.set !== k.id), ...fresh]); l.stamp = stamp; l.nowSig = kmlSig(fresh); l.lastCount = fresh.length; l.pending = false; l.rev = SITES_UI.rev; keep(); tell(l, `Synced with ${name(l)}`, 'ok'); return; }
@@ -227,10 +252,16 @@ const SYNC = (() => {
     try { const w = await l.handle.createWritable(); await w.write(l.first.blob); await w.close(); l.first = null; l.on = false; l.stamp = ''; tell(l, ''); keep(); toast(`${name(l)} is as it was. Syncing is off.`, 3000); }
     catch (e) { toast('Could not put it back: ' + e.message, 5000); }
   }
-  const state = id => { const k = SETS.find(x => x.id === id), l = k && L.get(k); return l ? { on: l.on, name: name(l), say: l.on ? l.say || 'Syncing…' : 'Sync with file', tone: l.on ? l.tone : '' } : null; };
+  const state = id => {
+    const k = SETS.find(x => x.id === id); if (!k) return null;
+    const l = L.get(k);
+    if (l) return { on: l.on, linked: true, name: name(l), say: l.on ? l.say || 'Syncing…' : 'Sync: Off', tone: l.on ? l.tone : '' };
+    if (typeof window.showOpenFilePicker === 'function') return { on: false, linked: false, name: '', say: 'Link file…', tone: 'unlinked' };
+    return null;
+  };
 
   // The first edit of a layer that is not linked yet: say once where the edit went
-  const hint = id => { const l = L.get(SETS.find(x => x.id === id)); if (l && !l.on && !l.hinted) { l.hinted = true; toast(`Saved in SlopeWalk. To save edits in ${name(l)} too, press Sync with file.`, 5000); } };
+  const hint = id => { const l = L.get(SETS.find(x => x.id === id)); if (l && !l.on && !l.hinted) { l.hinted = true; toast(`Saved in SlopeWalk. To save edits in ${name(l)} too, click Sync: Off.`, 5000); } };
 
   let look = 0;
   setInterval(() => {
@@ -238,7 +269,7 @@ const SYNC = (() => {
     for (const [k, l] of L) if (l.on && !l.wait && !l.ask && !l.busy && SETS.includes(k) && Date.now() > (l.late || 0) && (peek || l.rev !== SITES_UI.rev)) { if (l.rev !== SITES_UI.rev) { if (l.seen !== SITES_UI.rev) { l.seen = SITES_UI.rev; l.since = Date.now(); continue; } if (l.now?.base.size > 5000 && Date.now() - l.since < 6000) continue; }      // a long list waits until the typing stops
       l.rev = SITES_UI.rev; step(k, l); }
   }, 750);
-  return { link, restore, state, press, hint };
+  return { get rev() { return syncRev; }, link, restore, state, press, hint };
 })();
 
 export { SYNC };

@@ -370,7 +370,7 @@ export function createSitesTool(ctx) {
     let cfg = { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true };
     if (pick) { cfg = { ...cfg, ...pick }; for (const k of COLS) cfg[k] = pick.cols[k] === null ? -1 : parsed.headers.indexOf(pick.cols[k]); if (cfg.xCol < 0 || cfg.yCol < 0) throw new Error(`the column “${pick.cols[cfg.xCol < 0 ? 'xCol' : 'yCol']}” is gone`); }
     const { out } = buildSitesFromCsv(parsed, { ...cfg, track: true }); if (!out.length) throw new Error('it no longer has any coordinates');
-    return { doc, parsed, cfg, base: new Map(out.map(s => [s.row, s])) };
+    return { doc, parsed, cfg, pick: pickOf(parsed, cfg), base: new Map(out.map(s => [s.row, s])) };
   }
   const short = (v, d) => String(+v.toFixed(d));
   function placeIn({ parsed, cfg, base }) {                    // the cells that hold the position of a site. raw: its row in the file, or null for a new row
