@@ -161,7 +161,7 @@ export function createLidar2DHi(ctx) {
     const { maxSide } = TIERS[tier];
     const wM = tile.x1 - tile.x0, hM = tile.y1 - tile.y0;
     const wantCell = Math.max(0.25, wM / maxSide, hM / maxSide);
-    const t = await readTileWindow(await tile.getFile(), tile.name, null, wantCell, tile.path, { noCache: true });
+    const t = await readTileWindow(await tile.getFile(), tile.name, null, wantCell, tile.path, { noCache: true, maxSide });
     if (!t || getINDEX() !== myIdx) return null;
     const isNative = t.rx <= (t.native || t.rx) * 1.05 && t.w <= maxSide && t.h <= maxSide;
     const m = normMode(mode);

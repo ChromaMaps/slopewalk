@@ -1,6 +1,6 @@
 import 'sw/heli';   // keeps the start-up order: this file runs right after heli.js
 import * as THREE from 'three';
-import { createStream } from '../stream.js?geometry=14';
+import { createStream } from '../stream.js?geometry=15';
 import { loadPublicChunk } from '../hrdem.js?v=4';
 import { $, PHONE, EYE, JUMP, WORK_EPSG, isBusy, toast, renderer, scene, SKY, camera, orbit, kick, T, mesh, mode, vex } from 'sw/core';
 import { INDEX, tilesIn, covered } from 'sw/tiles';

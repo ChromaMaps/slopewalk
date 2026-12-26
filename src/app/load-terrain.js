@@ -155,6 +155,14 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
     TILECACHE.put(key, { data, bytes: data.byteLength, w: W, h: H, x0: ox, x1: ox + W * res, y1: oy, y0: oy - H * res, rx: res, ry: res, nd, epsg, native: baseRes });
     return whole(data, false);
   }
+  const maxSide = opts && opts.maxSide > 0 ? opts.maxSide : 0;
+  if (skipCache && !win && maxSide && (W > maxSide || H > maxSide)) {
+    const sc = Math.min(maxSide / W, maxSide / H);
+    const sw = Math.max(8, Math.round(W * sc)), sh = Math.max(8, Math.round(H * sc));
+    const [data] = await readRastersFast(file, lvl, img, { width: sw, height: sh, interleave: false });
+    return { ...meta, rx: (W * res) / sw, ry: (H * res) / sh, w: sw, h: sh, data, cached: false,
+             x0: ox, x1: ox + W * res, y1: oy, y0: oy - H * res };
+  }
   const [data] = await readRastersFast(file, lvl, img, { window: [c0, r0, c1, r1], interleave: false });
   return { ...meta, w: c1 - c0, h: r1 - r0, data, cached: false,
            x0: ox + c0 * res, x1: ox + c1 * res, y1: oy - r0 * res, y0: oy - r1 * res };
@@ -702,19 +710,15 @@ async function buildGrid(parts, box) {
   const epsgs = [...new Set(parts.map(p => p.epsg))].filter(Boolean);
   finishGrid(H, nx, ny, cell, box, { tiles: parts.map(t => t.name), epsg: epsgs.join(', ') || WORK_EPSG, native: Math.min(...parts.map(p => p.native)), srcRes: native });
 }
-// Terrain from a finished height grid (row 0 = north). Used by tile loads and by area packages (no LiDAR needed).
-function finishGrid(H, nx, ny, cell, box, meta) {
-  const [x0, y0, x1, y1] = box;
-  let zmin = Infinity, zmax = -Infinity, valid = 0;
-  for (let i = 0; i < H.length; i++) { const v = H[i]; if (v === v) { valid++; if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
-  if (!valid) throw new Error('No valid elevation cells (all nodata?).');
-
-  // gradients and slope per cell, from true heights (hillshade is derived from these on demand)
-  const GX = new Float32Array(nx * ny), GY = new Float32Array(nx * ny);   // slope/aspect derived on demand (saves 4 B/cell)
+// Compute full GX/GY gradient arrays lazily on first direct access (DRAIN / CHG / sync fallback);
+// single-point queries (hover, truck, snow, ID3D) use O(1) gradAt(E, N) and avoid the 50 MB allocation & stall.
+function ensureGradients(t) {
+  if (t._GX && t._GY) return;
+  const { H, nx, ny, cell } = t;
+  const GX = new Float32Array(nx * ny), GY = new Float32Array(nx * ny);
   const inv2 = 1 / (2 * cell), cLast = nx - 1;
   for (let r = 0; r < ny; r++) {
     const ro = r * nx, ruo = (r > 0 ? r - 1 : r) * nx, rdo = (r < ny - 1 ? r + 1 : r) * nx;
-    // Left border c = 0
     {
       const z = H[ro];
       if (z !== z) { GX[ro] = NaN; GY[ro] = NaN; }
@@ -724,7 +728,6 @@ function finishGrid(H, nx, ny, cell, box, meta) {
         GX[ro] = (zr - z) * inv2; GY[ro] = (zu - zd) * inv2;
       }
     }
-    // Interior columns: zero bounds ternaries
     for (let c = 1; c < cLast; c++) {
       const i = ro + c, z = H[i];
       if (z !== z) { GX[i] = NaN; GY[i] = NaN; continue; }
@@ -732,7 +735,6 @@ function finishGrid(H, nx, ny, cell, box, meta) {
       if (zl !== zl) zl = z; if (zr !== zr) zr = z; if (zu !== zu) zu = z; if (zd !== zd) zd = z;
       GX[i] = (zr - zl) * inv2; GY[i] = (zu - zd) * inv2;
     }
-    // Right border c = cLast
     if (cLast > 0) {
       const i = ro + cLast, z = H[i];
       if (z !== z) { GX[i] = NaN; GY[i] = NaN; }
@@ -743,14 +745,46 @@ function finishGrid(H, nx, ny, cell, box, meta) {
       }
     }
   }
+  t._GX = GX; t._GY = GY;
+}
+// Terrain from a finished height grid (row 0 = north). Used by tile loads and by area packages (no LiDAR needed).
+function finishGrid(H, nx, ny, cell, box, meta) {
+  const [x0, y0, x1, y1] = box;
+  let zmin = Infinity, zmax = -Infinity, valid = 0;
+  for (let i = 0; i < H.length; i++) { const v = H[i]; if (v === v) { valid++; if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
+  if (!valid) throw new Error('No valid elevation cells (all nodata?).');
+
   if (imgTex) { imgTex.dispose(); set_imgTex(null); set_imgFor(null); }
   set_imgPending(null);
   DRAIN.cancel();                 // a drainage job for the old terrain is now useless
   if (typeof CHG !== 'undefined' && CHG.clearProbe) CHG.clearProbe();
   WATER.clear();              // it held a reference to the previous terrain (≈100–250 MB)
   onNewTerrainForTruck();
-  set_T({ x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cell, nx, ny, H, GX, GY, HS: null, hsKey: '', curv: {}, zmin, zmax, z0: zmin,
-        valid, tiles: meta.tiles, epsg: meta.epsg, native: meta.native, srcRes: meta.srcRes });
+  const t = { x0, x1, y0, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, cell, nx, ny, H, _GX: null, _GY: null, HS: null, hsKey: '', curv: {}, zmin, zmax, z0: zmin,
+        valid, tiles: meta.tiles, epsg: meta.epsg, native: meta.native, srcRes: meta.srcRes };
+  Object.defineProperty(t, 'GX', { enumerable: true, configurable: true, get() { ensureGradients(this); return this._GX; } });
+  Object.defineProperty(t, 'GY', { enumerable: true, configurable: true, get() { ensureGradients(this); return this._GY; } });
+  set_T(t);
+}
+
+// O(1) central-difference gradient at (E, N) without forcing full-grid GX/GY allocation
+function gradAt(E, N) {
+  if (!T) return [NaN, NaN];
+  if (typeof STREAM !== 'undefined' && STREAM.active) {
+    const gx = STREAM.cellVal('GX', E, N), gy = STREAM.cellVal('GY', E, N);
+    if (isFinite(gx) && isFinite(gy)) return [gx, gy];
+  }
+  const c = Math.floor((E - T.x0) / T.cell), r = Math.floor((T.y1 - N) / T.cell);
+  if (c < 0 || r < 0 || c >= T.nx || r >= T.ny) return [NaN, NaN];
+  const i = r * T.nx + c;
+  if (T._GX && T._GY) return [T._GX[i], T._GY[i]];
+  const H = T.H, z = H[i];
+  if (z !== z) return [NaN, NaN];
+  const inv2 = 1 / (2 * T.cell);
+  let zl = c > 0 ? H[i - 1] : z, zr = c < T.nx - 1 ? H[i + 1] : z;
+  let zu = r > 0 ? H[i - T.nx] : z, zd = r < T.ny - 1 ? H[i + T.nx] : z;
+  if (zl !== zl) zl = z; if (zr !== zr) zr = z; if (zu !== zu) zu = z; if (zd !== zd) zd = z;
+  return [(zr - zl) * inv2, (zu - zd) * inv2];
 }
 
 // world: x = E - cx, z = -(N - cy), y = (elev - z0) * vex
@@ -787,5 +821,5 @@ export function set_loadArea(v) { return loadArea = v; }
 
 export {
   TILECACHE, readTileWindow, ensure3DMesh, loadPublicArea, loading, T_cacheLast, loadArea, showTerrainUI, finishGrid,
-  heightAt, cellVal, inTerrain, toWorld, openAny
+  heightAt, gradAt, cellVal, inTerrain, toWorld, openAny
 };

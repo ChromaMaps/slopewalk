@@ -253,7 +253,7 @@ const MESH_W = (() => {
     if (broken) return null;
     if (!w) {
       try {
-        w = new Worker(new URL('./src/mesh-worker.js?v=3', location.href));
+        w = new Worker(new URL('./src/mesh-worker.js?v=4', location.href));
         w.onmessage = e => {
           const m = e.data, p = pend.get(m.reqId);
           if (!p) return;

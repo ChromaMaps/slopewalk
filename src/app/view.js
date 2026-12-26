@@ -4,7 +4,7 @@ import {
   CTRL, $, PHONE, TOUCH, EYE, JUMP_V, set_swimming, swimming, JUMP, busy, toast, renderer, scene, SKY, camera, sun,
   overlay, orbit, plc, vw, vh, resize, kick, T, mesh, mode, set_mode, vex, set_vex
 } from 'sw/core';
-import { heightAt, cellVal } from 'sw/load-terrain';
+import { heightAt, gradAt, cellVal } from 'sw/load-terrain';
 import { SUN, TOD_ON, contourGroup, buildContours, CHANNEL_M2, twiAt, renderLegend, buildMeshAsync } from 'sw/terrain-mesh';
 import { CHG, applyColour, renderInfo } from 'sw/change';
 import { toggleBig } from 'sw/map';
@@ -304,7 +304,7 @@ function updateReadout(now) {
   const hit = free ? (mouse ? pick(mouse[0], mouse[1]) : null) : pick();
   if (!hit) { $('rSlope').textContent = '–'; $('rRest').textContent = free ? 'Move over terrain' : 'Aim at terrain'; $('rMore').innerHTML = ''; return; }
   const E = hit.x + T.cx, N = T.cy - hit.z, z = heightAt(E, N);
-  const gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N), s = Math.atan(Math.hypot(gx, gy)) * 57.29578;
+  const [gx, gy] = gradAt(E, N), s = Math.atan(Math.hypot(gx, gy)) * 57.29578;
   const dist = mode === 'orbit' ? '' : ` · ${camera.position.distanceTo(hit).toFixed(1)} m away`;
   $('rSlope').textContent = isFinite(s) ? `${s.toFixed(1)}°` : '–';
   let asp = '';

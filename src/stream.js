@@ -55,7 +55,7 @@ export function createStream(ctx) {
   function ensureWorker(wi = 0) {
     if (workers[wi]) return workers[wi];
     workerKeys[wi].clear();
-    const w = new Worker(new URL('./stream-worker.js?geometry=9', import.meta.url));
+    const w = new Worker(new URL('./stream-worker.js?geometry=10', import.meta.url));
     workers[wi] = w;
     w.postMessage({ op: 'budget', mb: workerMB(Math.round(TILECACHE.budget / 2 ** 20)) });
     w.onmessage = e => { if (workers[wi] === w) onWorkerMsg(wi, e.data); };

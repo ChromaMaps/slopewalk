@@ -240,16 +240,33 @@ self.onmessage = async e => {
 
     // Central-difference gradients across entire padded grid (exact across chunk edges thanks to the 1-cell halo)
     const GX = new Float32Array(nx * ny), GY = new Float32Array(nx * ny);
-    const inv2 = 1 / (2 * cell);
+    const inv2 = 1 / (2 * cell), cLast = nx - 1;
     for (let r = 0; r < ny; r++) {
-      const ru = r > 0 ? r - 1 : r, rd = r < ny - 1 ? r + 1 : r;
-      for (let c = 0; c < nx; c++) {
-        const i = r * nx + c, z = H[i];
+      const ro = r * nx, ruo = (r > 0 ? r - 1 : r) * nx, rdo = (r < ny - 1 ? r + 1 : r) * nx;
+      {
+        const z = H[ro];
+        if (z !== z) { GX[ro] = NaN; GY[ro] = NaN; }
+        else {
+          const zr = cLast > 0 && H[ro + 1] === H[ro + 1] ? H[ro + 1] : z;
+          const zu = H[ruo] === H[ruo] ? H[ruo] : z, zd = H[rdo] === H[rdo] ? H[rdo] : z;
+          GX[ro] = (zr - z) * inv2; GY[ro] = (zu - zd) * inv2;
+        }
+      }
+      for (let c = 1; c < cLast; c++) {
+        const i = ro + c, z = H[i];
         if (z !== z) { GX[i] = NaN; GY[i] = NaN; continue; }
-        let zl = H[r * nx + (c > 0 ? c - 1 : c)], zr = H[r * nx + (c < nx - 1 ? c + 1 : c)];
-        let zu = H[ru * nx + c], zd = H[rd * nx + c];
+        let zl = H[i - 1], zr = H[i + 1], zu = H[ruo + c], zd = H[rdo + c];
         if (zl !== zl) zl = z; if (zr !== zr) zr = z; if (zu !== zu) zu = z; if (zd !== zd) zd = z;
         GX[i] = (zr - zl) * inv2; GY[i] = (zu - zd) * inv2;
+      }
+      if (cLast > 0) {
+        const i = ro + cLast, z = H[i];
+        if (z !== z) { GX[i] = NaN; GY[i] = NaN; }
+        else {
+          const zl = H[i - 1] === H[i - 1] ? H[i - 1] : z;
+          const zu = H[ruo + cLast] === H[ruo + cLast] ? H[ruo + cLast] : z, zd = H[rdo + cLast] === H[rdo + cLast] ? H[rdo + cLast] : z;
+          GX[i] = (z - zl) * inv2; GY[i] = (zu - zd) * inv2;
+        }
       }
     }
 

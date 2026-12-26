@@ -2,7 +2,7 @@ import 'sw/view';   // keeps the start-up order: this file runs right after view
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { $, TOUCH, toast, renderer, scene, SKY, camera, orbit, T, mode, vex } from 'sw/core';
-import { heightAt, cellVal } from 'sw/load-terrain';
+import { heightAt, gradAt } from 'sw/load-terrain';
 import { setMode, keys } from 'sw/view';
 import { set_heli, heliGroup, heliShadow, wrapPI, HCAM, setHeliView, HELIFX, apStop, apUI } from 'sw/heli';
 import { AUTO } from 'sw/autoload';
@@ -359,7 +359,7 @@ function resetTruck() {
 }
 function driveReadout() {
   const s = truck; if (!s) return;
-  const E = s.pos.x + T.cx, N = T.cy - s.pos.z, gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N);
+  const E = s.pos.x + T.cx, N = T.cy - s.pos.z, [gx, gy] = gradAt(E, N);
   const grade = isFinite(gx) ? Math.atan(Math.hypot(gx, gy)) * 57.29578 : NaN;
   const hdg = ((s.yaw * 180 / Math.PI) % 360 + 360) % 360;
   const flags = [s.rolled ? '⚠ Rolled over — press R / ▼ to reset' : '', s.airborne ? 'Airborne' : '', s.wheelspin ? 'Wheelspin' : '',

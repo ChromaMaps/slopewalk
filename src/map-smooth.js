@@ -18,7 +18,7 @@ export function smoothMap(map, L, { zoomSpeed = () => 1 } = {}) {
     z = done ? target : z + left * (1 - Math.exp(-dt * 13));
     const center = map.unproject(map.project(geo, z).subtract(at.subtract(half())), z);
     // Fetch tiles for the new scale now and then on the way, and always at the end. In between only scale what is there.
-    const load = done || (Math.abs(z - tilesZ) > 0.9 && now - tilesAt > 220);
+    const load = done || (Math.abs(z - tilesZ) > 1.35 && now - tilesAt > 320);
     if (load) { tilesAt = now; tilesZ = z; }
     const same = z === map.getZoom();
     map._move(center, z, load ? undefined : { pinch: true });
@@ -49,7 +49,7 @@ export function smoothMap(map, L, { zoomSpeed = () => 1 } = {}) {
 
   // ---- line canvases: keep the drawing while it still covers the view ----
   const { getEvents } = L.Canvas.prototype;
-  L.Canvas.mergeOptions({ padding: 0.3 });
+  L.Canvas.mergeOptions({ padding: 0.45 });
   L.Canvas.include({
     getEvents() { return { ...getEvents.call(this), move: this._onPan, moveend: this._onPanEnd }; },
     // True while the drawn area reaches at least `margin` px past every side of the view
@@ -61,7 +61,7 @@ export function smoothMap(map, L, { zoomSpeed = () => 1 } = {}) {
     },
     _repaint() { this._size = this._map.getSize().clone(); this._update(); },
     _onPan() {
-      if (this._postponeUpdatePaths || this._map._animatingZoom || this._zoom !== this._map.getZoom()) return;
+      if (this._postponeUpdatePaths || this._map._animatingZoom || this._map._wheelGliding || this._zoom !== this._map.getZoom()) return;
       if (!this._covers(8)) this._repaint();
     },
     _onPanEnd() { if (this._postponeUpdatePaths || !this._covers(0)) this._repaint(); },

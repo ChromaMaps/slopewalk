@@ -1,7 +1,7 @@
 import 'sw/water';   // keeps the start-up order: this file runs right after water.js
 import * as THREE from 'three';
 import { $, PERF, swimming, JUMP, toast, renderer, scene, SKY, camera, hemi, sun, kick, T, mesh, mode, vex } from 'sw/core';
-import { heightAt, cellVal } from 'sw/load-terrain';
+import { heightAt, gradAt } from 'sw/load-terrain';
 import { TOD_ON } from 'sw/terrain-mesh';
 import { SNOWU } from 'sw/change';
 import { TRK, driveKind, truck, groundY } from 'sw/truck';
@@ -164,7 +164,7 @@ const SNOW = (() => {
     kp[i * 3] = x + (Math.random() - .5) * spread; kp[i * 3 + 1] = y; kp[i * 3 + 2] = z + (Math.random() - .5) * spread;
     kv[i * 3] = vx + (Math.random() - .5) * 1.2; kv[i * 3 + 1] = vy * (.6 + Math.random() * .8); kv[i * 3 + 2] = vz + (Math.random() - .5) * 1.2; kl[i] = .5 + Math.random() * .5;
   }
-  const snowy = (x, z) => { if (!T || shown < .25) return false; const E = x + T.cx, N = T.cy - z, gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N); return isFinite(gx) && Math.hypot(gx, gy) < .65; };
+  const snowy = (x, z) => { if (!T || shown < .25) return false; const E = x + T.cx, N = T.cy - z, [gx, gy] = gradAt(E, N); return isFinite(gx) && Math.hypot(gx, gy) < .65; };
   function kick_(dt) {
     if (shown < .25 && kLive === 0) { kAcc = 0; return; }
     let rate = 0, src = null;

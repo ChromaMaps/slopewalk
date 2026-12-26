@@ -403,6 +403,11 @@ export function createLidar2D(ctx) {
       map.on('dragend', () => { dragging = false; });
       map.on('zoomend', () => { zooming = false; redraw(); if (on) covVis(); });
       // Zero-redraw smooth panning: Leaflet GPU-translates lidarPane during drag; only re-composite if panned near overscan edge
+      map.on('movestart', () => {
+        if (!on || !map._wheelGliding) return;
+        gatherGen++;
+        clearTimeout(gatherT); gatherT = 0;
+      });
       map.on('move', () => {
         if (!on || zooming) return;
         if (map._wheelGliding && paintOriginLL && map.getZoom() !== paintZoom) {
@@ -411,7 +416,7 @@ export function createLidar2D(ctx) {
           const pos = map.latLngToLayerPoint(paintOriginLL);
           L.DomUtil.setTransform(cv, pos, sc);
           L.DomUtil.setTransform(ctCv, pos, sc);
-          if (sc < 0.75 || sc > 2.5) redraw();
+          if (sc < 0.52 || sc > 2.5) redraw();
           return;
         }
         if (!paintOrigin || map.getZoom() !== paintZoom) { redraw(); return; }
@@ -523,7 +528,7 @@ export function createLidar2D(ctx) {
               } else if (!wantSlope && curSun && s.r.sunKey !== curSun && MAP2D.ovReshadeHill) {
                 await MAP2D.ovReshadeHill(s.r);
               }
-              if (on && myGen === gatherGen && !dragging) {
+              if (on && myGen === gatherGen && !dragging && !map._wheelGliding) {
                 const now = performance.now();
                 const paintGap = srcs.size > 150 ? 110 : 55;
                 if (now - lastPaint > paintGap) { lastPaint = now; redraw(); }

@@ -1,7 +1,7 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=12';
-import { createLidar2DHi } from '../lidar2d-hi.js?v=3';
+import { createLidar2D } from '../lidar2d.js?public=13';
+import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createAlbertaInfra } from '../ab-infra.js?qa=17';
 import { createChg2D } from '../chg2d.js?v=3';
@@ -12,7 +12,7 @@ import {
   kick, T, mesh, mode, vex
 } from 'sw/core';
 import { INDEX, tilesIn } from 'sw/tiles';
-import { readTileWindow, loading, loadArea, heightAt, cellVal } from 'sw/load-terrain';
+import { readTileWindow, loading, loadArea, heightAt, gradAt, cellVal } from 'sw/load-terrain';
 import { SUN, makeTexture, CHG_GAIN, CHG_LOSS, CHG_RGB, chgClass } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
 import {
@@ -201,7 +201,7 @@ const ID3D = (() => {
     if (pin) return site(pin, cx, cy);
     if (!hit) { toast('Click on the terrain', 1400); return; }
     const E = hit.x + T.cx, N = T.cy - hit.z, z = heightAt(E, N);
-    const gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N), slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
+    const [gx, gy] = gradAt(E, N), slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
     // 14 px on screen at the hit distance, never below 4 m
     const mpp = 2 * d * Math.tan(camera.fov * Math.PI / 360) / Math.max(1, vh());
     const tolM = Math.max(4, Math.min(250, 14 * mpp));

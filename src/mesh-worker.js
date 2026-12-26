@@ -201,11 +201,12 @@ function rasterizeTex(kind, sun, curvScale) {
 }
 
 function buildMeshBuffers(step) {
-  const { nx, ny, cell, x0, y1, cx, cy, z0, H } = G;
+  const { nx, ny, cell, x0, y1, cx, cy, z0, H, GX, GY } = G;
   const vx = Math.floor((nx - 1) / step) + 1;
   const vy = Math.floor((ny - 1) / step) + 1;
   const vCount = vx * vy;
   const pos = new Float32Array(vCount * 3);
+  const norm = new Float32Array(vCount * 3);
   const uv = new Float32Array(vCount * 2);
   const ok = new Uint8Array(vCount);
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -214,12 +215,19 @@ function buildMeshBuffers(step) {
     const r = Math.min(ny - 1, j * step), rOff = r * nx;
     const pz = -(y1 - (r + 0.5) * cell - cy), vCoord = (r + 0.5) / ny;
     for (let i = 0; i < vx; i++) {
-      const c = Math.min(nx - 1, i * step), k = j * vx + i;
-      const z = H[rOff + c];
+      const c = Math.min(nx - 1, i * step), k = j * vx + i, gi = rOff + c;
+      const z = H[gi];
       const px = x0 + (c + 0.5) * cell - cx;
       const py = z === z ? z - z0 : 0;
       const o3 = k * 3;
       pos[o3] = px; pos[o3 + 1] = py; pos[o3 + 2] = pz;
+      const gx = GX[gi], gy = GY[gi];
+      if (gx === gx && gy === gy) {
+        const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+        norm[o3] = -gx * inv; norm[o3 + 1] = inv; norm[o3 + 2] = gy * inv;
+      } else {
+        norm[o3] = 0; norm[o3 + 1] = 1; norm[o3 + 2] = 0;
+      }
       uv[k * 2] = (c + 0.5) / nx; uv[k * 2 + 1] = vCoord;
       if (z === z) {
         ok[k] = 1;
@@ -237,8 +245,6 @@ function buildMeshBuffers(step) {
   const tx = vx >= 64 ? 4 : 1, ty = vy >= 64 ? 4 : 1;
   const tiles = [];
 
-  // Exact area-weighted smooth vertex normals across the whole terrain (matches THREE.BufferGeometry.computeVertexNormals)
-  const norm = new Float32Array(vCount * 3);
   for (let tj = 0; tj < ty; tj++) {
     const j0 = Math.floor(tj * (vy - 1) / ty), j1 = Math.floor((tj + 1) * (vy - 1) / ty);
     for (let ti = 0; ti < tx; ti++) {
@@ -259,21 +265,6 @@ function buildMeshBuffers(step) {
       }
       if (!tn) continue;
       const tIdx = tn === tRaw.length ? tRaw : tRaw.slice(0, tn);
-      // Accumulate smooth normals & tight tile AABB from this tile's triangles
-      for (let t = 0; t < tn; t += 3) {
-        const ia = tIdx[t] * 3, ib = tIdx[t + 1] * 3, ic = tIdx[t + 2] * 3;
-        const ax = pos[ia], ay = pos[ia + 1], az = pos[ia + 2];
-        const bx = pos[ib], by = pos[ib + 1], bz = pos[ib + 2];
-        const cxv = pos[ic], cyv = pos[ic + 1], czv = pos[ic + 2];
-        const abx = bx - ax, aby = by - ay, abz = bz - az;
-        const acx = cxv - ax, acy = cyv - ay, acz = czv - az;
-        const nxv = aby * acz - abz * acy;
-        const nyv = abz * acx - abx * acz;
-        const nzv = abx * acy - aby * acx;
-        norm[ia] += nxv; norm[ia + 1] += nyv; norm[ia + 2] += nzv;
-        norm[ib] += nxv; norm[ib + 1] += nyv; norm[ib + 2] += nzv;
-        norm[ic] += nxv; norm[ic + 1] += nyv; norm[ic + 2] += nzv;
-      }
       for (let j = j0; j <= j1; j++) {
         const row = j * vx;
         for (let i = i0; i <= i1; i++) {
@@ -305,12 +296,6 @@ function buildMeshBuffers(step) {
       }
       tiles.push({ idx: tIdx, motionIdx: tMotion, box: [tMinX, tMinY, tMinZ, tMaxX, tMaxY, tMaxZ] });
     }
-  }
-  for (let k = 0; k < vCount * 3; k += 3) {
-    const x = norm[k], y = norm[k + 1], z = norm[k + 2];
-    const len = Math.hypot(x, y, z);
-    if (len > 1e-8) { const inv = 1 / len; norm[k] = x * inv; norm[k + 1] = y * inv; norm[k + 2] = z * inv; }
-    else { norm[k] = 0; norm[k + 1] = 1; norm[k + 2] = 0; }
   }
   if (!tiles.length) tiles.push({ idx: new Uint32Array(0), motionIdx: null, box: [minX, minY, minZ, maxX, maxY, maxZ] });
 
