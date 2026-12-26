@@ -46,6 +46,7 @@ const PHOTOS = (() => {
 
   // ---------- EXIF (GPS + date + orientation) from the first 256 KB ----------
   async function exif(file) {
+    if (file.type && file.type !== 'image/jpeg' && !/\.jpe?g$/i.test(file.name)) return null;
     const b = new DataView(await file.slice(0, 262144).arrayBuffer());
     if (b.byteLength < 4 || b.getUint16(0) !== 0xFFD8) return null;
     let o = 2;
@@ -77,21 +78,31 @@ const PHOTOS = (() => {
     return { lat, lon, alt, dir, date: x[0x9003] || i0[0x0132] || '', orient: i0[0x0112] || 1 };
   }
 
-  // ---------- bubble texture: the photo in a circle under a glass highlight ----------
-  async function bubbleTex(rec) {
-    const S = 256, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
-    try {
-      const bm = await createImageBitmap(rec.file, { resizeWidth: 320, resizeQuality: 'medium', imageOrientation: 'from-image' });
-      const k = Math.max(S / bm.width, S / bm.height), w = bm.width * k, h = bm.height * k;
-      g.save(); g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, 7); g.clip(); g.drawImage(bm, (S - w) / 2, (S - h) / 2, w, h); bm.close && bm.close();
-    } catch (e) { g.save(); g.fillStyle = '#33424b'; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, 7); g.fill(); }
+  // ---------- bubble texture: the photo in a circle under a shared glass highlight ----------
+  const BUBBLE_S = 256;
+  let glassOverlay = null;
+  function getGlassOverlay() {
+    if (glassOverlay) return glassOverlay;
+    const S = BUBBLE_S, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+    g.save(); g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, 7); g.clip();
     // glass, no outline: the edge darkens like a lens, a faint soap-film tint, a soft top-left highlight and a small low reflection
     let gr = g.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S / 2 - 6); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.8, 'rgba(8,16,22,.18)'); gr.addColorStop(1, 'rgba(8,16,22,.55)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
-    if (g.createConicGradient) { const cg = g.createConicGradient(0.6, S / 2, S / 2); for (const [k, c] of [[0, '#7fd4ff'], [0.25, '#c69bff'], [0.5, '#ffd28a'], [0.75, '#9bffcf'], [1, '#7fd4ff']]) cg.addColorStop(k, c);
+    if (g.createConicGradient) { const cg = g.createConicGradient(0.6, S / 2, S / 2); for (const [k, col] of [[0, '#7fd4ff'], [0.25, '#c69bff'], [0.5, '#ffd28a'], [0.75, '#9bffcf'], [1, '#7fd4ff']]) cg.addColorStop(k, col);
       g.globalAlpha = 0.16; g.globalCompositeOperation = 'screen'; g.fillStyle = cg; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, 7); g.arc(S / 2, S / 2, S / 2 - 22, 0, 7, true); g.fill(); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
     gr = g.createRadialGradient(S * 0.34, S * 0.28, 2, S * 0.34, S * 0.28, S * 0.36); gr.addColorStop(0, 'rgba(255,255,255,.7)'); gr.addColorStop(0.35, 'rgba(255,255,255,.16)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
     gr = g.createRadialGradient(S * 0.68, S * 0.76, 1, S * 0.68, S * 0.76, S * 0.12); gr.addColorStop(0, 'rgba(255,255,255,.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, S, S);
     g.restore();
+    return (glassOverlay = c);
+  }
+  async function bubbleTex(rec) {
+    const S = BUBBLE_S, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+    try {
+      const bm = await createImageBitmap(rec.file, { resizeWidth: 320, resizeQuality: 'medium', imageOrientation: 'from-image' });
+      const k = Math.max(S / bm.width, S / bm.height), w = bm.width * k, h = bm.height * k;
+      g.save(); g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, 7); g.clip(); g.drawImage(bm, (S - w) / 2, (S - h) / 2, w, h); bm.close && bm.close();
+      g.restore();
+    } catch (e) { g.save(); g.fillStyle = '#33424b'; g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 6, 0, 7); g.fill(); g.restore(); }
+    g.drawImage(getGlassOverlay(), 0, 0);
     const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
     rec.thumb = c; return tex;
   }
@@ -214,8 +225,7 @@ const PHOTOS = (() => {
       if (my !== gen || L !== list) { zeroTex(tex); r.thumb = null; stale = true; return; }  // superseded by a newer link / area while the photo was decoding
       const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
       r.sp = new THREE.Sprite(mat); r.sp.renderOrder = 5; r.sp.userData.rec = r; group.add(r.sp);
-      r.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 12 }, () => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.8, depthWrite: false })); r.line.frustumCulled = false; group.add(r.line);
-      r.pin = new THREE.Sprite(pinMat); r.pin.renderOrder = 4; group.add(r.pin);
+      r.pin = new THREE.Sprite(pinMat); r.pin.renderOrder = 4; r.pin.visible = false; group.add(r.pin);
       listThumb(r);
       if (++k % 8 === 0) { kick(); await tick(); if (my !== gen || L !== list) stale = true; }
     });
@@ -231,7 +241,10 @@ const PHOTOS = (() => {
         (op ? ix.map(i => { const r = list[i]; return `<div class="it${r.in ? '' : ' out'}" data-i="${i}"><canvas width="76" height="76"></canvas><div style="min-width:0"><div class="t">${esc(r.name)}</div>
       <div class="s">${r.date ? esc(r.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3')) + ' · ' : ''}${r.in ? 'on this terrain' : !located(r) ? 'no location' : shows(r) ? 'outside the loaded area' : 'hidden'}</div></div></div>`; }).join('') : '');
     }).join('');
-    for (const r of list) if (r.thumb) listThumb(r);
+    for (const c of $('phList').querySelectorAll('.it canvas')) {
+      const r = list[+c.parentElement.dataset.i];
+      if (r && r.thumb) c.getContext('2d').drawImage(r.thumb, 0, 0, 76, 76);
+    }
   }
   function listThumb(r) { const c = $('phList').querySelector(`[data-i="${list.indexOf(r)}"] canvas`); if (c && r.thumb) c.getContext('2d').drawImage(r.thumb, 0, 0, 76, 76); }
   $('phList').addEventListener('click', async e => {
@@ -273,7 +286,7 @@ const PHOTOS = (() => {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, depthTest: false })); sp.renderOrder = 6; return sp;
   }
   // the hover tag over a bubble: name, date, which way it faces, how far away
-  let tagHidden = true;
+  let tagHidden = true, tagDistEl = null;
   function tagFor(r) {
     if (!r || cur >= 0) { if (!tagHidden) { $('phTag').classList.add('hidden'); tagHidden = true; } return; }
     const el = $('phTag'), b = bubbleOnScreen(r);
@@ -282,11 +295,23 @@ const PHOTOS = (() => {
       el.dataset.i = String(r.id);
       const dt = r.date ? r.date.slice(0, 10).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3') : '';
       el.innerHTML = `<div><b>${esc(r.name)}</b></div><div class="s">${[dt, isFinite(r.dir) ? 'facing ' + compass(r.dir) + ' ' + Math.round(r.dir) + '°' : '', '<span class="m"></span>'].filter(Boolean).join(' · ')}</div>`;
+      tagDistEl = el.querySelector('.m');
     }
-    const m = el.querySelector('.m'); if (m) m.textContent = Math.round(Math.hypot(camera.position.x - (r.E - T.cx), camera.position.z - (T.cy - r.N))) + ' m';
+    if (tagDistEl) tagDistEl.textContent = Math.round(Math.hypot(camera.position.x - (r.E - T.cx), camera.position.z - (T.cy - r.N))) + ' m';
     el.style.left = b.x + 'px'; el.style.top = (b.y - b.r - 8) + 'px'; el.classList.remove('hidden'); tagHidden = false;
   }
-  const activeRecs = [], activeSprites = [];
+  const activeRecs = [], activeSprites = [], _grid = new Map();
+  function bouncePair(r, q, dt) {
+    const A = r.sp.position, B = q.sp.position, dx = A.x - B.x, dy = A.y - B.y, dz = A.z - B.z, m = (r.size + q.size) * 0.5;
+    if (dx >= m || dx <= -m || dz >= m || dz <= -m) return;
+    const dd = Math.hypot(dx, dy, dz);
+    if (dd < m) {
+      const k = (m - dd) / m * 60 * dt, n = dd > 1e-3 ? 1 / dd : 0;
+      const fx = (n ? dx * n : Math.cos(r.ph)) * k, fy = dy * n * k * 0.5, fz = (n ? dz * n : Math.sin(r.ph)) * k;
+      r.v.x += fx; r.v.y += fy; r.v.z += fz; r.wob = Math.min(0.08, r.wob + k * 0.004);
+      q.v.x -= fx; q.v.y -= fy; q.v.z -= fz; q.wob = Math.min(0.08, q.wob + k * 0.004);
+    }
+  }
   function frame(dt) {
     if (placedFor !== T && list.length && !reading) { place(); return; }
     if (!T || !shown || !group.children.length) { activeT = 0; $('phTag').classList.add('hidden'); return; }
@@ -296,6 +321,33 @@ const PHOTOS = (() => {
     for (let i = 0; i < list.length; i++) if (list[i].sp) activeRecs.push(list[i]);
     const R = activeRecs;
     let near = false; onScreen = 0; frus.setFromProjectionMatrix(pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    // neighbours bounce apart: O(N) spatial hash when > 24 bubbles, symmetric half-loop otherwise
+    const rn = R.length;
+    if (rn > 1) {
+      if (rn <= 24) {
+        for (let i = 0; i < rn; i++) if (R[i].size) for (let j = i + 1; j < rn; j++) if (R[j].size) bouncePair(R[i], R[j], dt);
+      } else {
+        let maxS = 4; for (let i = 0; i < rn; i++) if (R[i].size > maxS) maxS = R[i].size;
+        const cell = Math.max(8, maxS * 1.1), invC = 1 / cell;
+        _grid.clear();
+        for (let i = 0; i < rn; i++) {
+          const r = R[i]; if (!r.size) continue;
+          const cx = Math.floor(r.sp.position.x * invC), cz = Math.floor(r.sp.position.z * invC);
+          const key = cx * 73856093 ^ cz * 19349663;
+          let b = _grid.get(key); if (!b) { b = []; _grid.set(key, b); }
+          b.push(r); r._cx = cx; r._cz = cz;
+        }
+        for (let i = 0; i < rn; i++) {
+          const r = R[i]; if (!r.size) continue;
+          const cx = r._cx, cz = r._cz;
+          for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
+            const b = _grid.get((cx + ox) * 73856093 ^ (cz + oz) * 19349663);
+            if (!b) continue;
+            for (let k = 0; k < b.length; k++) { const q = b[k]; if (q.id > r.id) bouncePair(r, q, dt); }
+          }
+        }
+      }
+    }
     for (const r of R) {
       if (!r.base) r.base = baseY(r); if (!r.base) continue;
       home.set(r.E - T.cx, (r.base.z - T.z0) * vex, T.cy - r.N);
@@ -313,13 +365,6 @@ const PHOTOS = (() => {
         if (hd < 30 && below > -4 && below < 45) { const k = (1 - hd / 30) * (1 - Math.max(0, below) / 45) * 160 * dt * (heli.rpm || 1), n = hd > 0.1 ? 1 / hd : 0;
           r.v.x += (n ? hx * n : 1) * k; r.v.z += (n ? hz * n : 0) * k; r.v.y -= k * 0.25; r.wob = Math.min(0.09, r.wob + k * 0.003); near = true; }
       }
-      // neighbours bounce apart
-      for (const q of R) if (q !== r && q.size) {
-        const A = r.sp.position, B = q.sp.position, dx = A.x - B.x, dy = A.y - B.y, dz = A.z - B.z, m = (r.size + q.size) * 0.5;
-        if (dx >= m || dx <= -m || dz >= m || dz <= -m) continue;   // too far apart: skip the square root
-        const dd = Math.hypot(dx, dy, dz);
-        if (dd < m) { const k = (m - dd) / m * 60 * dt, n = dd > 1e-3 ? 1 / dd : 0; r.v.x += (n ? dx * n : Math.cos(r.ph)) * k; r.v.y += dy * n * k * 0.5; r.v.z += (n ? dz * n : Math.sin(r.ph)) * k; r.wob = Math.min(0.08, r.wob + k * 0.004); }
-      }
       // integrate, with air drag; stay above the ground
       r.v.multiplyScalar(Math.exp(-dt * 2.2)); r.o.addScaledVector(r.v, dt);
       const px = home.x + r.o.x, pz = home.z + r.o.z, gy = groundY(px, pz) * vex, minY = (isFinite(gy) ? gy : home.y) + size * 0.5 + 0.2;
@@ -330,19 +375,21 @@ const PHOTOS = (() => {
       r.hov += ((hovered === r ? 1 : 0) - r.hov) * Math.min(1, dt * 8); r.pop *= Math.exp(-dt * 6);
       const ws = r.wob * Math.sin(t * 8.5 + r.ph), sc = size * (1 + 0.08 * r.hov + 0.18 * r.pop);
       r.sp.scale.set(sc * (1 + ws), sc * (1 - ws * 0.8), 1);
-      // Aerial photos get a straight dashed drop line and a height tag; ground photos float free (skip 12-vertex updates & GPU upload).
+      // Aerial photos get a straight dashed drop line and a height tag; ground photos float free (allocate line lazily only for aerial).
       const fade = Math.max(0, Math.min(1, 1 - (d - 160) / 340)), showLine = r.aerial && fade > 0.02;
       const gx0 = home.x, gz0 = home.z, gY = (r.base.ground - T.z0) * vex, topY = py - sc * 0.5;
-      r.line.visible = showLine;
       if (showLine) {
+        if (!r.line) {
+          r.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 12 }, () => new THREE.Vector3())), new THREE.LineDashedMaterial({ color: 0xf4f8fa, transparent: true, depthWrite: false, dashSize: 2.2, gapSize: 1.8 }));
+          r.line.frustumCulled = false; group.add(r.line);
+        }
+        r.line.visible = true;
         const pa = r.line.geometry.attributes.position;
         for (let i = 0; i < 12; i++) { const u = i / 11; pa.setXYZ(i, px + (gx0 - px) * u, topY + (gY - topY) * u, pz + (gz0 - pz) * u); }
         pa.needsUpdate = true;
-        if (r.aerial !== r.wasAerial) { r.wasAerial = r.aerial; r.line.material.dispose();
-          r.line.material = new THREE.LineDashedMaterial({ color: 0xf4f8fa, transparent: true, depthWrite: false, dashSize: 2.2, gapSize: 1.8 }); }
         r.line.computeLineDistances();
         r.line.material.opacity = 0.8 * fade;
-      }
+      } else if (r.line) r.line.visible = false;
       const ps = Math.max(0.6, size * 0.12); r.pin.scale.set(ps, ps, 1); r.pin.position.set(gx0, gY + ps * 0.35, gz0); r.pin.visible = r.aerial && d < 400;
       if (r.aerial) {
         const tag = Math.round(r.agl) + ' m up';
@@ -387,8 +434,12 @@ const PHOTOS = (() => {
     }
     return best;
   }
-  let down = null;
-  renderer.domElement.addEventListener('pointermove', e => { if (plc.isLocked || e.buttons) return; const r = hit(e); if (r !== hovered) { hovered = r; renderer.domElement.style.cursor = r ? 'pointer' : ''; if (r) r.wob = Math.min(0.08, r.wob + 0.04); } });
+  let down = null, lastMoveT = 0;
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (plc.isLocked || e.buttons || !group.visible || !group.children.length) return;
+    const now = performance.now(); if (now - lastMoveT < 35) return; lastMoveT = now;
+    const r = hit(e); if (r !== hovered) { hovered = r; renderer.domElement.style.cursor = r ? 'pointer' : ''; if (r) r.wob = Math.min(0.08, r.wob + 0.04); }
+  });
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; }, true);
   const aimMode = () => mode === 'walk' || mode === 'fly';
   renderer.domElement.addEventListener('click', e => {
@@ -544,12 +595,15 @@ const PHOTOS = (() => {
     if (u >= 1) camTw = null;
   }
   // ---------- open / close ----------
+  let openGen = 0;
   async function open(i) {
     const r = list[i]; if (!r) return;
+    const my = ++openGen;
     const was = cur; cur = i; r.pop = 1; r.wob = 0.08;
     if (!r.base && T && r.in) r.base = baseY(r);
     const u = URL.createObjectURL(r.file), img = $('phImg');
     await new Promise(res => { img.onload = img.onerror = res; img.src = u; img.alt = r.name; });
+    if (my !== openGen) { URL.revokeObjectURL(u); return; }
     if (url) URL.revokeObjectURL(url); url = u;
     caption(r); $('phSight').disabled = !(isFinite(r.dir) && T && r.in);
     if (was < 0 || !reelList.includes(r)) buildReel();
@@ -617,8 +671,7 @@ const PHOTOS = (() => {
       if (my !== gen || L !== list || !r.in || r.sp) { zeroTex(tex); r.thumb = null; return; }
       const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
       r.sp = new THREE.Sprite(mat); r.sp.renderOrder = 5; r.sp.userData.rec = r; group.add(r.sp);
-      r.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 12 }, () => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.8, depthWrite: false })); r.line.frustumCulled = false; group.add(r.line);
-      r.pin = new THREE.Sprite(pinMat); r.pin.renderOrder = 4; group.add(r.pin);
+      r.pin = new THREE.Sprite(pinMat); r.pin.renderOrder = 4; r.pin.visible = false; group.add(r.pin);
       listThumb(r);
       kick();
     });

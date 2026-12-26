@@ -1,7 +1,7 @@
 import 'sw/view';   // keeps the start-up order: this file runs right after view.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
-import { $, TOUCH, toast, renderer, scene, SKY, camera, orbit, T, mode, vex } from 'sw/core';
+import { $, TOUCH, toast, renderer, scene, SKY, camera, orbit, kick, T, mode, vex } from 'sw/core';
 import { heightAt, gradAt } from 'sw/load-terrain';
 import { setMode, keys } from 'sw/view';
 import { set_heli, heliGroup, heliShadow, wrapPI, HCAM, setHeliView, HELIFX, apStop, apUI } from 'sw/heli';

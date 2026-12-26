@@ -2,7 +2,7 @@ import 'sw/truck';   // keeps the start-up order: this file runs right after tru
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { chainRoute, flightLine } from '../patrol.js';
-import { $, toast, esc, scene, SKY, camera, orbit, T, mode, vex } from 'sw/core';
+import { $, toast, esc, scene, SKY, camera, orbit, kick, T, mode, vex } from 'sw/core';
 import { heightAt, cellVal } from 'sw/load-terrain';
 import { TOD_ON } from 'sw/terrain-mesh';
 import { SITES } from 'sw/sites-3d';

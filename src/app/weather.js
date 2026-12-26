@@ -15,15 +15,7 @@ import { wVel } from 'sw/loop';
 // overcast tint, fog, wet-ground darkening, and (through WATER) which channels show and how fast ponds fill.
 const WEATHER = (() => {
   const N = 9000;
-  const seed = new Float32Array(N * 6), endA = new Float32Array(N * 2);
-  for (let i = 0; i < N; i++) {
-    const x = Math.random(), y = Math.random(), z = Math.random();
-    seed.set([x, y, z, x, y, z], i * 6); endA[i * 2 + 1] = 1;
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(seed, 3));
-  geo.setAttribute('aEnd', new THREE.BufferAttribute(endA, 1));
-  geo.setDrawRange(0, 0);
+  let geo = null, lines = null;
   const U = { uCam: { value: new THREE.Vector3() }, uDrift: { value: new THREE.Vector3() }, uDir: { value: new THREE.Vector3(0, -1, 0) },
               uSize: { value: 60 }, uH: { value: 54 }, uLen: { value: 1 } };
   const mat = new THREE.LineBasicMaterial({ color: 0xb8c6d2, transparent: true, opacity: 0.5, depthWrite: false });
@@ -43,9 +35,22 @@ const WEATHER = (() => {
       .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse, opacity * vFade * (1.0 - 0.85 * vEnd) );');
   };
   mat.customProgramCacheKey = () => 'sw-rain';
-  const lines = new THREE.LineSegments(geo, mat);
-  lines.frustumCulled = false; lines.renderOrder = 4; lines.visible = false;
-  scene.add(lines);
+  function ensureLines() {
+    if (lines) return lines;
+    const seed = new Float32Array(N * 6), endA = new Float32Array(N * 2);
+    for (let i = 0; i < N; i++) {
+      const x = Math.random(), y = Math.random(), z = Math.random();
+      seed.set([x, y, z, x, y, z], i * 6); endA[i * 2 + 1] = 1;
+    }
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(seed, 3));
+    geo.setAttribute('aEnd', new THREE.BufferAttribute(endA, 1));
+    geo.setDrawRange(0, 0);
+    lines = new THREE.LineSegments(geo, mat);
+    lines.frustumCulled = false; lines.renderOrder = 4; lines.visible = false;
+    scene.add(lines);
+    return lines;
+  }
   const SIZES = [30, 60, 120, 240, 480];
   const RAIN_RGB = new THREE.Color(0xb8c6d2), grey = new THREE.Color();
   let on = false, r = 0.5, wet = 0, wetShown = -1, wetMat = null;
@@ -72,7 +77,7 @@ const WEATHER = (() => {
   });
   function setOn(v, quiet) {
     if (v && !T) { toast('Load terrain first', 1500); return; }
-    on = v; lines.visible = v && r > 0.02;
+    on = v; if (v && r > 0.02) ensureLines().visible = true; else if (lines) lines.visible = false;
     $('rainBtn').classList.toggle('on', v); $('rainGrp').classList.toggle('hidden', !v);
     WATER.setRain(v ? r : 0);
     if (v) {
@@ -82,14 +87,14 @@ const WEATHER = (() => {
     TOD.reapply();
   }
   $('rainBtn').onclick = e => { e.currentTarget.blur(); setOn(!on); };
-  $('rain').oninput = e => { const was = r; r = +e.target.value / 100; $('rainV').textContent = label(r); if (on) { lines.visible = r > 0.02; if (was <= 0.02 && r > 0.02) WATER.startRain(); WATER.setRain(r); TOD.reapply(); } };
+  $('rain').oninput = e => { const was = r; r = +e.target.value / 100; $('rainV').textContent = label(r); if (on) { if (r > 0.02) ensureLines().visible = true; else if (lines) lines.visible = false; if (was <= 0.02 && r > 0.02) WATER.startRain(); WATER.setRain(r); TOD.reapply(); } };
   const drift = new THREE.Vector3();
   return {
     sky(rr, drain) {                                     // the Sky card: rain amount, and whether the drainage (flow lines, ponds) shows with it
       if (rr > 0 && !T) return;
       if (rr <= 0) { if (on) setOn(false, true); return; }
       const was = on && r > 0.02; r = rr; $('rain').value = Math.round(r * 100); $('rainV').textContent = label(r);
-      on = true; lines.visible = true; $('rainBtn').classList.add('on'); $('rainGrp').classList.remove('hidden'); WATER.setRain(r);
+      on = true; ensureLines().visible = true; $('rainBtn').classList.add('on'); $('rainGrp').classList.remove('hidden'); WATER.setRain(r);
       if (drain) { if (!was) WATER.startRain(); WATER.ensureOn(); } else WATER.off();
       TOD.reapply();
     },
@@ -97,7 +102,7 @@ const WEATHER = (() => {
     env() { return { on, r: Math.round(r * 100) / 100 }; },
     setEnv(e) {                                          // multiplayer: the host's rain
       const nr = Math.max(0, Math.min(1, isFinite(+e.r) ? +e.r : 0.5));
-      if (nr !== r) { r = nr; $('rain').value = Math.round(r * 100); $('rainV').textContent = label(r); if (on) { lines.visible = r > 0.02; WATER.setRain(r); TOD.reapply(); } }
+      if (nr !== r) { r = nr; $('rain').value = Math.round(r * 100); $('rainV').textContent = label(r); if (on) { if (r > 0.02) ensureLines().visible = true; else if (lines) lines.visible = false; WATER.setRain(r); TOD.reapply(); } }
       if (!!e.on !== on) setOn(!!e.on, true);
     },
     frame(dt) {
@@ -108,6 +113,7 @@ const WEATHER = (() => {
       }
       if (mesh && (Math.abs(wet - wetShown) > 0.002 || (wet === 0 && wetShown !== 0) || mesh.material !== wetMat)) { mesh.material.color.setScalar(1 - 0.28 * wet); wetShown = wet; wetMat = mesh.material; kick(); }
       if (!on || !T) return;
+      if (!geo) ensureLines();
       const g = heightAt(camera.position.x + T.cx, T.cy - camera.position.z);
       const hab = isFinite(g) ? camera.position.y - (g - T.z0) * vex : 100;
       const S = SIZES.find(s => s >= hab * 1.2) || SIZES[SIZES.length - 1], H = S * 0.9;
@@ -128,9 +134,8 @@ const WEATHER = (() => {
 
 // ---------- snow: flakes drifting down in a box that follows the camera (all in the vertex shader), snow cover ----------
 const SNOW = (() => {
-  const N = 7000, seed = new Float32Array(N * 3), ph = new Float32Array(N);
-  for (let i = 0; i < N; i++) { seed.set([Math.random(), Math.random(), Math.random()], i * 3); ph[i] = Math.random() * 6.283; }
-  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(seed, 3)); geo.setAttribute('aPh', new THREE.BufferAttribute(ph, 1)); geo.setDrawRange(0, 0);
+  const N = 7000;
+  let geo = null, pts = null;
   const U = { uCam: { value: new THREE.Vector3() }, uDrift: { value: new THREE.Vector3() }, uSize: { value: 40 }, uH: { value: 36 }, uT: { value: 0 }, uFl: { value: 1 } };
   const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.09, sizeAttenuation: true, transparent: true, opacity: 0.9, depthWrite: false });
   mat.onBeforeCompile = sh => {
@@ -150,16 +155,30 @@ const SNOW = (() => {
       .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec2 pc = gl_PointCoord - 0.5; if (dot(pc, pc) > 0.25) discard; vec4 diffuseColor = vec4( diffuse, opacity * vFade * (1.0 - smoothstep(0.1, 0.25, dot(pc, pc))) );');
   };
   mat.customProgramCacheKey = () => 'sw-snow';
-  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 4; pts.visible = false; scene.add(pts);
+  function ensurePts() {
+    if (pts) return pts;
+    const seed = new Float32Array(N * 3), ph = new Float32Array(N);
+    for (let i = 0; i < N; i++) { seed.set([Math.random(), Math.random(), Math.random()], i * 3); ph[i] = Math.random() * 6.283; }
+    geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(seed, 3)); geo.setAttribute('aPh', new THREE.BufferAttribute(ph, 1)); geo.setDrawRange(0, 0);
+    pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 4; pts.visible = false; scene.add(pts);
+    return pts;
+  }
   const SIZES = [24, 48, 96, 192, 384], drift = new THREE.Vector3();
   let on = false, f = 0.45, cover = 0.6, shown = 0;
   // kicked-up snow: puffs at your boots, spray off the truck / Argo wheels (only where snow lies: gentle ground)
-  const KN = 600, kp = new Float32Array(KN * 3).fill(-1e5), kv = new Float32Array(KN * 3), kl = new Float32Array(KN);
-  const kg = new THREE.BufferGeometry(); kg.setAttribute('position', new THREE.BufferAttribute(kp, 3).setUsage(THREE.DynamicDrawUsage));
-  const kpts = new THREE.Points(kg, new THREE.PointsMaterial({ color: 0xf4f7fb, size: 0.16, sizeAttenuation: true, transparent: true, opacity: 0.85, depthWrite: false }));
-  kpts.frustumCulled = false; kpts.visible = false; scene.add(kpts);
+  const KN = 600;
+  let kp = null, kv = null, kl = null, kg = null, kpts = null;
+  function ensureKpts() {
+    if (kpts) return kpts;
+    kp = new Float32Array(KN * 3).fill(-1e5); kv = new Float32Array(KN * 3); kl = new Float32Array(KN);
+    kg = new THREE.BufferGeometry(); kg.setAttribute('position', new THREE.BufferAttribute(kp, 3).setUsage(THREE.DynamicDrawUsage));
+    kpts = new THREE.Points(kg, new THREE.PointsMaterial({ color: 0xf4f7fb, size: 0.16, sizeAttenuation: true, transparent: true, opacity: 0.85, depthWrite: false }));
+    kpts.frustumCulled = false; kpts.visible = false; scene.add(kpts);
+    return kpts;
+  }
   let kNext = 0, kAcc = 0, kLive = 0;
   function emit(x, y, z, vx, vy, vz, spread) {
+    if (!kpts) ensureKpts();
     const i = kNext; kNext = (kNext + 1) % KN;
     kp[i * 3] = x + (Math.random() - .5) * spread; kp[i * 3 + 1] = y; kp[i * 3 + 2] = z + (Math.random() - .5) * spread;
     kv[i * 3] = vx + (Math.random() - .5) * 1.2; kv[i * 3 + 1] = vy * (.6 + Math.random() * .8); kv[i * 3 + 2] = vz + (Math.random() - .5) * 1.2; kl[i] = .5 + Math.random() * .5;
@@ -187,6 +206,7 @@ const SNOW = (() => {
         }
       }
     } else kAcc = 0;
+    if (!kpts) return;
     const prevLive = kLive;
     kLive = 0;
     const dr = Math.exp(-dt * 2.5);
@@ -210,7 +230,7 @@ const SNOW = (() => {
   set_atmosHook(() => { hook0(); if (on && f > 0.02) { sun.intensity *= 1 - 0.45 * f; SKY.lerp(_snowSkyC, 0.55 * f); renderer.setClearColor(SKY); atmosFog(); } });
   function setOn(v, quiet) {
     if (v && !T) { toast('Load terrain first', 1500); return; }
-    on = v; pts.visible = v && f > 0.02; $('snowBtn').classList.toggle('on', v); $('snowGrp').classList.toggle('hidden', !v);
+    on = v; if (v && f > 0.02) ensurePts().visible = true; else if (pts) pts.visible = false; $('snowBtn').classList.toggle('on', v); $('snowGrp').classList.toggle('hidden', !v);
     if (v && !quiet) toast('Snow on', 1200);
     TOD.reapply(); kick();
   }
@@ -219,14 +239,14 @@ const SNOW = (() => {
   const segSync = () => { for (const g of document.querySelectorAll('.snSeg')) { const v = +$(g.dataset.for).value, bs = [...g.children]; let best = bs[0]; for (const b of bs) if (Math.abs(+b.dataset.v - v) < Math.abs(+best.dataset.v - v)) best = b; bs.forEach(b => b.classList.toggle('on', b === best)); } };
   for (const g of document.querySelectorAll('.snSeg')) g.onclick = e => { const b = e.target.closest('button'); if (!b) return; b.blur(); const inp = $(g.dataset.for); inp.value = b.dataset.v; inp.dispatchEvent(new Event('input')); segSync(); };
   setInterval(() => { if (!document.hidden && on) segSync(); }, 1000); segSync();
-  $('snowFall').oninput = e => { f = +e.target.value / 100; $('snowFallV').textContent = label(f); pts.visible = on && f > 0.02; TOD.reapply(); kick(); };
+  $('snowFall').oninput = e => { f = +e.target.value / 100; $('snowFallV').textContent = label(f); if (on && f > 0.02) ensurePts().visible = true; else if (pts) pts.visible = false; TOD.reapply(); kick(); };
   $('snowCover').oninput = e => { cover = +e.target.value / 100; $('snowCoverV').textContent = Math.round(cover * 100) + '%'; kick(); };
   return {
     get on() { return on; },
     env() { return { on, f: Math.round(f * 100) / 100, c: Math.round(cover * 100) / 100 }; },
     setEnv(e) {
       const nf = Math.max(0, Math.min(1, +e.f || 0)), nc = Math.max(0, Math.min(1, +e.c || 0));
-      if (nf !== f) { f = nf; $('snowFall').value = Math.round(f * 100); $('snowFallV').textContent = label(f); pts.visible = on && f > 0.02; }
+      if (nf !== f) { f = nf; $('snowFall').value = Math.round(f * 100); $('snowFallV').textContent = label(f); if (on && f > 0.02) ensurePts().visible = true; else if (pts) pts.visible = false; }
       if (nc !== cover) { cover = nc; $('snowCover').value = Math.round(cover * 100); $('snowCoverV').textContent = Math.round(cover * 100) + '%'; }
       if (!!e.on !== on) setOn(!!e.on, true); else TOD.reapply();
     },
@@ -235,6 +255,7 @@ const SNOW = (() => {
       if (Math.abs(want - shown) > 0.001) { shown += (want - shown) * Math.min(1, dt * 1.5); SNOWU.uSnow.value = shown; kick(); }
       kick_(dt);
       if (!on || !T || f < 0.02) return;
+      if (!geo) ensurePts();
       const g = heightAt(camera.position.x + T.cx, T.cy - camera.position.z), hab = isFinite(g) ? camera.position.y - (g - T.z0) * vex : 100;
       const S = SIZES.find(x => x >= hab * 1.2) || SIZES[SIZES.length - 1], H = S * 0.9, k = S / 24;
       const fall = (0.9 + 0.5 * f) * Math.max(1, k * 0.8), ws = (0.6 + 1.6 * f) * Math.max(1, k * 0.8);

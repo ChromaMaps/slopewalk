@@ -129,7 +129,12 @@ const PINS = (() => {
     if (b.id === 'pcAtt') return $('pcFile').click();
     if (b.id === 'pcNear') return nearest();
   });
-  $('pcNote').addEventListener('input', () => { if (cur) { cur.note = $('pcNote').value; render(); } });
+  $('pcNote').addEventListener('input', () => {
+    if (!cur) return;
+    cur.note = $('pcNote').value;
+    const sub = $('pinList').querySelector(`.pn[data-n="${cur.n}"] .s`);
+    if (sub) sub.textContent = `${cur.note ? cur.note + ' · ' : ''}E ${cur.E.toFixed(1)} N ${cur.N.toFixed(1)} · ${cur.z.toFixed(1)} m`;
+  });
   card.addEventListener('keydown', e => {
     e.stopPropagation();                                                   // typing must not walk / drive
     if (e.key === 'Escape') closeCard();
@@ -179,7 +184,6 @@ const PINS = (() => {
   $('pinBtn').onclick = e => { e.currentTarget.blur(); dropMine(); };
   addEventListener('keydown', e => { if (e.code !== 'KeyF' || e.repeat || e.target.closest?.('input,textarea,select') || !T || document.body.classList.contains('mp')) return; dropMine(); });
   // ---- hover a pin (mouse in orbit, the crosshair on foot) to see it; click (or Enter) to edit ----
-  const hov = document.createElement('div'); hov.id = 'pinHover'; hov.className = 'hidden'; document.body.appendChild(hov);
   let hot = null, hotT = 0, downAt = null; const pv = new THREE.Vector3();
   function hover() { MYCREW.fromView(hoverNow); }
   function hoverNow() {
@@ -202,11 +206,11 @@ const PINS = (() => {
   document.addEventListener('click', e => {
     if (!hot || cur) return;
     if (!plc.isLocked && (e.target !== renderer.domElement || (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6))) return;
-    e.stopImmediatePropagation(); const p = hot; hot = null; hov.classList.add('hidden'); openCard(p);
+    e.stopImmediatePropagation(); const p = hot; hot = null; openCard(p);
   }, true);
-  addEventListener('keydown', e => { if (e.key !== 'Enter' || !hot || cur || e.target.closest?.('input,textarea,select')) return; e.preventDefault(); e.stopImmediatePropagation(); const p = hot; hot = null; hov.classList.add('hidden'); openCard(p); }, true);
+  addEventListener('keydown', e => { if (e.key !== 'Enter' || !hot || cur || e.target.closest?.('input,textarea,select')) return; e.preventDefault(); e.stopImmediatePropagation(); const p = hot; hot = null; openCard(p); }, true);
   function frame() {
-    if (!list.length || !T) { if (hot) { hot = null; hov.classList.add('hidden'); } return; }
+    if (!list.length || !T) { if (hot) hot = null; return; }
     hover();
     if (cur && mode === 'walk' && document.activeElement !== $('pcNote') && Math.hypot(camera.position.x - (cur.E - T.cx), camera.position.z - (T.cy - cur.N)) > 10) closeCard();   // walked on: put the card away
     for (const p of list) {

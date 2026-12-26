@@ -1,14 +1,40 @@
 // ======================================================================
 //  POV & Vehicle Cockpit Systems (src/pov.js)
 //  Exports createPOV(ctx) -> { HEADTRACK, MIRRORS, SLING, RADIO }
-//  HEADTRACK and RADIO are lazy-loaded on first use or when Settings opens.
+//  All 4 subsystems lazy-load on first use (zero boot JS / WebGLRenderTarget cost).
 // ======================================================================
-import { createMirrors } from './pov-mirrors.js?v=2';
-import { createSling } from './pov-sling.js';
-
 export function createPOV(ctx) {
-  const SLING = createSling(ctx);
-  const MIRRORS = createMirrors({ ...ctx, getSlingActive: () => SLING.active });
+  let sl = null, slP = null;
+  const loadSling = () => slP ||= import('./pov-sling.js').then(m => (sl = m.createSling(ctx)));
+  const SLING = {
+    frame(dt) {
+      if (sl) return sl.frame(dt);
+      if (ctx.ME.sling && ctx.ME.sling !== 'none' && ctx.getMode() === 'heli') loadSling();
+    },
+    setKind(k) {
+      if (sl) return sl.setKind(k);
+      if (k && k !== 'none') return loadSling().then(s => s.setKind(k));
+      ctx.ME.sling = 'none'; ctx.saveMe();
+    },
+    toggleHook: () => loadSling().then(s => s.toggleHook()),
+    get active() { return !!(sl ? sl.active : (ctx.ME.sling && ctx.ME.sling !== 'none')); },
+    get kind() { return sl ? sl.kind : (ctx.ME.sling || 'none'); },
+    get hooked() { return !!(sl && sl.hooked); },
+    get loadAgl() { return sl ? sl.loadAgl : 0; },
+  };
+
+  let mir = null, mirP = null;
+  const loadMir = () => mirP ||= import('./pov-mirrors.js?v=2').then(m => (mir = m.createMirrors({ ...ctx, getSlingActive: () => SLING.active })));
+  const MIRRORS = {
+    render() {
+      if (mir) return mir.render();
+      const mode = ctx.getMode();
+      if ((mode === 'drive' && ctx.DCAM.view === 'cab') || (mode === 'heli' && (ctx.HCAM.view === 'cockpit' || ctx.HCAM.view === 'pilot'))) loadMir();
+    },
+    toggle: () => loadMir().then(m => m.toggle()),
+    get backMode() { return mir ? mir.backMode : 'auto'; },
+    get bellyMode() { return mir ? mir.bellyMode : 'auto'; },
+  };
 
   let ht = null, htP = null;
   const loadHT = () => htP ||= import('./pov-headtrack.js').then(m => (ht = m.createHeadtrack(ctx)));

@@ -185,10 +185,10 @@ const WATER = (() => {
       q++;
     }
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos.slice(0, q * 12), 3).onUpload(dropCPU));
-    g.setAttribute('aDepth', new THREE.BufferAttribute(dep.slice(0, q * 4), 1).onUpload(dropCPU));
-    g.setAttribute('aPmax', new THREE.BufferAttribute(pmx.slice(0, q * 4), 1).onUpload(dropCPU));
-    g.setIndex(new THREE.BufferAttribute(idx.slice(0, q * 6), 1).onUpload(dropCPU));
+    g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, q * 12), 3).onUpload(dropCPU));
+    g.setAttribute('aDepth', new THREE.BufferAttribute(dep.subarray(0, q * 4), 1).onUpload(dropCPU));
+    g.setAttribute('aPmax', new THREE.BufferAttribute(pmx.subarray(0, q * 4), 1).onUpload(dropCPU));
+    g.setIndex(new THREE.BufferAttribute(idx.subarray(0, q * 6), 1).onUpload(dropCPU));
     g.computeBoundingSphere();
     const m = new THREE.Mesh(g, pondMat); m.renderOrder = 2; m.frustumCulled = false; group.add(m);
     return q;
