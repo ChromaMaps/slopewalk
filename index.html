@@ -18,6 +18,7 @@
   if (guestOnly) document.documentElement.classList.add('mp-guest-lock');
   try { skip = localStorage.getItem('sw.skipIntro') === '1'; } catch (e) {}
   if (!guestOnly && /^https?:$/.test(location.protocol) && location.pathname.endsWith('/') && !location.search && !location.hash && !inRoom && !skip) location.replace('landing.html');
+  try { const th = localStorage.getItem('sw.theme'); if (th === 'light' || th === 'slate') document.documentElement.dataset.theme = th; } catch (e) {}
 })();
 </script>
 <title>SlopeWalk</title>
@@ -32,7 +33,7 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=23">
+<link rel="stylesheet" href="./src/styles.css?mobile=24">
 <style>
 html.mp-guest-lock #mapWrap,
 html.mp-guest-lock #layers,
@@ -79,7 +80,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/water": "./src/app/water.js?v=ffe3c396",
   "sw/weather": "./src/app/weather.js?v=d44636ab",
   "sw/loop": "./src/app/loop.js?v=4ba66a5e",
-  "sw/layout": "./src/app/layout.js?v=49d506b7",
+  "sw/layout": "./src/app/layout.js?v=a8f8abb6",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9d915c6c",
   "sw/pins": "./src/app/pins.js?v=9cae4fb7",
   "sw/photos": "./src/app/photos.js?v=79068434",
@@ -90,7 +91,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/controls-ui": "./src/app/controls-ui.js?v=74bc3327",
   "sw/layers": "./src/app/layers.js?v=9969f3b7",
   "sw/attr": "./src/app/attr.js?v=a57c740c",
-  "sw/sync": "./src/app/sync.js?v=20708540",
+  "sw/sync": "./src/app/sync.js?v=e51a089b",
   "sw/shapes": "./src/app/shapes.js?v=a70038d4",
   "sw/package": "./src/app/package.js?v=ee1c7e3a",
   "sw/mapmaker": "./src/app/mapmaker.js?v=ef7c8a48",

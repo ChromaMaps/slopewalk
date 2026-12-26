@@ -256,7 +256,7 @@ const SYNC = (() => {
     const k = SETS.find(x => x.id === id); if (!k) return null;
     const l = L.get(k);
     if (l) return { on: l.on, linked: true, name: name(l), say: l.on ? l.say || 'Syncing…' : 'Sync: Off', tone: l.on ? l.tone : '' };
-    if (typeof window.showOpenFilePicker === 'function') return { on: false, linked: false, name: '', say: 'Link file…', tone: 'unlinked' };
+    if (typeof window.showOpenFilePicker === 'function') return { on: false, linked: false, name: '', say: 'Link file', tone: 'unlinked' };
     return null;
   };
 

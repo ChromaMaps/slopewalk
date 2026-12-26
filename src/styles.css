@@ -1131,3 +1131,92 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   @media(max-width:900px){#layers{--lyw:min(300px,calc(100vw - 20px))} html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) :is(#mapHead,#lidScale,#chgProg,#profBox,#tapeBox,#fpanel,#feed,#mapOv .mapBtns){left:324px}}
   #lySel .chgPick select{max-width:none}
   @media(max-width:1300px){body.lyOpen #help{display:none}}
+
+  /* Settings color style picker */
+  .tseg{display:inline-flex;border:1px solid rgba(255,255,255,.16);border-radius:999px;overflow:hidden;background:rgba(0,0,0,.22)}
+  .pnl .tseg button{border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;color:#c7d3da!important;padding:5px 12px!important;font-size:12px!important}
+  .pnl .tseg button.on{background:var(--acc)!important;color:#0d1418!important;font-weight:600!important}
+
+  /* ---- Slate color style (cooler blue-slate dark + sky accent) ---- */
+  html[data-theme="slate"]{
+    --bg:#0f172a; --panel:#162033f4; --line:#334155; --ink:#e2e8f0; --mute:#94a3b8; --acc:#38bdf8;
+  }
+  html[data-theme="slate"] #top,html[data-theme="slate"] .pnl,html[data-theme="slate"] #layers,html[data-theme="slate"] #attr,html[data-theme="slate"] #shapes.shFloat,html[data-theme="slate"] #read,html[data-theme="slate"] #lidTools,html[data-theme="slate"] #lidChgPop,html[data-theme="slate"] #lidSunPop,html[data-theme="slate"] #mapNav,html[data-theme="slate"] #mapHead .box,html[data-theme="slate"] .lyCtx,html[data-theme="slate"] #lyMenu{background:rgba(17,24,39,.94);border-color:rgba(148,163,184,.2)}
+  html[data-theme="slate"] :is(.mswitch button.on,#mapHead .mswitch button.on,#mapNav .nbtn.on,#shapes button.on,#lidTools .lseg button.on,#lyUndo button){background:#38bdf8;border-color:#38bdf8;color:#0b1220}
+  html[data-theme="slate"] #read #rCoordBtn{background:rgba(56,189,248,.16);border-color:rgba(56,189,248,.38);color:#7dd3fc}
+
+  /* ---- Light color style (crisp daylight map-studio UI) ---- */
+  html[data-theme="light"]{
+    color-scheme:light;
+    --bg:#eef2f5; --panel:rgba(255,255,255,.94); --line:#cfd9e0; --ink:#15222b; --mute:#526470; --acc:#0d9488; --site:#0284c7;
+  }
+  html[data-theme="light"] button,html[data-theme="light"] select,html[data-theme="light"] input[type=search]{background:#f1f5f8;color:#15222b;border-color:#cbd6de}
+  html[data-theme="light"] button:hover,html[data-theme="light"] select:hover{border-color:#94a8b6}
+  html[data-theme="light"] button.on,html[data-theme="light"] button.primary{background:var(--acc);color:#fff;border-color:var(--acc)}
+  html[data-theme="light"] #top{background:rgba(255,255,255,.92);border-color:rgba(21,34,43,.12);box-shadow:0 8px 26px -14px rgba(15,23,42,.25)}
+  html[data-theme="light"] #top .brand{color:#15222b}
+  html[data-theme="light"] .gb{--gl:#e6edf2;color:#15222b;background:linear-gradient(180deg,#f7fafc,#e4ecf1);box-shadow:0 1px 2px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.9)}
+  html[data-theme="light"] .gb::before{box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(21,34,43,.12)}
+  html[data-theme="light"] .gb.dark,html[data-theme="light"] .gb.open,html[data-theme="light"] .gb.on{--gl:#0d9488;background:linear-gradient(180deg,#14b8a6,#0d9488);color:#fff}
+  html[data-theme="light"] .seg{background:rgba(21,34,43,.07);border-color:rgba(21,34,43,.12)}
+  html[data-theme="light"] .seg button{color:#334754}
+  html[data-theme="light"] .seg button.on{background:#fff;color:#0f172a;box-shadow:0 1px 4px rgba(15,23,42,.15)}
+  html[data-theme="light"] .pnl{background:rgba(255,255,255,.96);border-color:rgba(21,34,43,.14);color:#15222b;box-shadow:0 18px 40px -16px rgba(15,23,42,.28)}
+  html[data-theme="light"] .pnl hr{border-top-color:rgba(21,34,43,.1)}
+  html[data-theme="light"] .pnl button:not(.gb):not(.primary){background:linear-gradient(180deg,#f8fafc,#e9eff4);border-color:#cbd6de;color:#15222b}
+  html[data-theme="light"] .pnl button.on:not(.gb),html[data-theme="light"] .pnl button[aria-pressed=true]:not(.gb){background:var(--acc);color:#fff;border-color:var(--acc);box-shadow:none}
+  html[data-theme="light"] .pnl select{background:#f5f8fa;border-color:#cbd6de;color:#15222b}
+  html[data-theme="light"] .tseg{border-color:#cbd6de;background:#e8eff4}
+  html[data-theme="light"] .pnl .tseg button{color:#334754!important}
+  html[data-theme="light"] .pnl .tseg button.on{background:var(--acc)!important;color:#fff!important}
+  html[data-theme="light"] #top2d .mswitch,html[data-theme="light"] #mapHead .mswitch{background:rgba(255,255,255,.92);border-color:rgba(21,34,43,.16)}
+  html[data-theme="light"] .mswitch button{color:#334754}
+  html[data-theme="light"] .mswitch button.on,html[data-theme="light"] #mapHead .mswitch button.on{background:var(--acc);color:#fff}
+  html[data-theme="light"] #mapNav,html[data-theme="light"] #mapHead .box,html[data-theme="light"] #mapHead #goRes,html[data-theme="light"] #lidTools,html[data-theme="light"] #lidChgPop,html[data-theme="light"] #lidSunPop,html[data-theme="light"] #shapes.shFloat,html[data-theme="light"] #read,html[data-theme="light"] #legend,html[data-theme="light"] #lidScale,html[data-theme="light"] #lidBgW,html[data-theme="light"] #profBox{background:rgba(255,255,255,.94);border-color:rgba(21,34,43,.14);color:#15222b;box-shadow:0 12px 30px -14px rgba(15,23,42,.24)}
+  html[data-theme="light"] #mapNav .nbtn,html[data-theme="light"] #shapes button,html[data-theme="light"] #lidTools .lbtn,html[data-theme="light"] #lidTools .lseg button,html[data-theme="light"] #lidChgPop select,html[data-theme="light"] #lidSunPop .sdirs button{background:#f1f5f8;border-color:#cbd6de;color:#15222b}
+  html[data-theme="light"] #mapNav .nbtn:hover:not(:disabled),html[data-theme="light"] #shapes button:hover:not(:disabled),html[data-theme="light"] #lidTools .lbtn:hover,html[data-theme="light"] #lidTools .lseg button:hover:not(:disabled){background:#e2ebf0}
+  html[data-theme="light"] #mapNav .nbtn.on,html[data-theme="light"] #mapNav .nbtn.pri3d.on,html[data-theme="light"] #shapes button.on,html[data-theme="light"] #lidTools .lseg button.on,html[data-theme="light"] #lidTools .lseg button[data-c="chg"].on,html[data-theme="light"] #lidTools .lbtn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+  html[data-theme="light"] #lidTools .lseg button[data-c="chg"].ready{color:#0f766e}
+  html[data-theme="light"] #lidChgPop .shd,html[data-theme="light"] #lidSunPop .shd{color:#15222b;border-bottom-color:rgba(21,34,43,.1)}
+  html[data-theme="light"] #lidChgPop .srow,html[data-theme="light"] #lidSunPop .srow,html[data-theme="light"] #shapes .shHint{color:#415461}
+  html[data-theme="light"] #read #rCoordBtn{background:rgba(13,148,136,.12);border-color:rgba(13,148,136,.35);color:#0f766e}
+  html[data-theme="light"] #layers{background:rgba(255,255,255,.95);border-color:rgba(21,34,43,.14);color:#15222b;box-shadow:0 20px 44px -20px rgba(15,23,42,.28)}
+  html[data-theme="light"] #layers #lyQ,html[data-theme="light"] #atQ,html[data-theme="light"] #lyNew{background:#f1f5f8;border-color:#cbd6de;color:#15222b;box-shadow:inset 0 1px 2px rgba(15,23,42,.06)}
+  html[data-theme="light"] #layers #lyQ::placeholder,html[data-theme="light"] #atQ::placeholder{color:#6b7d8a}
+  html[data-theme="light"] .lyGrp h3,html[data-theme="light"] .lyGrp button,html[data-theme="light"] .lyRow .sb,html[data-theme="light"] .lyRow .lyFold,html[data-theme="light"] .lyNone,html[data-theme="light"] .lyNote,html[data-theme="light"] .lyHd span,html[data-theme="light"] .lyDl dt{color:#526470}
+  html[data-theme="light"] .lyRow:hover{background:rgba(21,34,43,.06)}
+  html[data-theme="light"] .lyRow.sel{background:rgba(13,148,136,.14);box-shadow:inset 0 0 0 1px rgba(13,148,136,.35)}
+  html[data-theme="light"] .lyRow .lyEye{color:#15222b}
+  html[data-theme="light"] .lyRow.off .nm,html[data-theme="light"] .lyRow.off .lyEye{color:#7c8f9c}
+  html[data-theme="light"] .lyGrp button:hover,html[data-theme="light"] .lyRow .lyEye:hover,html[data-theme="light"] .lyRow .lyFold:hover{background:rgba(21,34,43,.1);color:#0f172a}
+  html[data-theme="light"] #lySel{background:#f4f7fa;border-top-color:rgba(21,34,43,.1)}
+  html[data-theme="light"] .lyHd b{color:#0f172a}
+  html[data-theme="light"] .lyF span{color:#334754}
+  html[data-theme="light"] #lySel select,html[data-theme="light"] .atTop select{background:#fff;border-color:#cbd6de;color:#15222b}
+  html[data-theme="light"] #lySel button,html[data-theme="light"] .atTop button{background:linear-gradient(180deg,#fff,#eef3f7);border-color:#cbd6de;color:#15222b;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+  html[data-theme="light"] #lySel button:hover,html[data-theme="light"] .atTop button:hover{background:linear-gradient(180deg,#fff,#e1eaf0)}
+  html[data-theme="light"] #lySel .lyCols button.on{border-color:#0f172a}
+  html[data-theme="light"] #lyMenu,html[data-theme="light"] .lyCtx{background:rgba(255,255,255,.98);border-color:rgba(21,34,43,.16);color:#15222b;box-shadow:0 18px 38px -14px rgba(15,23,42,.28)}
+  html[data-theme="light"] #lyMenu button,html[data-theme="light"] .lyCtx button{color:#15222b}
+  html[data-theme="light"] #lyMenu button:hover,html[data-theme="light"] .lyCtx button:hover,html[data-theme="light"] .lyCtx button.open{background:rgba(21,34,43,.08)}
+  html[data-theme="light"] #lyMenu hr,html[data-theme="light"] .lyCtx hr{border-top-color:rgba(21,34,43,.1)}
+  html[data-theme="light"] #lyMenu p,html[data-theme="light"] .lyCtx p,html[data-theme="light"] .lyCtx kbd{color:#526470}
+  html[data-theme="light"] .lyCtx .on,html[data-theme="light"] #lyMenu button[aria-pressed=true]{color:#0d9488}
+  html[data-theme="light"] .lyCtx .red{color:#dc2626}
+  html[data-theme="light"] #lyUndo{background:#eef3f7;border-color:#cbd6de}
+  html[data-theme="light"] #lyUndo span{color:#15222b}
+  html[data-theme="light"] #lyUndo button{background:var(--acc);color:#fff}
+  html[data-theme="light"] #attr{background:rgba(255,255,255,.97);border-color:rgba(21,34,43,.14);color:#15222b;box-shadow:0 20px 44px -18px rgba(15,23,42,.28)}
+  html[data-theme="light"] .atTop b{color:#0f172a}
+  html[data-theme="light"] .atTop .atN{color:#526470}
+  html[data-theme="light"] .atG{border-top-color:rgba(21,34,43,.12);scrollbar-color:rgba(21,34,43,.25) transparent}
+  html[data-theme="light"] .atH,html[data-theme="light"] .atC.num{background:#edf2f6;color:#334754}
+  html[data-theme="light"] .atH .atC i{border-right-color:rgba(21,34,43,.15)}
+  html[data-theme="light"] .atL{border-bottom-color:rgba(21,34,43,.08)}
+  html[data-theme="light"] .atL:hover{background:rgba(21,34,43,.04)}
+  html[data-theme="light"] .atL.sel{background:rgba(13,148,136,.14)}
+  html[data-theme="light"] .atL.sel .num{background:#ccfbf1;color:#0f766e}
+  html[data-theme="light"] .atE,html[data-theme="light"] #atNew{background:#fff;color:#0f172a;outline-color:var(--acc)}
+  html[data-theme="light"] #toast{background:#fff8eb;border-color:#e5c07b;color:#7c4a03;box-shadow:0 8px 24px -10px rgba(15,23,42,.25)}
+  html[data-theme="light"] .chgStrip{background:rgba(13,148,136,.07);border-color:rgba(13,148,136,.28)}
+  html[data-theme="light"] .chgHd{color:#0f766e}

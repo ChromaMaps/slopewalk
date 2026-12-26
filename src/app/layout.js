@@ -496,6 +496,25 @@ const LAYOUT = (() => {
   { const r = h('div', { class: 'prow' }), b = h('button', { type: 'button', class: 'gb' }, ICO.crew + '<span class="t">Crew &amp; vehicles</span>'), b2 = h('button', { type: 'button', class: 'gb' }, ICO.ctrl + '<span class="t">Controls</span>'); r.appendChild(b); r.appendChild(b2); pG.appendChild(r);
     b2.onclick = e => { e.currentTarget.blur(); show('set'); CTRLUI.open(); };
     b.onclick = e => { e.currentTarget.blur(); show('set'); show('crew'); }; }
+  { const tr = h('div', { class: 'prow', id: 'themeRow' }, '<span class="k">Style</span><div class="tseg" role="group" aria-label="Color style"><button type="button" data-th="dark">Dark</button><button type="button" data-th="light">Light</button><button type="button" data-th="slate">Slate</button></div>');
+    const metaTc = document.querySelector('meta[name="theme-color"]');
+    const tcMap = { dark: '#0f1418', light: '#f4f7f9', slate: '#111827' };
+    const applyTheme = th => {
+      const v = th === 'light' || th === 'slate' ? th : 'dark';
+      if (v === 'dark') delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = v;
+      try { localStorage.setItem('sw.theme', v); } catch (e) {}
+      if (metaTc) metaTc.content = tcMap[v];
+      for (const b of tr.querySelectorAll('button[data-th]')) {
+        const on = b.dataset.th === v;
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+    };
+    let savedTh = 'dark'; try { savedTh = localStorage.getItem('sw.theme') || 'dark'; } catch (e) {}
+    applyTheme(savedTh);
+    tr.onclick = e => { const b = e.target.closest('button[data-th]'); if (!b) return; b.blur(); applyTheme(b.dataset.th); };
+    pG.appendChild(tr); }
   for (const g of [...$('more').children]) if (!['fxRow', 'sunSlot'].includes(g.id)) pG.appendChild(g);
   // things that float under the bar: patrol autopilot (heli)
   const fp = h('div', { id: 'fpanel' }); if (PHONE) pG.insertBefore($('patrolGrp'), pG.children[1]); else fp.appendChild($('patrolGrp')); document.body.appendChild(fp);
