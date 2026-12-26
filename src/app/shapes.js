@@ -75,7 +75,7 @@ const SHAPES = (() => {
   function clear() { if (selected) pickSites([selected]); choose([]); }
 
   // ---- the bar ----
-  const others = () => AB_INFRA.identifyArmed || MEAS2D.armed || PROF2D.armed || BOX2D.busy;
+  const others = () => AB_INFRA.identifyArmed || MEAS2D.armed || PROF2D.armed || BOX2D.busy || MAP_TOOL.isOpen3D;
   function quiet() {                                           // one tool at a time
     MAP_TOOL.set('pan', true);
     if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false);
@@ -456,7 +456,7 @@ const SHAPES = (() => {
     const k = SETS.find(x => x.id === id); goal = id;
     if (t === 'crop') startCrop({ name: `“${short(k.name)}”`, sites: () => SITES.filter(s => s.set === id && !siteHidden(s)) }); else arm(t);
   }
-  return { get on() { return on; }, get tool() { return tool; }, start, close: () => toggle(false), mapClick, siteClick, doubleClick: () => { if (!on || !tool && others()) return false; if (tool) finish(); return true; }, menu: () => { if (!tool) return false; finish(); return true; } };
+  return { get on() { return on; }, get tool() { return tool; }, start, disarm: () => arm(''), close: () => toggle(false), mapClick, siteClick, doubleClick: () => { if (!on || !tool && others()) return false; if (tool) finish(); return true; }, menu: () => { if (!tool) return false; finish(); return true; } };
 })();
 
 export { SHAPES };

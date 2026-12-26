@@ -178,6 +178,7 @@ const MAP_TOOL = (() => {
       if (typeof PROF2D !== 'undefined' && PROF2D.armed) PROF2D.cancel();
       if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) MEAS2D.cancel();
       if (typeof CHG !== 'undefined' && CHG.armed) CHG.arm(false);
+      if (typeof SHAPES !== 'undefined' && SHAPES.tool) SHAPES.disarm();
     }
     cur = m;
     sync();
