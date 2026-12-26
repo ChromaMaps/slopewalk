@@ -344,11 +344,14 @@ export function createLidar2D(ctx) {
       const rt = $('readTitle'), rs = $('rSlope'), rr = $('rRest'), rm = $('rMore');
       if (!rt || !rs || !rr || !rm) return;
       const llTxt = `${e.latlng.lat.toFixed(5)}°, ${e.latlng.lng.toFixed(5)}°`;
+      const utmTxt = `E ${E.toFixed(1)} · N ${N.toFixed(1)}`;
+      const isLL = window.__swCoordFmt === 'll';
+      const mainCoord = isLL ? llTxt : utmTxt, altCoord = isLL ? utmTxt : llTxt;
       if (!s) {
         rt.textContent = on ? '2D LiDAR' : 'Satellite';
         rs.textContent = '–';
-        rr.innerHTML = `E ${E.toFixed(1)} · N ${N.toFixed(1)}<br>${llTxt}`;
-        rm.innerHTML = '';
+        rr.innerHTML = mainCoord;
+        rm.innerHTML = altCoord;
         return;
       }
       const exactZ = s.hiRes || (s.cell && s.cell <= 2.2);
@@ -372,10 +375,10 @@ export function createLidar2D(ctx) {
             ? ` · Δ <b style="color:${dc < 0 ? '#8fb4ff' : '#ff8a7a'}">${dc >= 0 ? '+' : '−'}${Math.abs(dc).toFixed(2)} m</b>`
             : ` · <span style="opacity:.65">Δ 0.00 m</span>`)
         : '';
-      rr.innerHTML = `Elev ${exactZ ? '' : '~'}${s.z.toFixed(exactZ ? 2 : 1)} m${chgTxt}<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}`;
+      rr.innerHTML = `Elev ${exactZ ? '' : '~'}${s.z.toFixed(exactZ ? 2 : 1)} m${chgTxt}<br>${mainCoord}`;
       const asp = isFinite(s.aspect) ? `Faces ${DIRS[Math.round(s.aspect / 45) % 8]} (${s.aspect.toFixed(0)}°)` : '';
       const demSrc = s.hiRes ? 'High-res DEM' : s.cell ? `2D LiDAR (${s.cell.toFixed(1)} m)` : 'Overview DEM';
-      rm.innerHTML = [llTxt, asp, dcSrc || demSrc].filter(Boolean).join('<br>');
+      rm.innerHTML = [altCoord, asp, dcSrc || demSrc].filter(Boolean).join('<br>');
     });
     function mount() {
       if (pane) return;

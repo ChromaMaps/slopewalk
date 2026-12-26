@@ -1509,12 +1509,12 @@ await check('The 2D LiDAR map draws contours and elevation colour, defaults to P
   await page.mouse.click(spx[0] + 110, spx[1] + 80, { button: 'right' });
   await page.locator('.lyCtx button', { hasText: 'Open here in 3D' }).waitFor();
   await page.keyboard.press('Escape');
-  // 4) Always-on 2D site labels via Labels popover & Layers selector
+  // 4) 1-click Labels toggles place names; always-on 2D site labels work via Layers selector
+  const lblBefore = await page.evaluate(() => !!window.__slopeWalk.PUB_LIDAR.labels);
   await page.click('#lidLbl');
-  await page.locator('#lidLblPop').waitFor();
-  await page.check('#lblSites');
+  assert.equal(await page.evaluate(() => !!window.__slopeWalk.PUB_LIDAR.labels), !lblBefore);
+  await page.evaluate(() => window.__slopeWalk.setSiteLabelsOn(true));
   assert.equal(await page.evaluate(() => window.__slopeWalk.siteLabelsActive()), true);
-  await page.keyboard.press('Escape');
   // 5) CSV export omits empty Folder column when no site has a folder
   const csvHeader = await page.evaluate(() => window.__slopeWalk.SITES_UI.exporter.job('csv').rows[0]);
   assert.ok(!csvHeader.includes('Folder'), 'Empty Folder column should be omitted from CSV export: ' + csvHeader.join(','));

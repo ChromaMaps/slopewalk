@@ -67,7 +67,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/sites-3d": "./src/app/sites-3d.js?v=3aaa1dcf",
   "sw/map": "./src/app/map.js?v=b8a47429",
   "sw/imagery": "./src/app/imagery.js?v=fc8a8cde",
-  "sw/view": "./src/app/view.js?v=0b4ad602",
+  "sw/view": "./src/app/view.js?v=1833dbca",
   "sw/truck": "./src/app/truck.js?v=36e68f38",
   "sw/heli": "./src/app/heli.js?v=06d9bfe6",
   "sw/autoload": "./src/app/autoload.js?v=a90cd15d",
@@ -79,7 +79,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/water": "./src/app/water.js?v=ffe3c396",
   "sw/weather": "./src/app/weather.js?v=d44636ab",
   "sw/loop": "./src/app/loop.js?v=4ba66a5e",
-  "sw/layout": "./src/app/layout.js?v=9ff37eff",
+  "sw/layout": "./src/app/layout.js?v=bd08c379",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9d915c6c",
   "sw/pins": "./src/app/pins.js?v=9cae4fb7",
   "sw/photos": "./src/app/photos.js?v=79068434",
@@ -88,10 +88,10 @@ body.bigmap #tIdentify3 { display:none }
   "sw/map2d": "./src/app/map2d.js?v=7990538d",
   "sw/sim": "./src/app/sim.js?v=80955815",
   "sw/controls-ui": "./src/app/controls-ui.js?v=69f7f979",
-  "sw/layers": "./src/app/layers.js?v=d2a0652f",
+  "sw/layers": "./src/app/layers.js?v=8fa8ddbc",
   "sw/attr": "./src/app/attr.js?v=96877ab0",
   "sw/sync": "./src/app/sync.js?v=548bdb65",
-  "sw/shapes": "./src/app/shapes.js?v=8fe88597",
+  "sw/shapes": "./src/app/shapes.js?v=fbe39619",
   "sw/package": "./src/app/package.js?v=ee1c7e3a",
   "sw/mapmaker": "./src/app/mapmaker.js?v=ef7c8a48",
   "sw/start": "./src/app/start.js?v=6bb8906c"
@@ -332,7 +332,7 @@ addEventListener('load', () => setTimeout(() => {
   <div id="phoneRow" class="group hidden"><button id="infoBtn">Info panel</button><button id="fsBtn">Full screen</button></div>
   <div class="group" id="streamGrp" title="Explore mode: smoothly stream terrain chunks in a background worker as you drive or fly instead of pausing to reload. Automatically pauses for Change Detection and Wetness.">
     <label>Streaming terrain</label>
-    <select id="streamMode" autocomplete="off"><option value="0" selected>Off (fixed area)</option><option value="1">On (explore)</option></select>
+    <select id="streamMode" autocomplete="off"><option value="0" selected>Off</option><option value="1">On</option></select>
   </div>
   <div id="streamNote" class="stat hidden" style="margin:-2px 0 4px 2px;font-size:11px;color:#ffd27a"></div>
   <div class="group" id="htGrp" title="On-device webcam head tracking (Walk, Fly, Truck/Argo Cab, Heli Cockpit). Zero installs; video never leaves your PC. Press H to recenter.">
@@ -455,7 +455,7 @@ addEventListener('load', () => setTimeout(() => {
 <div id="legend"></div>
 <div id="info" class="hidden"><table id="infoT"></table></div>
 <div id="read" class="hidden">
-  <div class="rhd"><span class="k" id="readTitle">Cursor</span><button type="button" id="rMoreB" title="More readings and tile info">More ▾</button></div>
+  <div class="rhd"><span class="k" id="readTitle">Cursor</span><span class="rAct"><button type="button" id="rCoordBtn" title="Switch between UTM and Lat/Lon coordinates">UTM</button><button type="button" id="rMoreB" title="More readings and tile info">More ▾</button></span></div>
   <div class="big" id="rSlope">–</div>
   <div id="rRest" class="k">Move over terrain</div>
   <div id="rMore" class="k"></div>

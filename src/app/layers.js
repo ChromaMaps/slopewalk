@@ -120,7 +120,7 @@ const LAYERS = (() => {
     out.push(['My data', mine, 'Drop files or folders anywhere on the page.']);
     const lid = R.filter(r => r.id.startsWith('ep_') || r.id === 'pri' || r.id === 'cmp').map(r => ({ id: r.id, name: r.name, sub: r.badge === 'Primary' ? 'main' : r.badge ? r.badge.toLowerCase() : r.id === 'cmp' ? 'compare' : '', sym: 'grid', col: r.col, src: r, off: r.muted, drag: r.id.startsWith('ep_') && EPOCHS.list.length > 1 }));
     if (CHG.files?.length) lid.push({ id: 'change', name: 'Change', sub: pairOf(), sym: 'area', col: '#ff9f6b', eye: base.value === 'chg' });
-    if (INDEX) lid.push({ id: 'outside', name: 'Public HRDEM (outside)', sub: bg.value === 'none' ? '' : text(bg), sym: 'grid', col: '#9fb0ba', eye: bg.value !== 'none' });
+    if (INDEX) lid.push({ id: 'outside', name: 'Public HRDEM', sub: bg.value === 'none' ? '' : text(bg), sym: 'grid', col: '#9fb0ba', eye: bg.value !== 'none' });
     out.push(['LiDAR', lid]);
     out.push(['Ground', [{ id: 'ground', name: text(base), sub: 'colour', sym: 'ground', col: '#c3ccd1' }, { id: 'contours', name: 'Contours', sub: cont.value === '0' ? '' : text(cont), sym: 'line', col: '#c3ccd1', eye: cont.value !== '0' }]]);
     out.push(['Public maps', [{ id: 'pipes', name: 'Pipelines', sub: ab.pipes && ab.pipeCount ? String(ab.pipeCount) : '', sym: 'line', col: '#e8c547', eye: ab.pipes }, { id: 'water', name: 'Watercourses', sub: ab.hydro && ab.hydroCount ? String(ab.hydroCount) : '', sym: 'line', col: '#5aa9ee', eye: ab.hydro }]]);
@@ -239,21 +239,21 @@ const LAYERS = (() => {
     if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
     if (isDir(sel)) acts.push(act('ungroup', 'Ungroup'));
     if (can.formats) acts.push(act('export', 'Export')); if (can.rm) acts.push(act('rm', 'Remove'));
-    const pick = (from, id, label) => `<label class="lyF"><span>${label}</span><select id="${id}">${[...from.options].map(o => `<option value="${o.value}"${o.value === from.value ? ' selected' : ''}>${esc(o.textContent)}</option>`).join('')}</select></label>`;
+    const in2dLidar = onMap && LMAP.on;
+    const pick = (from, id, label, filter) => `<label class="lyF"><span>${label}</span><select id="${id}">${[...from.options].filter(o => !filter || filter(o)).map(o => `<option value="${o.value}"${o.value === from.value ? ' selected' : ''}>${esc(o.textContent)}</option>`).join('')}</select></label>`;
+    const col2dOk = o => ['hill', 'slope', 'elev', 'chg'].includes(o.value);
     const groundNote = sel === 'ground' && onMap ? (
-      base.value === 'curv' || base.value === 'wet'
-        ? '<p class="lyNote">Curvature and Wetness compute on the loaded 3D area; the 2D LiDAR map shows Hillshade outside it.</p>'
-        : LMAP.on && PUB_LIDAR.on && !PUB_LIDAR.wmsActive
-          ? '<p class="lyNote">Public areas are shaded live from Mapterhorn elevation tiles. Default NW Hillshade uses NRCan 1–2 m HRDEM WMS.</p>'
-          : LMAP.on && INDEX
-            ? '<p class="lyNote">Local LiDAR renders at full detail on top; Public HRDEM fills areas outside your folder.</p>'
-            : ''
+      LMAP.on && PUB_LIDAR.on && !PUB_LIDAR.wmsActive
+        ? '<p class="lyNote">Public areas are shaded live from Mapterhorn elevation tiles. Default NW Hillshade uses NRCan 1–2 m HRDEM WMS.</p>'
+        : LMAP.on && INDEX
+          ? '<p class="lyNote">Local LiDAR renders at full detail on top; Public HRDEM fills areas without local LiDAR.</p>'
+          : ''
     ) : '';
     const contNote = sel === 'contours' && onMap && !LMAP.on && cont.value !== '0'
       ? '<p class="lyNote">Switch the map to <b>LiDAR</b> (or open 3D) to view contour lines.</p>'
       : '';
     box.innerHTML = `<div class="lyHd"><b title="${esc(r.name)}">${esc(sel === 'ground' ? 'Ground colour' : r.name)}</b><span>${r.eye === undefined ? '' : r.eye ? 'Showing' : 'Hidden'}</span></div>` +
-      (sel === 'ground' ? pick(base, 'lyCol', 'Colour by') + groundNote : '') + (sel === 'outside' ? pick(bg, 'lyBg', 'Show') + '<p class="lyNote">Fills the space around your local LiDAR on the 2D map (NRCan 1–2 m HRDEM + Mapterhorn).</p>' : '') + (sel === 'contours' ? pick(cont, 'lyCont', 'Every') + contNote : '') +
+      (sel === 'ground' ? pick(base, 'lyCol', 'Colour by', in2dLidar ? col2dOk : null) + groundNote : '') + (sel === 'outside' ? '<p class="lyNote">Fills areas without local LiDAR on the 2D map (NRCan 1–2 m HRDEM + Mapterhorn).</p>' : '') + (sel === 'contours' ? pick(cont, 'lyCont', 'Every') + contNote : '') +
       (canFade ? `<label class="lyF"><span>See-through</span><input type="range" id="lyFade" min="0" max="90" step="5" value="${Math.round(fade * 100)}"><output>${Math.round(fade * 100)}%</output></label>` : '') +
       (set ? `<div class="lyF"><span>Colour</span><div class="lyCols" role="group" aria-label="Colour">${SET_COLORS.map((c, i) => `<button type="button" data-c="${c}" class="${c === set.color ? 'on' : ''}" style="--c:${c || 'conic-gradient(#3aa0e0 33%,#e8603c 0 66%,#4fd1c5 0)'}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"></button>`).join('')}</div></div>` : '') +
       (set && by.length ? `<label class="lyF"><span>Group by</span><select id="lyBy"><option value="">Not grouped</option>${by.map(o => `<option value="${esc(o)}"${o === set.by ? ' selected' : ''}>${esc(ATTR.title(o))}</option>`).join('')}</select></label>` : '') +
@@ -582,9 +582,14 @@ else if (id.startsWith('ep_')) {
     if (isDir(id)) m.push({ t: 'Ungroup', go: () => { for (const k of setsIn(id)) k.dir = ''; sel = 'ground'; tidy(); } });
     if (can.up) m.push({ t: 'Move up', go: () => moveSet(id.slice(2), SETS.indexOf(setOfRow(id)) - 1) });
     if (can.down) m.push({ t: 'Move down', go: () => moveSet(id.slice(2), SETS.indexOf(setOfRow(id)) + 1) });
-    if (id === 'ground') m.push({ t: 'Colour by', sub: () => radio(base, v => change(base, v)) });
+    if (id === 'ground') m.push({ t: 'Colour by', sub: () => {
+      const in2d = document.body.classList.contains('bigmap') && LMAP.on;
+      const items = radio(base, v => change(base, v));
+      if (!in2d) return items;
+      const ok = new Set(['Hillshade', 'Slope angle', 'Elevation', 'Change (2 LiDAR sets)']);
+      return items.filter(it => ok.has(it.t));
+    } });
     if (id === 'contours') m.push({ t: 'Every', sub: () => radio(cont, v => change(cont, v)) });
-    if (id === 'outside') m.push({ t: 'Show', sub: () => radio(bg, v => change(bg, v)) });
     if (can.color && !PHONE) m.push({ hr: 1 }, { t: 'Draw in this layer', sub: () => [['point', 'Point'], ['line', 'Line'], ['area', 'Polygon']].map(([k, t]) => ({ t, go: () => SHAPES.start(k, id.slice(2)) })) }, { t: 'Crop to a polygon', go: () => SHAPES.start('crop', id.slice(2)) });
     if (id.startsWith('ep_')) m.push({ hr: 1 }, ...(!PHONE ? [{ t: 'Crop to a polygon', go: () => SHAPES.start('crop', id) }] : []), { t: 'Save as package', go: () => PACK.ask(+id.slice(3)) });
     if (can.formats) m.push({ hr: 1 }, { t: 'Export', sub: () => formats(id) });

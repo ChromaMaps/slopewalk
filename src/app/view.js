@@ -7,7 +7,7 @@ import {
 import { heightAt, gradAt, cellVal } from 'sw/load-terrain';
 import { SUN, TOD_ON, contourGroup, buildContours, CHANNEL_M2, twiAt, renderLegend, buildMeshAsync } from 'sw/terrain-mesh';
 import { CHG, applyColour, renderInfo } from 'sw/change';
-import { toggleBig } from 'sw/map';
+import { ll, toggleBig } from 'sw/map';
 import { driveKind, truck, poseTruck, cycleDriveCam, set_dDrag, enterDrive, leaveDrive, nearTruck, resetTruck, driveReadout } from 'sw/truck';
 import { heli, poseHeli, enterHeli, leaveHeli, nearHeli, resetHeli, heliReadout, apUI } from 'sw/heli';
 import { STREAM } from 'sw/autoload';
@@ -321,8 +321,11 @@ function updateReadout(now) {
       if (isFinite(tw)) wet = `<br>${d > 0 ? `Pond ${d.toFixed(2)} m deep · ` : ''}Drains ${a < 10000 ? Math.round(a).toLocaleString() + ' m²' : (a / 10000).toFixed(a < 1e5 ? 2 : 1) + ' ha'} · TWI ${tw.toFixed(1)}${a >= CHANNEL_M2 && !(d > 0) ? ' · channel' : ''}`;
     }
   }
-  $('rRest').innerHTML = `Elev ${z.toFixed(2)} m${(dc => isFinite(dc) ? ` · change <b style="color:${dc < 0 ? '#8fb4ff' : '#ff8a7a'}">${dc >= 0 ? '+' : '−'}${Math.abs(dc).toFixed(2)} m</b>` : '')(CHG.at(E, N))}<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}`;
-  $('rMore').innerHTML = [dist && dist.slice(3), asp && asp.slice(3), isFinite(cv) ? `Curvature ${cv.toFixed(2)}` : '', wet && wet.slice(4)].filter(Boolean).join('<br>');;
+  const utmTxt = `E ${E.toFixed(1)} · N ${N.toFixed(1)}`;
+  const [lat3, lon3] = ll(E, N), llTxt = `${lat3.toFixed(5)}°, ${lon3.toFixed(5)}°`;
+  const isLL = window.__swCoordFmt === 'll';
+  $('rRest').innerHTML = `Elev ${z.toFixed(2)} m${(dc => isFinite(dc) ? ` · change <b style="color:${dc < 0 ? '#8fb4ff' : '#ff8a7a'}">${dc >= 0 ? '+' : '−'}${Math.abs(dc).toFixed(2)} m</b>` : '')(CHG.at(E, N))}<br>${isLL ? llTxt : utmTxt}`;
+  $('rMore').innerHTML = [isLL ? utmTxt : llTxt, dist && dist.slice(3), asp && asp.slice(3), isFinite(cv) ? `Curvature ${cv.toFixed(2)}` : '', wet && wet.slice(4)].filter(Boolean).join('<br>');
 }
 
 // ---------- loop ----------

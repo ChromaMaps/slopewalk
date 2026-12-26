@@ -262,7 +262,7 @@ export function createLidar2DTools(ctx, LMAP) {
       box = document.createElement('div');
       box.id = 'profBox';
       if (savedPos) { box.style.left = savedPos.left; box.style.top = savedPos.top; box.style.right = 'auto'; box.style.bottom = 'auto'; }
-      box.innerHTML = `<div class="phd" title="Drag to move"><span style="color:#6f808a;letter-spacing:-1px">⋮⋮</span><b>Profile · ${len < 1000 ? len.toFixed(0) + ' m' : (len / 1000).toFixed(2) + ' km'}</b><span class="pmeta">${meta}</span><div class="pbtns"><button type="button" id="profSlpClr" class="hidden" title="Clear slope line">Clear slope</button><button type="button" id="profCp" title="Copy profile summary">Copy</button><button type="button" id="profNew">New line</button><button type="button" id="profX">✕</button></div></div>
+      box.innerHTML = `<div class="phd" title="Drag to move"><span style="color:#6f808a;letter-spacing:-1px">⋮⋮</span><b>Profile · ${len < 1000 ? len.toFixed(0) + ' m' : (len / 1000).toFixed(2) + ' km'}</b><span class="pmeta">${meta}</span><div class="pbtns"><button type="button" id="profSlpClr" class="hidden" title="Clear slope line">Clear slope</button><button type="button" id="profX">✕</button></div></div>
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
           ${yTicks}${xTicks}
           ${fillArea ? `<path d="${fillArea}" fill="rgba(79,209,197,.16)"/>` : ''}
@@ -345,16 +345,7 @@ export function createLidar2DTools(ctx, LMAP) {
       }
 
       clrBtn.onclick = e => { e.currentTarget.blur(); slopeSeg = null; renderSlopeOverlay(null); rd.textContent = 'Drag on chart to measure a slope angle · drag A/B on map to adjust · hover to inspect.'; };
-      box.querySelector('#profCp').onclick = e => {
-        e.currentTarget.blur();
-        const slpStr = slopeSeg ? ` | Measured slope ${slopeSeg.deg.toFixed(1)}° (${slopeSeg.pct >= 0 ? '+' : ''}${slopeSeg.pct.toFixed(1)}%, Run ${slopeSeg.run.toFixed(1)} m, Rise ${slopeSeg.rise >= 0 ? '+' : ''}${slopeSeg.rise.toFixed(2)} m)` : '';
-        const txt = `Profile ${len < 1000 ? len.toFixed(1) + ' m' : (len / 1000).toFixed(3) + ' km'} | Relief ${(zmax - zmin).toFixed(1)} m (${zmin.toFixed(1)}–${zmax.toFixed(1)} m)` +
-          (isFinite(avgGrade) ? ` | Grade ${avgGrade >= 0 ? '+' : ''}${avgGrade.toFixed(1)}%` : '') +
-          (hasCH ? ` | Change +${maxGain.toFixed(2)} m / ${maxLoss.toFixed(2)} m` : '') + slpStr;
-        if (navigator.clipboard) navigator.clipboard.writeText(txt).then(() => toast('Profile summary copied', 1400)).catch(() => {});
-      };
       box.querySelector('#profX').onclick = e => { e.currentTarget.blur(); cancel(); };
-      box.querySelector('#profNew').onclick = e => { e.currentTarget.blur(); toggle(true); };
 
       let slpDragStart = null;
       svg.addEventListener('pointerdown', e => {
