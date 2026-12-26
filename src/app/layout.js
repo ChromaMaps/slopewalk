@@ -719,24 +719,96 @@ const LAYOUT = (() => {
       else if (typeof LMAP !== 'undefined' && LMAP.on && $('colour').value === 'chg') LMAP.refresh();
     }, 45);
   });
+  // Compact 2D Change Detection popover (Newer / Older, Swap, Blend, Min change, Scale)
+  const lidChgPop = h('div', { id: 'lidChgPop', class: 'hidden' },
+    '<div class="shd"><span>Change Detection</span><button type="button" id="lcSwap" class="lbtn" style="padding:2px 9px;font-size:11px">⇄ Swap</button></div>' +
+    '<div class="srow" id="lcPairN"><span>Newer</span><select id="lcNewer"></select></div>' +
+    '<div class="srow" id="lcPairO"><span>Older</span><select id="lcOlder"></select></div>' +
+    '<div class="srow"><span>Blend</span><input type="range" id="lcOp" min="0" max="1" step="0.05" value="0.9"><span class="sv" id="lcOpV">90%</span></div>' +
+    '<div class="srow"><span>Min Δ</span><select id="lcThr"><option value="0.05">±0.05 m</option><option value="0.15">±0.15 m</option><option value="0.3">±0.30 m</option><option value="0.5">±0.50 m</option></select></div>' +
+    '<div class="srow"><span>Scale</span><select id="lcLim"><option value="1">±1 m</option><option value="2">±2 m</option><option value="5">±5 m</option><option value="10">±10 m</option></select></div>');
+  document.body.appendChild(lidChgPop);
+  function syncLidChg() {
+    const has2 = EPOCHS.list.length >= 2;
+    lidChgPop.querySelector('#lcPairN').classList.toggle('hidden', !has2);
+    lidChgPop.querySelector('#lcPairO').classList.toggle('hidden', !has2);
+    if (has2) {
+      const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
+      const nId = CHG.sign > 0 ? pId : cId, bId = CHG.sign > 0 ? cId : pId;
+      const opts = s => EPOCHS.list.map(e => `<option value="${e.id}"${e.id === s ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
+      lidChgPop.querySelector('#lcNewer').innerHTML = opts(nId);
+      lidChgPop.querySelector('#lcOlder').innerHTML = opts(bId);
+    }
+    const op = lidChgPop.querySelector('#lcOp'); op.value = String(CHG.opacity ?? 0.9); syncRangeFill(op);
+    lidChgPop.querySelector('#lcOpV').textContent = Math.round((CHG.opacity ?? 0.9) * 100) + '%';
+    lidChgPop.querySelector('#lcThr').value = String(CHG.thr ?? 0.15);
+    lidChgPop.querySelector('#lcLim').value = String(CHG.lim ?? 2);
+  }
+  const applyChgSettings = () => {
+    if (mesh) applyColour('chg');
+    else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+    paintLayers(true); sw();
+  };
+  const applyChgPair = async () => {
+    const nId = +lidChgPop.querySelector('#lcNewer').value, bId = +lidChgPop.querySelector('#lcOlder').value;
+    if (nId === bId) { toast('Pick two different LiDAR sets', 1600); syncLidChg(); return; }
+    await EPOCHS.setPair(nId, bId);
+    syncLidChg(); applyChgSettings();
+  };
+  lidChgPop.querySelector('#lcNewer').onchange = applyChgPair;
+  lidChgPop.querySelector('#lcOlder').onchange = applyChgPair;
+  lidChgPop.querySelector('#lcSwap').onclick = e => { e.currentTarget.blur(); CHG.sign = -CHG.sign; syncLidChg(); applyChgSettings(); };
+  lidChgPop.querySelector('#lcOp').oninput = e => {
+    CHG.opacity = +e.target.value; syncRangeFill(e.target);
+    lidChgPop.querySelector('#lcOpV').textContent = Math.round(CHG.opacity * 100) + '%';
+    clearTimeout(opT);
+    opT = setTimeout(() => applyChgSettings(), 45);
+  };
+  lidChgPop.querySelector('#lcThr').onchange = e => { CHG.thr = +e.target.value; applyChgSettings(); };
+  lidChgPop.querySelector('#lcLim').onchange = e => { CHG.lim = +e.target.value; applyChgSettings(); };
+  addEventListener('pointerdown', e => {
+    if (!lidChgPop.classList.contains('hidden') && !e.target.closest('#lidChgPop,#lidTools .lseg button[data-c="chg"]')) lidChgPop.classList.add('hidden');
+  });
+  function openLidChgPop(btnEl) {
+    syncLidChg();
+    lidChgPop.classList.remove('hidden');
+    const r = btnEl.getBoundingClientRect();
+    lidChgPop.style.left = Math.max(132, Math.min(innerWidth - 132, r.left + r.width / 2)) + 'px';
+    lidChgPop.style.top = (r.bottom + 8) + 'px';
+  }
+
   lidTools.addEventListener('click', async e => {
     const lb = e.target.closest('.lseg button');
     if (lb) {
       lb.blur();
       const k = lb.dataset.c;
-      if (k === 'chg' && !CHG.files.length && !PHONE) { LAYERS.compare(); return; }   // asks for the second set in the Layers panel
+      if (k === 'chg') {
+        const hasPair = EPOCHS.list.length >= 2 || !!CHG.files?.length;
+        if (!hasPair) return;
+        const alreadyOn = $('colour').value === 'chg';
+        if (alreadyOn) {
+          if (lidChgPop.classList.contains('hidden')) openLidChgPop(lb); else lidChgPop.classList.add('hidden');
+          return;
+        }
+        if (!CHG.files?.length && EPOCHS.list.length >= 2) {
+          const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(x => x.id !== pId)?.id;
+          if (pId && cId) await EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId);
+        }
+        $('colour').value = 'chg';
+        if (T) { await applyColour('chg'); if (LMAP.on) { LMAP.refresh(); drawMini(); } }
+        else { renderLegend('chg'); if (LMAP.on) LMAP.refresh(); }
+        openLidChgPop(lb);
+        PIN.refresh(); sw();
+        return;
+      }
+      lidChgPop.classList.add('hidden');
       $('colour').value = k;
-      if (k === 'chg' && !CHG.files.length) {
-        renderLegend('chg');
-        toast('Choose a comparison LiDAR folder for Change Detection', 3000);
-        CHG.pick('dir');
-      } else if (T) {
+      if (T) {
         await applyColour(k);
         if (LMAP.on) { LMAP.refresh(); drawMini(); }
       } else {
         renderLegend(k);
         if (LMAP.on) LMAP.refresh();
-        if (k === 'chg') toast('Streaming 2D Change tiles across view… (click or Box any site for 0.5 m detail)', 2800);
       }
       PIN.refresh(); sw();
       return;
@@ -762,8 +834,11 @@ const LAYOUT = (() => {
     if (!body.classList.contains('bigmap')) return;
     const k = LMAP.on ? 'lidar' : 'sat';
     for (const b of document.querySelectorAll('.mswitch button')) { b.classList.toggle('on', b.dataset.k === k); if (b.dataset.k !== 'sat') { const off = MP.active; b.classList.toggle('dim', off); b.title = off ? 'Off in a room' : (INDEX ? 'Local LiDAR hillshade' : 'Public LiDAR (HRDEM 1–2 m + Mapterhorn)'); } }
-    const col = $('colour').value, isChg = col === 'chg';
-    for (const b of lidTools.querySelectorAll('.lseg button')) b.classList.toggle('on', b.dataset.c === col || (b.dataset.c === 'hill' && !['slope', 'elev', 'chg'].includes(col)));
+    const col = $('colour').value, isChg = col === 'chg', hasChgPair = EPOCHS.list.length >= 2 || !!CHG.files?.length;
+    for (const b of lidTools.querySelectorAll('.lseg button')) {
+      b.classList.toggle('on', b.dataset.c === col || (b.dataset.c === 'hill' && !['slope', 'elev', 'chg'].includes(col)));
+      if (b.dataset.c === 'chg') { b.disabled = !hasChgPair; b.classList.toggle('ready', hasChgPair && !isChg); }
+    }
     lidTools.querySelector('#lidBlendW').classList.toggle('hidden', isChg);
     const blIn = lidTools.querySelector('#lidBlend'); if (document.activeElement !== blIn && typeof LMAP !== 'undefined') { blIn.value = String(LMAP.alpha ?? 1); syncRangeFill(blIn); }
     lidTools.querySelector('#lidOpW').classList.toggle('hidden', !isChg);
@@ -798,6 +873,8 @@ const LAYOUT = (() => {
       e.preventDefault(); MEAS2D.finish(); sw(); return;
     }
     if (e.key === 'Escape' && body.classList.contains('bigmap') && !e.target.closest('input,textarea,select')) {
+      if (!lidChgPop.classList.contains('hidden')) { lidChgPop.classList.add('hidden'); return; }
+      if (!lidSunPop.classList.contains('hidden')) { lidSunPop.classList.add('hidden'); const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.remove('on'); return; }
       if (typeof SITES_UI !== 'undefined' && (SITES_UI.busy || SITES_UI.editing)) { if (SITES_UI.busy) SITES_UI.cancelModes(); else SITES_UI.closeEditor(); return; }
       if (typeof ZBOX !== 'undefined' && ZBOX.armed) { ZBOX.cancel(); sw(); return; }
       try { if (AB_INFRA.identifyArmed) { AB_INFRA.setIdentify(false); sw(); return; } } catch (er) {}

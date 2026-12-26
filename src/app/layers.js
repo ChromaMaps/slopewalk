@@ -118,8 +118,8 @@ const LAYERS = (() => {
     if (PHOTOS.list.length) photoRows(mine);
     if (PINS.list.length) mine.push({ id: 'pins', name: 'Dropped pins', sub: String(PINS.list.length), sym: 'point', col: '#f2c300', eye: PINS.visible });
     out.push(['My data', mine, 'Drop files or folders anywhere on the page.']);
-    const lid = R.filter(r => r.id.startsWith('ep_') || r.id === 'pri' || r.id === 'cmp').map(r => ({ id: r.id, name: r.name, sub: r.badge === 'Primary' ? 'main' : r.badge ? r.badge.toLowerCase() : r.id === 'cmp' ? 'compare' : '', sym: 'grid', col: r.col, src: r, off: r.muted, drag: r.id.startsWith('ep_') && EPOCHS.list.length > 1 }));
-    if (CHG.files?.length) lid.push({ id: 'change', name: 'Change', sub: pairOf(), sym: 'area', col: '#ff9f6b', eye: base.value === 'chg' });
+    const lid = R.filter(r => r.id.startsWith('ep_') || r.id === 'pri' || r.id === 'cmp').map(r => ({ id: r.id, name: r.name, sub: r.badge === 'Primary' ? 'main' : '', sym: 'grid', col: r.col, src: r, off: r.muted, drag: r.id.startsWith('ep_') && EPOCHS.list.length > 1 }));
+    if (CHG.files?.length || EPOCHS.list.length >= 2) lid.push({ id: 'change', name: 'Change Detection', sub: pairOf(), sym: 'area', col: '#4fd1c5', eye: base.value === 'chg' });
     if (INDEX) lid.push({ id: 'outside', name: 'Public HRDEM', sub: bg.value === 'none' ? '' : text(bg), sym: 'grid', col: '#9fb0ba', eye: bg.value !== 'none' });
     out.push(['LiDAR', lid]);
     out.push(['Ground', [{ id: 'ground', name: text(base), sub: 'colour', sym: 'ground', col: '#c3ccd1' }, { id: 'contours', name: 'Contours', sub: cont.value === '0' ? '' : text(cont), sym: 'line', col: '#c3ccd1', eye: cont.value !== '0' }]]);
@@ -127,7 +127,11 @@ const LAYERS = (() => {
     return out;
   }
   function pairOf() {                                          // 2019 to 2023: the two LiDAR sets that are compared
-    const a = EPOCHS.byId(EPOCHS.primaryId), b = EPOCHS.byId(EPOCHS.compareId), [n, o] = CHG.sign > 0 ? [a, b] : [b, a]; return n?.year && o?.year && n.year !== o.year ? `${o.year} to ${n.year}` : '';
+    const a = EPOCHS.byId(EPOCHS.primaryId), b = EPOCHS.byId(EPOCHS.compareId) || EPOCHS.list.find(e => e.id !== EPOCHS.primaryId);
+    if (!a || !b) return '';
+    const [n, o] = CHG.sign > 0 ? [a, b] : [b, a];
+    if (n.year && o.year && n.year !== o.year) return `${o.year} → ${n.year}`;
+    return `${n.label} − ${o.label}`;
   }
   // Photos: year, then site, then the photos. The ones without a location come first, to be placed.
   const MOST = 200;
@@ -178,6 +182,11 @@ const LAYERS = (() => {
     else if (id === 'water') { AB_INFRA.setHydro(v); LAYOUT.layers.paint(); }
     else if (id === 'change') {
       if (v && !T && !document.body.classList.contains('lidarMap')) return toast('Load an area first', 1600);
+      if (v && !CHG.files?.length && EPOCHS.list.length >= 2) {
+        const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
+        if (pId && cId) EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId).then(() => change(base, 'chg'));
+        return;
+      }
       change(base, v ? 'chg' : lastCol);
     }
     else if (id === 'contours') { if (!v) lastCont = cont.value; change(cont, v ? lastCont : '0'); if (v && !T && !LMAP.on) toast('Contours show in 3D or 2D LiDAR view', 1800); }
@@ -266,8 +275,8 @@ const LAYERS = (() => {
       (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
       (acts.length ? `<div class="lyActs">${acts.join('')}</div>` : '');
-    if (isL || sel === 'change' || sel === 'pipes' || sel === 'water') LAYOUT.layers.paint();
-    if ((isL || sel === 'change') && LAYOUT.layers.change.textContent.trim()) box.appendChild(LAYOUT.layers.change);
+    if (sel === 'change' || sel === 'pipes' || sel === 'water') LAYOUT.layers.paint();
+    if (sel === 'change' && LAYOUT.layers.change.textContent.trim()) box.appendChild(LAYOUT.layers.change);
     if (sel === 'pipes' || sel === 'water') { LAYOUT.layers.infra.dataset.for = sel; box.appendChild(LAYOUT.layers.infra); }
     if (pho) { const im = box.querySelector('.lyPh img'); PHOTOS.thumb(pho).then(u => { im.src = u; }, () => im.remove()); }
     const f = $('lyFade'); if (f) f.style.setProperty('--fill', f.value / 90 * 100 + '%');

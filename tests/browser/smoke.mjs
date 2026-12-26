@@ -1380,7 +1380,19 @@ await check('Layers panel: right-click exports one folder, Delete and Undo, rena
   const roles = (a, b) => page.waitForFunction(([x, y]) => window.__slopeWalk.EPOCHS.primaryId === x && window.__slopeWalk.EPOCHS.compareId === y, [a, b], { timeout: 20000 });
   await roles(1, 2);
   await page.waitForFunction(() => !window.__slopeWalk.isBusy?.() && document.querySelector('#layers [data-k="n:change"]'));
+  assert.equal(await page.locator('#lySel #cmpToggle').count(), 0, 'Individual LiDAR row does not duplicate Change Detection');
+  assert.equal(await page.locator('#layers', { hasText: 'standby' }).count(), 0, 'No standby badge on secondary LiDAR');
+  await page.locator('#layers [data-k="n:change"]').click();
   await page.locator('#lySel #cmpToggle').waitFor();
+  // 2D LiDAR Change button turns Change ON and opens inline popover; Escape closes it
+  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
+  await page.locator('.mswitch button[data-k="lidar"]').click();
+  await page.waitForFunction(() => !document.querySelector('#lidTools .lseg button[data-c="chg"]').disabled);
+  await page.locator('#lidTools .lseg button[data-c="chg"]').click();
+  await page.locator('#lidChgPop').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => document.getElementById('colour').value), 'chg');
+  await page.keyboard.press('Escape');
+  await page.locator('#lidChgPop').waitFor({ state: 'hidden' });
   await page.locator('#layers [data-k="n:ep_1"]').click(); await page.keyboard.press('Delete'); await roles(2, null);
   await page.waitForFunction(() => window.__slopeWalk.EPOCHS.list[0].entries.length > 0);
   await page.click('#lyUndo button'); await roles(1, 2);
