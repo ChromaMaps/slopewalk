@@ -145,7 +145,10 @@ const INSTR = (() => {
     let any = false;
     for (const o of st) if (o.m && o.m.root.visible) {
       if (o.m.update(dt)) any = true;
-      const d = camera.position.distanceTo(o.m.root.position); o.lbl.visible = shown && d < (mode === 'orbit' ? 400 : 120);
+      if (shown) {
+        const d = camera.position.distanceTo(o.m.root.position);
+        o.lbl.visible = d < (mode === 'orbit' ? 400 : 120);
+      }
     }
     if (any) kick();
   }

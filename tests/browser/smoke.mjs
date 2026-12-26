@@ -277,6 +277,15 @@ await check('Room codes have 4 characters, and typed, linked and older 8-charact
   await page.evaluate(() => sessionStorage.clear());
   await page.addInitScript(stub);
   await join(codes[1].slice(6), () => page.goto(page.url().split('?')[0] + '?room=' + codes[1].slice(6)));
+  // Guests arriving via QR / ?room= link stay locked to multiplayer-only even after leaving or pressing M/Tab.
+  await page.keyboard.press('KeyM');
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), false);
+  assert.equal(await page.evaluate(() => document.body.classList.contains('mp-guest-only')), true);
+  await page.evaluate(() => document.getElementById('mpLeave').onclick());
+  assert.equal(await page.evaluate(() => document.body.classList.contains('mp-guest')), true);
+  assert.equal(await page.evaluate(() => document.body.classList.contains('mp-guest-only')), true);
+  assert.equal(await page.locator('#mpDlg').isVisible(), true);
 });
 
 await check('Streamed ground is level across the edges of the source tiles', { stream: true }, async ({ page }) => {

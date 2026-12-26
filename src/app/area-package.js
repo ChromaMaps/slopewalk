@@ -20,7 +20,7 @@ import { RADIO } from 'sw/start';
 //   height = zmin + q × scale (m); q = 65535 → nodata; row 0 = north (same layout as T.H)
 //   header: { v, name, epsg, box:[x0,y0,x1,y1], cell, nx, ny, zmin, scale, sites (KML text or ''), tiles, created }
 const AREA = (() => {
-  const MAGIC = 'SWA1', ND = 65535;
+  const MAGIC = 'SWA1', ND = 65535, enc = new TextEncoder();
   const pipe = async (u8, stream) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(stream)).arrayBuffer());
   const canGz = typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined';
   const xml = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
@@ -70,18 +70,18 @@ const AREA = (() => {
     let zmin = Infinity, zmax = -Infinity;
     for (let i = 0; i < H.length; i++) { const v = H[i]; if (v === v) { if (v < zmin) zmin = v; if (v > zmax) zmax = v; } }
     if (!Number.isFinite(zmin) || !Number.isFinite(zmax)) throw Error('No valid elevations to share.');
-    const scale = Math.max(0.01, (zmax - zmin) / 65534);                // 1 cm unless relief > 655 m
+    const scale = Math.max(0.01, (zmax - zmin) / 65534), invScale = 1 / scale; // 1 cm unless relief > 655 m
     const q = new Uint16Array(nx * ny);
-    for (let i = 0; i < H.length; i++) { const v = H[i]; q[i] = v === v ? Math.round((v - zmin) / scale) : ND; }
+    for (let i = 0; i < H.length; i++) { const v = H[i]; q[i] = v === v ? Math.round((v - zmin) * invScale) : ND; }
     const box = [t.x0, t.y1 - ny * cell, t.x0 + nx * cell, t.y1];
     const E = Math.round((box[0] + box[2]) / 2), N = Math.round((box[1] + box[3]) / 2);
     const name = `Area E${E} N${N} (${Math.round(box[2] - box[0])} m)`;
-    const head = new TextEncoder().encode(JSON.stringify({ v: 1, name, epsg: WORK_EPSG, box, cell, nx, ny, zmin, scale,
+    const head = enc.encode(JSON.stringify({ v: 1, name, epsg: WORK_EPSG, box, cell, nx, ny, zmin, scale,
       sites: res === 'phone' ? '' : sitesKml(t), tiles: t.tiles.length, created: new Date().toISOString() }));
     if (head.length > MAX_HEADER) throw Error('Too much site data in this area.');
     const off = 8 + head.length + ((8 + head.length) & 1);
     const raw = new Uint8Array(off + q.byteLength);
-    raw.set(new TextEncoder().encode(MAGIC), 0); new DataView(raw.buffer).setUint32(4, head.length, true);
+    raw.set(enc.encode(MAGIC), 0); new DataView(raw.buffer).setUint32(4, head.length, true);
     raw.set(head, 8); raw.set(new Uint8Array(q.buffer), off);
     const out = canGz ? await pipe(raw, new CompressionStream('gzip')) : raw;
     return { bytes: out, name, file: `slope-walk_E${E}_N${N}_${Math.round(box[2] - box[0])}m.swarea`, cell, nx, ny };

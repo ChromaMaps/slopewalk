@@ -216,13 +216,14 @@ addEventListener('keydown', e => {
   if (e.target && e.target.closest && e.target.closest('input,textarea,select,[contenteditable]')) return;
   if (!plc.isLocked) {
     if (e.code === 'KeyM') {
+      if (document.body.classList.contains('mp-guest')) return;
       if (typeof MAP2D !== 'undefined' && MAP2D.on) { MAP2D.exit(); return; }
       if (document.body.classList.contains('bigmap')) toggleBig(false);
       else if (typeof LAYOUT !== 'undefined' && LAYOUT.openMap) LAYOUT.openMap();
       else toggleBig(true);
       return;
     }
-    if (e.key === '/') { e.preventDefault(); $('go').focus(); return; }
+    if (e.key === '/') { if (document.body.classList.contains('mp-guest')) return; e.preventDefault(); $('go').focus(); return; }
     if (e.key === 'Escape' && !$('more').classList.contains('hidden')) { toggleMore(false); return; }
   }
   keys[e.code] = true; if (e.code === 'Space' && mode !== 'orbit') e.preventDefault();

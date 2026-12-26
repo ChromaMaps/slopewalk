@@ -273,16 +273,18 @@ const PHOTOS = (() => {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, depthTest: false })); sp.renderOrder = 6; return sp;
   }
   // the hover tag over a bubble: name, date, which way it faces, how far away
+  let tagHidden = true;
   function tagFor(r) {
-    const el = $('phTag'), b = r && cur < 0 ? bubbleOnScreen(r) : null;
-    if (!b) { el.classList.add('hidden'); return; }
-    if (el.dataset.i !== String(list.indexOf(r))) {
-      el.dataset.i = list.indexOf(r);
+    if (!r || cur >= 0) { if (!tagHidden) { $('phTag').classList.add('hidden'); tagHidden = true; } return; }
+    const el = $('phTag'), b = bubbleOnScreen(r);
+    if (!b) { if (!tagHidden) { el.classList.add('hidden'); tagHidden = true; } return; }
+    if (el.dataset.i !== String(r.id)) {
+      el.dataset.i = String(r.id);
       const dt = r.date ? r.date.slice(0, 10).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3') : '';
       el.innerHTML = `<div><b>${esc(r.name)}</b></div><div class="s">${[dt, isFinite(r.dir) ? 'facing ' + compass(r.dir) + ' ' + Math.round(r.dir) + '°' : '', '<span class="m"></span>'].filter(Boolean).join(' · ')}</div>`;
     }
     const m = el.querySelector('.m'); if (m) m.textContent = Math.round(Math.hypot(camera.position.x - (r.E - T.cx), camera.position.z - (T.cy - r.N))) + ' m';
-    el.style.left = b.x + 'px'; el.style.top = (b.y - b.r - 8) + 'px'; el.classList.remove('hidden');
+    el.style.left = b.x + 'px'; el.style.top = (b.y - b.r - 8) + 'px'; el.classList.remove('hidden'); tagHidden = false;
   }
   const activeRecs = [], activeSprites = [];
   function frame(dt) {
@@ -456,8 +458,14 @@ const PHOTOS = (() => {
       if (b.isConnected && !b.firstChild) b.innerHTML = `<img src="${q.thumbUrl}" alt="">`; } catch (e) {}
   }
   async function thumbOf(q) {
-    if (!q.thumbUrl) { const bm = await createImageBitmap(q.file, { resizeWidth: 160, resizeQuality: 'low', imageOrientation: 'from-image' }); const c = document.createElement('canvas'), m = Math.min(bm.width, bm.height); c.width = c.height = 128;
-      c.getContext('2d').drawImage(bm, (bm.width - m) / 2, (bm.height - m) / 2, m, m, 0, 0, 128, 128); bm.close && bm.close(); q.thumbUrl = c.toDataURL('image/jpeg', 0.72); }
+    if (!q.thumbUrl) {
+      const bm = await createImageBitmap(q.file, { resizeWidth: 160, resizeQuality: 'low', imageOrientation: 'from-image' });
+      const c = document.createElement('canvas'), m = Math.min(bm.width, bm.height); c.width = c.height = 128;
+      c.getContext('2d').drawImage(bm, (bm.width - m) / 2, (bm.height - m) / 2, m, m, 0, 0, 128, 128);
+      bm.close && bm.close();
+      q.thumbUrl = c.toDataURL('image/jpeg', 0.72);
+      c.width = c.height = 0;
+    }
     return q.thumbUrl;
   }
   function markReel() {
@@ -606,7 +614,7 @@ const PHOTOS = (() => {
     await pool(addList, 3, async r => {
       if (my !== gen || L !== list || !r.in || r.sp) return;
       const tex = await bubbleTex(r);
-      if (my !== gen || L !== list || !r.in || r.sp) { tex.dispose(); return; }
+      if (my !== gen || L !== list || !r.in || r.sp) { zeroTex(tex); r.thumb = null; return; }
       const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
       r.sp = new THREE.Sprite(mat); r.sp.renderOrder = 5; r.sp.userData.rec = r; group.add(r.sp);
       r.line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 12 }, () => new THREE.Vector3())), new THREE.LineBasicMaterial({ color: 0xf4f8fa, transparent: true, opacity: 0.8, depthWrite: false })); r.line.frustumCulled = false; group.add(r.line);

@@ -56,8 +56,9 @@ const MP = (() => {
     $('mapId')?.classList.remove('on');
     st.session = {};
     st.code = code; st.role = role; st.want = true; st.placed = false;
-    try { sessionStorage.setItem('sw.mproom', JSON.stringify({ code, role })); } catch (e) {}
-    document.body.classList.add('mp'); document.body.classList.toggle('mp-host', role === 'host'); document.body.classList.toggle('mp-guest', role === 'guest');
+    try { sessionStorage.setItem('sw.mproom', JSON.stringify({ code, role, ...(guestOnly && { guestOnly: true }) })); } catch (e) {}
+    document.body.classList.add('mp'); document.body.classList.toggle('mp-host', role === 'host'); document.body.classList.toggle('mp-guest', role === 'guest' || guestOnly);
+    if (guestOnly) document.body.classList.add('mp-guest-only');
     $('mpStart').classList.add('hidden'); $('mpLive').classList.remove('hidden');
     open();
     TOUCHUI.applyMode(mode);
@@ -106,6 +107,7 @@ const MP = (() => {
   addEventListener('pageshow', e => { if (e.persisted) nudge(); });
   const send = o => { if (st.ws && st.ws.readyState === 1) { st.ws.send(typeof o === 'string' || o instanceof Uint8Array ? o : JSON.stringify(o)); st.lastTx = performance.now(); } };
   function leave(quiet) {
+    const prevCode = st.code || qr;
     st.want = false; clearTimeout(st.retryT); net(true);
     try { sessionStorage.removeItem('sw.mproom'); } catch (e) {}
     presenter(false); st.locked = false; $('mpLock').classList.remove('on'); $('mpLock').innerHTML = SVGI.lock + '<span>Lock room</span>'; $('sayPop').classList.add('hidden');
@@ -116,7 +118,7 @@ const MP = (() => {
       lastCheck:0, lastV:0, placed:false, listDirty:false });
     $('mpPlayers').replaceChildren(); $('feed').replaceChildren(); $('mpQR').replaceChildren();
     $('sayIn').value = ''; kick();
-    if (st.emptyNodes) { $('empty').querySelector('.card')?.replaceChildren(...st.emptyNodes); st.emptyNodes = null; }
+    if (!guestOnly && st.emptyNodes) { $('empty').querySelector('.card')?.replaceChildren(...st.emptyNodes); st.emptyNodes = null; }
     for (const id of [...avatars.keys()]) dropAvatar(id);
     for (const p of pings) {
       pingGroup.remove(p.g); p.el.remove(); map.removeLayer(p.mk);
@@ -127,13 +129,21 @@ const MP = (() => {
     const badge = $('mpBadge'); if (badge) badge.classList.add('hidden');
     $('sayBtn')?.classList.remove('unread');
     st.players.clear(); st.role = null; st.code = '';
-    document.body.classList.remove('mp', 'mp-host', 'mp-guest');
-    $('mpStart').classList.remove('hidden'); $('mpLive').classList.add('hidden'); $('mpQR').classList.add('hidden');
+    if (guestOnly) {
+      document.body.classList.remove('mp', 'mp-host');
+      document.body.classList.add('mp-guest', 'mp-guest-only');
+      $('mpStart').classList.add('hidden'); $('mpLive').classList.add('hidden'); $('mpQR').classList.add('hidden');
+      showGuestWait('You left the room.');
+    } else {
+      document.body.classList.remove('mp', 'mp-host', 'mp-guest');
+      $('mpStart').classList.remove('hidden'); $('mpLive').classList.add('hidden'); $('mpQR').classList.add('hidden');
+    }
     armPing(false); TOUCHUI.applyMode(mode);
     stopFollow(); stopGps(true); st.env = null; st.envSent = ''; st.followOn = false; document.body.classList.remove('mp-envlock');
     $('mpFollow').classList.remove('on'); $('mpFollow').innerHTML = SVGI.eye + '<span>Follow me</span>';
     if (!quiet) toast('Left the room', 1500);
     if (typeof STREAM !== 'undefined') STREAM.onMPChange();
+    if (guestOnly) askName(prevCode, true);
   }
   function status(t) {
     $('mpStat').innerHTML = t;
@@ -639,10 +649,10 @@ const MP = (() => {
     kick();
   }
   function frameEdges(now) {
-    if (now - lastEdge < 65) return;
+    if (!avatars.size || now - lastEdge < 65) return;
     lastEdge = now;
     const box = $('mpEdges');
-    if (!box || !T || !avatars.size || document.body.classList.contains('bigmap') || st.presenter) {
+    if (!box || !T || document.body.classList.contains('bigmap') || st.presenter) {
       for (const a of avatars.values()) if (a.edgeEl) a.edgeEl.style.display = 'none';
       return;
     }
@@ -1067,38 +1077,52 @@ const MP = (() => {
       c.innerHTML = `<h1>SlopeWalk</h1><p id="mpWait" style="color:var(--acc);margin-top:8px">${esc(msg)}</p>`;
     }
   }
-  // name prompt (join by code / QR link)
-  function askName(code) {
+  // name prompt (join by code / QR link; when allowCodeEdit is true, guest can rejoin or enter another room code)
+  function askName(code, allowCodeEdit = false) {
+    $('mpDlg')?.remove();
     const dlg = document.createElement('div'); dlg.id = 'mpDlg';
-    dlg.innerHTML = `<div class="card"><h2>Join room <span class="code">${esc(code)}</span></h2>
+    dlg.innerHTML = `<div class="card"><h2>${allowCodeEdit ? 'Join a room' : `Join room <span class="code">${esc(code)}</span>`}</h2>
+      ${allowCodeEdit ? `<input type="text" id="mpDlgCode" maxlength="8" placeholder="Room code" autocomplete="off" style="text-transform:uppercase;letter-spacing:.12em;text-align:center" value="${esc(code || '')}">` : ''}
       <input type="text" id="mpDlgName" maxlength="24" placeholder="Your name" autocomplete="nickname" value="${esc(nameIn.value)}">
       <div class="mpSex" role="group" aria-label="Character"><button type="button" data-b="m" class="${ME.b === 'm' ? 'on' : ''}">Male</button><button type="button" data-b="f" class="${ME.b === 'f' ? 'on' : ''}">Female</button></div>
-      <button class="primary" id="mpDlgGo">Join</button></div>`;
+      <button class="primary" id="mpDlgGo">${allowCodeEdit && code ? 'Rejoin' : 'Join'}</button></div>`;
     document.body.appendChild(dlg);
     dlg.querySelectorAll('.mpSex button').forEach(b => b.onclick = () => {
       ME.b = b.dataset.b; saveMe();
       dlg.querySelectorAll('.mpSex button').forEach(x => x.classList.toggle('on', x === b));
       document.querySelectorAll('#meBody button').forEach(x => x.classList.toggle('on', x.dataset.v === ME.b));
     });
-    const inp = $('mpDlgName'); setTimeout(() => inp.focus(), 50);
+    const inp = $('mpDlgName'), codeInp = $('mpDlgCode');
+    setTimeout(() => (allowCodeEdit && !code && codeInp ? codeInp : inp).focus(), 50);
     const go = () => {
+      const targetCode = codeInp ? codeInp.value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '') : code;
+      if (targetCode.length < 4) { toast('Enter the 4-letter room code', 1500); codeInp?.focus(); return; }
       const n = inp.value.trim(); if (!n) { inp.focus(); return; }
       nameIn.value = n; nameIn.onchange(); dlg.remove();
       if (PHONE) PHONEUI.drawer(false);
-      showGuestWait(`Joining room ${code}…`);
-      connect(code, 'guest');
+      showGuestWait(`Joining room ${targetCode}…`);
+      connect(targetCode, 'guest');
     };
     $('mpDlgGo').onclick = go;
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    codeInp?.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   }
   const qr = (Q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   let back = null; try { back = JSON.parse(sessionStorage.getItem('sw.mproom') || 'null'); } catch (e) {}
+  let savedGuestOnly = false; try { savedGuestOnly = sessionStorage.getItem('sw.mpGuestOnly') === '1'; } catch (e) {}
+  const guestOnly = qr.length >= 4 || !!(back && back.guestOnly) || savedGuestOnly;
+  if (guestOnly) {
+    try { sessionStorage.setItem('sw.mpGuestOnly', '1'); } catch (e) {}
+    document.body.classList.add('mp-guest', 'mp-guest-only');
+    showGuestWait(qr ? `Room ${qr}` : 'Enter a room code to join');
+  }
   if (back && back.code && nameIn.value.trim() && (!qr || qr === back.code)) {   // page reloaded mid-session: straight back in
     setTimeout(() => {
       if (back.role === 'guest') showGuestWait(`Rejoining room ${back.code}…`);
       connect(back.code, back.role);
     }, 300);
   } else if (qr.length >= 4) setTimeout(() => askName(qr), 300);
+  else if (guestOnly) setTimeout(() => askName('', true), 300);
   addEventListener('beforeunload', () => { st.want = false; });
 
   return {

@@ -195,7 +195,7 @@ const PINS = (() => {
       const x = (pv.x + 1) / 2 * cw, y = (1 - pv.y) / 2 * ch, d = Math.hypot(x - aim[0], y - aim[1]);
       if (d < (mode === 'orbit' ? 24 : 40) && d < bd) { bd = d; best = p; best._sx = x; best._sy = y; }
     }
-    hot = best; cv.style.cursor = hot && !locked ? 'pointer' : '';     // no pop-up: the pointer shows it's clickable
+    if (best !== hot) { hot = best; cv.style.cursor = hot && !locked ? 'pointer' : ''; }     // no pop-up: the pointer shows it's clickable
   }
   addEventListener('pagehide', () => { for (const p of list) if (p.photo && p.photo.own) URL.revokeObjectURL(p.photo.url); });
   renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });

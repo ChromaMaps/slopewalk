@@ -11,8 +11,8 @@ import { LMAP } from 'sw/controls-ui';
 //  to toggle the Leaflet 2D LiDAR map (LMAP).
 // ======================================================================
 const MAP2D = (() => {
-  const toggle = () => { const b = document.body.classList.contains('bigmap'); if (b && LMAP.on) toggleBig(false); else LAYOUT.openMap('lidar'); };
-  addEventListener('keydown', e => { if (e.key !== 'Tab' || e.target.closest?.('input,textarea,select') || e.altKey || e.ctrlKey) return; e.preventDefault(); toggle(); });
+  const toggle = () => { if (document.body.classList.contains('mp-guest')) return; const b = document.body.classList.contains('bigmap'); if (b && LMAP.on) toggleBig(false); else LAYOUT.openMap('lidar'); };
+  addEventListener('keydown', e => { if (e.key !== 'Tab' || e.target.closest?.('input,textarea,select') || e.altKey || e.ctrlKey || document.body.classList.contains('mp-guest')) return; e.preventDefault(); toggle(); });
 
   // a tile's smallest overview as a little hillshade picture (+ its heights); per-epoch LRU maps so switching epochs stays instant
   const OVR_EPOCHS = new Map(), OVR_MAX = PHONE ? 120 : 600, OVR_EPOCH_MAX = PHONE ? 1 : 3;
