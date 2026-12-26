@@ -75,7 +75,7 @@ class TileLine {
   get coords() { return this.geom.lonlat; }
 }
 
-export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getINDEX = () => null, getVex, ll, getSites = () => [], siteParts, siteShape }) {
+export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getINDEX = () => null, hasLocalLidarAt = null, getLidarRev = () => 0, getVex, ll, getSites = () => [], siteParts, siteShape }) {
   const ensurePane = (name, z) => {
     let p = map.getPane(name);
     if (!p) { p = map.createPane(name); p.style.zIndex = String(z); }
@@ -489,25 +489,71 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     if (!item) lineGeoms.set(f, item = { f, parts: f.geom ? [f.geom] : f.rings ? f.rings.map(r => new SiteLine('poly', flatten(r))) : [new SiteLine('line', flatten(f.coords))] });
     return item;
   }
-  let previousFill, paintedLines, paintedPolys, paintedHydro, paintedPipes, paintedIdx;
+  let previousFill, paintedLines, paintedPolys, paintedHydro, paintedPipes, paintedIdx, paintedRev;
   function inLidarFrame(idx, lon, lat) {
     const b = idx.bounds;
     const [E, N] = utm(lat, lon);
     if (E < b.x0 - 2 || E > b.x1 + 2 || N < b.y0 - 2 || N > b.y1 + 2) return false;
+    if (hasLocalLidarAt) {
+      const h = hasLocalLidarAt(E, N);
+      if (h !== null) return h;
+    }
     for (let i = 0; i < idx.tiles.length; i++) {
       const t = idx.tiles[i];
       if (E >= t.x0 - 2 && E <= t.x1 + 2 && N >= t.y0 - 2 && N <= t.y1 + 2) return true;
     }
     return false;
   }
+  // Binary-search exact crossing between an inside point and outside point along lon/lat segment
+  function edgeCross(idx, a, b, aIn) {
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 5; k++) {
+      const mid = (lo + hi) * 0.5;
+      const mIn = inLidarFrame(idx, a[0] + (b[0] - a[0]) * mid, a[1] + (b[1] - a[1]) * mid);
+      if (mIn === aIn) lo = mid; else hi = mid;
+    }
+    const t = aIn ? lo : hi;
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  }
   function clipHydroToLidar(lines, polys, idx) {
     if (!idx?.tiles?.length || !utm) return { lines, polys };
     const outLines = [];
     for (const s of lines) {
+      const pts = s.coords;
+      if (!pts || pts.length < 2) continue;
       let run = null;
-      for (const pt of s.coords) {
-        if (inLidarFrame(idx, pt[0], pt[1])) { (run ||= []).push(pt); }
-        else { if (run && run.length >= 2) outLines.push({ ...s, coords: run }); run = null; }
+      let prev = pts[0], prevIn = inLidarFrame(idx, prev[0], prev[1]);
+      if (prevIn) run = [prev];
+      for (let i = 1; i < pts.length; i++) {
+        const cur = pts[i], curIn = inLidarFrame(idx, cur[0], cur[1]);
+        if (prevIn && curIn) {
+          // Guard against long straight segments bridging across a corridor U-bend NoData gap
+          if (Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1]) > 0.001) {
+            const mx = (prev[0] + cur[0]) * 0.5, my = (prev[1] + cur[1]) * 0.5;
+            if (!inLidarFrame(idx, mx, my)) {
+              const mid = [mx, my];
+              run.push(edgeCross(idx, prev, mid, true));
+              if (run.length >= 2) outLines.push({ ...s, coords: run });
+              run = [edgeCross(idx, mid, cur, false), cur];
+              prev = cur; prevIn = curIn; continue;
+            }
+          }
+          run.push(cur);
+        } else if (prevIn && !curIn) {
+          run.push(edgeCross(idx, prev, cur, true));
+          if (run.length >= 2) outLines.push({ ...s, coords: run });
+          run = null;
+        } else if (!prevIn && curIn) {
+          run = [edgeCross(idx, prev, cur, false), cur];
+        } else if (Math.abs(cur[0] - prev[0]) + Math.abs(cur[1] - prev[1]) > 0.0005) {
+          // Both endpoints outside, check midpoint in case a long segment crosses a narrow corridor
+          const mx = (prev[0] + cur[0]) * 0.5, my = (prev[1] + cur[1]) * 0.5;
+          if (inLidarFrame(idx, mx, my)) {
+            const mid = [mx, my];
+            outLines.push({ ...s, coords: [edgeCross(idx, prev, mid, false), mid, edgeCross(idx, mid, cur, true)] });
+          }
+        }
+        prev = cur; prevIn = curIn;
       }
       if (run && run.length >= 2) outLines.push({ ...s, coords: run });
     }
@@ -515,14 +561,15 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     return { lines: outLines, polys: outPolys };
   }
   function paint2D() {
-    const curIdx = getINDEX();
+    const curIdx = getINDEX(), curRev = getLidarRev();
     if (paintedHydro !== state.hydro || previousFill !== state.fillWater ||
-        paintedLines !== lastHydroLines || paintedPolys !== lastHydroPolys || paintedIdx !== curIdx) {
+        paintedLines !== lastHydroLines || paintedPolys !== lastHydroPolys || paintedIdx !== curIdx || paintedRev !== curRev) {
       drawWater();
       paintedHydro = state.hydro;
       paintedLines = lastHydroLines;
       paintedPolys = lastHydroPolys;
       paintedIdx = curIdx;
+      paintedRev = curRev;
     }
     if (!paintedPipes || paintedPipes.data !== lastPipes || paintedPipes.on !== state.pipes ||
         paintedStatus !== state.st || paintedPipes.sub !== state.sub || paintedPipes.co !== state.co) {

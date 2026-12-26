@@ -12,7 +12,7 @@ export function createLidar2D(ctx) {
     $, map, L, PHONE, utm, ll, tilesIn, makeTexture, tick, esc, toggleBig,
     flyToLL, covLayer, drawMini, heightAt, cellVal, loadArea, applyColour,
     toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR, getT, getINDEX, getLoading,
-    getBackground = () => 'hrdem', syncBackground = () => {},
+    getBackground = () => 'hrdem', syncBackground = () => {}, onTileData = null,
   } = ctx;
 
   let PROF2D, BOX2D, MEAS2D, ZBOX;
@@ -41,6 +41,7 @@ export function createLidar2D(ctx) {
       if (loaded && loaded.cv) { loaded.cv.width = 0; loaded.cv.height = 0; }
       loaded = null;
     }
+    let dataRev = 0, tileDataT = 0;
     function putSrc(t, rec) {
       if (srcs.has(t)) srcs.delete(t);
       const entry = { r: rec, ...cornersOf(t.x0, t.y0, t.x1, t.y1) };
@@ -49,7 +50,26 @@ export function createLidar2D(ctx) {
         const oldestKey = srcs.keys().next().value;
         srcs.delete(oldestKey);
       }
+      dataRev++;
+      if (onTileData && !tileDataT) tileDataT = setTimeout(() => { tileDataT = 0; onTileData(); }, 120);
       return entry;
+    }
+    // Fast O(1) check whether local LiDAR has actual non-NoData elevation at (E, N).
+    // Returns true (valid cell), false (outside tiles OR decoded NoData), or null (covering tile not decoded yet).
+    function hasLocalDataAt(E, N) {
+      if (!getINDEX()) return false;
+      const cand = tilesIn(E, N, E, N);
+      if (!cand.length) return false;
+      let pending = false;
+      for (let i = 0; i < cand.length; i++) {
+        const t = cand[i], hit = srcs.get(t);
+        if (!hit || !hit.r || !hit.r.d) { pending = true; continue; }
+        const { d, sw, sh, ok } = hit.r;
+        const c = Math.max(0, Math.min(sw - 1, Math.floor(((E - t.x0) / Math.max(1e-6, t.x1 - t.x0)) * sw)));
+        const r = Math.max(0, Math.min(sh - 1, Math.floor(((t.y1 - N) / Math.max(1e-6, t.y1 - t.y0)) * sh)));
+        if (ok(d[r * sw + c])) return true;
+      }
+      return pending ? null : false;
     }
     // Public HRDEM fills whatever the open folder doesn't cover, holes inside its tiles included.
     function wantPublic() {
@@ -807,9 +827,9 @@ export function createLidar2D(ctx) {
     }
     addEventListener('pagehide', e => { if (e.persisted) return; clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); contourCache.clear(); if (cv) { cv.width = 0; cv.height = 0; } if (ctCv) { ctCv.width = 0; ctCv.height = 0; } });
     return {
-      setOn, setAlpha, setContourAlpha, sampleAt, publicAt, loadElevation, updateScale, photos,
+      setOn, setAlpha, setContourAlpha, sampleAt, hasLocalDataAt, publicAt, loadElevation, updateScale, photos,
       refreshContours: () => { if (!on) return; syncAlpha(); redraw(); },
-      get elevRange() { return elevRange; },
+      get elevRange() { return elevRange; }, get dataRev() { return dataRev; },
       get alpha() { return alpha; }, get on() { return on; }, get n() { return srcs.size; }, get busy() { return building; },
       refresh: () => {
         freeLoaded();

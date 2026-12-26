@@ -1,6 +1,6 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=15';
+import { createLidar2D } from '../lidar2d.js?public=16';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createChg2D } from '../chg2d.js?v=4';
@@ -169,11 +169,11 @@ const AB_INFRA = (() => {
       const y = WATER.surfY(T, (E - T.x0) / T.cell - .5, (T.y1 - N) / T.cell - .5) + T.z0;
       return Number.isFinite(y) ? Math.max(z, y) : z;
     },
-    getT: infraTerrain, getINDEX: () => INDEX, getVex: () => vex, ll: (E, N) => ll(E, N),
+    getT: infraTerrain, getINDEX: () => INDEX, hasLocalLidarAt: (E, N) => LMAP?.hasLocalDataAt ? LMAP.hasLocalDataAt(E, N) : null, getLidarRev: () => LMAP?.dataRev || 0, getVex: () => vex, ll: (E, N) => ll(E, N),
   });
   function ensure() {
     if (real) return Promise.resolve(real);
-    return loadP ||= import('../ab-infra.js?qa=18').then(({ createAlbertaInfra }) => {
+    return loadP ||= import('../ab-infra.js?qa=19').then(({ createAlbertaInfra }) => {
       real = createAlbertaInfra(cfg());
       emptyGroups.pipes.push(...real.groups.pipes);
       emptyGroups.water.push(...real.groups.water);
@@ -341,6 +341,7 @@ const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = c
   applyColour, toast, PIN, MAP_TOOL, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR,
   getT: () => T, getINDEX: () => INDEX, getLoading: () => loading,
   getBackground: () => LIDAR_BG.value, syncBackground: () => LIDAR_BG.sync(),
+  onTileData: () => { if (AB_INFRA.state.hydro) AB_INFRA.redraw(); },
 });
 var PROF2D = _PROF2D, BOX2D = _BOX2D, MEAS2D = _MEAS2D, ZBOX = _ZBOX;
 
