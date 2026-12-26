@@ -1,7 +1,7 @@
 // Public HRDEM / MRDEM / global terrain fallback for Slope Walk (bridged from Terraform's cog-lite).
 // Data: Natural Resources Canada, CanElevation Series (HRDEM Mosaic 1–2 m, MRDEM-30), Open Government Licence – Canada;
 // global fallback via Mapterhorn (Copernicus GLO-30 / national lidar).
-import { Cog } from './cog-lite.js';
+import { Cog } from './cog-lite.js?v=2.5.1';
 
 const STAC = 'https://datacube.services.geo.ca/stac/api';
 const MRDEM_DTM = 'https://canelevation-dem.s3.ca-central-1.amazonaws.com/mrdem-30/mrdem-30-dtm.tif';

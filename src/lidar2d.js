@@ -1,4 +1,4 @@
-import { createLidar2DTools } from './lidar2d-tools.js?v=2';
+import { createLidar2DTools } from './lidar2d-tools.js?v=3';
 // ======================================================================
 //  2D LiDAR Map Suite (src/lidar2d.js)
 //  Exports createLidar2D(ctx) -> { LMAP, PROF2D, BOX2D, MEAS2D }
@@ -647,15 +647,24 @@ export function createLidar2D(ctx) {
       if (loaded && !skipCoarseLoaded) blit(screenQuad(loaded, cwCss, chCss, dpr), loaded.cv);
       gctx.setTransform(1, 0, 0, 1, 0, 0);
 
-      // Draw crisp 2D contour lines over Public HRDEM / Mapterhorn AND Local LiDAR
+      // Draw crisp 2D contour lines over Public HRDEM / Mapterhorn AND Local LiDAR.
+      // Per-frame extraction budget (10 ms) prevents 500 ms zoom-out stalls over 200+ tiles; cached tiles always draw immediately.
       if (drawCt) {
+        const ctDeadline = performance.now() + 10;
+        let ctMore = false;
+        const getCt = (key, d, sw, sh, ok, qArr = null, z0 = 0) => {
+          const hit = contourCache.get(key);
+          if (hit) { contourCache.delete(key); contourCache.set(key, hit); return hit; }
+          if (performance.now() >= ctDeadline) { ctMore = true; return null; }
+          return cachedContours(key, d, sw, sh, ok, effIv, qArr, z0);
+        };
         if (PUB_LIDAR && PUB_LIDAR.on && PUB_LIDAR.getActiveDemTiles) {
           const okPub = v => v === v && v > -500;
           for (const pt of PUB_LIDAR.getActiveDemTiles()) {
             const q = screenQuad(pt, cwCss, chCss, dpr);
             if (!q) continue;
-            const segs = cachedContours(`pub:${pt.key}|${effIv}`, pt.h, pt.sz, pt.sz, okPub, effIv);
-            strokeContours(q, segs, dpr);
+            const segs = getCt(`pub:${pt.key}|${effIv}`, pt.h, pt.sz, pt.sz, okPub);
+            if (segs) strokeContours(q, segs, dpr);
           }
         }
         for (const [tile, s, q] of visLocalQuads) {
@@ -663,21 +672,22 @@ export function createLidar2D(ctx) {
           if (meta && (meta.q || meta.d)) {
             const nd = meta.nd;
             const okHi = v => v === v && v !== nd && v > -1000;
-            const segs = cachedContours(`hi:${tile.path || tile.name}|t${meta.tier}|${effIv}`, meta.d, meta.sw, meta.sh, okHi, effIv, meta.q, meta.z0);
-            strokeContours(q, segs, dpr);
+            const segs = getCt(`hi:${tile.path || tile.name}|t${meta.tier}|${effIv}`, meta.d, meta.sw, meta.sh, okHi, meta.q, meta.z0);
+            if (segs) strokeContours(q, segs, dpr);
           } else if (s.r && s.r.d) {
-            const segs = cachedContours(`ov:${tile.path || tile.name}|${effIv}`, s.r.d, s.r.sw, s.r.sh, s.r.ok, effIv);
-            strokeContours(q, segs, dpr);
+            const segs = getCt(`ov:${tile.path || tile.name}|${effIv}`, s.r.d, s.r.sw, s.r.sh, s.r.ok);
+            if (segs) strokeContours(q, segs, dpr);
           }
         }
         if (T0 && T0.H && !visLocalQuads.length) {
           const tq = screenQuad(cornersOf(T0.x0, T0.y0, T0.x1, T0.y1), cwCss, chCss, dpr);
           if (tq) {
             const okT = v => v === v && v > -1000;
-            const segs = cachedContours(`T:${T0.x0},${T0.y0},${T0.nx}x${T0.ny}|${effIv}`, T0.H, T0.nx, T0.ny, okT, effIv);
-            strokeContours(tq, segs, dpr);
+            const segs = getCt(`T:${T0.x0},${T0.y0},${T0.nx}x${T0.ny},${T0.zmin},${T0.zmax}|${effIv}`, T0.H, T0.nx, T0.ny, okT);
+            if (segs) strokeContours(tq, segs, dpr);
           }
         }
+        if (ctMore) redraw();
       }
     }
     // Canvas positions of a tile's corners, or null when the tile is outside the canvas.

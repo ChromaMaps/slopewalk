@@ -5,7 +5,7 @@ export function createLidar2DTools(ctx, LMAP) {
   const {
     $, map, L, PHONE, utm, ll, tilesIn, makeTexture, tick, esc, toggleBig,
     flyToLL, covLayer, drawMini, heightAt, cellVal, loadArea, applyColour,
-    toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR, getT, getINDEX, getLoading,
+    toast, PIN, MAP_TOOL, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR, getT, getINDEX, getLoading,
   } = ctx;
   let PROF2D, BOX2D, MEAS2D, ZBOX;
 
@@ -41,6 +41,7 @@ export function createLidar2DTools(ctx, LMAP) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
         if (!getINDEX() && !getT() && !(PUB_LIDAR && PUB_LIDAR.on)) { toast('Open a LiDAR folder or switch to Public LiDAR first', 2200); return; }
+        MAP_TOOL?.set?.('pan', true);
         BOX2D.cancel();
         if (MEAS2D) MEAS2D.cancel();
         if (ZBOX) ZBOX.cancel();
@@ -436,6 +437,7 @@ export function createLidar2DTools(ctx, LMAP) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
         if (!getINDEX()) { toast('Open your LiDAR folder first.', 1600); return; }
+        MAP_TOOL?.set?.('pan', true);
         PROF2D.cancel();
         if (MEAS2D) MEAS2D.cancel();
         if (ZBOX) ZBOX.cancel();
@@ -560,6 +562,7 @@ export function createLidar2DTools(ctx, LMAP) {
     function toggle(force) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
+        MAP_TOOL?.set?.('pan', true);
         PROF2D.cancel(); BOX2D.cancel();
         if (ZBOX) ZBOX.cancel();
         if (CHG && CHG.armed) CHG.arm(false);
@@ -680,7 +683,13 @@ export function createLidar2DTools(ctx, LMAP) {
     let armed = false, drawing = false, startLL = null, startPt = null, rect = null, tip = null, ignoreClickUntil = 0;
     const hist = [], HIST_MAX = 25;
     let jumping = false, lastPushAt = 0;
-    const setCursor = c => { map.getContainer().style.cursor = c || ''; };
+    const setCursor = c => {
+      if (map.getContainer) map.getContainer().style.cursor = c || (document.body.classList.contains('open3dMode') ? 'crosshair' : '');
+      if (map.doubleClickZoom) {
+        if (c) map.doubleClickZoom.disable();
+        else if (!document.body.classList.contains('open3dMode')) map.doubleClickZoom.enable();
+      }
+    };
     const fmtDim = m => m >= 1000 ? `${(m / 1000).toFixed(2)} km` : `${Math.round(m)} m`;
     function clearRect() {
       if (rect) { map.removeLayer(rect); rect = null; }
@@ -719,6 +728,7 @@ export function createLidar2DTools(ctx, LMAP) {
     function toggle(force) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
+        MAP_TOOL?.set?.('pan', true);
         if (PROF2D && PROF2D.armed) PROF2D.cancel();
         if (BOX2D && BOX2D.armed) BOX2D.cancel();
         if (MEAS2D && MEAS2D.armed) MEAS2D.cancel();

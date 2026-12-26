@@ -589,4 +589,11 @@ test('tiff-raster decodes LZW Predictors 1, 2 and 3 and supports direct downsamp
   const down = await rasterOf(mockImg, file, null, { width: 8, height: 6 });
   assert.equal(down.length, 8 * 6);
   assert.equal(down[0], rawF[Math.floor(0.5 * H / 6) * W + Math.floor(0.5 * W / 8)]);
+
+  // 5) cog-lite decodeTile LZW + Predictor 3 round-trip across repeated calls (hoisted tables reset cleanly)
+  const { decodeTile } = await import('../src/cog-lite.js');
+  const cogA = await decodeTile({ src: comp3, comp: 5, size: rawU8.length, pred: 3, tw: W, th: H, bpp: 4, le: true });
+  const cogB = await decodeTile({ src: comp3, comp: 5, size: rawU8.length, pred: 3, tw: W, th: H, bpp: 4, le: true });
+  assert.deepEqual(new Float32Array(cogA.buffer), rawF);
+  assert.deepEqual(new Float32Array(cogB.buffer), rawF);
 });

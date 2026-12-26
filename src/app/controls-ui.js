@@ -1,10 +1,10 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=10';
+import { createLidar2D } from '../lidar2d.js?public=11';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=3';
-import { createPublicLidar2D } from '../public-lidar2d.js?mobile=11';
-import { createAlbertaInfra } from '../ab-infra.js?qa=16';
-import { createChg2D } from '../chg2d.js?v=2';
+import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
+import { createAlbertaInfra } from '../ab-infra.js?qa=17';
+import { createChg2D } from '../chg2d.js?v=3';
 import { createSitesTool } from '../sites.js?table=14';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
@@ -22,7 +22,7 @@ import {
 } from 'sw/sites-3d';
 import { LAYERS } from 'sw/layers';
 import { SYNC } from 'sw/sync';
-import { ll, utm, map, LIDAR_BG, covLayer, siteLayer, siteShape, drawMini, miniFit, PIN, toggleBig, flyToLL } from 'sw/map';
+import { ll, utm, map, LIDAR_BG, covLayer, siteLayer, siteShape, drawMini, miniFit, PIN, MAP_TOOL, toggleBig, flyToLL } from 'sw/map';
 import { pick } from 'sw/view';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -295,7 +295,7 @@ const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = c
   flyToLL: (...a) => flyToLL(...a),
   covLayer, drawMini, heightAt, cellVal,
   loadArea: (...a) => loadArea(...a),
-  applyColour, toast, PIN, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR,
+  applyColour, toast, PIN, MAP_TOOL, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR,
   getT: () => T, getINDEX: () => INDEX, getLoading: () => loading,
   getBackground: () => LIDAR_BG.value, syncBackground: () => LIDAR_BG.sync(),
 });

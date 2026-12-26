@@ -14,14 +14,16 @@ const mercPx = (lat, lon, z) => {
   const n = 256 * 2 ** z, s = Math.sin(lat * Math.PI / 180);
   return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
 };
-// Shared LRU cache for decoded Esri imagery tiles (reused across nearby 3D loads & shared with 2D CORS cache)
-const IMG_TILE_CACHE = new Map(), IMG_TILE_MAX = 240;
-addEventListener('pagehide', () => IMG_TILE_CACHE.clear());
+// Shared LRU cache + in-flight dedup for decoded Esri imagery tiles (reused across nearby 3D loads & streamed chunks)
+const IMG_TILE_CACHE = new Map(), IMG_INFLIGHT = new Map(), IMG_TILE_MAX = 240;
+addEventListener('pagehide', () => { IMG_TILE_CACHE.clear(); IMG_INFLIGHT.clear(); });
 // 6.5 s timeout + async decoding so one stalled edge server never hangs the imagery drape
 const loadImg = url => {
   const hit = IMG_TILE_CACHE.get(url);
   if (hit) { IMG_TILE_CACHE.delete(url); IMG_TILE_CACHE.set(url, hit); return Promise.resolve(hit); }
-  return new Promise((res, rej) => {
+  const inflight = IMG_INFLIGHT.get(url);
+  if (inflight) return inflight;
+  const p = new Promise((res, rej) => {
     const im = new Image(), to = setTimeout(() => { im.src = ''; rej(new Error('tile timeout')); }, 6500);
     im.crossOrigin = 'anonymous';
     im.decoding = 'async';
@@ -33,7 +35,9 @@ const loadImg = url => {
     };
     im.onerror = () => { clearTimeout(to); rej(new Error('tile failed')); };
     im.src = url;
-  });
+  }).finally(() => { if (IMG_INFLIGHT.get(url) === p) IMG_INFLIGHT.delete(url); });
+  IMG_INFLIGHT.set(url, p);
+  return p;
 };
 
 async function fetchImageryAtZoom(latN, latS, lonW, lonE, z, baseCv, baseMeta) {
@@ -96,22 +100,33 @@ async function fetchImagery(t, onPreview, stale = () => T !== t, maxZ = 19) {
 // per-vertex UVs into the mercator mosaic, via a coarse projected lattice (bilinear) — fast and sub-pixel accurate.
 // Vertex positions are recomputed from the mesh lattice (the CPU copy of positions is released after upload).
 function imageryUVs(img) {
-  const G = 24, lat = [], E0 = T.x0, N1 = T.y1, dx = (T.x1 - T.x0) / G, dy = (T.y1 - T.y0) / G;
+  const G = 24, G1 = G + 1, E0 = T.x0, N1 = T.y1, dx = (T.x1 - T.x0) / G, dy = (T.y1 - T.y0) / G;
+  const invDx = 1 / dx, invDy = 1 / dy;
+  const latX = new Float64Array(G1 * G1), latY = new Float64Array(G1 * G1);
   for (let j = 0; j <= G; j++) for (let i = 0; i <= G; i++) {
-    const [la, lo] = ll(E0 + i * dx, N1 - j * dy); lat.push(mercPx(la, lo, img.z));
+    const [la, lo] = ll(E0 + i * dx, N1 - j * dy);
+    const [px, py] = mercPx(la, lo, img.z);
+    const idx = j * G1 + i;
+    latX[idx] = px; latY[idx] = py;
   }
-  const { vx, vy, step } = T.meshGrid, W = img.canvas.width, H = img.canvas.height, uv = new Float32Array(vx * vy * 2);
+  const { vx, vy, step } = T.meshGrid, invW = 1 / img.canvas.width, invH = 1 / img.canvas.height;
+  const ox = img.ox, oy = img.oy, cell = T.cell, nx1 = T.nx - 1, ny1 = T.ny - 1;
+  const uv = new Float32Array(vx * vy * 2);
   for (let jj = 0; jj < vy; jj++) {
-    const r = Math.min(T.ny - 1, jj * step), N = T.y1 - (r + 0.5) * T.cell;
+    const r = jj * step < ny1 ? jj * step : ny1;
+    let fj = (r + 0.5) * cell * invDy;
+    const j = fj >= G ? G - 1 : fj < 0 ? 0 : fj | 0;
+    fj -= j; const omj = 1 - fj, row0 = j * G1, row1 = row0 + G1, kRow = jj * vx;
     for (let ii = 0; ii < vx; ii++) {
-      const c = Math.min(T.nx - 1, ii * step), E = T.x0 + (c + 0.5) * T.cell, k = jj * vx + ii;
-      let fi = (E - E0) / dx, fj = (N1 - N) / dy;
-      const i = Math.min(G - 1, Math.max(0, Math.floor(fi))), j = Math.min(G - 1, Math.max(0, Math.floor(fj)));
-      fi -= i; fj -= j;
-      const a = lat[j * (G + 1) + i], b = lat[j * (G + 1) + i + 1], cc = lat[(j + 1) * (G + 1) + i + 1], d = lat[(j + 1) * (G + 1) + i];
-      const px = (a[0] * (1 - fi) + b[0] * fi) * (1 - fj) + (d[0] * (1 - fi) + cc[0] * fi) * fj;
-      const py = (a[1] * (1 - fi) + b[1] * fi) * (1 - fj) + (d[1] * (1 - fi) + cc[1] * fi) * fj;
-      uv[k * 2] = (px - img.ox) / W; uv[k * 2 + 1] = (py - img.oy) / H;
+      const c = ii * step < nx1 ? ii * step : nx1;
+      let fi = (c + 0.5) * cell * invDx;
+      const i = fi >= G ? G - 1 : fi < 0 ? 0 : fi | 0;
+      fi -= i; const omi = 1 - fi;
+      const i00 = row0 + i, i10 = i00 + 1, i01 = row1 + i, i11 = i01 + 1;
+      const px = (latX[i00] * omi + latX[i10] * fi) * omj + (latX[i01] * omi + latX[i11] * fi) * fj;
+      const py = (latY[i00] * omi + latY[i10] * fi) * omj + (latY[i01] * omi + latY[i11] * fi) * fj;
+      const o = (kRow + ii) * 2;
+      uv[o] = (px - ox) * invW; uv[o + 1] = (py - oy) * invH;
     }
   }
   return uv;

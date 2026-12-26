@@ -170,6 +170,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
     const sun = getSun ? { ...getSun() } : { az: 315, alt: 45, multi: false };
     const out = await shadeInWorker(key, rec, mode, sun, zRange);
     if (entry && activeTiles.get(key) !== entry) return;
+    if (style !== currentStyle()) return; // superseded by a newer sun/mode change while worker was running
     if (out && out.rgba) {
       const img = new ImageData(out.rgba, out.sz, out.sz);
       cv.getContext('2d').putImageData(img, 0, 0);
@@ -655,6 +656,13 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   function onTilesChanged(fn) {
     if (typeof fn === 'function') tileListeners.push(fn);
   }
+
+  addEventListener('pagehide', e => {
+    if (e.persisted) return;
+    if (paintFrame) { cancelAnimationFrame(paintFrame); paintFrame = 0; }
+    if (Array.isArray(workers)) { for (const w of workers) try { w.terminate(); } catch (err) {} workers = null; }
+    pending.clear();
+  });
 
   return {
     setOn, setLidarActive, setLabels, syncLabels, setAlpha, setElevRange, refresh, recheck,

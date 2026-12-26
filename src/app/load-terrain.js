@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { readKml } from '../site-geom.js?v=5';
 import { readText, utf8Kml, kmlDoc } from '../read-text.js?v=2';
 import { toCsv } from '../table.js?v=1';
-import { loadPublicDem, nrcanDown } from '../hrdem.js?v=3';
+import { loadPublicDem, nrcanDown } from '../hrdem.js?v=4';
 const VECTOR = /\.(shp|dxf|zip)$/i, BESIDE = /\.(dbf|shx|cpg|prj|sbn|sbx|qix|qmd|qpj)$/i;
 const openZips = async (files, z, known) => files.some(f => /\.zip$/i.test(f.name) && !/\.slopewalk\.zip$/i.test(f.name)) ? (await import('../vector-files.js?v=2')).openZips(files, z, known) : files;
 import {

@@ -208,6 +208,7 @@ const kv = (() => {
     }),
     get: k => run('readonly', s => s.get(k)).catch(() => undefined),
     set: (k, v) => run('readwrite', s => s.put(v, k)).catch(() => undefined),
+    setMany: (puts, dels) => run('readwrite', s => { for (const k of dels || []) s.delete(k); for (const [k, v] of puts || []) s.put(v, k); }).catch(() => undefined),
     del: k => run('readwrite', s => s.delete(k)).catch(() => undefined),
   };
 })();

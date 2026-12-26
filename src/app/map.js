@@ -1,7 +1,7 @@
 import 'sw/sites-3d';   // keeps the start-up order: this file runs right after sites-3d.js
 import { siteLayers, pointBatch, labelBatch, mercPoint } from '../site-geom.js?v=5';
 import { smoothMap } from '../map-smooth.js?v=1';
-import { prefetchPublicDem } from '../hrdem.js?v=3';
+import { prefetchPublicDem } from '../hrdem.js?v=4';
 import { CTRL, $, PHONE, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc, T, mode } from 'sw/core';
 import { INDEX, tilesIn } from 'sw/tiles';
 import { loadPublicArea, loading, loadArea } from 'sw/load-terrain';
@@ -585,10 +585,16 @@ const PIN = (() => {
     if (!mk && !pickedSite) bar.classList.add('hidden'); else renderBar();
   }
   function hide() {
+    const prevPicked = pickedSite;
     clearTimeout(szTimer); szTimer = 0; dragging = false; hovering = false; boxHooks = null; pickedSite = null;
     if (mk) { map.removeLayer(mk); mk = null; }
     if (map.hasLayer(sq)) map.removeLayer(sq);
     bar.classList.add('hidden');
+    if (prevPicked && selected === prevPicked) {
+      set_selected(null);
+      updateLabelSel();
+      lightOnMap([prevPicked]);
+    }
   }
   // In default Pan mode Leaflet handles double-click zoom; in Open 3D mode double-click opens 3D right at that spot.
   map.on('dblclick', e => {

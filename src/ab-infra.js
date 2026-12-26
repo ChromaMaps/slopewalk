@@ -1189,7 +1189,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   function setIdentify(v) {
     idArmed = !!v;
     const c = map.getContainer?.();
-    if (c) c.style.cursor = idArmed ? 'help' : '';
+    if (c) c.style.cursor = idArmed ? 'help' : (document.body.classList.contains('open3dMode') ? 'crosshair' : '');
     if (!idArmed) hiGroup.clearLayers();
   }
 

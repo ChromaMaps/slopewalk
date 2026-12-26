@@ -125,15 +125,22 @@ export function createChg2D(ctx) {
     if (!useProj) {
       const c0 = Math.max(0, Math.floor((win[0] - t.x0) / t.rx)), c1 = Math.min(t.w, Math.ceil((win[2] - t.x0) / t.rx));
       const r0 = Math.max(0, Math.floor((t.y1 - win[3]) / t.ry)), r1 = Math.min(t.h, Math.ceil((t.y1 - win[1]) / t.ry));
+      const invCell = 1 / cell, tw = t.w, data = t.data;
+      const gCol = new Int32Array(Math.max(0, c1 - c0));
+      for (let c = c0; c < c1; c++) {
+        const gc = Math.floor((t.x0 + (c + 0.5) * t.rx - win[0]) * invCell);
+        gCol[c - c0] = gc >= 0 && gc < nx ? gc : -1;
+      }
       for (let r = r0; r < r1; r++) {
-        const yy = t.y1 - (r + 0.5) * t.ry, gr = Math.floor((win[3] - yy) / cell);
+        const yy = t.y1 - (r + 0.5) * t.ry, gr = Math.floor((win[3] - yy) * invCell);
         if (gr < 0 || gr >= ny) continue;
+        const sRow = r * tw, dRow = gr * nx;
         for (let c = c0; c < c1; c++) {
-          const v = t.data[r * t.w + c];
+          const gc = gCol[c - c0];
+          if (gc < 0) continue;
+          const v = data[sRow + c];
           if (v === ndv || !(v > -1000)) continue;
-          const gc = Math.floor((t.x0 + (c + 0.5) * t.rx - win[0]) / cell);
-          if (gc < 0 || gc >= nx) continue;
-          const i = gr * nx + gc; S[i] += v; Cn[i]++;
+          const i = dRow + gc; S[i] += v; Cn[i]++;
         }
       }
       return;
@@ -294,20 +301,35 @@ export function createChg2D(ctx) {
     }
 
     // Slopes (GX, GY) from Year A (1-sided step at tile borders eliminates 1-pixel horizontal/vertical tile seams)
-    const GX = new Float32Array(N), GY = new Float32Array(N), inv1 = 1 / cell, inv2 = 0.5 / cell;
+    const GX = new Float32Array(N), GY = new Float32Array(N), inv1 = 1 / cell, inv2 = 0.5 / cell, cLast = nx - 1;
     for (let r = 0; r < ny; r++) {
-      const ru = r > 0 ? r - 1 : 0, rd = r < ny - 1 ? r + 1 : ny - 1;
+      const ro = r * nx, ruo = (r > 0 ? r - 1 : 0) * nx, rdo = (r < ny - 1 ? r + 1 : ny - 1) * nx;
       const iy = (r > 0 && r < ny - 1) ? inv2 : inv1;
-      for (let c = 0; c < nx; c++) {
-        const i = r * nx + c, z = A[i];
+      {
+        const z = A[ro];
+        if (!(z === z)) { GX[ro] = NaN; GY[ro] = NaN; }
+        else {
+          const zr = cLast > 0 && A[ro + 1] === A[ro + 1] ? A[ro + 1] : z;
+          const zu = A[ruo] === A[ruo] ? A[ruo] : z, zd = A[rdo] === A[rdo] ? A[rdo] : z;
+          GX[ro] = (zr - z) * inv1; GY[ro] = (zu - zd) * iy;
+        }
+      }
+      for (let c = 1; c < cLast; c++) {
+        const i = ro + c, z = A[i];
         if (!(z === z)) { GX[i] = NaN; GY[i] = NaN; continue; }
-        let zl = A[r * nx + (c > 0 ? c - 1 : c)], zr = A[r * nx + (c < nx - 1 ? c + 1 : c)];
-        let zu = A[ru * nx + c], zd = A[rd * nx + c];
+        let zl = A[i - 1], zr = A[i + 1], zu = A[ruo + c], zd = A[rdo + c];
         if (!(zl === zl)) zl = z; if (!(zr === zr)) zr = z;
         if (!(zu === zu)) zu = z; if (!(zd === zd)) zd = z;
-        const ix = (c > 0 && c < nx - 1) ? inv2 : inv1;
-        GX[i] = (zr - zl) * ix;
-        GY[i] = (zu - zd) * iy;
+        GX[i] = (zr - zl) * inv2; GY[i] = (zu - zd) * iy;
+      }
+      if (cLast > 0) {
+        const i = ro + cLast, z = A[i];
+        if (!(z === z)) { GX[i] = NaN; GY[i] = NaN; }
+        else {
+          const zl = A[i - 1] === A[i - 1] ? A[i - 1] : z;
+          const zu = A[ruo + cLast] === A[ruo + cLast] ? A[ruo + cLast] : z, zd = A[rdo + cLast] === A[rdo + cLast] ? A[rdo + cLast] : z;
+          GX[i] = (z - zl) * inv1; GY[i] = (zu - zd) * iy;
+        }
       }
     }
 

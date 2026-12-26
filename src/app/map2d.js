@@ -41,6 +41,20 @@ const MAP2D = (() => {
   }
   const OV_IDB_MAX = 2500;     // about 25 KB each
   let ovIdbKeysP = null, ovIdbFlushT = 0;
+  const ovIdbPending = new Map(), ovIdbDrop = [];
+  async function flushOvIdb() {
+    ovIdbFlushT = 0;
+    if (!ovIdbPending.size && !ovIdbDrop.length) return;
+    try {
+      const keys = await ovIdbKeysP;
+      const puts = [...ovIdbPending.entries()];
+      const dels = ovIdbDrop.splice(0, ovIdbDrop.length);
+      ovIdbPending.clear();
+      puts.push(['ovv1:keys', keys]);
+      if (kv.setMany) await kv.setMany(puts, dels);
+      else { for (const d of dels) kv.del(d); for (const [k, v] of puts) await kv.set(k, v); }
+    } catch (e) {}
+  }
   async function ovIdbPut(k, val) {
     try {
       if (!ovIdbKeysP) ovIdbKeysP = kv.get('ovv1:keys').then(a => {
@@ -52,10 +66,10 @@ const MAP2D = (() => {
       const keys = await ovIdbKeysP;
       const i = keys.indexOf(k); if (i >= 0) keys.splice(i, 1);
       keys.push(k);
-      while (keys.length > OV_IDB_MAX) { const old = keys.shift(); kv.del(old); }
-      await kv.set(k, val);
+      while (keys.length > OV_IDB_MAX) ovIdbDrop.push(keys.shift());
+      ovIdbPending.set(k, val);
       clearTimeout(ovIdbFlushT);
-      ovIdbFlushT = setTimeout(() => { kv.set('ovv1:keys', keys); }, 400);
+      ovIdbFlushT = setTimeout(flushOvIdb, 250);
     } catch (e) {}
   }
   // Pack overview elevations to compact Int16 (0.02 m vertical precision, ~2x smaller IndexedDB footprint); fall back to Float32 if relief > 600 m

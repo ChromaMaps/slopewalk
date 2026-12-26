@@ -163,7 +163,7 @@ export function createStream(ctx) {
     lastIx = NaN; lastIy = NaN;
     group.visible = false;
     const mesh = getMesh();
-    if (keepMeshVisible && mesh) mesh.visible = true;
+    if (keepMeshVisible && mesh) { mesh.visible = true; setBaseOffset(mesh, false); }
   }
 
   function chunkImageryUVs(ch, img) {
@@ -371,6 +371,16 @@ export function createStream(ctx) {
     const k = $('colour').value;
     return [k === 'img' ? 'hill' : k, SUN.az, SUN.alt, SUN.multi, k === 'curv' ? $('curvScale').value : ''].join('/');
   }
+  function setBaseOffset(mesh, on) {
+    const mat = mesh?.material;
+    if (!mat) return;
+    if (mat.polygonOffset !== on) {
+      mat.polygonOffset = on;
+      mat.polygonOffsetFactor = on ? 2 : 0;
+      mat.polygonOffsetUnits = on ? 2 : 0;
+      mat.needsUpdate = true;
+    }
+  }
   function syncBaseMeshVisibility() {
     const mesh = getMesh();
     if (!mesh) return;
@@ -387,8 +397,9 @@ export function createStream(ctx) {
         }
       }
     }
-    if (innerReady && mesh.visible) { mesh.visible = false; kick(); }
-    else if (!innerReady && !mesh.visible && readyCount === 0) { mesh.visible = true; kick(); }
+    if (innerReady && mesh.visible) { mesh.visible = false; setBaseOffset(mesh, false); kick(); }
+    else if (!innerReady && !mesh.visible && readyCount === 0) { mesh.visible = true; setBaseOffset(mesh, false); kick(); }
+    else if (mesh.visible) setBaseOffset(mesh, readyCount > 0);
   }
 
   function onWorkerMsg(wi, d) {

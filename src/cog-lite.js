@@ -367,7 +367,7 @@ function getPool() {
   try {
     const n = Math.min(4, (globalThis.navigator?.hardwareConcurrency || 2) - 1);
     if (typeof Worker === 'undefined' || n < 2) return pool = false;
-    const url = new URL('./decode-worker.js?v=2.5.0', import.meta.url);
+    const url = new URL('./decode-worker.js?v=2.5.1', import.meta.url);
     const active=pool = { ws: [], next: 0, jobs: new Map(), id: 0 };
     for (let i = 0; i < n; i++) {
       const w = new Worker(url, { type: 'module' });
@@ -407,11 +407,14 @@ async function decompress(src, comp, size) {
   return out;
 }
 
-// TIFF LZW: codes of 9â€“12 bits, most significant bit first, code width grows one code early.
+// TIFF LZW: codes of 9-12 bits, most significant bit first, code width grows one code early.
+// Reusable module-level tables avoid 40 KB allocation + 256-entry init on every COG tile.
+const _cogPrefix = new Int32Array(4096), _cogSuffix = new Uint8Array(4096), _cogFirst = new Uint8Array(4096), _cogLen = new Int32Array(4096);
+for (let i = 0; i < 256; i++) { _cogPrefix[i] = -1; _cogSuffix[i] = i; _cogFirst[i] = i; _cogLen[i] = 1; }
+
 export function lzw(input, outSize) {
   const out = new Uint8Array(outSize);
-  const prefix = new Int32Array(4096), suffix = new Uint8Array(4096), first = new Uint8Array(4096), len = new Int32Array(4096);
-  for (let i = 0; i < 256; i++) { prefix[i] = -1; suffix[i] = i; first[i] = i; len[i] = 1; }
+  const prefix = _cogPrefix, suffix = _cogSuffix, first = _cogFirst, len = _cogLen;
   const nbits = input.length * 8;
   let bit = 0, width = 9, next = 258, old = -1, op = 0;
   const emit = code => {
@@ -449,14 +452,16 @@ function undoHorizontal(px, w, h, bpp, le) {
   }
 }
 
-// Predictor 3: bytes of each row are split by significance and differenced; undo both steps.
+// Predictor 3: bytes of each row are split by significance and differenced; undo both steps (plane-outer loop for sequential reads).
 function undoFloat(px, w, h, bpp, le) {
   const out = new Uint8Array(px.length), row = w * bpp;
   for (let y = 0; y < h; y++) {
     const o = y * row;
     for (let i = 1; i < row; i++) px[o + i] = (px[o + i] + px[o + i - 1]) & 255;
-    for (let x = 0; x < w; x++) for (let b = 0; b < bpp; b++)
-      out[o + x * bpp + (le ? bpp - 1 - b : b)] = px[o + b * w + x];
+    for (let b = 0; b < bpp; b++) {
+      const plane = o + b * w, dstOff = o + (le ? bpp - 1 - b : b);
+      for (let x = 0; x < w; x++) out[dstOff + x * bpp] = px[plane + x];
+    }
   }
   return out;
 }
