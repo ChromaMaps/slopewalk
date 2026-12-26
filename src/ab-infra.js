@@ -918,14 +918,18 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
           // Split into contiguous valid runs, lightly Chaikin-smooth bends, and build a seamless mitered ribbon (no gaps or double-alpha overlaps)
           let run = [];
           const flushRun = () => {
-            if (run.length < 2) { run = []; return; }
-            let pts = run;
+            // Deduplicate consecutive near-identical vertices so every miter tangent is well-defined (no pinched bends)
+            const dedup = [];
+            for (let k = 0; k < run.length; k++) {
+              const p = run[k], prev = dedup[dedup.length - 1];
+              if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) >= 0.15) dedup.push(p);
+            }
+            if (dedup.length < 2) { run = []; return; }
+            let pts = dedup;
             if (pts.length >= 3) {
               const sm = [pts[0]];
               for (let k = 0; k < pts.length - 1; k++) {
                 const a = pts[k], b = pts[k + 1];
-                const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
-                if (d < 0.2) continue;
                 if (k > 0) sm.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, a[2] * 0.75 + b[2] * 0.25]);
                 if (k < pts.length - 2) sm.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, a[2] * 0.25 + b[2] * 0.75]);
               }

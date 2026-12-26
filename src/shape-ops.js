@@ -177,6 +177,19 @@ function capsuleRing(ax, ay, bx, by, r, halfSegs = 8) {
   out.push(out[0]);
   return out;
 }
+// Balanced pairwise union avoids O(N^2) sequential growth on long multi-vertex pipelines/polygons
+function unionBalanced(list) {
+  if (!list.length) return [];
+  let cur = list;
+  while (cur.length > 1) {
+    const next = [];
+    for (let i = 0; i < cur.length; i += 2) {
+      next.push(i + 1 < cur.length ? union(cur[i], cur[i + 1]) : cur[i]);
+    }
+    cur = next;
+  }
+  return cur[0];
+}
 function bufferOnePlane(geoms, r, toPlane) {
   const pieces = [];
   for (const g of geoms) {
@@ -193,10 +206,7 @@ function bufferOnePlane(geoms, r, toPlane) {
       for (let i = 0; i < outer.length - 1; i++) pieces.push([[capsuleRing(outer[i][0], outer[i][1], outer[i + 1][0], outer[i + 1][1], r, 6)]]);
     }
   }
-  if (!pieces.length) return [];
-  let acc = pieces[0];
-  for (let i = 1; i < pieces.length; i++) acc = union(acc, pieces[i]);
-  return acc;
+  return unionBalanced(pieces);
 }
 const planeToGeom = (poly, toLonLat) => {
   const conv = ring => shut(ring.map(([e, n]) => { const [lat, lon] = toLonLat(e, n); return [lon, lat]; }));
@@ -213,8 +223,7 @@ export function bufferSites(sites, distM, combine, toPlane, toLonLat) {
   }
   if (!perSite.length) return [];
   if (combine) {
-    let acc = perSite[0].mp;
-    for (let i = 1; i < perSite.length; i++) acc = union(acc, perSite[i].mp);
+    const acc = unionBalanced(perSite.map(x => x.mp));
     return [{ geoms: acc.map(p => planeToGeom(p, toLonLat)), src: perSite.length === 1 ? perSite[0].src : null }];
   }
   return perSite.map(({ mp, src }) => ({ geoms: mp.map(p => planeToGeom(p, toLonLat)), src }));

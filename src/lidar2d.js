@@ -733,6 +733,7 @@ export function createLidar2D(ctx) {
             if (segs) strokeContours(q, segs, dpr);
           }
         }
+        const T0 = getT();
         if (T0 && T0.H && !visLocalQuads.length) {
           const tq = screenQuad(cornersOf(T0.x0, T0.y0, T0.x1, T0.y1), cwCss, chCss, dpr);
           if (tq) {

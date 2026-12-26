@@ -543,27 +543,36 @@ const SHAPES = (() => {
 
   // ---- Spatial Join: copy non-empty attributes from source layer polygons/features into target sites ----
   function copyAttrsFrom(targets, sources, srcName) {
-    if (!targets.length || !sources.length) return toast('Need features in both layers', 1800);
-    const srcPolys = sources.filter(s => s.geoms?.some(g => g.type === 'poly'));
-    const pool = srcPolys.length ? srcPolys : sources;
+    const visSources = (sources || []).filter(s => !siteHidden(s));
+    if (!targets.length || !visSources.length) return toast('Need visible features in both layers', 1800);
+    const srcPolys = visSources.filter(s => s.geoms?.some(g => g.type === 'poly'));
+    const pool = srcPolys.length ? srcPolys : visSources;
     const before = targets.map(s => ({ s, desc: s.desc, folder: s.folder, data: { ...(s.data || {}) } }));
     let updated = 0;
+    const repPoint = s => {
+      const g0 = s.geoms?.[0], pts = g0?.lonlat;
+      if (!pts?.length) return null;
+      if (g0.type === 'point' || pts.length === 1) return pts[0];
+      return pts[Math.floor(pts.length / 2)];
+    };
     const matchOf = s => {
-      const g0 = s.geoms?.[0], p = g0?.lonlat?.[0];
+      const p = repPoint(s);
       if (!p) return null;
+      const [E, N] = SITES_UI.toPlane(p[1], p[0]);
       if (srcPolys.length) {
-        const [E, N] = SITES_UI.toPlane(p[1], p[0]);
         for (const src of srcPolys) {
           const b = src.box; if (b && (E < b[0] - 1 || E > b[2] + 1 || N < b[1] - 1 || N > b[3] + 1)) continue;
-          for (const g of src.geoms) if (g.type === 'poly' && g.lonlat?.length > 2 && ptInPoly(p[0], p[1], g.lonlat)) return src;
+          for (const g of src.geoms) {
+            if (g.type !== 'poly' || !(g.lonlat?.length > 2)) continue;
+            if (ptInPoly(p[0], p[1], g.lonlat) && !(g.holes || []).some(h => h.length > 2 && ptInPoly(p[0], p[1], h))) return src;
+          }
         }
         return null;
       }
       // Fallback: nearest source feature within 25 m
-      const [E, N] = SITES_UI.toPlane(p[1], p[0]);
       let best = null, bestD = 25;
       for (const src of pool) {
-        const sp = src.geoms?.[0]?.lonlat?.[0]; if (!sp) continue;
+        const sp = repPoint(src); if (!sp) continue;
         const [se, sn] = SITES_UI.toPlane(sp[1], sp[0]), d = Math.hypot(se - E, sn - N);
         if (d < bestD) { bestD = d; best = src; }
       }

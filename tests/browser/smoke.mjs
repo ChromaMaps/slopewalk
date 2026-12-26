@@ -1008,7 +1008,7 @@ await check('Attribute table: sort, edit with Undo, move a point, columns, rows,
   await type(1, 'Latitude', 'nonsense'); assert.ok(Math.abs(await site('Site 2', 'N') - N) < .02, 'A position that makes no sense is refused');
   await cell(0, 'Name').click(); await cell(2, 'Name').click({ modifiers: ['Shift'] });
   await page.waitForFunction(() => document.querySelectorAll('.lbl.sel').length === 3);
-  await cell(2, 'Name').click(); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
+  await page.locator('#attr .atL[data-r="2"] .atC.num').click(); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
   await page.keyboard.press('Control+z'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3); assert.deepEqual(await column('Name'), ['Site 10', 'Site 2', 'Site 1']);
   await page.click('#attr [data-b=col]'); await page.keyboard.type('Status'); await page.keyboard.press('Enter');
   assert.ok((await heads()).includes('Status'));

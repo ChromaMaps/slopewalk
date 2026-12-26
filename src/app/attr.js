@@ -138,23 +138,30 @@ const ATTR = (() => {
   }
   const width = c => widths.get(id + c.k), wide = () => NUM + cols.reduce((n, c) => n + width(c), 0);
   const fmtStat = v => Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 1 }) : Number(v.toFixed(2)).toString();
+  let statSig = '', statTxt = '';
   function selStats() {
     if (!isCellRange() && SEL.size < 2) return '';
-    let cnt = 0, sum = 0, min = Infinity, max = -Infinity;
+    const sig = `${rows.length}|${SEL.size}|${rng ? `${rng.r0},${rng.r1},${rng.c0},${rng.c1},${rng.rowsOnly ? 1 : 0}` : ''}|${act[1]}|${SITES_UI.rev}`;
+    if (sig === statSig) return statTxt;
+    statSig = sig;
+    let cnt = 0, sum = 0, min = Infinity, max = -Infinity, seen = 0;
+    const CAP = 5000;
     const addV = (s, col) => {
-      if (!s || !col) return;
+      if (!s || !col || seen >= CAP) return;
+      seen++;
       const t = read(s, col).trim(); if (!t) return;
       const v = col.pos ? Number(t) : numOf(t);
       if (!Number.isFinite(v)) return;
       cnt++; sum += v; if (v < min) min = v; if (v > max) max = v;
     };
     if (isCellRange()) {
-      for (let i = rng.r0; i <= rng.r1; i++) for (let j = rng.c0; j <= rng.c1; j++) addV(rows[i], cols[j]);
+      for (let i = rng.r0; i <= rng.r1 && seen < CAP; i++) for (let j = rng.c0; j <= rng.c1 && seen < CAP; j++) addV(rows[i], cols[j]);
     } else {
       const col = cols[act[1]];
-      for (const s of rows) if (SEL.has(s)) addV(s, col);
+      for (let i = 0; i < rows.length && seen < CAP; i++) if (SEL.has(rows[i])) addV(rows[i], col);
     }
-    return cnt >= 2 ? ` · Avg ${fmtStat(sum / cnt)} · Min ${fmtStat(min)} · Max ${fmtStat(max)} · Sum ${fmtStat(sum)}` : '';
+    statTxt = cnt >= 2 ? ` · Avg ${fmtStat(sum / cnt)} · Min ${fmtStat(min)} · Max ${fmtStat(max)} · Sum ${fmtStat(sum)}${seen >= CAP ? '+' : ''}` : '';
+    return statTxt;
   }
   function syncBar() {
     const k = layer(), n = rows.length, all = list.length, two = v => v.toLocaleString();
@@ -457,13 +464,16 @@ const ATTR = (() => {
     const listEl = filtPop.querySelector('.afList'), qEl = filtPop.querySelector('.afQ');
     const renderVals = () => {
       const f = qEl.value.trim().toLowerCase();
-      listEl.innerHTML = vals.filter(([v]) => !f || v.toLowerCase().includes(f)).map(([v, cnt], idx) =>
-        `<label><input type="checkbox" data-i="${idx}" value="${esc(v)}"${checked.has(v) ? ' checked' : ''}><span>${esc(v || '(Blank)')}</span><em>${cnt}</em></label>`
+      listEl.innerHTML = vals.map(([v, cnt], idx) =>
+        (!f || v.toLowerCase().includes(f))
+          ? `<label><input type="checkbox" data-i="${idx}"${checked.has(v) ? ' checked' : ''}><span>${esc(v || '(Blank)')}</span><em>${cnt}</em></label>`
+          : ''
       ).join('');
     };
     renderVals();
     qEl.oninput = renderVals;
-    listEl.onchange = e => { if (e.target.type !== 'checkbox') return; if (e.target.checked) checked.add(e.target.value); else checked.delete(e.target.value); };
+    filtPop.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); filtPop.classList.add('hidden'); G.focus({ preventScroll: true }); } };
+    listEl.onchange = e => { if (e.target.type !== 'checkbox') return; const v = vals[+e.target.dataset.i]?.[0]; if (v === undefined) return; if (e.target.checked) checked.add(v); else checked.delete(v); };
     filtPop.onclick = e => {
       const a = e.target.closest('[data-af]')?.dataset.af; if (!a) return;
       if (a === 'all') { for (const [v] of vals) checked.add(v); renderVals(); }
