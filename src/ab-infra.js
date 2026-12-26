@@ -904,25 +904,80 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
         if (!sc.snapped) continue;
         const snapped = sc.snapped;
         const halfW = s.inter ? 1.2 : 2.6;
-        const heights = sc.heights ??= snapped.map(([e, n]) => Number.isFinite(e) ? heightAt(e,n) : NaN);
+        const heights = sc.heights ??= snapped.map(([e, n]) => Number.isFinite(e) ? heightAt(e, n) : NaN);
         for (let i = 0; i < snapped.length - 1; i++) {
           const [ae, an] = snapped[i], [be, bn] = snapped[i + 1];
           const za = heights[i], zb = heights[i + 1];
           if (!isFinite(za) || !isFinite(zb)) continue;
-          addWet(ae,an,be,bn,halfW,za,zb);
-          if (state.fillWater) {
-            const dx = be - ae, dy = bn - an, len = Math.hypot(dx, dy);
-            if (len < 0.1) continue;
-            const nx = (-dy / len) * halfW, ny = (dx / len) * halfW;
-            const ax0 = ae - nx - T.cx, az0 = T.cy - (an - ny);
-            const ax1 = ae + nx - T.cx, az1 = T.cy - (an + ny);
-            const bx0 = be - nx - T.cx, bz0 = T.cy - (bn - ny);
-            const bx1 = be + nx - T.cx, bz1 = T.cy - (bn + ny);
-            const ya = (za - T.z0) * vex + 0.35, yb = (zb - T.z0) * vex + 0.35;
-            ribPos.push(ax0, ya, az0, ax1, ya, az1, bx1, yb, bz1, ax0, ya, az0, bx1, yb, bz1, bx0, yb, bz0);
-          } else {
+          addWet(ae, an, be, bn, halfW, za, zb);
+          if (!state.fillWater) {
             linePos.push(ae - T.cx, (za - T.z0) * vex + 0.35, T.cy - an, be - T.cx, (zb - T.z0) * vex + 0.35, T.cy - bn);
           }
+        }
+        if (state.fillWater) {
+          // Split into contiguous valid runs, lightly Chaikin-smooth bends, and build a seamless mitered ribbon (no gaps or double-alpha overlaps)
+          let run = [];
+          const flushRun = () => {
+            if (run.length < 2) { run = []; return; }
+            let pts = run;
+            if (pts.length >= 3) {
+              const sm = [pts[0]];
+              for (let k = 0; k < pts.length - 1; k++) {
+                const a = pts[k], b = pts[k + 1];
+                const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+                if (d < 0.2) continue;
+                if (k > 0) sm.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25, a[2] * 0.75 + b[2] * 0.25]);
+                if (k < pts.length - 2) sm.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75, a[2] * 0.25 + b[2] * 0.75]);
+              }
+              sm.push(pts[pts.length - 1]);
+              pts = sm;
+            }
+            const m = pts.length;
+            const Lx = new Float32Array(m), Lz = new Float32Array(m), Rx = new Float32Array(m), Rz = new Float32Array(m), Ys = new Float32Array(m);
+            for (let k = 0; k < m; k++) {
+              const p = pts[k];
+              let dx1 = 0, dy1 = 0, dx2 = 0, dy2 = 0;
+              if (k > 0) {
+                const d = Math.hypot(p[0] - pts[k - 1][0], p[1] - pts[k - 1][1]);
+                if (d > 1e-4) { dx1 = (p[0] - pts[k - 1][0]) / d; dy1 = (p[1] - pts[k - 1][1]) / d; }
+              }
+              if (k < m - 1) {
+                const d = Math.hypot(pts[k + 1][0] - p[0], pts[k + 1][1] - p[1]);
+                if (d > 1e-4) { dx2 = (pts[k + 1][0] - p[0]) / d; dy2 = (pts[k + 1][1] - p[1]) / d; }
+              }
+              let nx, ny;
+              if (k === 0) { nx = -dy2; ny = dx2; }
+              else if (k === m - 1) { nx = -dy1; ny = dx1; }
+              else {
+                const tx = dx1 + dx2, ty = dy1 + dy2, tl = Math.hypot(tx, ty);
+                if (tl > 1e-4) {
+                  nx = -ty / tl; ny = tx / tl;
+                  const dot = nx * (-dy1) + ny * dx1;
+                  const scale = 1 / Math.max(0.68, Math.abs(dot));
+                  nx *= scale; ny *= scale;
+                } else { nx = -dy1; ny = dx1; }
+              }
+              const e = p[0], n = p[1], z = p[2];
+              const wx = nx * halfW, wy = ny * halfW;
+              Lx[k] = e - wx - T.cx; Lz[k] = T.cy - (n - wy);
+              Rx[k] = e + wx - T.cx; Rz[k] = T.cy - (n + wy);
+              Ys[k] = (z - T.z0) * vex + 0.35;
+            }
+            for (let k = 0; k < m - 1; k++) {
+              const ya = Ys[k], yb = Ys[k + 1];
+              ribPos.push(
+                Lx[k], ya, Lz[k], Rx[k], ya, Rz[k], Rx[k + 1], yb, Rz[k + 1],
+                Lx[k], ya, Lz[k], Rx[k + 1], yb, Rz[k + 1], Lx[k + 1], yb, Lz[k + 1]
+              );
+            }
+            run = [];
+          };
+          for (let i = 0; i < snapped.length; i++) {
+            const z = heights[i];
+            if (isFinite(z)) run.push([snapped[i][0], snapped[i][1], z]);
+            else flushRun();
+          }
+          flushRun();
         }
       }
       if (ribPos.length) {
