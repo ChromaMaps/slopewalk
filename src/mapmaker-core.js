@@ -30,13 +30,13 @@ const MAKER = (() => {
       <label for="mkProj">Projection</label><select id="mkProj">${PROJ.map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select>
       <label for="mkBack">Background</label><select id="mkBack"></select>
       <label for="mkScale" class="late">Scale</label><select id="mkScale" class="late"></select>
-      <span>Show</span><div class="mkShow">${[['names', 'Names'], ['grid', 'Grid'], ['legend', 'Legend'], ['over', 'Overview'], ['photos', 'Photos']].map(([k, t]) => `<label><input type="checkbox" data-s="${k}">${t}</label>`).join('')}</div></div></div>
+      <span>Show</span><div class="mkShow">${[['names', 'Names'], ['grid', 'Grid'], ['legend', 'Legend'], ['over', 'Overview'], ['photos', 'Photos'], ['footer', 'Footer text']].map(([k, t]) => `<label><input type="checkbox" data-s="${k}">${t}</label>`).join('')}</div></div></div>
     <div class="ft"><p class="stat" role="status"></p><button type="button" data-a="draw">Draw the area</button><button type="submit" class="late">Save PDF</button></div></form>`;
   document.body.appendChild(box);
   const openB = $('mkOpen');
   const form = box.querySelector('form'), drawB = form.querySelector('[data-a=draw]'), saveB = form.querySelector('[type=submit]'), wait = form.querySelector('.mkWait');
   const say = t => { form.querySelector('.stat').textContent = t; wait.lastChild.textContent = t; };
-  const O = { page: 'letter', proj: 'utm', back: 'hill', names: true, grid: true, legend: true, over: true, photos: true }; try { Object.assign(O, JSON.parse(localStorage.getItem('sw.maker')) || {}); } catch (e) {}
+  const O = { page: 'letter', proj: 'utm', back: 'hill', names: true, grid: true, legend: true, over: true, photos: true, footer: true }; try { Object.assign(O, JSON.parse(localStorage.getItem('sw.maker')) || {}); } catch (e) {}
   if (!PAGE_NAMES[O.page]) O.page = 'letter'; if (!PROJ.some(p => p[0] === O.proj)) O.proj = 'utm';
   const keep = () => { try { localStorage.setItem('sw.maker', JSON.stringify(O)); } catch (e) {} };
   let on = false, area = null, scale = 0, made = null, run = null, state = '';      // area: two corners of the box, [lat, lon]. scale: 0 fits the box. state: set, draw or view
@@ -316,8 +316,10 @@ const MAKER = (() => {
     // the foot: title on the left, scale and north on the right
     const top = M.y + M.h, right = W - m, target = Math.min(150 * u, M.w * .3) * F.m, p = 10 ** Math.floor(Math.log10(target)), long = [5, 2, 1].map(v => v * p).find(v => v <= target), bar = long / F.m, nx = right - 13 * u, sx = nx - 26 * u - bar, tw = sx - m - 22 * u; let y = top + 19 * u;
     D.text(m, y, fit(R.title, 15 * u, true, tw), { size: 15 * u, bold: true }); y += 11.5 * u; if (R.sub) { D.text(m, y, fit(R.sub, 9 * u, false, tw), { size: 9 * u, color: '#333333' }); y += 9.5 * u; }
-    const info = [`${F.crs} (EPSG:${F.epsg})`, o.grid && `Grid every ${step >= 1000 ? step / 1000 + ' km' : step + ' m'}`, `Made ${R.date.toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' })} with SlopeWalk`].filter(Boolean).join(' · ');
-    D.text(m, y, fit(info, 6.2 * u, false, tw), { size: 6.2 * u, color: '#444444' }); y += 7.5 * u; for (const l of wrap(R.credits.join(' '), 5.4 * u, false, tw, 3)) { D.text(m, y, l, { size: 5.4 * u, color: '#666666' }); y += 6.4 * u; }
+    if (o.footer !== false) {
+      const info = [`${F.crs} (EPSG:${F.epsg})`, o.grid && `Grid every ${step >= 1000 ? step / 1000 + ' km' : step + ' m'}`, `Made ${R.date.toLocaleDateString('en-CA', { year: 'numeric', month: 'long', day: 'numeric' })} with SlopeWalk`].filter(Boolean).join(' · ');
+      D.text(m, y, fit(info, 6.2 * u, false, tw), { size: 6.2 * u, color: '#444444' }); y += 7.5 * u; for (const l of wrap(R.credits.join(' '), 5.4 * u, false, tw, 3)) { D.text(m, y, l, { size: 5.4 * u, color: '#666666' }); y += 6.4 * u; }
+    }
     const by = top + 26 * u; D.text(sx + bar / 2, top + 18 * u, `1:${scaleOf(F).toLocaleString('en-CA')}`, { size: 9 * u, bold: true, align: 'center' }); for (let i = 0; i < 4; i++) D.rect(sx + bar * i / 4, by, bar / 4, 4 * u, { fill: i % 2 ? '#ffffff' : '#111111', stroke: '#111111', lw: .5 * u });
     const km = long >= 1000; for (const [k, t] of [[0, '0'], [.5, String(km ? long / 2000 : long / 2)], [1, km ? `${long / 1000} km` : `${long} m`]]) D.text(sx + bar * k, by + 11.5 * u, t, { size: 6.5 * u, align: 'center' });
     // true north at the middle of the map

@@ -22,15 +22,15 @@ const SHAPES = (() => {
   const box = document.createElement('div'); box.id = 'shapes'; box.className = 'box';
   box.innerHTML = `    <div class="shBar hidden" role="toolbar" aria-label="Draw and edit shapes">
       <button type="button" data-t="point">Point</button><button type="button" data-t="line">Line</button><button type="button" data-t="area">Polygon</button><i></i>
-      <button type="button" data-t="split">Split</button><button type="button" data-t="combine">Combine</button><button type="button" data-t="crop" aria-haspopup="true">Crop</button><i></i>
+      <button type="button" data-t="edit">Edit / Move</button><button type="button" data-t="split">Split</button><button type="button" data-t="combine">Combine</button><button type="button" data-t="crop" aria-haspopup="true">Crop</button><i></i>
       <button type="button" data-t="delete">Delete</button><button type="button" data-t="undo">Undo</button><button type="button" data-t="done">Done</button>
       <p class="shHint" role="status"></p></div>`;
   $('mapHead').appendChild(box);
   const openB = document.createElement('button'); openB.type = 'button'; openB.id = 'shOpen'; openB.className = 'gb'; openB.textContent = 'Draw'; openB.title = 'Draw and edit points, lines and polygons'; openB.setAttribute('aria-pressed', 'false'); document.querySelector('#layers .lyTop').appendChild(openB);      // at the top of the Layers panel
   const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
-  let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null;     // goal: the layer new shapes go to; crop: { name, sites }
+  let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null, editSite = null;     // goal: the layer new shapes go to; crop: { name, sites }; editSite: site being reshaped/moved
   const undo = [];                                             // ways back, newest last
-  const LINE = { color: '#ffd166', weight: 2.5, interactive: false }, draft = L.layerGroup();
+  const LINE = { color: '#ffd166', weight: 2.5, interactive: false }, draft = L.layerGroup(), editLayer = L.layerGroup();
   const path = L.polyline([], LINE), next = L.polyline([], { ...LINE, dashArray: '5 6', weight: 2 }), fill = L.polygon([], { stroke: false, fillColor: '#ffd166', fillOpacity: .16, interactive: false });
 
   // ---- what is selected: the same selection as the attribute table ----
@@ -55,15 +55,23 @@ const SHAPES = (() => {
   }
   function arm(t) {
     tool = t; pts = []; cursor = null; if (t !== 'crop') crop = null;
-    pane.classList.toggle('shDraw', !!t); map.removeLayer(draft); draft.clearLayers();
-    if (map.doubleClickZoom) { if (t) map.doubleClickZoom.disable(); else if (!MAP_TOOL.isOpen3D) map.doubleClickZoom.enable(); }
-    if (t) { quiet(); if (SITES_UI.editing) SITES_UI.closeEditor(); draft.addTo(map); for (const l of [fill, path, next]) { l.setLatLngs([]); draft.addLayer(l); } }
+    clearEdit();
+    pane.classList.toggle('shDraw', !!t && t !== 'edit'); map.removeLayer(draft); draft.clearLayers();
+    if (map.doubleClickZoom) { if (t && t !== 'edit') map.doubleClickZoom.disable(); else if (!MAP_TOOL.isOpen3D) map.doubleClickZoom.enable(); }
+    if (t && t !== 'edit') { quiet(); if (SITES_UI.editing) SITES_UI.closeEditor(); draft.addTo(map); for (const l of [fill, path, next]) { l.setLatLngs([]); draft.addLayer(l); } }
+    if (t === 'edit') { quiet(); if (SITES_UI.editing) SITES_UI.closeEditor(); const p = picks(); if (p.length === 1) startEdit(p[0]); }
     paint();
   }
   const target = () => SETS.find(k => k.id === (goal || LAYERS.target)) || SETS.find(k => k.name === 'Drawings');
   const len = m => m < 1000 ? `${m.toFixed(m < 100 ? 1 : 0)} m` : `${(m / 1000).toFixed(2)} km`, sq = m => m < 10000 ? `${Math.round(m).toLocaleString()} m²` : `${(m / 10000).toFixed(2)} ha`;
   function words() {
     const into = `Goes to the layer “${target()?.name || 'Drawings'}”.`, n = pts.length;
+    if (tool === 'edit') {
+      if (!editSite || !live(editSite)) return 'Click a point, line or polygon to move it or edit its corners.';
+      return editSite.kind === 'point'
+        ? `Editing “${short(editSite.name)}”. Drag the handle to move it.`
+        : `Editing “${short(editSite.name)}”. Drag corners, drag midpoints to add, right-click a corner to remove, or drag ✥ to move the whole shape.`;
+    }
     if (tool === 'point') return `Click where the point goes. ${into}`;
     if (tool === 'line' || tool === 'split') {
       if (n) { const all = cursor ? [...pts, cursor] : pts; return `${ops ? len(ops.size(all)) + '. ' : ''}${n > 1 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; }
@@ -78,9 +86,9 @@ const SHAPES = (() => {
     if (!on) return;
     const n = picks().length, h = words(); if (h !== last) hint.textContent = last = h;
     for (const b of bar.querySelectorAll('[data-t]')) b.classList.toggle('on', b.dataset.t === tool);
-    btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
+    btn('edit').disabled = !SITES.length; btn('combine').disabled = n < 2; btn('delete').disabled = !n; btn('undo').disabled = !undo.length && !pts.length; btn('split').disabled = !SITES.length; btn('crop').disabled = !SITES.length && !EPOCHS.list.length;
   }
-  btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
+  btn('edit').title = 'Move a point, line or polygon, or drag its corners'; btn('combine').title = 'Select two or more lines, or polygons, with Shift+click'; btn('split').title = 'Draw a line across lines or polygons'; btn('crop').title = 'Keep only what is inside a polygon'; btn('undo').title = 'Ctrl+Z';
   openB.onclick = e => { e.currentTarget.blur(); toggle(); };
   bar.addEventListener('click', e => {
     const b = e.target.closest('[data-t]'), t = b?.dataset.t; if (!t) return; b.blur();
@@ -266,15 +274,120 @@ const SHAPES = (() => {
     });
   }
 
+  // ---- interactive edit & move for points, lines, and polygons ----
+  const vtxIcon = L.divIcon({ className: '', html: '<div class="shVtx"></div>', iconSize: [12, 12], iconAnchor: [6, 6] });
+  const midIcon = L.divIcon({ className: '', html: '<div class="shMid"></div>', iconSize: [10, 10], iconAnchor: [5, 5] });
+  const moveIcon = L.divIcon({ className: '', html: '<div class="shMove" title="Drag to move whole feature">✥</div>', iconSize: [24, 24], iconAnchor: [12, 12] });
+  function clearEdit() { editSite = null; editLayer.clearLayers(); map.removeLayer(editLayer); }
+  function cloneGeoms(s) {
+    return s.geoms.map(g => {
+      const pts = g.flat ? Array.from({ length: g.flat.length / 2 }, (_, i) => [g.flat[i * 2], g.flat[i * 2 + 1]]) : g.lonlat.map(c => [c[0], c[1]]);
+      return { type: g.type, lonlat: pts, ...(g.holes?.length ? { holes: g.holes.map(h => h.map(c => [c[0], c[1]])) } : {}) };
+    });
+  }
+  function commitEdit(s, rawGeoms) {
+    const updated = like(s, rawGeoms);
+    swap(new Map([[s, [updated]]]));
+    choose([updated]);
+    startEdit(updated);
+    paint();
+  }
+  function startEdit(s) {
+    clearEdit();
+    if (!s || !live(s) || !s.geoms.length) return;
+    editSite = s;
+    editLayer.addTo(map);
+    const raw = cloneGeoms(s);
+    const preview = L.layerGroup().addTo(editLayer);
+    const drawPreview = () => {
+      preview.clearLayers();
+      for (const g of raw) {
+        if (g.type === 'point') continue;
+        const ll = g.lonlat.map(([x, y]) => [y, x]);
+        if (g.type === 'line') L.polyline(ll, { color: '#ffd166', weight: 3, dashArray: '6 4', interactive: false }).addTo(preview);
+        else L.polygon([ll, ...(g.holes || []).map(h => h.map(([x, y]) => [y, x]))], { color: '#ffd166', weight: 2.5, fillColor: '#ffd166', fillOpacity: .16, interactive: false }).addTo(preview);
+      }
+    };
+    drawPreview();
+
+    // Whole-feature move handle (centroid of all outer vertices)
+    let sx = 0, sy = 0, sc = 0;
+    for (const g of raw) {
+      const lim = g.type === 'poly' && g.lonlat.length > 1 ? g.lonlat.length - 1 : g.lonlat.length;
+      for (let i = 0; i < lim; i++) { sx += g.lonlat[i][0]; sy += g.lonlat[i][1]; sc++; }
+    }
+    if (sc) {
+      const c0 = [sy / sc, sx / sc];
+      const mm = L.marker(c0, { icon: moveIcon, draggable: true, zIndexOffset: 900 }).addTo(editLayer);
+      let startLL = null, origRaw = null;
+      mm.on('dragstart', () => { startLL = mm.getLatLng(); origRaw = raw.map(g => ({ ...g, lonlat: g.lonlat.map(p => [...p]), holes: g.holes?.map(h => h.map(p => [...p])) })); });
+      mm.on('drag', () => {
+        const cur = mm.getLatLng(), dx = cur.lng - startLL.lng, dy = cur.lat - startLL.lat;
+        for (let gi = 0; gi < raw.length; gi++) {
+          const g = raw[gi], o = origRaw[gi];
+          for (let i = 0; i < g.lonlat.length; i++) { g.lonlat[i][0] = o.lonlat[i][0] + dx; g.lonlat[i][1] = o.lonlat[i][1] + dy; }
+          if (g.holes) for (let hi = 0; hi < g.holes.length; hi++) for (let i = 0; i < g.holes[hi].length; i++) { g.holes[hi][i][0] = o.holes[hi][i][0] + dx; g.holes[hi][i][1] = o.holes[hi][i][1] + dy; }
+        }
+        drawPreview();
+      });
+      mm.on('dragend', () => commitEdit(s, raw));
+    }
+
+    // Vertex & midpoint handles for lines and polygons (skip per-vertex handles on huge > 300-pt geometries; whole-feature move still works)
+    let totalPts = 0; for (const g of raw) totalPts += g.lonlat.length;
+    if (raw.some(g => g.type !== 'point') && totalPts <= 300) {
+      for (let gi = 0; gi < raw.length; gi++) {
+        const g = raw[gi]; if (g.type === 'point') continue;
+        const isPoly = g.type === 'poly';
+        const closed = isPoly && g.lonlat.length > 1 && g.lonlat[0][0] === g.lonlat.at(-1)[0] && g.lonlat[0][1] === g.lonlat.at(-1)[1];
+        const n = closed ? g.lonlat.length - 1 : g.lonlat.length;
+        for (let i = 0; i < n; i++) {
+          const mk = L.marker([g.lonlat[i][1], g.lonlat[i][0]], { icon: vtxIcon, draggable: true, zIndexOffset: 700 }).addTo(editLayer);
+          mk.on('drag', () => {
+            const p = pair(mk.getLatLng());
+            g.lonlat[i] = p;
+            if (closed && i === 0) g.lonlat[n] = [...p];
+            drawPreview();
+          });
+          mk.on('dragend', () => commitEdit(s, raw));
+          mk.on('contextmenu', ev => {
+            L.DomEvent.stop(ev);
+            const minPts = isPoly ? 3 : 2;
+            if (n <= minPts) return toast(isPoly ? 'A polygon needs at least 3 corners' : 'A line needs at least 2 corners', 1600);
+            g.lonlat.splice(i, 1);
+            if (closed) g.lonlat[g.lonlat.length - 1] = [...g.lonlat[0]];
+            commitEdit(s, raw);
+          });
+          // Midpoint handle to insert a new corner
+          const j = (i + 1) % n;
+          if (!isPoly && i === n - 1) continue;
+          const midLat = (g.lonlat[i][1] + g.lonlat[j][1]) * 0.5, midLng = (g.lonlat[i][0] + g.lonlat[j][0]) * 0.5;
+          const midMk = L.marker([midLat, midLng], { icon: midIcon, draggable: true, zIndexOffset: 500 }).addTo(editLayer);
+          let inserted = false;
+          midMk.on('drag', () => {
+            const p = pair(midMk.getLatLng());
+            if (!inserted) { g.lonlat.splice(i + 1, 0, p); inserted = true; }
+            else g.lonlat[i + 1] = p;
+            drawPreview();
+          });
+          midMk.on('dragend', () => { if (inserted) commitEdit(s, raw); });
+        }
+      }
+    }
+    paint();
+  }
+
   // ---- the map asks first ----
   function mapClick(e) {
     if (!on || !tool && others()) return false;
     if (e.originalEvent?.detail > 1) return true;              // the second half of a double-click
+    if (tool === 'edit') { clearEdit(); clear(); paint(); return true; }
     if (tool) add(e.latlng); else { clear(); paint(); }
     return true;
   }
   function siteClick(e, s) {
     if (!on || !tool && others()) return false;
+    if (tool === 'edit') { choose([s]); startEdit(s); return true; }
     if (tool) { if (!(e.originalEvent?.detail > 1)) add(e.latlng); return true; }
     const k = e.originalEvent || {}, more = k.shiftKey || k.ctrlKey || k.metaKey;
     if (ATTR.open) { ATTR.take(s, k); setTimeout(paint, 60); return true; }
