@@ -348,34 +348,47 @@ function makeLabel(s) {
 // One instanced mesh for the pin bodies. Labels remain separate click targets.
 function updatePinColors(pins) {
   const color = new THREE.Color();
-  pins.userData.pinSites.forEach((s,i) => {
-    pins.setColorAt(i, color.set(sitePicked(s) ? 0xe0a43a : (siteColor(s) || 0x3aa0e0)));
+  pins.userData.pinSites.forEach((s, i) => {
+    pins.setColorAt(i, color.set(sitePicked(s) ? 0x4fd1c5 : (siteColor(s) || 0x3aa0e0)));
   });
   pins.instanceColor.needsUpdate = true;
 }
 function addSitePins(points, pinH, set) {
   if (!points.length) return;
-  const pole = new THREE.CylinderGeometry(pinH/60,pinH/60,pinH,6).translate(0,pinH/2,0);
-  const head = new THREE.SphereGeometry(pinH/10,12,8).translate(0,pinH,0);
-  const geometry = mergeGeometries([pole,head]);
-  pole.dispose(); head.dispose();
-  const pins = new THREE.InstancedMesh(geometry,new THREE.MeshBasicMaterial(),points.length);
+  const headR = Math.min(0.55, Math.max(0.28, pinH * 0.105));
+  const stemH = Math.max(1.2, pinH - headR * 1.15);
+  // Dark metallic tapered stake + grounded base disc so the pin sits solidly on the terrain
+  const baseDisc = new THREE.CylinderGeometry(headR * 0.95, headR * 1.15, Math.max(0.08, headR * 0.24), 16).translate(0, Math.max(0.04, headR * 0.12), 0);
+  const pole = new THREE.CylinderGeometry(headR * 0.16, headR * 0.09, stemH, 10).translate(0, stemH / 2, 0);
+  const collar = new THREE.CylinderGeometry(headR * 0.34, headR * 0.22, headR * 0.28, 12).translate(0, stemH, 0);
+  const stemGeo = mergeGeometries([baseDisc, pole, collar]);
+  baseDisc.dispose(); pole.dispose(); collar.dispose();
+  const stems = new THREE.InstancedMesh(stemGeo, new THREE.MeshStandardMaterial({ color: 0x1e2830, roughness: 0.45, metalness: 0.35 }), points.length);
+  stems.userData.set = set;
+  // Sleek lit teardrop/diamond beacon head colored per site
+  const headGeo = new THREE.SphereGeometry(headR, 18, 14);
+  headGeo.scale(1, 1.22, 1);
+  headGeo.translate(0, pinH, 0);
+  const pins = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.12 }), points.length);
   const transform = new THREE.Matrix4();
   pins.userData.pinH = pinH; pins.userData.set = set;
-  pins.userData.pinSites = points.map(({base,site},i) => {
-    pins.setMatrixAt(i,transform.makeTranslation(base.x,base.y,base.z));
+  pins.userData.pinSites = points.map(({ base, site }, i) => {
+    transform.makeTranslation(base.x, base.y, base.z);
+    stems.setMatrixAt(i, transform);
+    pins.setMatrixAt(i, transform);
     return site;
   });
+  stems.instanceMatrix.needsUpdate = true;
   pins.instanceMatrix.needsUpdate = true;
   updatePinColors(pins);
-  overlay.add(pins);
+  overlay.add(stems, pins);
 }
 function groupSites() { const m = new Map(); for (const s of SITES) { const l = m.get(s.set); if (l) l.push(s); else m.set(s.set, [s]); } return m; }
 function buildOverlay() {
   clearOverlay();
   kick();
   if (!T || !SITES.length || document.body.classList.contains('mp-guest')) return;
-  const span = Math.max(T.x1 - T.x0, T.y1 - T.y0), pinH = Math.max(6, span / 60);
+  const span = Math.max(T.x1 - T.x0, T.y1 - T.y0), pinH = Math.min(7, Math.max(2.6, span / 220)), headR = Math.min(0.55, Math.max(0.28, pinH * 0.105));
   const box = groundBox(), geo = geoBox(...box), bySet = groupSites();
   for (const [set, list] of bySet) {
   const pins = [], lineRuns = [];
@@ -387,12 +400,12 @@ function buildOverlay() {
     if (sb && (sb[2] < box[0] || sb[0] > box[2] || sb[3] < box[1] || sb[1] > box[3])) continue;
     for (const g of s.geoms) {
       if (g.type === 'point') {
-        const [E,N] = g.pts[0], z = heightAt(E,N);
+        const [E, N] = g.pts[0], z = heightAt(E, N);
         if (!isFinite(z)) continue;
-        const base = toWorld(E,N,z);
-        pins.push({base,site:s});
+        const base = toWorld(E, N, z);
+        pins.push({ base, site: s });
         const lbl = makeLabel(s);
-        lbl.position.copy(base); lbl.position.y += pinH;
+        lbl.position.copy(base); lbl.position.y += pinH + headR * 2.1;
         overlay.add(lbl);
       } else {
         const color = new THREE.Color(siteColor(s) || (g.type === 'line' ? 0xe8603c : 0x4fd1c5));
