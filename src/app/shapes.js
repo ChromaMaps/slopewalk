@@ -113,7 +113,7 @@ const SHAPES = (() => {
       const p = tool === 'split' && picks().length; return tool === 'line' ? `Click to start the line. ${into}` : `Draw a line across ${p ? (p > 1 ? `the ${p} selected shapes` : `“${short(picks()[0].name)}”`) : 'the lines or polygons to split'}.`;
     }
     if (tool) { const all = cursor && n ? [...pts, cursor] : pts; if (n) return `${ops && all.length > 2 ? sq(ops.size(all, true)) + '. ' : ''}${n > 2 ? 'Double-click or press Enter to finish.' : 'Click the next corner.'}`; return tool === 'crop' ? `Draw around what to keep of ${crop.name}.` : `Click the corners of the polygon. ${into}`; }
-    const p = picks(); return p.length ? `${p.length === 1 ? `“${short(p[0].name)}” is` : p.length + ' are'} selected. Shift+click adds more.` : 'Pick a tool, or click a shape to select it.';
+    const p = picks(); return p.length ? `${p.length === 1 ? `“${short(p[0].name)}” is` : p.length + ' are'} selected. Shift+click adds more.` : '';
   }
   const short = n => n.length > 32 ? n.slice(0, 20) + '…' + n.slice(-10) : n;
   let last = '';

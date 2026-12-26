@@ -591,8 +591,9 @@
   body.bigmap :is(#packDlg,#convDlg,#csvMapDlg){z-index:700}      /* over the Layers panel, which is over the map */
   /* floating draggable Draw palette (vertical or horizontal) */
   #shapes:not(.on),body:not(.bigmap) #shapes{display:none!important}
-  #shapes.shFloat{position:fixed;z-index:615;right:14px;top:82px;padding:6px;border-radius:16px;background:rgba(16,22,27,.94);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 40px -14px #000}
-  body.bigmap:has(#shapes.on.vert) #siteEdCard{right:68px}
+  #shapes.shFloat{position:fixed;z-index:615;left:14px;top:122px;padding:6px;border-radius:16px;background:rgba(16,22,27,.94);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 40px -14px #000}
+  html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #shapes.shFloat:not([style*="left"]){left:344px}
+  @media(max-width:900px){html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #shapes.shFloat:not([style*="left"]){left:324px}}
   body.streamOn #mapHead .areaBox{display:none}
   #shapes .shGrip{display:inline-flex;align-items:center;justify-content:center;width:24px;height:28px;color:#7e909b;font-size:13px;letter-spacing:-1px;cursor:grab;user-select:none;touch-action:none}
   #shapes .shGrip:active{cursor:grabbing;color:#e6ecef}
@@ -603,11 +604,11 @@
   #shapes .shBar{display:flex;flex-wrap:wrap;gap:4px;align-items:center;max-width:480px} #shapes .shBar.hidden{display:none}
   #shapes .shBar i{width:1px;height:18px;margin:0 3px;background:rgba(255,255,255,.16)}
   #shapes .shHint{width:0;min-width:calc(100% - 12px);margin:2px 6px 2px;font-size:12px;line-height:1.35;color:#c4cfd6}
+  #shapes .shHint.empty,#shapes .shHint:empty{display:none}
   #shapes.vert .shBar{flex-direction:column;flex-wrap:nowrap;max-width:none;width:36px}
   #shapes.vert .shGrip{width:32px;height:18px}
   #shapes.vert .shBar i{width:20px;height:1px;margin:3px 0}
-  #shapes.vert .shHint{position:absolute;right:calc(100% + 10px);top:0;width:max-content;max-width:240px;min-width:0;margin:0;padding:6px 10px;border-radius:10px;background:rgba(16,22,27,.94);border:1px solid rgba(255,255,255,.14);box-shadow:0 10px 26px -10px #000;pointer-events:none}
-  #shapes.vert .shHint.empty{display:none}
+  #shapes.vert .shHint{position:absolute;left:calc(100% + 10px);top:0;width:max-content;max-width:240px;min-width:0;margin:0;padding:6px 10px;border-radius:10px;background:rgba(16,22,27,.94);border:1px solid rgba(255,255,255,.14);box-shadow:0 10px 26px -10px #000;pointer-events:none}
   .shDraw,.shDraw .leaflet-interactive{cursor:crosshair!important} .shDraw .leaflet-tooltip-pane{display:none}
   .shVtx{width:12px;height:12px;border-radius:50%;background:#ffd166;border:2px solid #0d1418;box-shadow:0 0 0 1.5px rgba(255,255,255,.85);cursor:grab}
   .shVtx:active{cursor:grabbing;transform:scale(1.2)}

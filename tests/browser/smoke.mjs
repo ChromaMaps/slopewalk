@@ -1104,9 +1104,9 @@ await check('Draw: a polygon and a line on the 2D map, split, combine and Undo, 
   await tool('split'); await path([[-20, 40], [140, 50]]); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2, null, { timeout: 5000 }); assert.deepEqual(await list(), ['Slide 1 poly 1', 'Slide 2 poly 1']);
   await tool('combine'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 1); assert.deepEqual(await list(), ['Slide poly 1']);
   await page.keyboard.press('Control+z'); assert.equal((await list()).length, 2); await page.keyboard.press('Control+z'); assert.deepEqual(await list(), ['Slide poly 1']);
-  await tool('line'); await path([[-150, 0], [-100, 40]]); await page.keyboard.press('Tab');
+  await tool('line'); await path([[-90, 0], [-40, 40]]); await page.keyboard.press('Tab');
   // A line that starts on the end of another one touches it, so the two combine into one
-  await tool('line'); await path([[-98, 43], [-60, -20]]);
+  await tool('line'); await path([[-38, 43], [0, -20]]);
   const ends = await page.evaluate(() => window.__slopeWalk.SITES.slice(1).map(s => s.geoms[0].lonlat)); assert.deepEqual(ends[1][0], ends[0][1], 'It snaps to the corner that is there');
   await tool('done'); assert.ok(!await page.locator('.shBar').isVisible());
   await page.waitForFunction(() => document.getElementById('siteSaveStatus').textContent === 'Saved on this device');
