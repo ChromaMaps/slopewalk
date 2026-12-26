@@ -6,7 +6,7 @@ import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 
 // ======================================================================
-//  SYNC: a layer of sites and the CSV or Excel file it came from, kept the same in both directions. It starts when the user
+//  SYNC: a layer of sites and the CSV, Excel, KML or KMZ file it came from, kept the same in both directions. It starts when the user
 //  presses Sync with file in the table: from then on edits go into the file about a second later, and what someone saves in
 //  the file comes back here. Before the first write the file is kept in memory, so it can be put back. A file that was not
 //  dropped, such as one from an older browser, has no way back to the disk; its layer works as before.
@@ -20,7 +20,7 @@ const SYNC = (() => {
   const sitesOf = k => SITES.filter(s => s.set === k.id), stampOf = f => f.size + ':' + f.lastModified, name = l => l.handle.name;
   const rowsOf = k => new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, s]));      // which site stood for which row
   const tell = (l, say, tone = '') => { if (l.say === say && l.tone === tone) return; l.say = say; l.tone = tone; ATTR.refresh(); };
-  const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k]) => SETS.includes(k)).map(([k, l]) => [k.file, { handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending }])));
+  const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k]) => SETS.includes(k)).map(([k, l]) => [k.file, { kind: l.kind || 'table', handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending }])));
 
   const JSZIP_LIB = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
   let sfWorker = null, sfBroken = false, sfSeq = 0;
@@ -65,16 +65,37 @@ const SYNC = (() => {
     return now;
   }
 
-  function link(k, { handle, doc, parsed, cfg, base, pick, stamp }) {
+  const isKml = l => l.kind === 'kml' || l.kind === 'kmz';
+  function kmlSig(list) {
+    const out = [];
+    for (const s of list) {
+      const dk = s.data ? Object.keys(s.data).sort().map(k => k + '=' + (s.data[k] ?? '')).join('\u001f') : '';
+      const gs = (s.geoms || []).map(g => {
+        const pts = g.flat ? Array.from({ length: g.count }, (_, i) => g.at(i)) : (g.lonlat || []);
+        const p = pts.map(c => c[0].toFixed(6) + ',' + c[1].toFixed(6)).join(';');
+        const h = (g.holes || []).map(r => r.map(c => c[0].toFixed(6) + ',' + c[1].toFixed(6)).join(';')).join('|');
+        return g.type + ':' + p + (h ? '#' + h : '');
+      }).join('/');
+      out.push([s.name || '', s.folder || '', s.desc || '', s.color || '', dk, gs].join('\u001e'));
+    }
+    return out.join('\u001d');
+  }
+  function link(k, { kind = 'table', handle, doc, parsed, cfg, base, pick, stamp }) {
     k.file = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    L.set(k, { handle, pick, stamp, on: false, now: { doc, parsed, cfg, base }, objs: rowsOf(k), say: '', tone: '' }); SITES_UI.saveMeta(); keep(); ATTR.refresh();
+    const mine = sitesOf(k);
+    if (kind === 'kml' || kind === 'kmz') {
+      L.set(k, { kind, handle, stamp, on: false, nowSig: kmlSig(mine), lastCount: mine.length, say: '', tone: '' });
+    } else {
+      L.set(k, { kind: 'table', handle, pick, stamp, on: false, now: { doc, parsed, cfg, base }, objs: rowsOf(k), say: '', tone: '' });
+    }
+    SITES_UI.saveMeta(); keep(); ATTR.refresh();
   }
   // After a reload. The browser may want a click before the file can be used again.
   async function restore() {
     const saved = await kv.get('siteFiles'); if (!saved) return;
     for (const k of SETS) {
       const s = k.file && saved[k.file]; if (!s?.handle?.getFile || L.has(k)) continue;
-      const l = { handle: s.handle, pick: s.pick, stamp: s.stamp, on: s.on, pending: s.pending, now: null, say: '', tone: '' }; L.set(k, l);
+      const l = { kind: s.kind || 'table', handle: s.handle, pick: s.pick, stamp: s.stamp, on: s.on, pending: s.pending, now: null, nowSig: '', lastCount: sitesOf(k).length, say: '', tone: '' }; L.set(k, l);
       if (!l.on) continue;
       let p = 'prompt'; try { p = await l.handle.queryPermission({ mode: 'readwrite' }); } catch (e) { /* asked again on the click */ }
       if (p !== 'granted') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); } else await step(k, l);
@@ -82,9 +103,48 @@ const SYNC = (() => {
     ATTR.refresh();
   }
 
+  async function stepKml(k, l, force = false) {
+    if (l.busy || !l.on || l.wait || l.ask && !force) return; l.busy = true;
+    try {
+      const f = await l.handle.getFile(), stamp = stampOf(f), mine = () => sitesOf(k);
+      const list0 = mine(), cur0 = kmlSig(list0);
+      if (!l.nowSig) {
+        if (stamp === l.stamp || !list0.length) { l.nowSig = cur0; l.lastCount = list0.length; }
+        else if (l.pending) { l.next = { fresh: await SITES_UI.readKmlFile(f), stamp }; l.ask = 'both'; return tell(l, `${name(l)} was changed, and so was this layer`, 'ask'); }
+        else { l.nowSig = cur0; l.lastCount = list0.length; }
+      }
+      if (stamp !== l.stamp) {
+        const fresh = await SITES_UI.readKmlFile(f);
+        if (cur0 !== l.nowSig && !force) { l.next = { fresh, stamp }; l.ask = 'both'; return tell(l, `${name(l)} was changed, and so was this layer`, 'ask'); }
+        for (const s of fresh) s.set = k.id;
+        SITES_UI.replaceAll([...SITES.filter(s => s.set !== k.id), ...fresh]);
+        l.stamp = stamp; l.nowSig = kmlSig(fresh); l.lastCount = fresh.length; l.pending = false; l.rev = SITES_UI.rev; keep();
+        toast(`Updated from ${name(l)}`, 1800);
+        return tell(l, `Synced with ${name(l)}`, 'ok');
+      }
+      const list = mine(), curSig = kmlSig(list);
+      if (curSig === l.nowSig) { if (l.pending) { l.pending = false; keep(); } return tell(l, `Synced with ${name(l)}`, 'ok'); }
+      const gone = Math.max(0, (l.lastCount || 0) - list.length); l.pending = true; keep();
+      if (gone > Math.max(5, (l.lastCount || 0) * .2) && !force) { l.ask = 'rows'; l.gone = gone; return tell(l, `Also delete ${gone.toLocaleString()} features in the file?`, 'ask'); }
+      tell(l, 'Saving…');
+      const blob = await SITES_UI.writeKmlBlob(list, name(l), l.kind);
+      if (stampOf(await l.handle.getFile()) !== l.stamp) { l.again = true; return; }
+      l.first ||= { blob: new Blob([await f.arrayBuffer()]) };
+      let w; try { w = await l.handle.createWritable(); await w.write(blob); await w.close(); } catch (e) { await w?.abort?.().catch(() => {}); if (!/NotAllowed|Quota|NotFound|Security/.test(e.name)) l.shut = true; throw e; }
+      l.stamp = stampOf(await l.handle.getFile()); l.nowSig = curSig; l.lastCount = list.length; l.pending = false; l.rev = SITES_UI.rev; keep();
+      tell(l, `Synced with ${name(l)}`, 'ok');
+    } catch (e) {
+      const open = l.shut; l.shut = false; l.late = Date.now() + (open ? 4000 : 15000);
+      if (e.name === 'NotAllowedError') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); }
+      else { if (!open) console.warn('site file', e); tell(l, open ? `Close ${name(l)} in other app to save` : e.name === 'NotFoundError' ? `${name(l)} was moved or deleted` : `Not synced: ${e.message}`, 'bad'); }
+    } finally { l.busy = false; }
+    if (l.again) { l.again = false; await stepKml(k, l, force); }
+  }
+
   // ---- one round: take what is new in the file, then write what is new here ----
   const copy = s => ({ ...s, data: { ...s.data }, geoms: s.geoms.map(g => ({ ...g, lonlat: g.lonlat?.map(p => [...p]) })) });
   async function step(k, l, force = false) {
+    if (isKml(l)) return stepKml(k, l, force);
     if (l.busy || !l.on || l.wait || l.ask && !force) return; l.busy = true;
     try {
       await loadSf();
@@ -151,7 +211,13 @@ const SYNC = (() => {
     if (!l.on || l.wait) return void allow(k, l);
     const off = () => { l.on = false; l.ask = ''; tell(l, ''); keep(); }, go = (now, base) => { l.ask = ''; l.now = base ? { ...now, base } : now; l.stamp = l.next.stamp; return now; };
     if (l.ask === 'rows') return LAYERS.menu([{ note: `${l.gone.toLocaleString()} rows are gone here` }, { t: 'Delete them in the file too', red: 1, go: () => { l.ask = ''; step(k, l, true); } }, { t: 'Stop syncing', go: off }], at, true);
-    if (l.ask === 'both') return LAYERS.menu([{ note: 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: async () => { await loadSf(); const { now } = l.next, was = new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, copy(s)])); go(now, was); news(k, l, now); l.now = now; step(k, l); } }, { t: 'Use this table', go: () => { go(l.next.now); step(k, l); } }, { t: 'Stop syncing', go: off }], at, true);
+    if (l.ask === 'both') return LAYERS.menu([{ note: 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: async () => {
+      if (isKml(l)) { const { fresh, stamp } = l.next; for (const s of fresh) s.set = k.id; l.ask = ''; SITES_UI.replaceAll([...SITES.filter(s => s.set !== k.id), ...fresh]); l.stamp = stamp; l.nowSig = kmlSig(fresh); l.lastCount = fresh.length; l.pending = false; l.rev = SITES_UI.rev; keep(); tell(l, `Synced with ${name(l)}`, 'ok'); return; }
+      await loadSf(); const { now } = l.next, was = new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, copy(s)])); go(now, was); news(k, l, now); l.now = now; step(k, l);
+    } }, { t: 'Use this table', go: () => {
+      if (isKml(l)) { l.ask = ''; l.stamp = l.next.stamp; l.nowSig = '\u0000'; stepKml(k, l, true); return; }
+      go(l.next.now); step(k, l);
+    } }, { t: 'Stop syncing', go: off }], at, true);
     LAYERS.menu([{ note: l.say }, { t: 'Sync now', go: () => { l.late = 0; step(k, l); } }, ...(l.first ? [{ t: 'Put the original file back', go: () => back(k, l) }] : []), { t: 'Stop syncing', go: off }], at, true);
   }
   async function back(k, l) {                                  // the file as it was before the first write

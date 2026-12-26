@@ -576,13 +576,16 @@ export function createSitesTool(ctx) {
 
       // KML / KMZ
       const { text, big } = opts.kml || await readKml(await utf8Kml(file), JSZip).catch(e => { throw /central directory|zip file/i.test(e.message) ? new Error('this is not a KMZ file, or it is damaged.') : e; });
+      let k;
       if (append && getSITES().length) {
-        addLayer(parseKml(text, file.name, big, true), file.name, true);
+        k = addLayer(parseKml(text, file.name, big, true), file.name, true);
       } else {
         parseKml(text, file.name, big);
         syncStat();
         saveSites();
+        k = SETS.find(x => x.name === file.name) || SETS[0];
       }
+      if (opts.handle && k) linkFile(k, { kind: /\.kmz$/i.test(file.name) ? 'kmz' : 'kml', handle: opts.handle, stamp: file.size + ':' + file.lastModified });
     } catch (err) {
       console.error(err);
       toast('Could not read file: ' + err.message, 6000);
@@ -935,6 +938,19 @@ export function createSitesTool(ctx) {
     } catch (err) { console.error(err); toast('Could not export: ' + err.message, 6000); }
     finally { busy(null); }
   }
+  async function readKmlFile(file) {
+    const { text, big } = await readKml(await utf8Kml(file), JSZip);
+    return parseKml(text, file.name, big, true);
+  }
+  async function writeKmlBlob(list, name, kind) {
+    const job = exportJob('kmz', getWORK_EPSG(), list, name.replace(/\.km[lz]$/i, ''));
+    const { kml } = await import('./export-core.js?v=6');
+    const xml = kml(job.feats, { title: job.title, epsg: job.epsg });
+    if (kind === 'kml') return new Blob([xml], { type: 'application/vnd.google-earth.kml+xml' });
+    const { Zip } = await import('./zip.js');
+    const z = new Zip(JSZip); z.file('doc.kml', xml);
+    return z.blob('application/vnd.google-earth.kmz', false);
+  }
   const exportCsv = () => exportSites('csv'), exportKmz = () => exportSites('kmz');
 
   // Used by the Layers panel: put another list in place (removing and undoing), and rename the list
@@ -998,7 +1014,7 @@ export function createSitesTool(ctx) {
     replaceAll,
     changed,
     metaChanged,
-    pack, unpack, readSiteTable, placeIn,
+    pack, unpack, readSiteTable, readKmlFile, writeKmlBlob, placeIn,
     renamed: setId => { renderSites(); buildOverlay(); saveSoon(setId); },
     moved: (setId = null) => commitAll(false, null, setId ? [setId] : null),
     toPlane: (lat, lon) => utm(lat, lon),
