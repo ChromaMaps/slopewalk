@@ -20,7 +20,21 @@ function codes(text) {                                         // the letters a 
   }
   return out;
 }
-export const textW = (t, size, bold) => codes(t).reduce((n, c) => n + (WIDTH[bold ? 1 : 0][c - 32] || 556), 0) * size / 1000;
+export const textW = (t, size, bold) => {
+  const s = String(t ?? ''), w = WIDTH[bold ? 1 : 0];
+  let n = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 32 && c < 127) n += w[c - 32] || 556;
+    else {
+      const rest = codes(s);
+      let m = 0;
+      for (let j = 0; j < rest.length; j++) m += w[rest[j] - 32] || 556;
+      return m * size / 1000;
+    }
+  }
+  return n * size / 1000;
+};
 const hex = t => codes(t).map(c => c.toString(16).padStart(2, '0')).join('');
 const rgb = h => [1, 3, 5].map(i => (parseInt(h.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ');
 export function fit(t, size, bold, w) { t = String(t || ''); if (textW(t, size, bold) <= w) return t; while (t.length > 1 && textW(t + '…', size, bold) > w) t = t.slice(0, -1); return t + '…'; }

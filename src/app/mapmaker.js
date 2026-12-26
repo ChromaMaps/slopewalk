@@ -21,7 +21,7 @@ const MAKER = (() => {
   if (PHONE) return { on: false, close() {} };
   const PAGE_NAMES = { letter: 'Letter', tabloid: '11 × 17', archd: '24 × 36' };
   let PDF = null, EXP = null, RUN = null, depsP = null;
-  const loadDeps = () => depsP ||= Promise.all([import('../geopdf.js?v=3'), import('../export-core.js?v=2'), import('../export-run.js?v=1')]).then(([p, e, r]) => { PDF = p; EXP = e; RUN = r; });
+  const loadDeps = () => depsP ||= Promise.all([import('../geopdf.js?v=4'), import('../export-core.js?v=3'), import('../export-run.js?v=1')]).then(([p, e, r]) => { PDF = p; EXP = e; RUN = r; });
   const box = document.createElement('div'); box.id = 'maker'; box.className = 'hidden'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Georeferenced PDF');
   const PROJ = [['utm', 'UTM, NAD83'], ['3400', 'Alberta 10TM, Forest'], ['3401', 'Alberta 10TM, Resource']];
   box.innerHTML = `<form><div class="hd"><b>Georeferenced PDF</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
@@ -123,9 +123,23 @@ const MAKER = (() => {
   // ---- making the picture ----
   // Places on the page in another coordinate system: exact every 64 dots, straight lines in between (well under a millimetre off)
   function warp(F, w, h, res, epsg) {
-    const S = 64, nx = Math.ceil(w / S) + 2, ny = Math.ceil(h / S) + 2, X = new Float64Array(nx * ny), Y = new Float64Array(nx * ny), t = proj4('EPSG:' + F.epsg, 'EPSG:' + epsg);
+    const S = 64, invS = 1 / S, nx = Math.ceil(w / S) + 2, ny = Math.ceil(h / S) + 2, X = new Float64Array(nx * ny), Y = new Float64Array(nx * ny), t = proj4('EPSG:' + F.epsg, 'EPSG:' + epsg);
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) [X[j * nx + i], Y[j * nx + i]] = t.forward([F.x0 + i * S * res, F.y1 - j * S * res]);
-    return { X, Y, row(y, x0, x1, ox, oy) { const v = y / S, j = Math.floor(v), b = v - j; for (let x = x0; x < x1; x++) { const u = x / S, i = Math.floor(u), a = u - i, k = j * nx + i, p = (1 - a) * (1 - b), q = a * (1 - b), r = (1 - a) * b, s = a * b; ox[x] = X[k] * p + X[k + 1] * q + X[k + nx] * r + X[k + nx + 1] * s; oy[x] = Y[k] * p + Y[k + 1] * q + Y[k + nx] * r + Y[k + nx + 1] * s; } } };
+    return {
+      X, Y,
+      row(y, x0, x1, ox, oy) {
+        const v = y * invS, j = v | 0, b = v - j, b1 = 1 - b, row0 = j * nx;
+        let x = x0;
+        while (x < x1) {
+          const i = (x * invS) | 0, k = row0 + i, spanEnd = Math.min(x1, (i + 1) * S);
+          const xL = X[k] * b1 + X[k + nx] * b, xR = X[k + 1] * b1 + X[k + nx + 1] * b;
+          const yL = Y[k] * b1 + Y[k + nx] * b, yR = Y[k + 1] * b1 + Y[k + nx + 1] * b;
+          const dx = (xR - xL) * invS, dy = (yR - yL) * invS;
+          let a = x - i * S;
+          for (; x < spanEnd; x++, a++) { ox[x] = xL + dx * a; oy[x] = yL + dy * a; }
+        }
+      },
+    };
   }
   // Cells much finer than the page: the mean of each block. Taking single cells instead would show as speckle.
   function coarse(t, k) {
@@ -212,7 +226,8 @@ const MAKER = (() => {
           for (let x = 0; x < w; x++) {
             const i = y * w + x, z = H[i]; if (z !== z) continue; const k = ((y - y0) * w + x) * 4, s = HS[i] / 255; let R = 75 + 180 * s, G = R * .99, B = R * .96;
             if (back === 'slope') {
-              const or = v => v === v ? v : z, gx = (or(H[x < w - 1 ? i + 1 : i]) - or(H[x ? i - 1 : i])) / (2 * res), gy = (or(H[y ? i - w : i]) - or(H[y < h - 1 ? i + w : i])) / (2 * res), q = gx * gx + gy * gy, c = SLOPE_CLASSES[q < tan[0] ? 0 : q < tan[1] ? 1 : q < tan[2] ? 2 : q < tan[3] ? 3 : 4][2], f = .7 + .45 * s; R = c[0] * f; G = c[1] * f; B = c[2] * f;
+              const hr = x < w - 1 ? H[i + 1] : z, hl = x ? H[i - 1] : z, hu = y ? H[i - w] : z, hd = y < h - 1 ? H[i + w] : z;
+              const gx = ((hr === hr ? hr : z) - (hl === hl ? hl : z)) / (2 * res), gy = ((hu === hu ? hu : z) - (hd === hd ? hd : z)) / (2 * res), q = gx * gx + gy * gy, c = SLOPE_CLASSES[q < tan[0] ? 0 : q < tan[1] ? 1 : q < tan[2] ? 2 : q < tan[3] ? 3 : 4][2], f = .7 + .45 * s; R = c[0] * f; G = c[1] * f; B = c[2] * f;
             } else if (D) {
               const c = Math.floor((ox[x] - T.x0) / T.cell), q = Math.floor((T.y1 - oy[x]) / T.cell), v = 70 + 170 * s; R = v; G = v * .99; B = v * .97;
               if (c >= 0 && q >= 0 && c < T.nx && q < T.ny) {
@@ -315,8 +330,10 @@ const MAKER = (() => {
     draw_(Object.assign(PDF.canvasPen(g, k), { photo: (x, y, w, h) => g.drawImage(R.over.cv, x * k, y * k, w * k, h * k) }), R);
   }
   let packer = null;
+  const jpgN = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 2) - 1));
+  addEventListener('pagehide', () => { packer?.close?.(); packer = null; });
   async function jpeg(cv, x, y, w, h) {
-    packer ||= workerPool('./src/jpeg-worker.js?v=1', 2);
+    packer ||= workerPool('./src/jpeg-worker.js?v=1', jpgN);
     if (packer.ok && typeof OffscreenCanvas !== 'undefined') try { return await packer.ask({ bitmap: await createImageBitmap(cv, x, y, w, h), quality: .9 }); } catch (e) { console.warn('JPEG worker', e); }
     const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(cv, -x, -y); return new Uint8Array(await (await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', .9))).arrayBuffer());
   }
@@ -329,7 +346,7 @@ const MAKER = (() => {
     try {
       const { F } = R, { W, H, map: M } = F.pg, d = new PDF.Pdf(R.title), S = 1024, pw = M.w / R.cv.width, ph = M.h / R.cv.height;
       const list = []; for (let y = 0; y < R.cv.height; y += S) for (let x = 0; x < R.cv.width; x += S) list.push([x, y, Math.min(S, R.cv.width - x), Math.min(S, R.cv.height - y)]);
-      await runPool(list, 2, async p => { p.push(await jpeg(R.cv, ...p)); });
+      await runPool(list, jpgN, async p => { p.push(await jpeg(R.cv, ...p)); });
       for (const [x, y, w, h, b] of list) d.image(b, w, h, M.x + x * pw, M.y + y * ph, w * pw + .02, h * ph + .02, H);
       const O2 = R.over?.cv, small = O2 && await jpeg(O2, 0, 0, O2.width, O2.height);
       draw_(Object.assign(PDF.pdfPen(d.ops, H), { photo: (x, y, w, h) => d.image(small, O2.width, O2.height, x, y, w, h, H) }), R); d.place(M, H, ring(F), F.utm ? F.zone : { epsg: F.epsg, wkt: EXP.wktOf(proj4.defs('EPSG:' + F.epsg), F.epsg) }); const blob = await d.build(W, H);

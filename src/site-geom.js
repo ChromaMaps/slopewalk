@@ -264,9 +264,19 @@ export function lineBatch(L) {
       this._window = L.bounds(v.min.subtract(o).subtract(w), v.max.subtract(o).add(w));
       this._rings = [];
       for (const item of this._items) {
-        const b = item.parts[0].mercBox;
+        const parts = item.parts;
+        let b = parts[0].mercBox;
+        if (parts.length > 1) {
+          let bx0 = b[0], by0 = b[1], bx1 = b[2], by1 = b[3];
+          for (let p = 1; p < parts.length; p++) {
+            const pb = parts[p].mercBox;
+            if (pb[0] < bx0) bx0 = pb[0]; if (pb[1] < by0) by0 = pb[1];
+            if (pb[2] > bx1) bx1 = pb[2]; if (pb[3] > by1) by1 = pb[3];
+          }
+          b = [bx0, by0, bx1, by1];
+        }
         if (b[0] > x1 || b[2] < x0 || b[1] > y1 || b[3] < y0) continue;
-        const rings = item.parts.map(g => {
+        const rings = parts.map(g => {
           const { merc, rank } = g, pts = [];
           for (let i = 0; i < rank.length; i++) if (rank[i] > eps) pts.push(merc[2 * i] * s - o.x, merc[2 * i + 1] * s - o.y);
           return pts;

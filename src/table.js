@@ -4,10 +4,15 @@
 const norm = h => String(h ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 // Plain numbers, including correctly grouped thousands.
+const NUM_RE = /^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 export function numOf(v) {
-  const s = String(v ?? '').trim().replace(/\s*°$/, '');
-  if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)) return NaN;
-  const value = Number(s.replace(/,/g, ''));
+  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  if (v == null || v === '') return NaN;
+  let s = typeof v === 'string' ? v.trim() : String(v).trim();
+  if (!s) return NaN;
+  if (s.charCodeAt(s.length - 1) === 176) s = s.slice(0, -1).trim();
+  if (!NUM_RE.test(s)) return NaN;
+  const value = Number(s.includes(',') ? s.replace(/,/g, '') : s);
   return Number.isFinite(value) ? value : NaN;
 }
 

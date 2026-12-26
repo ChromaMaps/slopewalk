@@ -7,7 +7,7 @@ import { LAYOUT } from 'sw/layout';
 import { SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
 import { SYNC } from 'sw/sync';
-import { numOf, angleOf } from '../table.js?v=1';
+import { numOf, angleOf } from '../table.js?v=2';
 
 // ======================================================================
 //  ATTR: the attribute table of a layer of sites, along the bottom of the screen. One row for each site, one column for
@@ -106,7 +106,12 @@ const ATTR = (() => {
     rows = !find ? [...list] : list.filter(s => { let t = hay.get(s); if (t === undefined) hay.set(s, t = cols.map(c => read(s, c)).join('\n').toLowerCase()); return t.includes(find); });
     const c = sort && cols.find(c => c.k === sort.k);
     if (c) {
-      const v = new Map(rows.map(s => { const t = read(s, c); return [s, [t, numOf(t)]]; }));
+      const numCol = !!c.pos;
+      const v = new Map();
+      for (let i = 0; i < rows.length; i++) {
+        const s = rows[i], t = read(s, c);
+        v.set(s, [t, numCol ? (t ? Number(t) : NaN) : numOf(t)]);
+      }
       rows.sort((a, b) => { const [x, m] = v.get(a), [y, n] = v.get(b); if (!x || !y) return !x - !y; return (Number.isFinite(m) && Number.isFinite(n) ? m - n : order.compare(x, y)) * sort.dir; });      // empty cells stay last
     }
     const now = new Set(rows); let cut = false; for (const s of [...SEL]) if (!now.has(s)) { SEL.delete(s); cut = true; }
@@ -145,9 +150,22 @@ const ATTR = (() => {
     return out;
   }
   function choicesOf(k) {
-    const all = SITES.filter(s => s.set === k.id), out = [], seen = new Map(), most = Math.max(2, all.length * .7);
-    if (all.some(s => s.folder)) out.push('folder');
-    for (const s of all) for (const c in s.data) { let m = seen.get(c); if (!m) seen.set(c, m = new Set()); if (m.size <= 200) { const v = String(s.data[c] ?? '').trim(); if (v) m.add(v); } }
+    const out = [], seen = new Map();
+    let count = 0, hasFolder = false;
+    for (let i = 0; i < SITES.length; i++) {
+      const s = SITES[i];
+      if (s.set !== k.id) continue;
+      count++;
+      if (!hasFolder && s.folder) hasFolder = true;
+      const d = s.data;
+      if (!d) continue;
+      for (const c in d) {
+        let m = seen.get(c); if (!m) seen.set(c, m = new Set());
+        if (m.size <= 200) { const raw = d[c]; const v = typeof raw === 'string' ? raw.trim() : String(raw ?? '').trim(); if (v) m.add(v); }
+      }
+    }
+    const most = Math.max(2, count * .7);
+    if (hasFolder) out.push('folder');
     const few = [...seen].filter(([c, m]) => !CORE.test(c) && m.size && m.size <= 200 && m.size < most && ![...m].every(v => Number.isFinite(numOf(v)) && v.includes('.'))).map(e => e[0]);
     const first = c => /type|categor|class|hazard|status|priority|group|region|area|rank/i.test(c) ? 0 : 1; out.push(...few.sort((a, b) => first(a) - first(b)).slice(0, 40).map(c => 'd:' + c));
     if (k.by && !out.includes(k.by)) out.push(k.by); return out;
@@ -332,7 +350,13 @@ const ATTR = (() => {
   });
   $('atBy').onchange = e => { const k = layer(), was = [...SEL]; if (!k) return; groupBy(k, e.target.value); folder = null; e.target.blur(); SITES_UI.metaChanged(false); build(); for (const s of was) SEL.add(s); light(); syncBar(); draw(true); };
   $('atIn').onchange = e => { const v = e.target.value; e.target.blur(); show(id, v === '*' ? null : v.slice(1)); };
-  $('atQ').oninput = e => { q = e.target.value; view(); };
+  let qTimer = 0;
+  $('atQ').oninput = e => {
+    q = e.target.value;
+    clearTimeout(qTimer);
+    if (list.length > 1000) qTimer = setTimeout(() => view(), 80);
+    else view();
+  };
   R.addEventListener('mousedown', e => { if (e.target.closest('.atE')) return; if (e.shiftKey || e.detail > 1) e.preventDefault(); });
   R.addEventListener('click', e => {
     if (e.target.closest('.atE')) return; if (editing) finish(true);

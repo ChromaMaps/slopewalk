@@ -13,17 +13,42 @@ export async function readText(file) {
 
 // A quote opens a quoted cell only at the start of the cell
 function split(text, delim, most = Infinity) {
-  const rows = []; let row = [], cell = '', q = false, n = 0;      // rows[i].n: the number of the row in the file, blank ones counted
-  const end = () => { row.push(cell.trim()); n++; if (row.some(v => v !== '')) { row.n = n; rows.push(row); } row = []; cell = ''; };
-  for (let i = 0; i < text.length && rows.length < most; i++) {
-    const ch = text[i];
-    if (q) { if (ch !== '"') cell += ch; else if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
-    else if (ch === '"' && !cell.trim()) { q = true; cell = ''; }
-    else if (ch === delim) { row.push(cell.trim()); cell = ''; }
-    else if (ch === '\r' || ch === '\n') { if (ch === '\r' && text[i + 1] === '\n') i++; end(); }
-    else cell += ch;
+  const rows = [], len = text.length, dc = delim.charCodeAt(0);
+  let row = [], cell = '', q = false, n = 0, start = 0, nonEmpty = false;      // rows[i].n: the number of the row in the file, blank ones counted
+  const pushCell = endIdx => {
+    const raw = cell ? cell + text.slice(start, endIdx) : text.slice(start, endIdx);
+    const t = raw.trim();
+    row.push(t);
+    if (t) nonEmpty = true;
+    cell = '';
+  };
+  const endRow = endIdx => {
+    pushCell(endIdx); n++;
+    if (nonEmpty) { row.n = n; rows.push(row); }
+    row = []; nonEmpty = false;
+  };
+  for (let i = 0; i < len && rows.length < most; i++) {
+    const c = text.charCodeAt(i);
+    if (q) {
+      if (c === 34) {
+        if (i > start) cell += text.slice(start, i);
+        if (text.charCodeAt(i + 1) === 34) { cell += '"'; i++; }
+        else q = false;
+        start = i + 1;
+      }
+    } else if (c === 34) {
+      let blank = !cell.trim();
+      if (blank) { for (let k = start; k < i; k++) if (text.charCodeAt(k) > 32) { blank = false; break; } }
+      if (blank) { q = true; cell = ''; start = i + 1; }
+    } else if (c === dc) {
+      pushCell(i); start = i + 1;
+    } else if (c === 13 || c === 10) {
+      endRow(i);
+      if (c === 13 && text.charCodeAt(i + 1) === 10) i++;
+      start = i + 1;
+    }
   }
-  if (cell || row.length) end();
+  if (rows.length < most && (start < len || cell || row.length)) endRow(len);
   return rows;
 }
 // Rows of cells from CSV, TSV or semicolon text

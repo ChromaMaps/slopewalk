@@ -8,7 +8,7 @@ import { ATTR } from 'sw/attr';
 import { EPOCHS } from 'sw/tiles';
 import { PACK } from 'sw/package';
 import { MAKER } from 'sw/mapmaker';
-import { unpackGeom } from '../site-geom.js?v=5';
+import { unpackGeom } from '../site-geom.js?v=6';
 
 // ======================================================================
 //  SHAPES: draw points, lines and areas on the 2D map, and split, combine or crop the ones there are. The Draw button

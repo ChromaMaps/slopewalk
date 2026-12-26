@@ -5,7 +5,7 @@
 //  + LiDAR Thalweg Snap (slides 3D creeks into the true LiDAR gully bottom)
 //  Substance colors & water styling matched directly to Terraform.
 // ======================================================================
-import { SiteLine, lineBatch } from './site-geom.js?v=5';
+import { SiteLine, lineBatch } from './site-geom.js?v=6';
 
 const PIPELINES_MANIFEST = 'https://chromamaps.github.io/terraform/data/pipelines.json';
 const AB_HYDRO = 'https://geospatial.alberta.ca/titan/rest/services/environment/base_water_feature/MapServer';

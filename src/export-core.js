@@ -63,13 +63,21 @@ export function warp(g, { epsg, cell, toDst, toSrc, geographic, maxCells = 64e6 
 export function hillshade(g, { az = 315, alt = 45 } = {}, geographic = false) {
   const { nx, ny, data } = g, out = new Uint8Array(nx * ny);
   const mx = geographic ? g.cx * 111320 * Math.cos((g.y1 - g.ny * g.cy / 2) * Math.PI / 180) : g.cx, my = geographic ? g.cy * 111320 : g.cy;
+  const inv2x = 1 / (2 * mx), inv2y = 1 / (2 * my), inv1x = 1 / mx, inv1y = 1 / my;
   const a = az * Math.PI / 180, e = alt * Math.PI / 180, lx = Math.sin(a) * Math.cos(e), ly = Math.cos(a) * Math.cos(e), lz = Math.sin(e);
-  for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
-    const i = r * nx + c, z = data[i]; if (!(z === z)) continue;
-    const or = (v, w) => v === v ? v : w;
-    const w = c ? or(data[i - 1], z) : z, x = c < nx - 1 ? or(data[i + 1], z) : z, n = r ? or(data[i - nx], z) : z, s = r < ny - 1 ? or(data[i + nx], z) : z;
-    const gx = (x - w) / ((c && c < nx - 1 ? 2 : 1) * mx), gy = (n - s) / ((r && r < ny - 1 ? 2 : 1) * my);
-    out[i] = Math.max(1, Math.min(255, Math.round(32 + 212 * Math.max(0, (-gx * lx - gy * ly + lz) / Math.sqrt(gx * gx + gy * gy + 1)))));
+  for (let r = 0; r < ny; r++) {
+    const ro = r * nx, hasN = r > 0, hasS = r < ny - 1, iy = hasN && hasS ? inv2y : inv1y;
+    for (let c = 0; c < nx; c++) {
+      const i = ro + c, z = data[i]; if (z !== z) continue;
+      const hasW = c > 0, hasE = c < nx - 1;
+      const wv = hasW ? data[i - 1] : z, xv = hasE ? data[i + 1] : z;
+      const nv = hasN ? data[i - nx] : z, sv = hasS ? data[i + nx] : z;
+      const gx = ((xv === xv ? xv : z) - (wv === wv ? wv : z)) * (hasW && hasE ? inv2x : inv1x);
+      const gy = ((nv === nv ? nv : z) - (sv === sv ? sv : z)) * iy;
+      const dot = -gx * lx - gy * ly + lz;
+      const v = dot > 0 ? Math.round(32 + 212 * dot / Math.sqrt(gx * gx + gy * gy + 1)) : 32;
+      out[i] = v > 255 ? 255 : v < 1 ? 1 : v;
+    }
   }
   return out;
 }

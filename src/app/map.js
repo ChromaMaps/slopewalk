@@ -1,5 +1,5 @@
 import 'sw/sites-3d';   // keeps the start-up order: this file runs right after sites-3d.js
-import { siteLayers, pointBatch, labelBatch, mercPoint } from '../site-geom.js?v=5';
+import { siteLayers, pointBatch, labelBatch, mercPoint } from '../site-geom.js?v=6';
 import { smoothMap } from '../map-smooth.js?v=1';
 import { prefetchPublicDem } from '../hrdem.js?v=4';
 import { CTRL, $, PHONE, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc, T, mode } from 'sw/core';

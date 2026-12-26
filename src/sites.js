@@ -1,9 +1,9 @@
 // ======================================================================
 //  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
-import { numOf, angleOf, detectColumns } from './table.js?v=1';
-import { readText, utf8Kml } from './read-text.js?v=2';
-import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=5';
+import { numOf, angleOf, detectColumns } from './table.js?v=2';
+import { readText, utf8Kml } from './read-text.js?v=3';
+import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=6';
 
 export function createSitesTool(ctx) {
   const {
@@ -299,41 +299,45 @@ export function createSitesTool(ctx) {
     const toWgs = code => {
       if (projCache.has(code)) return projCache.get(code);
       if (!code || !Number.isInteger(code)) return null;
-      let fn = null;
+      let entry = null;
       try {
-        if (defineEPSG(code) && proj4.defs('EPSG:' + code)?.projName !== 'longlat')
-          fn = proj4('EPSG:' + code, 'EPSG:4326');
-      } catch (e) { fn = null; }
-      projCache.set(code, fn);
-      return fn;
+        if (defineEPSG(code)) {
+          const def = proj4.defs('EPSG:' + code);
+          if (def?.projName !== 'longlat') entry = { fn: proj4('EPSG:' + code, 'EPSG:4326'), utm: def?.projName === 'utm' };
+        }
+      } catch (e) { entry = null; }
+      projCache.set(code, entry);
+      return entry;
     };
 
     const out = [], idKey = headers.find(h => /^site.?id$|^id$/i.test(h));
     let skipped = 0;
     const coreIdx = new Set([nameCol, xCol, yCol, folderCol, descCol, colorCol].filter(i => i >= 0));
+    const extraCols = [];
+    for (let c = 0; c < headers.length; c++) if (!coreIdx.has(c)) extraCols.push([c, headers[c]]);
+    const isLl = crsMode === 'll', read = isLl ? angleOf : numOf, defCode = isLl ? 4326 : fallbackEpsg;
+    const hexRe = /^#[0-9a-f]{6}$/i;
 
     for (let r = 0; r < dataRows.length; r++) {
       const row = dataRows[r];
-      const read = crsMode === 'll' ? angleOf : numOf;
       let xv = read(row[xCol]);
       const yv = read(row[yCol]);
-      if (crsMode === 'll' && cfg.west && xv > 0) xv = -xv;
+      if (isLl && cfg.west && xv > 0) xv = -xv;
       if (!Number.isFinite(xv) || !Number.isFinite(yv)) { skipped++; continue; }
       let lon, lat;
       const rawCode = epsgCol >= 0 ? String(row[epsgCol] ?? '').trim() : '';
-      const code = resolveEpsgVal(rawCode, crsMode === 'll' ? 4326 : fallbackEpsg, zoneColumn);
-      if (crsMode === 'll') {
+      const code = rawCode ? resolveEpsgVal(rawCode, defCode, zoneColumn) : defCode;
+      if (isLl) {
         // Exported files also include projected coordinates and their EPSG.
-        if (![4326,4269].includes(code) && !(dual && toWgs(code))) { skipped++; continue; }
+        if (code !== 4326 && code !== 4269 && !(dual && toWgs(code))) { skipped++; continue; }
         lon = xv; lat = yv;
         if (Math.abs(lat) > 90 || Math.abs(lon) > 180) { skipped++; continue; }
       } else {
         if (!rawCode && cfg.requireCode) { skipped++; continue; }
-        const fn = toWgs(code);
-        if (!fn) { skipped++; continue; }
-        if (proj4.defs('EPSG:' + code)?.projName === 'utm' &&
-            (xv < 100000 || xv > 900000 || yv < 0 || yv > 10000000)) { skipped++; continue; }
-        try { [lon, lat] = fn.forward([xv, yv]); }
+        const p = toWgs(code);
+        if (!p) { skipped++; continue; }
+        if (p.utm && (xv < 100000 || xv > 900000 || yv < 0 || yv > 10000000)) { skipped++; continue; }
+        try { [lon, lat] = p.fn.forward([xv, yv]); }
         catch { skipped++; continue; }
         if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > 90 || Math.abs(lon) > 180) { skipped++; continue; }
       }
@@ -341,12 +345,11 @@ export function createSitesTool(ctx) {
       const folder = folderCol >= 0 ? String(row[folderCol] || '').trim() : '';
       const desc = descCol >= 0 ? String(row[descCol] || '').trim() : '';
       let color = colorCol >= 0 ? String(row[colorCol] || '').trim() : '';
-      if (color && !/^#[0-9a-f]{6}$/i.test(color)) color = '';
+      if (color && !hexRe.test(color)) color = '';
       const data = {};
-      for (let c = 0; c < headers.length; c++) {
-        if (coreIdx.has(c)) continue;
-        const val = row[c];
-        if (val != null && val !== '') data[headers[c]] = val;
+      for (let i = 0; i < extraCols.length; i++) {
+        const [c, h] = extraCols[i], val = row[c];
+        if (val != null && val !== '') data[h] = val;
       }
       out.push({
         i: out.length, name, id: data[idKey] || '', desc, data, folder, color, ...(row.n && cfg.track && { row: row.n, raw: row }),
@@ -867,11 +870,12 @@ export function createSitesTool(ctx) {
       ? ['Name', 'Folder', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color']
       : ['Name', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color'];
     const coreLow = new Set([...core.map(k => k.toLowerCase()), 'folder']);
-    const extraKeys = [];
-    for (const s of list) {
-      if (!s.data) continue;
-      for (const k of Object.keys(s.data)) {
-        if (!coreLow.has(k.toLowerCase()) && !extraKeys.includes(k)) extraKeys.push(k);
+    const extraKeys = [], extraSet = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i].data;
+      if (!d) continue;
+      for (const k in d) {
+        if (!extraSet.has(k) && !coreLow.has(k.toLowerCase())) { extraSet.add(k); extraKeys.push(k); }
       }
     }
     defineEPSG(epsg);
@@ -937,7 +941,7 @@ export function createSitesTool(ctx) {
   function replaceAll(list) {
     closeEditor(); stopPlace();
     setSITES(list); setSelected(null);
-    renderSites(); commitAll(false);
+    commitAll(false);
   }
   // ---- in and out of a .slopewalk package: plain lists of coordinates, exact ----
   const plainSite = s => ({ name: s.name || '(unnamed)', id: s.id || '', desc: s.desc || '', data: s.data || {}, folder: s.folder || '', color: s.color || '', kind: s.kind || 'point',

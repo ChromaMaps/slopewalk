@@ -2,8 +2,8 @@ import 'sw/change';   // keeps the start-up order: this file runs right after ch
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SiteLine } from '../site-geom.js?v=5';
-import { kmlDoc } from '../read-text.js?v=2';
+import { SiteLine } from '../site-geom.js?v=6';
+import { kmlDoc } from '../read-text.js?v=3';
 const VECTOR = /\.(shp|dxf|zip)$/i, BESIDE = /\.(dbf|shx|cpg|prj|sbn|sbx|qix|qmd|qpj)$/i;
 const openZips = async (files, z, known) => files.some(f => /\.zip$/i.test(f.name) && !/\.slopewalk\.zip$/i.test(f.name)) ? (await import('../vector-files.js?v=2')).openZips(files, z, known) : files;
 import { $, defineEPSG, WORK_EPSG, set_WORK_EPSG, set_toLL, toast, esc, overlay, kick, T, mode, vex } from 'sw/core';
@@ -207,7 +207,7 @@ function projectSites(subset = SITES) {
     const g0 = s.geoms[0];
     if (g0.type === 'point') [s.E, s.N] = g0.pts[0];
     else if (g0.type === 'line') [s.E, s.N] = g0.flat ? f.forward(g0.at(Math.floor(g0.count / 2))) : g0.pts[Math.floor(g0.pts.length / 2)];
-    else { s.E = g0.pts.reduce((a, p) => a + p[0], 0) / g0.pts.length; s.N = g0.pts.reduce((a, p) => a + p[1], 0) / g0.pts.length; }
+    else { let sx = 0, sy = 0; for (let i = 0; i < g0.pts.length; i++) { sx += g0.pts[i][0]; sy += g0.pts[i][1]; } s.E = sx / g0.pts.length; s.N = sy / g0.pts.length; }
     s.box = [x0, y0, x1, y1];
   }
 }
@@ -380,8 +380,11 @@ function buildOverlay() {
   for (const [set, list] of bySet) {
   const pins = [], lineRuns = [];
   let vertexCount = 0;
-  for (const s of list) {
+  for (let si = 0; si < list.length; si++) {
+    const s = list[si];
     if (siteHidden(s)) continue;
+    const sb = s.box;
+    if (sb && (sb[2] < box[0] || sb[0] > box[2] || sb[3] < box[1] || sb[1] > box[3])) continue;
     for (const g of s.geoms) {
       if (g.type === 'point') {
         const [E,N] = g.pts[0], z = heightAt(E,N);

@@ -1,5 +1,5 @@
 // Unzips a KMZ and reads its long coordinate lists away from the page, so a large file does not freeze it.
-import { kmlFromKmz, splitKml } from './site-geom.js?v=5';
+import { kmlFromKmz, splitKml } from './site-geom.js?v=6';
 
 onmessage = async ({ data: { file, kmz } }) => {
   try {

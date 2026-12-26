@@ -62,16 +62,33 @@ const LAYERS = (() => {
   const KIND = { point: '#3aa0e0', line: '#e8603c', area: '#4fd1c5', poly: '#4fd1c5' }, order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const uids = new WeakMap(), byUid = new Map(); let uidN = 0;
   const uid = s => { let n = uids.get(s); if (!n) { n = ++uidN; uids.set(s, n); byUid.set(n, s); } return n; };
-  let gsRev = -1, gsLen = -1, gsRef = null, gsMap = new Map(), gsSym = new Map(), gsAll = new Set();
+  let gsRev = -1, gsLen = -1, gsRef = null, gsMap = new Map(), gsSym = new Map(), gsAll = new Set(), gsGroups = new Map();
   function siteCache() {
     const rev = SITES_UI.rev, len = SITES.length;
     if (rev === gsRev && len === gsLen && gsRef === SITES) return;
-    gsRev = rev; gsLen = len; gsRef = SITES; gsMap = groupSites(); gsSym = new Map(); gsAll = new Set(SITES);
+    gsRev = rev; gsLen = len; gsRef = SITES; gsMap = groupSites(); gsSym = new Map(); gsAll = new Set(SITES); gsGroups.clear();
+    if (byUid.size) for (const [id, s] of byUid) if (!gsAll.has(s)) byUid.delete(id);
     for (const [sid, list] of gsMap) {
       let pt = 0, ln = 0;
       for (let i = 0; i < list.length; i++) { const k = list[i].kind; if (k === 'point') pt++; else if (k === 'line') ln++; }
       gsSym.set(sid, pt * 2 >= list.length ? 'point' : ln * 2 >= list.length ? 'line' : 'area');
     }
+  }
+  function orderedGroupsOf(k, list) {
+    const ordKey = Array.isArray(k.groupOrder) && k.groupOrder.length ? k.groupOrder.join('\0') : '';
+    const cacheKey = `${k.id}\x1f${k.by}\x1f${ordKey}`;
+    const hit = gsGroups.get(cacheKey);
+    if (hit) return hit;
+    const F = new Map();
+    for (let i = 0; i < list.length; i++) { const x = list[i], g = groupOf(x, k), m = F.get(g); if (m) m.push(x); else F.set(g, [x]); }
+    const baseEntries = k.by === 'folder' ? [...F] : [...F].sort((a, b) => !a[0] - !b[0] || order.compare(a[0], b[0]));
+    let orderedEntries = baseEntries;
+    if (ordKey) {
+      const rank = new Map(k.groupOrder.map((nm, idx) => [nm, idx]));
+      orderedEntries = [...baseEntries].sort((a, b) => (rank.has(a[0]) ? rank.get(a[0]) : 1e9) - (rank.has(b[0]) ? rank.get(b[0]) : 1e9));
+    }
+    gsGroups.set(cacheKey, orderedEntries);
+    return orderedEntries;
   }
   function groups() {
     const R = LAYOUT.layers.rows(), by = id => R.find(r => r.id === id), ab = AB_INFRA.state, mine = [], out = [];
@@ -81,17 +98,7 @@ const LAYERS = (() => {
       const list = bySet.get(k.id) || [], id = 'k:' + k.id, sym = gsSym.get(k.id) || 'point';
       mine.push({ id, name: k.name, sub: list.length.toLocaleString(), sym, col: k.color || KIND[sym], eye: !k.hide, folds: true, kid: d, drag: true });
       if (!opened.has(id)) return; if (!k.by) return sites(list, d + 1, k.hide);
-      const F = new Map(); for (const x of list) { const g = groupOf(x, k), m = F.get(g); if (m) m.push(x); else F.set(g, [x]); }
-      const baseEntries = k.by === 'folder' ? [...F] : [...F].sort((a, b) => !a[0] - !b[0] || order.compare(a[0], b[0]));
-      let orderedEntries = baseEntries;
-      if (Array.isArray(k.groupOrder) && k.groupOrder.length) {
-        const rank = new Map(k.groupOrder.map((nm, idx) => [nm, idx]));
-        orderedEntries = [...baseEntries].sort((a, b) => {
-          const ra = rank.has(a[0]) ? rank.get(a[0]) : 1e9;
-          const rb = rank.has(b[0]) ? rank.get(b[0]) : 1e9;
-          return ra - rb;
-        });
-      }
+      const orderedEntries = orderedGroupsOf(k, list);
       const subSym = k.by === 'folder' ? 'folder' : 'tag';
       for (const [f, l] of orderedEntries) {
         const g = `f:${k.id}/${f}`, shut = k.off.has(f);

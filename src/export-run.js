@@ -19,7 +19,7 @@ export async function runExport(job, { proj4, JSZip, defineEPSG }) {
   job = { ...job, defs };
   let out = null;
   if (!broken && typeof CompressionStream !== 'undefined') try { out = await ask(job); } catch (err) { if (err.name === 'DataCloneError' || err.name === 'SecurityError') broken = true; else throw err; }
-  if (!out) { broken = true; const { runJob } = await import('./export-core.js?v=2'); out = await runJob(job, { proj4, JSZip }); }
+  if (!out) { broken = true; const { runJob } = await import('./export-core.js?v=3'); out = await runJob(job, { proj4, JSZip }); }
   return out;
 }
 export function saveBlob(blob, name) {

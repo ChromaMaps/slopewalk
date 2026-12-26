@@ -2,8 +2,8 @@ import 'sw/tape-walks';   // keeps the start-up order: this file runs right afte
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { CREW } from '../crew.js';
-import { numOf } from '../table.js?v=1';
-import { readText, readDelimited } from '../read-text.js?v=2';
+import { numOf } from '../table.js?v=2';
+import { readText, readDelimited } from '../read-text.js?v=3';
 import { $, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
 import { INDEX } from 'sw/tiles';
 import { loadArea, heightAt, inTerrain } from 'sw/load-terrain';
