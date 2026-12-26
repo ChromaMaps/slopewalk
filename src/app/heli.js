@@ -105,11 +105,13 @@ function skidHeights(s, x, z) {                    // ground under centre, FR, F
 }
 function heliGround(s, x, z) { return skidHeights(s, x, z); }
 // ground plane under the skids: x-rotation (nose up +), z-rotation (right side up +), slope °, mean height
+const _skidAtt = { gp: 0, gz: 0, slope: 0, avg: 0 };
 function skidAttitude() {
   const [, fr, fl, br, bl] = skidHs;
   if (!(isFinite(fr) && isFinite(fl) && isFinite(br) && isFinite(bl))) return null;
   const gp = Math.atan(((fr + fl) - (br + bl)) / 2 / 2.7), gz = Math.atan(((fr + br) - (fl + bl)) / 2 / 1.9);
-  return { gp, gz, slope: Math.atan(Math.hypot(Math.tan(gp), Math.tan(gz))) * 57.29578, avg: (fr + fl + br + bl) / 4 };
+  _skidAtt.gp = gp; _skidAtt.gz = gz; _skidAtt.slope = Math.atan(Math.hypot(Math.tan(gp), Math.tan(gz))) * 57.29578; _skidAtt.avg = (fr + fl + br + bl) / 4;
+  return _skidAtt;
 }
 function hardReset(s, floor, why) {
   s.pos.y = floor + HELI.resetAGL; s.vel.set(0, 0, 0); s.yawRate = 0; s.pitch = 0; s.roll = 0;
@@ -146,10 +148,11 @@ function stepHeli(s, h, inp) {
   let nx = s.pos.x + s.vel.x * h, nz = s.pos.z + s.vel.z * h;
   const vh2 = Math.hypot(s.vel.x, s.vel.z), ahead = 1.5 + vh2 * 0.6;
   // A hole in ground that has loaded (no data under a river) is no edge for a helicopter well above it
-  const open = (x, z) => isFinite(groundY(x, z)) || (s.agl > 15 && STREAM.active && STREAM.hasPoint(x + T.cx, T.cy - z));
-  s.edge = vh2 > 0.1 && !open(nx + s.vel.x / vh2 * ahead, nz + s.vel.z / vh2 * ahead);
+  const highStream = s.agl > 15 && STREAM.active;
+  const aheadOpen = isFinite(groundY(nx + s.vel.x / (vh2 || 1) * ahead, nz + s.vel.z / (vh2 || 1) * ahead)) || (highStream && STREAM.hasPoint(nx + s.vel.x / (vh2 || 1) * ahead + T.cx, T.cy - (nz + s.vel.z / (vh2 || 1) * ahead)));
+  s.edge = vh2 > 0.1 && !aheadOpen;
   if (s.edge) { const k = Math.exp(-h * 5); s.vel.x *= k; s.vel.z *= k; }
-  if (!open(nx, nz)) { nx = s.pos.x; nz = s.pos.z; s.vel.x = 0; s.vel.z = 0; }
+  if (!(isFinite(groundY(nx, nz)) || (highStream && STREAM.hasPoint(nx + T.cx, T.cy - nz)))) { nx = s.pos.x; nz = s.pos.z; s.vel.x = 0; s.vel.z = 0; }
   s.pos.x = nx; s.pos.z = nz; s.pos.y += s.vel.y * h;
   // ground contact and ceiling
   const g = skidHeights(s, s.pos.x, s.pos.z);
@@ -214,8 +217,11 @@ function apPoint(p, s) {                         // point and unit direction at 
   const L = p.cum[hi] - p.cum[lo] || 1, t = (s - p.cum[lo]) / L, dx = (p.x[hi] - p.x[lo]) / L, dz = (p.z[hi] - p.z[lo]) / L;
   return { x: p.x[lo] + (p.x[hi] - p.x[lo]) * t, z: p.z[lo] + (p.z[hi] - p.z[lo]) * t, dx, dz };
 }
-function apProject(p, x, z, s0 = 0, s1 = Infinity) {   // nearest point on the path between arc lengths s0..s1
-  let best = { s: 0, d2: Infinity, cross: 0 };
+const _apOut = { fwd: 0, right: 0, col: 0, yaw: 0, boost: false, boostAmt: 0 };
+const _apProj = { s: 0, d2: Infinity, cross: 0 };
+function apProject(p, x, z, s0 = 0, s1 = Infinity, out = null) {   // nearest point on the path between arc lengths s0..s1
+  const best = out || { s: 0, d2: Infinity, cross: 0 };
+  best.s = 0; best.d2 = Infinity; best.cross = 0;
   let lo = 0, hi = p.x.length - 1;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p.cum[m] < s0) lo = m; else hi = m; }
   for (let i = lo; i < p.x.length - 1; i++) {
@@ -224,7 +230,7 @@ function apProject(p, x, z, s0 = 0, s1 = Infinity) {   // nearest point on the p
     const ax = p.x[i], az = p.z[i], ex = p.x[i + 1] - ax, ez = p.z[i + 1] - az, L2 = ex * ex + ez * ez || 1;
     const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / L2)), qx = ax + ex * t, qz = az + ez * t;
     const d2 = (x - qx) ** 2 + (z - qz) ** 2;
-    if (d2 < best.d2) { const L = Math.sqrt(L2); best = { s: p.cum[i] + t * L, d2, cross: ((x - qx) * -ez + (z - qz) * ex) / L }; }
+    if (d2 < best.d2) { const L = Math.sqrt(L2); best.s = p.cum[i] + t * L; best.d2 = d2; best.cross = ((x - qx) * -ez + (z - qz) * ex) / L; }
   }
   return best;
 }
@@ -266,7 +272,7 @@ function apLook(s, ap, v) {
 }
 function apControl(s, ap) {
   const p = ap.path;
-  const pr = apProject(p, s.pos.x, s.pos.z, ap.s - 20, ap.s + 250);
+  const pr = apProject(p, s.pos.x, s.pos.z, ap.s - 20, ap.s + 250, _apProj);
   if (pr.d2 < Infinity && pr.s > ap.s) ap.s = pr.s;
   ap.cross = pr.d2 < Infinity ? pr.cross : 0;
   const fx = Math.sin(s.yaw), fz = -Math.cos(s.yaw), rx = Math.cos(s.yaw), rz = Math.sin(s.yaw);
@@ -299,7 +305,9 @@ function apControl(s, ap) {
   const ff = Math.atan(heliDrag(vset, bst) * vset / (G * heliThrust(v, bst))) / tmax, gain = 0.12 / (1 + HELI.power * Math.min(1, v / 25));
   const fwd = clamp1(ff + (vset - vf) * gain);
   if (remain < 3 && Math.hypot(s.vel.x, s.vel.z) < 1) ap.done = true;
-  return { fwd: ap.done ? 0 : fwd, right: clamp1(-vr * gain), col, yaw: clamp1(err * 2 - s.yawRate * 0.3), boost: false, boostAmt: ap.done ? 0 : bst };
+  _apOut.fwd = ap.done ? 0 : fwd; _apOut.right = clamp1(-vr * gain); _apOut.col = col;
+  _apOut.yaw = clamp1(err * 2 - s.yawRate * 0.3); _apOut.boost = false; _apOut.boostAmt = ap.done ? 0 : bst;
+  return _apOut;
 }
 
 // ---------- pose, camera ----------
@@ -418,6 +426,7 @@ function enterHeli(prev, at) {
   }
   setHeliView(HCAM.view, true);
   apUI.refresh();
+  lastHeliSig = '';
   poseHeli(heli); heliCamera(heli, 0, true);
 }
 function leaveHeli(next) {
@@ -452,19 +461,19 @@ function resetHeli() {
 }
 
 // ---------- per frame ----------
+const _heliInp = { fwd: 0, right: 0, col: 0, yaw: 0, boost: false, lively: true, boostAmt: 0 };
 function heliInput(p) {
   const k = (a, b) => (keys[a] || keys[b] ? 1 : 0);
-  return {
-    fwd: clamp1(k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + (p ? -p.ry : 0)),
-    right: clamp1(k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + (p ? p.rx : 0)),
-    col: clamp1((keys.Space ? 1 : 0) - (keys.KeyC ? 1 : 0) + (p ? -p.ly : 0)),
-    yaw: clamp1((keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0) + (p ? p.lx : 0)),
-    boost: !!(keys.ShiftLeft || keys.ShiftRight || (p && Math.max(p.lt, p.rt) > 0.5)),
-    lively: true,
-    boostAmt: Math.max(keys.ShiftLeft || keys.ShiftRight ? 1 : 0, p ? Math.max(p.lt, p.rt) : 0),
-  };
+  _heliInp.fwd = clamp1(k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') + (p ? -p.ry : 0));
+  _heliInp.right = clamp1(k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') + (p ? p.rx : 0));
+  _heliInp.col = clamp1((keys.Space ? 1 : 0) - (keys.KeyC ? 1 : 0) + (p ? -p.ly : 0));
+  _heliInp.yaw = clamp1((keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0) + (p ? p.lx : 0));
+  _heliInp.boost = !!(keys.ShiftLeft || keys.ShiftRight || (p && Math.max(p.lt, p.rt) > 0.5));
+  _heliInp.lively = true;
+  _heliInp.boostAmt = Math.max(keys.ShiftLeft || keys.ShiftRight ? 1 : 0, p ? Math.max(p.lt, p.rt) : 0);
+  return _heliInp;
 }
-let heliAcc = 0;
+let heliAcc = 0, lastHeliSig = '';
 function heliFrame(dt, p) {
   const s = heli; if (!s) return;
   const user = heliInput(p), h = 1 / HELI.hz;
@@ -492,10 +501,16 @@ function heliReadout() {
   const sl = s.skidSlope, lim = HELI.slopeMax;
   const skid = isFinite(sl) && (s.landed || s.agl < 15) ? `${s.landed ? 'Landed · ' : ''}<span style="color:${sl > lim ? '#ff6b5a' : 'inherit'}">skid slope ${sl.toFixed(1)}° / ${lim}°</span>` : '';
   const flags = [skid, s.edge ? 'Area edge' : '', s.ceiling ? `Ceiling ${HELI.ceiling} m` : ''].filter(Boolean).join(' · ');
-  $('rSlope').textContent = `${vh.toFixed(0)} km/h`;
+  const slopeTxt = `${vh.toFixed(0)} km/h`;
   const apTxt = AP ? `<br><span style="color:#ff9f43">AP ${esc(AP.short)} · ${((AP.path.len - AP.s) / 1000).toFixed(2)} km to go · ${AP.agl} m AGL · off line ${Math.abs(AP.cross).toFixed(0)} m</span>` : '';
-  $('rRest').innerHTML = `Elev ${(s.pos.y / vex + T.z0).toFixed(0)} m · ${s.agl.toFixed(0)} m up<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}` + (flags ? `<br><span style="color:var(--acc)">${flags}</span>` : '') + apTxt;
-  $('rMore').innerHTML = `Climb ${s.vel.y >= 0 ? '+' : ''}${s.vel.y.toFixed(1)} m/s · Heading ${hdg.toFixed(0)}°<br>Ground below ${isFinite(ge) ? ge.toFixed(1) + ' m' : '–'} · slope ${isFinite(slope) ? slope.toFixed(1) + '°' : '–'}`;
+  const restHtml = `Elev ${(s.pos.y / vex + T.z0).toFixed(0)} m · ${s.agl.toFixed(0)} m up<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}` + (flags ? `<br><span style="color:var(--acc)">${flags}</span>` : '') + apTxt;
+  const moreHtml = `Climb ${s.vel.y >= 0 ? '+' : ''}${s.vel.y.toFixed(1)} m/s · Heading ${hdg.toFixed(0)}°<br>Ground below ${isFinite(ge) ? ge.toFixed(1) + ' m' : '–'} · slope ${isFinite(slope) ? slope.toFixed(1) + '°' : '–'}`;
+  const sig = slopeTxt + '\0' + restHtml + '\0' + moreHtml;
+  if (sig === lastHeliSig) return;
+  lastHeliSig = sig;
+  $('rSlope').textContent = slopeTxt;
+  $('rRest').innerHTML = restHtml;
+  $('rMore').innerHTML = moreHtml;
 }
 
 // ---------- rotor wash (H2): dust / spray ring under a low helicopter, ripples on ponds ----------
@@ -519,7 +534,7 @@ const HELIFX = (() => {
     const m = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
     m.rotation.x = -Math.PI / 2; m.visible = false; m.renderOrder = 4; m.userData.age = -1; scene.add(m); rings.push(m);
   }
-  let acc = 0, ringT = 0, live = 0;
+  let acc = 0, ringT = 0, live = 0, ringLive = 0;
   // pond under the helicopter at full fill (only when 💧 is on): water surface world y, else NaN
   function pondY(x, z) {
     if (!T || !T.DR || !WATER.on || WATER.fill < 0.95) return NaN;
@@ -528,9 +543,10 @@ const HELIFX = (() => {
     const i = r * T.nx + c, d = T.DR.D[i];
     return d > 0 ? T.H[i] + d - T.z0 : NaN;
   }
-  function hide() { dust.visible = false; for (const m of rings) { m.visible = false; m.userData.age = -1; } for (const p of P) p.life = 0; live = 0; }
+  function hide() { dust.visible = false; for (const m of rings) { m.visible = false; m.userData.age = -1; } for (const p of P) p.life = 0; live = 0; ringLive = 0; }
   function frame(s, dt) {
     const k = s.rpm > 0.5 ? s.rpm * Math.max(0, 1 - s.agl / (1.6 * 2 * R)) : 0;   // strongest at the ground, gone by ≈ 16 m
+    if (k === 0 && live === 0 && ringLive === 0) return;
     const py = pondY(s.pos.x, s.pos.z), water = isFinite(py);
     // spawn
     acc += dt * k * (water ? 260 : 300 * (WEATHER.on ? 0.35 : 1));
@@ -546,6 +562,7 @@ const HELIFX = (() => {
     }
     if (acc > 1) acc = 1;
     // update
+    const prevLive = live;
     live = 0;
     const damp = Math.exp(-dt * 0.9);
     for (let i = 0; i < N; i++) {
@@ -559,7 +576,7 @@ const HELIFX = (() => {
       col[c] = p.r; col[c + 1] = p.g; col[c + 2] = p.b; col[c + 3] = 0.5 * Math.min(1, 4 * (1 - f)) * f;
     }
     dust.visible = live > 0;
-    if (live) { geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true; }
+    if (live || prevLive) { geo.attributes.position.needsUpdate = true; geo.attributes.color.needsUpdate = true; }
     // ripples: new ring every 0.35 s while low over a pond
     ringT -= dt;
     if (water && s.agl < 1.5 * 2 * R && s.rpm > 0.5 && ringT <= 0) {
@@ -567,11 +584,13 @@ const HELIFX = (() => {
       const m = rings.find(r => r.userData.age < 0) || rings.reduce((a, b) => a.userData.age > b.userData.age ? a : b);
       m.userData.age = 0; m.position.set(s.pos.x, py + 0.06, s.pos.z); m.visible = true;
     }
+    ringLive = 0;
     for (const m of rings) {
       if (m.userData.age < 0) continue;
       m.userData.age += dt;
       const t = m.userData.age / 1.8;
       if (t >= 1) { m.userData.age = -1; m.visible = false; continue; }
+      ringLive++;
       m.scale.setScalar(1 + t * R * 1.7); m.material.opacity = 0.55 * (1 - t);
     }
   }

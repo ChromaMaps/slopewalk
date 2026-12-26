@@ -76,11 +76,13 @@ export function createMirrors(ctx) {
       if (!inTruckCab && !inHeliCockpit) return;
 
       const prevRT = renderer.getRenderTarget();
+      const prevAuto = scene.matrixWorldAutoUpdate;
+      scene.updateMatrixWorld();
+      scene.matrixWorldAutoUpdate = false;
       try {
         if (inTruckCab) {
           const m = truckModel.parts.mirrors;
           ensureTruckRTs(m);
-          truckGroup.updateMatrixWorld();
           const now = performance.now();
           if (truck.v < -0.25) revHold = now + 700;
           else if (truck.v > 0.15) revHold = 0;
@@ -106,7 +108,6 @@ export function createMirrors(ctx) {
           const slingAgl = getSlingActive() ? 45 : 35;
           const wantBelly = bellyMode === 'on' || (bellyMode === 'auto' && (heli.landed || heli.agl < slingAgl || heli.vel.y < -1.5));
           if (wantBelly && (!warmH || (tick & 1) === 0)) {
-            heliGroup.updateMatrixWorld();
             pip.mesh.visible = pip.hud.visible = false;
             snapCam(heliGroup, 0, 0.84 - CREW.HELI_D.skidH, -0.35, -1.38, 0, 0, 78, 1, rtBelly);
             warmH = true;
@@ -116,6 +117,7 @@ export function createMirrors(ctx) {
       } catch (err) {
         console.warn('MIRRORS render error', err);
       } finally {
+        scene.matrixWorldAutoUpdate = prevAuto;
         renderer.setRenderTarget(prevRT);
       }
     }

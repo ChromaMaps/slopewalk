@@ -179,17 +179,21 @@ const MYCREW = (() => {
     CREWENV.rain = !!(w.on && w.r > 0.1);
     CREWENV.outfit = CREWENV.rain ? 'rain' : (SNOW.on || (t.on && [11, 12, 1, 2, 3].includes(mo))) ? 'winter' : 'none';
   }
+  const _trkUpd = { speed: 0, steer: 0, pitch: 0, roll: 0, hdg: 0, E: 0, N: 0, alt: 0, towing: false, rain: false, radio: null, inCab: false, wheels: false };
+  const _chSit = { action: 'sit', sit: 0, speed: 0, ride: 'truck', role: 'drive' };
+  const _chFoot = { speed: 0, action: 'idle' };
   function frame(dt) {
     if ((envT -= dt) <= 0) { envT = 1; env(); }
     heliPanel(dt); TOW.frame(dt); if (SLING) SLING.frame(dt); if (RADIO) RADIO.frame(dt); BEACON.frame(); HONK.frame(performance.now());
-    if (truckModel && truckGroup.visible) truckModel.update(dt, {
-      speed: truck ? truck.v : 0, steer: truck ? truck.steer / TRK.steerMax : 0,
-      pitch: truck ? truck.pitch : 0, roll: truck ? truck.roll : 0, hdg: truck ? truck.yaw * 180 / Math.PI : 0,
-      E: truck && T ? truck.pos.x + T.cx : 0, N: truck && T ? T.cy - truck.pos.z : 0,
-      alt: truck && T ? (truck.pos.y - TRK.cgH) + T.z0 : 0,
-      towing: !!(ME.tow && driveKind === 'truck' && !TOW.parked), rain: CREWENV.rain,
-      radio: RADIO ? RADIO.info : null, inCab: mode === 'drive' && DCAM.view === 'cab', wheels: false,
-    });
+    if (truckModel && truckGroup.visible) {
+      _trkUpd.speed = truck ? truck.v : 0; _trkUpd.steer = truck ? truck.steer / TRK.steerMax : 0;
+      _trkUpd.pitch = truck ? truck.pitch : 0; _trkUpd.roll = truck ? truck.roll : 0; _trkUpd.hdg = truck ? truck.yaw * 180 / Math.PI : 0;
+      _trkUpd.E = truck && T ? truck.pos.x + T.cx : 0; _trkUpd.N = truck && T ? T.cy - truck.pos.z : 0;
+      _trkUpd.alt = truck && T ? (truck.pos.y - TRK.cgH) + T.z0 : 0;
+      _trkUpd.towing = !!(ME.tow && driveKind === 'truck' && !TOW.parked); _trkUpd.rain = CREWENV.rain;
+      _trkUpd.radio = RADIO ? RADIO.info : null; _trkUpd.inCab = mode === 'drive' && DCAM.view === 'cab';
+      truckModel.update(dt, _trkUpd);
+    }
     const v = mode === 'drive' && truck && truckGroup.visible ? truckModel : mode === 'heli' && heli && heliGroup.visible ? heliModel : null;
     const key = ME.b + hat();
     if (!ch || key !== sig) { if (ch) { ch.root.removeFromParent(); ch.dispose(); } ch = CREW.makeCharacter({ hat: hat(), seed: 7, body: ME.b, gear: 'none', outfit: CREWENV.outfit }); sig = key; inV = null; }
@@ -210,7 +214,8 @@ const MYCREW = (() => {
     ch.root.visible = !(v === heliModel && typeof HCAM !== 'undefined' && HCAM.view === 'cockpit') && !(v === truckModel && mode === 'drive' && DCAM.view === 'cab');   // cockpit / driver cameras sit in my head
     board = Math.min(1, board + dt / 0.55);
     const P = CREW.boardPose(v, 0, board); ch.root.position.set(P.x, P.y, P.z); ch.root.rotation.set(0, P.yaw, 0);
-    ch.update(dt, { action: 'sit', sit: P.sit, speed: board < 0.5 ? P.speed : 0, ride: v === heliModel ? 'heli' : driveKind, role: 'drive' });
+    _chSit.sit = P.sit; _chSit.speed = board < 0.5 ? P.speed : 0; _chSit.ride = v === heliModel ? 'heli' : driveKind;
+    ch.update(dt, _chSit);
   }
   // ---- third person on foot (walk / fly): the camera logic stays first-person; only the render steps back behind me ----
   function onFoot(dt) {
@@ -224,7 +229,9 @@ const MYCREW = (() => {
     camera.getWorldDirection(fw); const yaw = Math.atan2(fw.x, -fw.z);
     const ahead = mode === 'fly' ? Math.min(1.4, tpHz * 0.14) : 0;               // flying forward leans ahead; vertical hover stays centered
     ch.root.position.set(camera.position.x + Math.sin(yaw) * ahead, camera.position.y - EYE, camera.position.z - Math.cos(yaw) * ahead); ch.root.rotation.set(0, Math.PI - yaw, 0);
-    ch.update(dt, { speed: mode === 'fly' ? tpHz : JUMP.air ? 0 : tpHz, action: mode === 'fly' ? 'fly' : swimming ? 'swim' : PHOTOS.viewing ? 'photo' : TAPE.on && mode === 'walk' ? 'tape' : 'idle' });
+    _chFoot.speed = mode === 'fly' ? tpHz : JUMP.air ? 0 : tpHz;
+    _chFoot.action = mode === 'fly' ? 'fly' : swimming ? 'swim' : PHOTOS.viewing ? 'photo' : TAPE.on && mode === 'walk' ? 'tape' : 'idle';
+    ch.update(dt, _chFoot);
     // camera: behind and over the shoulder; right-drag swings it round me, and it eases back behind once I move
     if (performance.now() - tpInput > 1500 && tpHz > 0.5) { tpYaw *= Math.exp(-dt * 1.6); tpPitch *= Math.exp(-dt * 1.6); }
     // Same rig as the truck: the angles and the distance ease toward where the mouse put them, the camera swings on

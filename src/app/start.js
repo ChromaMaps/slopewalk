@@ -1,7 +1,7 @@
 import 'sw/mapmaker';   // keeps the start-up order: this file runs right after mapmaker.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
-import { createPOV } from '../pov.js';
+import { createPOV } from '../pov.js?v=2';
 import { $, Q, JUMP, defineEPSG, WORK_EPSG, busy, tick, toast, esc, renderer, scene, camera, orbit, kick, T, mesh, mode, vex } from 'sw/core';
 import { INDEX, indexEntries, EPOCHS, tilesIn } from 'sw/tiles';
 import { readTileWindow, loadArea, set_loadArea, heightAt } from 'sw/load-terrain';

@@ -102,8 +102,11 @@ const WEATHER = (() => {
     },
     frame(dt) {
       // wet ground darkens while it rains and dries slowly after
-      wet += ((on ? r : 0) - wet) * Math.min(1, dt * (on ? 0.12 : 0.025));
-      if (mesh && (Math.abs(wet - wetShown) > 0.002 || mesh.material !== wetMat)) { mesh.material.color.setScalar(1 - 0.28 * wet); wetShown = wet; wetMat = mesh.material; kick(); }
+      if (on || wet > 1e-4) {
+        wet += ((on ? r : 0) - wet) * Math.min(1, dt * (on ? 0.12 : 0.025));
+        if (!on && wet <= 1e-4) wet = 0;
+      }
+      if (mesh && (Math.abs(wet - wetShown) > 0.002 || (wet === 0 && wetShown !== 0) || mesh.material !== wetMat)) { mesh.material.color.setScalar(1 - 0.28 * wet); wetShown = wet; wetMat = mesh.material; kick(); }
       if (!on || !T) return;
       const g = heightAt(camera.position.x + T.cx, T.cy - camera.position.z);
       const hab = isFinite(g) ? camera.position.y - (g - T.z0) * vex : 100;
@@ -163,9 +166,12 @@ const SNOW = (() => {
   }
   const snowy = (x, z) => { if (!T || shown < .25) return false; const E = x + T.cx, N = T.cy - z, gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N); return isFinite(gx) && Math.hypot(gx, gy) < .65; };
   function kick_(dt) {
+    if (shown < .25 && kLive === 0) { kAcc = 0; return; }
     let rate = 0, src = null;
-    if (mode === 'walk' && T) { const sp = Math.hypot(wVel.x, wVel.z); if (sp > .6 && !JUMP.air && !swimming) { rate = 14 * sp; src = 'walk'; } }
-    else if (mode === 'drive' && truck && !truck.airborne) { const sp = Math.abs(truck.v); if (sp > 1) { rate = Math.min(260, 26 * sp); src = 'drive'; } }
+    if (shown >= .25) {
+      if (mode === 'walk' && T) { const sp = Math.hypot(wVel.x, wVel.z); if (sp > .6 && !JUMP.air && !swimming) { rate = 14 * sp; src = 'walk'; } }
+      else if (mode === 'drive' && truck && !truck.airborne) { const sp = Math.abs(truck.v); if (sp > 1) { rate = Math.min(260, 26 * sp); src = 'drive'; } }
+    }
     if (src) {
       kAcc += rate * dt;
       while (kAcc >= 1) {
@@ -181,14 +187,16 @@ const SNOW = (() => {
         }
       }
     } else kAcc = 0;
+    const prevLive = kLive;
     kLive = 0;
+    const dr = Math.exp(-dt * 2.5);
     for (let i = 0; i < KN; i++) {
       if (kl[i] <= 0) continue; kl[i] -= dt;
       if (kl[i] <= 0) { kp[i * 3 + 1] = -1e5; continue; }
-      kLive++; kv[i * 3 + 1] -= 6 * dt; const dr = Math.exp(-dt * 2.5); kv[i * 3] *= dr; kv[i * 3 + 2] *= dr;
+      kLive++; kv[i * 3 + 1] -= 6 * dt; kv[i * 3] *= dr; kv[i * 3 + 2] *= dr;
       kp[i * 3] += kv[i * 3] * dt; kp[i * 3 + 1] += kv[i * 3 + 1] * dt; kp[i * 3 + 2] += kv[i * 3 + 2] * dt;
     }
-    kpts.visible = kLive > 0; if (kLive) { kg.attributes.position.needsUpdate = true; kick(); }
+    kpts.visible = kLive > 0; if (kLive || prevLive) { kg.attributes.position.needsUpdate = true; if (kLive) kick(); }
   }
   const label = v => v < 0.03 ? 'None' : v < 0.3 ? 'Light' : v < 0.65 ? 'Moderate' : 'Heavy';
   // snow haze: fog closer and whiter; a little overcast

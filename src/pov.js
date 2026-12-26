@@ -3,7 +3,7 @@
 //  Exports createPOV(ctx) -> { HEADTRACK, MIRRORS, SLING, RADIO }
 //  HEADTRACK and RADIO are lazy-loaded on first use or when Settings opens.
 // ======================================================================
-import { createMirrors } from './pov-mirrors.js';
+import { createMirrors } from './pov-mirrors.js?v=2';
 import { createSling } from './pov-sling.js';
 
 export function createPOV(ctx) {

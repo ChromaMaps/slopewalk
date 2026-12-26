@@ -105,14 +105,19 @@ const TOD = (() => {
   }
   // lights at 0 intensity still cost per-pixel shading on the whole terrain; hide them instead
   // (toggling recompiles shaders once, only when lights change state)
+  let lastLightKey = '';
   function lights() {
     const on = st.on && st.lampOn && PERF.spot;   // phones: spotlights cost too much per pixel
+    const mv = moon.intensity > 0;
+    const key = `${on ? 1 : 0}:${mode}:${mv ? 1 : 0}`;
+    if (key === lastLightKey) return;
+    lastLightKey = key;
     lamp.intensity = on && (mode === 'walk' || mode === 'fly') ? 14 : 0;
     for (const h of heads) h.intensity = on && mode === 'drive' ? 40 : 0;    // drive only: each spotlight shades every terrain pixel
     search.intensity = on && mode === 'heli' ? 150 : 0;
     const sv = search.intensity > 0;
     if (search.visible !== sv) { search.visible = sv; beam.visible = sv; kick(); }
-    const lv = lamp.intensity > 0, hv = heads[0].intensity > 0, mv = moon.intensity > 0;
+    const lv = lamp.intensity > 0, hv = heads[0].intensity > 0;
     if (lamp.visible !== lv) { lamp.visible = lv; kick(); }
     if (heads[0].visible !== hv) { heads.forEach(h => h.visible = hv); kick(); }
     if (moon.visible !== mv) { moon.visible = mv; kick(); }

@@ -263,19 +263,23 @@ function pickRay(sx, sy) {
   if (sx == null) ndc.set(0, 0); else ndc.set(sx / vw() * 2 - 1, -(sy / vh()) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   const o = ray.ray.origin, d = ray.ray.direction;
+  const maxY = isFinite(T.zmax) ? (T.zmax - T.z0) * vex + 2 : Infinity;
+  if (d.y >= 0 && o.y > maxY) return null;
   const maxT = Math.min(camera.far, 20000), step = Math.max(T.cell, 0.25);
-  const above = t => {
-    const h = heightAt(o.x + d.x * t + T.cx, T.cy - (o.z + d.z * t));
-    if (!isFinite(h)) return null;
-    return o.y + d.y * t > (h - T.z0) * vex;
-  };
+  const ox = o.x + T.cx, oy = o.y, oz = T.cy - o.z, dx = d.x, dy = d.y, dz = -d.z, tz0 = T.z0;
   let t = 0.2, prevAbove = true, prevT = 0, n = 0;
   while (t < maxT && n++ < 6000) {
-    const a = above(t);
+    const ry = oy + dy * t;
+    if (dy > 0 && ry > maxY) return null;
+    const h = heightAt(ox + dx * t, oz + dz * t);
+    const a = isFinite(h) ? ry > (h - tz0) * vex : null;
     if (a === false && prevAbove) {
       let lo = prevT, hi = t;
-      for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; above(m) === false ? hi = m : lo = m; }
-      return new THREE.Vector3(o.x + d.x * hi, o.y + d.y * hi, o.z + d.z * hi);
+      for (let k = 0; k < 20; k++) {
+        const m = (lo + hi) * 0.5, hm = heightAt(ox + dx * m, oz + dz * m);
+        if (isFinite(hm) && oy + dy * m <= (hm - tz0) * vex) hi = m; else lo = m;
+      }
+      return new THREE.Vector3(o.x + d.x * hi, oy + dy * hi, o.z + d.z * hi);
     }
     if (a !== null) prevAbove = a;
     prevT = t; t += step * (1 + t / 300);

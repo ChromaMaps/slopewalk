@@ -306,6 +306,7 @@ function enterDrive(prev, at) {
     truck.T = T;
   }
   Object.assign(DCAM, DCAM_VIEWS[DCAM.view]); DCAM.yawOff = 0; towCam();
+  lastDriveSig = '';
   poseTruck(truck); driveCamera(truck, 0, true);
 }
 function leaveDrive(next) {
@@ -326,15 +327,15 @@ function onNewTerrainForTruck() { truck = null; truckGroup.visible = false; truc
 const nearTruck = (d = 8) => truck && truck.T === T && Math.hypot(camera.position.x - truck.pos.x, camera.position.z - truck.pos.z) < d;
 
 // ---------- per frame ----------
-let driveAcc = 0;
+let driveAcc = 0, lastDriveSig = '';
+const _driveInp = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 function driveFrame(dt, p) {
   const s = truck; if (!s) return;
-  const inp = {
-    throttle: Math.max(keys.KeyW || keys.ArrowUp ? 1 : 0, p ? p.rt : 0, TOUCH && TP.ly < -0.15 ? -TP.ly : 0),   // phones: push the stick up to go
-    brake: Math.max(keys.KeyS || keys.ArrowDown ? 1 : 0, p ? p.lt : 0, TOUCH && TP.ly > 0.15 ? TP.ly : 0),      // …and down to brake, then reverse
-    steer: Math.max(-1, Math.min(1, (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + (p ? p.lx : 0))),
-    handbrake: !!(keys.Space || (p && p.down(1))),
-  };
+  const inp = _driveInp;
+  inp.throttle = Math.max(keys.KeyW || keys.ArrowUp ? 1 : 0, p ? p.rt : 0, TOUCH && TP.ly < -0.15 ? -TP.ly : 0);   // phones: push the stick up to go
+  inp.brake = Math.max(keys.KeyS || keys.ArrowDown ? 1 : 0, p ? p.lt : 0, TOUCH && TP.ly > 0.15 ? TP.ly : 0);      // …and down to brake, then reverse
+  inp.steer = Math.max(-1, Math.min(1, (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + (p ? p.lx : 0)));
+  inp.handbrake = !!(keys.Space || (p && p.down(1)));
   if (s.rolled) { inp.throttle = inp.brake = 0; }
   if (TOW.busy) { inp.throttle = inp.brake = inp.steer = 0; inp.handbrake = true; }
   if (p && (p.rx || p.ry)) {                                               // right stick: look around the truck
@@ -354,7 +355,7 @@ function driveFrame(dt, p) {
 function resetTruck() {
   if (!truck) return;
   const t = spawnTruck(truck.pos.x, truck.pos.z, truck.yaw);
-  if (t) { t.T = T; truck = t; toast('Truck reset', 1200); }
+  if (t) { t.T = T; truck = t; lastDriveSig = ''; toast('Truck reset', 1200); }
 }
 function driveReadout() {
   const s = truck; if (!s) return;
@@ -363,10 +364,16 @@ function driveReadout() {
   const hdg = ((s.yaw * 180 / Math.PI) % 360 + 360) % 360;
   const flags = [s.rolled ? '⚠ Rolled over — press R / ▼ to reset' : '', s.airborne ? 'Airborne' : '', s.wheelspin ? 'Wheelspin' : '',
                  s.blocked ? 'End of loaded area' : ''].filter(Boolean).join(' · ');
-  $('rSlope').textContent = `${Math.abs(s.v * 3.6).toFixed(0)} km/h${s.v < -0.2 ? ' R' : ''}`;
+  const slopeTxt = `${Math.abs(s.v * 3.6).toFixed(0)} km/h${s.v < -0.2 ? ' R' : ''}`;
   const zg = heightAt(E, N);
-  $('rRest').innerHTML = `Elev ${isFinite(zg) ? zg.toFixed(1) + ' m' : '–'}<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}` + (flags ? `<br><span style="color:var(--acc)">${flags}</span>` : '');
-  $('rMore').innerHTML = `Pitch ${(s.pitch * 57.3).toFixed(1)}° · Roll ${(s.roll * 57.3).toFixed(1)}°<br>Ground ${isFinite(grade) ? grade.toFixed(1) + '°' : '–'} · Heading ${hdg.toFixed(0)}°`;
+  const restHtml = `Elev ${isFinite(zg) ? zg.toFixed(1) + ' m' : '–'}<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}` + (flags ? `<br><span style="color:var(--acc)">${flags}</span>` : '');
+  const moreHtml = `Pitch ${(s.pitch * 57.3).toFixed(1)}° · Roll ${(s.roll * 57.3).toFixed(1)}°<br>Ground ${isFinite(grade) ? grade.toFixed(1) + '°' : '–'} · Heading ${hdg.toFixed(0)}°`;
+  const sig = slopeTxt + '\0' + restHtml + '\0' + moreHtml;
+  if (sig === lastDriveSig) return;
+  lastDriveSig = sig;
+  $('rSlope').textContent = slopeTxt;
+  $('rRest').innerHTML = restHtml;
+  $('rMore').innerHTML = moreHtml;
 }
 
 // Other files change these through a setter: an import is read-only.
