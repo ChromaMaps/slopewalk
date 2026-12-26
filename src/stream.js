@@ -978,8 +978,6 @@ export function createStream(ctx) {
     clearCache() { clearChunks(true); clearWorkerKeys(); postAllWorkers({ op: 'clear' }); },
     nudge(E, N) {
       scanGrid(true);
-      const t = performance.now();
-      if (t - nudgeAt > 3000) { nudgeAt = t; toast('Streaming terrain ahead…', 1200); }
     },
   };
 }
