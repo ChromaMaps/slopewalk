@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { createLidar2D } from '../lidar2d.js?public=13';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
-import { createAlbertaInfra } from '../ab-infra.js?qa=17';
 import { createChg2D } from '../chg2d.js?v=3';
 import { createSitesTool } from '../sites.js?table=15';
 import { lineDistance, sitesAt } from '../site-pick.js';
@@ -143,28 +142,71 @@ function infraTerrain() {
   }
   return infraFrame;
 }
-const AB_INFRA = createAlbertaInfra({
-  map, L, THREE, scene, utm, heightAt, esc, kick, siteShape,
-  getSites(E, N, tol) {
-    if (!map.hasLayer(siteLayer)) return [];
-    const [lat, lon] = ll(E, N);
-    return sitesAt(SITES.filter(s => !siteHidden(s)), E, N, tol, [lon, lat], geoBox(E - tol, N - tol, E + tol, N + tol));
-  },
-  // A feature's shape near the ground in view; long lines only there
-  siteParts: g => g.flat && g.type === 'line' ? g.near(geoBox(...groundBox())).map(([a, b]) => g.slice(a, b)) : [g.pts],
-  pipeHeight(E,N) {
-    if (STREAM.active) {
-      const surface = STREAM.surfaceAt(E,N);
-      if (Number.isFinite(surface)) return surface;
-      if (!mesh?.visible) return NaN;
-    }
-    const z = heightAt(E,N);
-    if (!Number.isFinite(z) || !(T.meshGrid?.step > 1)) return z;
-    const y = WATER.surfY(T, (E-T.x0)/T.cell-.5, (T.y1-N)/T.cell-.5) + T.z0;
-    return Number.isFinite(y) ? Math.max(z,y) : z;
-  },
-  getT: infraTerrain, getVex: () => vex, ll: (E, N) => ll(E, N),
-});
+const AB_INFRA = (() => {
+  let real = null, loadP = null;
+  const emptyGroups = { pipes: [], water: [] };
+  const idleState = {
+    pipes: false, hydro: false, fillWater: true, busy: false,
+    pipeCount: 0, hydroCount: 0, note: '', st: 'Operating', sub: '', co: '',
+    statuses: [], substances: [], operators: [], mbSource: 'both', mbVisible: false,
+  };
+  const cfg = () => ({
+    map, L, THREE, scene, utm, heightAt, esc, kick, siteShape,
+    getSites(E, N, tol) {
+      if (!map.hasLayer(siteLayer)) return [];
+      const [lat, lon] = ll(E, N);
+      return sitesAt(SITES.filter(s => !siteHidden(s)), E, N, tol, [lon, lat], geoBox(E - tol, N - tol, E + tol, N + tol));
+    },
+    siteParts: g => g.flat && g.type === 'line' ? g.near(geoBox(...groundBox())).map(([a, b]) => g.slice(a, b)) : [g.pts],
+    pipeHeight(E, N) {
+      if (STREAM.active) {
+        const surface = STREAM.surfaceAt(E, N);
+        if (Number.isFinite(surface)) return surface;
+        if (!mesh?.visible) return NaN;
+      }
+      const z = heightAt(E, N);
+      if (!Number.isFinite(z) || !(T.meshGrid?.step > 1)) return z;
+      const y = WATER.surfY(T, (E - T.x0) / T.cell - .5, (T.y1 - N) / T.cell - .5) + T.z0;
+      return Number.isFinite(y) ? Math.max(z, y) : z;
+    },
+    getT: infraTerrain, getVex: () => vex, ll: (E, N) => ll(E, N),
+  });
+  function ensure() {
+    if (real) return Promise.resolve(real);
+    return loadP ||= import('../ab-infra.js?qa=17').then(({ createAlbertaInfra }) => {
+      real = createAlbertaInfra(cfg());
+      emptyGroups.pipes.push(...real.groups.pipes);
+      emptyGroups.water.push(...real.groups.water);
+      return real;
+    });
+  }
+  return {
+    get state() { return real ? real.state : idleState; },
+    groups: emptyGroups,
+    get identifyArmed() { return real ? real.identifyArmed : false; },
+    preload() { return ensure(); },
+    setPipes(v) { if (real) return real.setPipes(v); if (v) ensure().then(r => r.setPipes(true)); },
+    setHydro(v) { if (real) return real.setHydro(v); if (v) ensure().then(r => r.setHydro(true)); },
+    setFillWater(v) { if (real) return real.setFillWater(v); idleState.fillWater = !!v; },
+    setMbSource(v) { if (real) return real.setMbSource(v); if (['both', 'ref', 'osm'].includes(v)) idleState.mbSource = v; },
+    setFilter(st, sub, co) { if (real) return real.setFilter(st, sub, co); ensure().then(r => r.setFilter(st, sub, co)); },
+    setIdentify(v) { if (real) return real.setIdentify(v); if (v) ensure().then(r => r.setIdentify(true)); },
+    toggleIdentify(force) { if (real) return real.toggleIdentify(force); if (force !== false) ensure().then(r => r.toggleIdentify(force)); },
+    identifyAt(at, extra) { if (real) return real.identifyAt(at, extra); ensure().then(r => r.identifyAt(at, extra)); return 0; },
+    identifyAtEN(E, N, tol, ll0, extra, hits) { if (real) return real.identifyAtEN(E, N, tol, ll0, extra, hits); ensure(); return { count: 0, html: '' }; },
+    waterHeight(E, N) { return real ? real.waterHeight(E, N) : NaN; },
+    patrolLines(E, N, reach) { return real ? real.patrolLines(E, N, reach) : []; },
+    patrolPieces(lic, co, at) { return ensure().then(r => r.patrolPieces(lic, co, at)); },
+    onCoverage() { real?.onCoverage(); },
+    redraw() { real?.redraw(); },
+    clearIdentify() { real?.clearIdentify(); },
+    clearIdentify3D() { real?.clearIdentify3D(); },
+    onCrsChange() { real?.onCrsChange(); },
+    onTerrain() { real?.onTerrain(); },
+    flush3D() { real?.flush3D(); },
+    refresh() { real?.refresh(); },
+  };
+})();
 
 // 3D game-view Identify (I): click terrain (or aim the crosshair in mouse-look) to inspect pipelines & watercourses
 const ID3D = (() => {
@@ -185,6 +227,7 @@ const ID3D = (() => {
     document.body.classList.toggle('id3dOn', armed);
     if (!armed) closeCard();
     else {
+      AB_INFRA.preload();
       const s = AB_INFRA.state;
       toast(!s.pipes && !s.hydro && !SITES.length ? 'Load a KMZ, or turn on Pipelines or Watercourses in Layers first' : (PHONE ? 'Tap a pipeline, watercourse or KMZ feature. Tap Identify again to exit.' : plc.isLocked ? 'Identify on: aim the crosshair and click (I or Esc to exit)' : 'Identify on: click a pipeline, watercourse or KMZ feature (I or Esc to exit)'), 2600);
     }

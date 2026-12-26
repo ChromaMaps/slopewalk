@@ -46,7 +46,8 @@ const heliDrag = (v, bst) => (HELI.linDrag + HELI.quadDrag * v) * (1 - 0.5 * bst
 const heliGroup = new THREE.Group(); heliGroup.visible = false; scene.add(heliGroup);
 const heliParts = {};
 let heliModel = null;
-(function buildHeliModel() {
+function buildHeliModel() {
+  if (heliModel || !CREW.makeHeli) return;
   heliModel = CREW.makeHeli({ paint: ME.paint.heli });
   heliGroup.add(heliModel.root);
   // night glow around the lights (opacity follows 🌗 darkness)
@@ -62,7 +63,7 @@ let heliModel = null;
     sp.position.set(...P.lights[i]); sp.scale.setScalar(1.6); heliGroup.add(sp); return sp;
   });
   Object.assign(heliParts, { rotor: P.rotor, disc: P.disc, tail: P.tail, tailLight: P.tailLight, beacon: P.beacon, glows, controls: P.controls });
-})();
+}
 const heliShadow = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 2, 32, 32, 31);
@@ -312,6 +313,8 @@ function apControl(s, ap) {
 
 // ---------- pose, camera ----------
 function poseHeli(s) {
+  if (!heliModel) buildHeliModel();
+  if (!heliModel) return;
   heliGroup.visible = true;
   const vScale = mode === 'heli' ? 1 : vex;                           // parked heli follows exaggerated terrain
   const g = s.groundZ;
@@ -407,6 +410,10 @@ function heliCamera(s, h, snap) {
 
 // ---------- enter / leave ----------
 function enterHeli(prev, at) {
+  if (!heliModel) {
+    if (CREW.makeHeli) buildHeliModel();
+    else Promise.all([CREW.loadHeli(), CREW.loadActors()]).then(() => { buildHeliModel(); if (heli) poseHeli(heli); kick(); });
+  }
   if (vex !== 1) { set_driveVexSaved(vex); $('vex').value = 1; $('vex').oninput({ target: $('vex'), internal: true }); toast('Vertical exaggeration set to 1× while flying', 2500); }
   camera.near = 0.3; camera.far = 8000; camera.updateProjectionMatrix();
   const spanF = Math.max(T.x1 - T.x0, T.y1 - T.y0);

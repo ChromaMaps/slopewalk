@@ -60,6 +60,7 @@ const MP = (() => {
     document.body.classList.add('mp'); document.body.classList.toggle('mp-host', role === 'host'); document.body.classList.toggle('mp-guest', role === 'guest' || guestOnly);
     if (guestOnly) document.body.classList.add('mp-guest-only');
     $('mpStart').classList.add('hidden'); $('mpLive').classList.remove('hidden');
+    if (typeof CREW !== 'undefined') CREW.loadAll();
     open();
     TOUCHUI.applyMode(mode);
     if (typeof STREAM !== 'undefined') STREAM.onMPChange();
@@ -573,6 +574,7 @@ const MP = (() => {
       else { a.lp[0] = E; a.lp[1] = N; }
       const m = s1.m, inVeh = m === 'drive' || m === 'heli';
       const d = camera.position.distanceTo(a.g.position), far = d > (PHONE ? 45 : 90);
+      if (!CREW.makeCharacter || (inVeh && (!CREW.makeTruck || !CREW.makeHeli))) { CREW.loadAll(); continue; }
       const ch = crewOf(a);
       if (ch.outfit !== CREWENV.outfit) ch.setOutfit(CREWENV.outfit);
       // mud builds up riding the Argo and walking in the rain, and dries off slowly

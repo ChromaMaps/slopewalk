@@ -136,6 +136,7 @@ const TOW = (() => {
     button();
     if (park) return parkedFrame(dt);
     if (!on()) { if (tr) tr.root.visible = false; st = null; T_.jacked = false; anim = null; return; }
+    if (!CREW.makeTrailer) { CREW.loadGround(); return; }
     if (!tr) { tr = CREW.makeTrailer({ argoPaint: ME.paint.argo }); scene.add(tr.root); }
     tr.root.visible = true;
     truckGroup.updateMatrixWorld(); H.copy(HITCH); truckGroup.localToWorld(H); F.set(0, 0, -1).transformDirection(truckGroup.matrixWorld);
@@ -195,6 +196,13 @@ const MYCREW = (() => {
       truckModel.update(dt, _trkUpd);
     }
     const v = mode === 'drive' && truck && truckGroup.visible ? truckModel : mode === 'heli' && heli && heliGroup.visible ? heliModel : null;
+    if (!v && !(tp || (swimming && !swimFirst))) {
+      if (ch && ch.root.parent) ch.root.removeFromParent();
+      tpOn = false; tpWarm = false; eye0.copy(camera.position);
+      swimPose(null);
+      return;
+    }
+    if (!CREW.makeCharacter) { CREW.loadActors(); return; }
     const key = ME.b + hat();
     if (!ch || key !== sig) { if (ch) { ch.root.removeFromParent(); ch.dispose(); } ch = CREW.makeCharacter({ hat: hat(), seed: 7, body: ME.b, gear: 'none', outfit: CREWENV.outfit }); sig = key; inV = null; }
     if (ch.outfit !== CREWENV.outfit) ch.setOutfit(CREWENV.outfit);
@@ -279,7 +287,7 @@ const MYCREW = (() => {
     if (go) { go.blur(); const k = go.dataset.go; if (!T) return toast('Load an area first', 1500); if (k === 'heli') setMode('heli'); else { if (k !== driveKind) setVehicle(k, true); setMode('drive'); } LAYOUT.close?.(); return; }
     const b = e.target.closest('.paintSw button'), w = e.target.closest('.paintSw'); if (!b || !w) return; b.blur();
     const k = w.dataset.k; ME.paint[k] = b.dataset.h; saveMe(); w.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    if (k === 'heli') heliModel.setPaint(b.dataset.h); else if (k === driveKind) truckModel.setPaint(b.dataset.h);
+    if (k === 'heli') heliModel?.setPaint(b.dataset.h); else if (k === driveKind) truckModel?.setPaint(b.dataset.h);
     if (k === 'argo') TOW.setArgoPaint(b.dataset.h);
     MP.force?.(); kick();
   });

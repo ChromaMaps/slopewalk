@@ -11,7 +11,7 @@ Checks of one section: `SW_SECTION=1 node tests/browser/smoke.mjs`. A new check 
 
 ## 1. Layers and files
 Panel, table, sync, import, export, PDF.
-`app/layers.js` `app/attr.js` `app/sync.js` `app/package.js` `app/mapmaker.js` `app/sites-3d.js` `sites.js` `site-file.js` `site-file-worker.js` `site-geom.js` `site-pick.js` `table.js` `read-text.js` `vector-files.js` `kml-worker.js` `zip.js` `convert.js` `export-core.js` `export-run.js` `export-worker.js` `package-core.js` `package-worker.js` `geopdf.js` `jpeg-worker.js` `tiff-raster.js`
+`app/layers.js` `app/attr.js` `app/sync.js` `app/package.js` `app/mapmaker.js` `mapmaker-core.js` `app/sites-3d.js` `sites.js` `site-file.js` `site-file-worker.js` `site-geom.js` `site-pick.js` `table.js` `read-text.js` `vector-files.js` `kml-worker.js` `zip.js` `convert.js` `export-core.js` `export-run.js` `export-worker.js` `package-core.js` `package-worker.js` `geopdf.js` `jpeg-worker.js` `tiff-raster.js`
 
 ## 2. LiDAR and 3D ground
 Loading, streaming, ground colours, change detection.
@@ -23,7 +23,7 @@ Basemaps, LiDAR map, public maps, measuring, drawing.
 
 ## 4. Moving around
 Walk, truck, helicopter, controller, phone, weather, top bar and start-up.
-`app/core.js` `app/view.js` `app/loop.js` `app/start.js` `app/layout.js` `app/controls-ui.js` `app/gamepad-touch.js` `app/truck.js` `app/tow-crew.js` `app/heli.js` `app/sim.js` `app/sky.js` `app/water.js` `app/weather.js` `app/tape-walks.js` `patrol.js` `crew.js` `crew-vox.js` `crew-actors.js` `crew-ground.js` `crew-heli.js` `pov.js` `pov-headtrack.js` `pov-mirrors.js` `pov-sling.js` `pov-radio.js` `swim.js`
+`app/core.js` `app/view.js` `app/loop.js` `app/start.js` `app/layout.js` `app/controls-ui.js` `app/gamepad-touch.js` `app/truck.js` `app/tow-crew.js` `app/heli.js` `app/sim.js` `sim-core.js` `app/sky.js` `app/water.js` `app/weather.js` `app/tape-walks.js` `patrol.js` `crew.js` `crew-vox.js` `crew-actors.js` `crew-ground.js` `crew-heli.js` `pov.js` `pov-headtrack.js` `pov-mirrors.js` `pov-sling.js` `pov-radio.js` `swim.js`
 
 ## 5. Multiplayer, photos and instruments
 `app/multiplayer.js` `app/area-package.js` `app/honk.js` `app/photos.js` `app/pins.js` `app/instruments.js`

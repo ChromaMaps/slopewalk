@@ -72,8 +72,9 @@ scene.add(truckGroup);
 const wheelSteer = [], wheelSpin = [];
 let truckModel = null;
 function buildTruckModel(kind) {                         // voxel pickup or Argo; wheels sit in the body frame where the suspension poses them
-  if (truckModel) { truckGroup.remove(truckModel.root); if (truckModel.dispose) truckModel.dispose(); }
+  if (truckModel) { truckGroup.remove(truckModel.root); if (truckModel.dispose) truckModel.dispose(); truckModel = null; }
   setTrkParams(kind);
+  if (!CREW.makeTruck || !CREW.makeArgo) return;
   truckModel = driveKind === 'argo' ? CREW.makeArgo({ paint: ME.paint.argo }) : CREW.makeTruck({ paint: ME.paint.truck });
   wheelSteer.length = 0; wheelSpin.length = 0;
   if (driveKind === 'argo') for (let i = 0; i < 4; i++) { const st = new THREE.Group(), sp = new THREE.Group(); st.add(sp); truckModel.root.add(st); wheelSteer.push(st); wheelSpin.push(sp); }   // the tracks run by speed
@@ -81,7 +82,7 @@ function buildTruckModel(kind) {                         // voxel pickup or Argo
   truckGroup.add(truckModel.root);
   if (truckModel.parts.glass && DCAM) truckModel.parts.glass.opacity = DCAM.view === 'cab' ? 0.06 : 0.3;
 }
-buildTruckModel(ME.veh);
+setTrkParams(ME.veh);
 // soft ground shadow under the truck (helps judge height and slope)
 const shadowTex = (() => {
   const c = document.createElement('canvas'); c.width = 64; c.height = 128;
@@ -206,7 +207,7 @@ function poseTruck(s) {
   const g = groundY(s.pos.x, s.pos.z);
   truckGroup.position.set(s.pos.x, isFinite(g) ? (s.pos.y - g) + g * vScale : s.pos.y, s.pos.z);
   bodyQuat(s, truckGroup.quaternion);
-  for (let i = 0; i < 4; i++) {
+  if (wheelSteer.length === 4) for (let i = 0; i < 4; i++) {
     const len = TRK.restLen - Math.min(TRK.bump + 0.05, Math.max(-0.05, s.comp[i] > 0 ? s.comp[i] : -0.05));
     wheelSteer[i].position.y = TRK.attachY - len;
     wheelSteer[i].rotation.y = i < 2 ? -s.steer : 0;
@@ -289,6 +290,10 @@ renderer.domElement.addEventListener('wheel', e => {
 
 // ---------- enter / leave ----------
 function enterDrive(prev, at) {
+  if (!truckModel) {
+    if (CREW.makeTruck) buildTruckModel(driveKind);
+    else Promise.all([CREW.loadGround(), CREW.loadActors()]).then(() => { if (!truckModel) buildTruckModel(driveKind); if (truck) poseTruck(truck); kick(); });
+  }
   if (vex !== 1) { driveVexSaved = vex; $('vex').value = 1; $('vex').oninput({ target: $('vex'), internal: true }); toast('Vertical exaggeration set to 1× while driving', 2500); }
   camera.near = DCAM.view === 'cab' ? 0.05 : 0.3; camera.far = 8000; camera.updateProjectionMatrix();
   if (truckModel && truckModel.parts.glass) truckModel.parts.glass.opacity = DCAM.view === 'cab' ? 0.06 : 0.3;

@@ -221,6 +221,7 @@ const WALKS = (() => {
     }
     if (document.body.classList.contains('bigmap')) toggleBig(false);
     LAYOUT.close?.();
+    if (!CREW.makeCharacter) await CREW.loadActors();
     P = { w, s: 0, playing: true, follow: true, ch: CREW.makeCharacter({ hat: '#9be15d', seed: 31, body: ME.b, gear: 'none', outfit: CREWENV.outfit }) };
     scene.add(P.ch.root);
     const V = drape(P0, 1.5);

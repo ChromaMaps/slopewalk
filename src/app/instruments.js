@@ -107,6 +107,7 @@ const INSTR = (() => {
       const inT = inTerrain(o.E, o.N); o.in = inT;
       if (!inT) { if (o.m) o.m.root.visible = false; if (o.lbl) o.lbl.visible = false; continue; }
       if (!o.m) {
+        if (!CREW.makeInstrument) { CREW.loadActors().then(place); return; }
         o.m = CREW.makeInstrument(o.main); o.m.root.userData.st = o; group.add(o.m.root);
         o.m.root.rotation.y = o.main === 'SAA' ? Math.PI : ((o.E * 7.13 + o.N * 3.71) % 6.283);         // SAA panel faces south
         const el = document.createElement('div'); el.className = 'iLbl'; el.innerHTML = `<i style="background:${COL[o.main]}"></i>${esc(label(o).join(' · '))}`;
