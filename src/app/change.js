@@ -281,16 +281,32 @@ const CHG = (() => {
         const W_B0 = 0.10;
         function wClass(ad, lim) { if (ad < W_B0) return -1; if (ad >= lim) return 5; return Math.min(4, Math.floor((ad - W_B0) / Math.max(1e-6, (lim - W_B0) / 5))); }
         function runViewRgba(msg) {
-          const { D, GX, GY, nx, ny, cell, off, R, thr, hErr, slopeAware, minA, sign, lim, style, opacity, sun } = msg;
+          const { D, GX, GY, nx, ny, cell, off, R, thr, hErr, slopeAware, minA, sign, lim, style, sun } = msg;
           const V = runView(D, GX, GY, nx, ny, cell, off, R, thr, hErr, slopeAware, minA);
           const N = nx * ny, px = new Uint8ClampedArray(N * 4);
           const alt = ((sun && sun.alt) || 45) * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
           const multi = !!(sun && sun.multi);
           const dirs = multi ? [225, 270, 315, 360] : [sun && sun.az != null ? sun.az : 315];
           const Ls = dirs.map(a => { const r = a * Math.PI / 180; return [Math.sin(r) * ca, Math.cos(r) * ca, sa]; });
-          const nL = Ls.length, op = opacity == null ? 0.9 : opacity, isClass = style === 'class';
+          const nL = Ls.length, isClass = style === 'class', halfThr = thr * 0.5;
+          const rampDen = Math.max(1e-3, halfThr + 0.2 * (lim - thr));
           for (let i = 0; i < N; i++) {
-            const gx = GX[i], o = i * 4;
+            const d = V[i] * sign;
+            if (!(d === d)) continue;
+            const ad = Math.abs(d);
+            let c, af = 1, kClass = -1;
+            if (isClass) {
+              if (ad <= thr) continue;
+              kClass = wClass(ad, lim);
+              if (kClass < 0) continue;
+              c = (d < 0 ? W_RGB.loss : W_RGB.gain)[kClass];
+            } else {
+              if (ad <= halfThr) continue;
+              af = Math.min(1, (ad - halfThr) / rampDen);
+              const t = Math.min(1, ad / lim);
+              c = d < 0 ? W_LOSS(t) : W_GAIN(t);
+            }
+            const gx = GX[i];
             if (!(gx === gx)) continue;
             const gy = GY[i], inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
             const nxv = -gx * inv, nyv = -gy * inv;
@@ -299,27 +315,12 @@ const CHG = (() => {
             hs /= nL;
             if (multi) hs = (hs - 0.35) * 1.6 + 0.35;
             hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
-            const v = 70 + 170 * hs;
-            let r = v, gr = v * 0.99, b = v * 0.97;
-            const d = V[i] * sign;
-            if (op > 0.001 && d === d) {
-              const ad = Math.abs(d);
-              if (isClass) {
-                const k = wClass(ad, lim);
-                if (k >= 0 && ad > thr) {
-                  const c = (d < 0 ? W_RGB.loss : W_RGB.gain)[k], f = 0.82 + 0.26 * hs;
-                  r += (c[0] * f - r) * op; gr += (c[1] * f - gr) * op; b += (c[2] * f - b) * op;
-                }
-              } else if (ad > thr * 0.5) {
-                const a = Math.min(1, (ad - thr * 0.5) / Math.max(1e-3, thr * 0.5 + 0.2 * (lim - thr))) * op;
-                const t = Math.min(1, ad / lim), c = d < 0 ? W_LOSS(t) : W_GAIN(t), k = 0.72 + 0.4 * hs;
-                r += (c[0] * k - r) * a; gr += (c[1] * k - gr) * a; b += (c[2] * k - b) * a;
-              }
-            }
+            const f = isClass ? (0.82 + 0.26 * hs) : (0.72 + 0.4 * hs);
+            const r = c[0] * f, gr = c[1] * f, b = c[2] * f, o = i * 4;
             px[o] = r > 255 ? 255 : r < 0 ? 0 : r;
             px[o + 1] = gr > 255 ? 255 : gr < 0 ? 0 : gr;
             px[o + 2] = b > 255 ? 255 : b < 0 ? 0 : b;
-            px[o + 3] = 255;
+            px[o + 3] = Math.round(af * 255);
           }
           return px;
         }

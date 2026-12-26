@@ -249,14 +249,24 @@ const LAYOUT = (() => {
           (PHONE ? `<button type="button" id="cmpAdd" title="Add another year of LiDAR">+ LiDAR</button>` : '') +
           `</div></div>`;
         const q = id => cmp.querySelector('#' + id);
-        const applySel = async () => {
-          const nId = +q('chgNewer').value, bId = +q('chgBase').value;
-          if (nId === bId) { toast('Pick two different LiDAR sets', 1600); paintLayers(true); return; }
-          await EPOCHS.setPair(nId, bId);
+        const applySel = async which => {
+          let nId = +q('chgNewer').value, bId = +q('chgBase').value;
+          if (nId === bId) {
+            // Auto-swap when picking the other dropdown's currently selected LiDAR set
+            if (which === 'newer') bId = newerId; else nId = baseId;
+            if (nId === bId) { const alt = EPOCHS.list.find(e => e.id !== nId)?.id; if (alt != null) { if (which === 'newer') bId = alt; else nId = alt; } else return; }
+          }
+          if ((nId === baseId && bId === newerId)) {
+            CHG.sign = -CHG.sign;
+            if (mesh) applyColour('chg');
+            else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+          } else {
+            await EPOCHS.setPair(nId, bId);
+          }
           paintLayers(true);
         };
-        q('chgNewer').onchange = applySel;
-        q('chgBase').onchange = applySel;
+        q('chgNewer').onchange = () => applySel('newer');
+        q('chgBase').onchange = () => applySel('base');
         q('cmpToggle').onclick = e => {
           e.currentTarget.blur();
           if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
@@ -749,14 +759,23 @@ const LAYOUT = (() => {
     else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
     paintLayers(true); sw();
   };
-  const applyChgPair = async () => {
-    const nId = +lidChgPop.querySelector('#lcNewer').value, bId = +lidChgPop.querySelector('#lcOlder').value;
-    if (nId === bId) { toast('Pick two different LiDAR sets', 1600); syncLidChg(); return; }
-    await EPOCHS.setPair(nId, bId);
+  const applyChgPair = async which => {
+    const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
+    const prevN = CHG.sign > 0 ? pId : cId, prevB = CHG.sign > 0 ? cId : pId;
+    let nId = +lidChgPop.querySelector('#lcNewer').value, bId = +lidChgPop.querySelector('#lcOlder').value;
+    if (nId === bId) {
+      if (which === 'newer') bId = prevN; else nId = prevB;
+      if (nId === bId) { const alt = EPOCHS.list.find(e => e.id !== nId)?.id; if (alt != null) { if (which === 'newer') bId = alt; else nId = alt; } else return; }
+    }
+    if (nId === prevB && bId === prevN) {
+      CHG.sign = -CHG.sign;
+    } else {
+      await EPOCHS.setPair(nId, bId);
+    }
     syncLidChg(); applyChgSettings();
   };
-  lidChgPop.querySelector('#lcNewer').onchange = applyChgPair;
-  lidChgPop.querySelector('#lcOlder').onchange = applyChgPair;
+  lidChgPop.querySelector('#lcNewer').onchange = () => applyChgPair('newer');
+  lidChgPop.querySelector('#lcOlder').onchange = () => applyChgPair('base');
   lidChgPop.querySelector('#lcSwap').onclick = e => { e.currentTarget.blur(); CHG.sign = -CHG.sign; syncLidChg(); applyChgSettings(); };
   lidChgPop.querySelector('#lcOp').oninput = e => {
     CHG.opacity = +e.target.value; syncRangeFill(e.target);

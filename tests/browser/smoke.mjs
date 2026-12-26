@@ -1391,6 +1391,10 @@ await check('Layers panel: right-click exports one folder, Delete and Undo, rena
   await page.locator('#lidTools .lseg button[data-c="chg"]').click();
   await page.locator('#lidChgPop').waitFor({ state: 'visible' });
   assert.equal(await page.evaluate(() => document.getElementById('colour').value), 'chg');
+  // Picking the other set in Newer auto-swaps Newer/Older without error
+  const sBefore = await page.evaluate(() => ({ sign: window.__slopeWalk.CHG.sign, older: document.getElementById('lcOlder').value }));
+  await page.selectOption('#lcNewer', sBefore.older);
+  assert.equal(await page.evaluate(() => window.__slopeWalk.CHG.sign), -sBefore.sign, 'Selecting the other set in Newer auto-swaps');
   await page.keyboard.press('Escape');
   await page.locator('#lidChgPop').waitFor({ state: 'hidden' });
   await page.locator('#layers [data-k="n:ep_1"]').click(); await page.keyboard.press('Delete'); await roles(2, null);

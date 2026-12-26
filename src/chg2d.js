@@ -29,7 +29,7 @@ export function createChg2D(ctx) {
   }
 
   function renderKey() {
-    return `${CHG.align}|${CHG.smooth}|${CHG.thr}|${CHG.slopeAware}|${CHG.minA}|${CHG.hErr}|${CHG.coreg}|${CHG.sign}|${CHG.lim}|${CHG.style}|${CHG.opacity}|${SUN.az}|${SUN.alt}|${SUN.multi}`;
+    return `${CHG.align}|${CHG.smooth}|${CHG.thr}|${CHG.slopeAware}|${CHG.minA}|${CHG.hErr}|${CHG.coreg}|${CHG.sign}|${CHG.lim}|${CHG.style}|${SUN.az}|${SUN.alt}|${SUN.multi}`;
   }
 
   function freeRec(rec) {
@@ -414,11 +414,27 @@ export function createChg2D(ctx) {
     if (cv.width !== nx || cv.height !== ny) { cv.width = nx; cv.height = ny; }
     const g = cv.getContext('2d');
     const im = g.createImageData(nx, ny), px = im.data;
-    const cSg = CHG.sign, cLim = CHG.lim, cThr = CHG.thr, op = CHG.opacity ?? 0.9, isClass = CHG.style === 'class';
+    const cSg = CHG.sign, cLim = CHG.lim, cThr = CHG.thr, isClass = CHG.style === 'class';
+    const halfThr = cThr * 0.5, rampDen = Math.max(1e-3, halfThr + 0.2 * (cLim - cThr));
 
     for (let i = 0; i < N; i++) {
-      const gx = GX[i], o = i * 4;
-      if (!(gx === gx)) { px[o + 3] = 0; continue; }
+      const d = V[i] * cSg;
+      if (!(d === d)) continue;
+      const ad = Math.abs(d);
+      let c, af = 1;
+      if (isClass) {
+        if (ad <= cThr) continue;
+        const k = chgClass(ad, cLim);
+        if (k < 0) continue;
+        c = (d < 0 ? CHG_RGB.loss : CHG_RGB.gain)[k];
+      } else {
+        if (ad <= halfThr) continue;
+        af = Math.min(1, (ad - halfThr) / rampDen);
+        const t = Math.min(1, ad / cLim);
+        c = d < 0 ? CHG_LOSS(t) : CHG_GAIN(t);
+      }
+      const gx = GX[i];
+      if (!(gx === gx)) continue;
       const gy = GY[i], inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
       const nxv = -gx * inv, nyv = -gy * inv;
       let hs = 0;
@@ -429,29 +445,12 @@ export function createChg2D(ctx) {
       hs /= Ls.length;
       if (SUN.multi) hs = (hs - 0.35) * 1.6 + 0.35;
       hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
-
-      const v = 70 + 170 * hs;
-      let r = v, gr = v * 0.99, b = v * 0.97;
-      const d = V[i] * cSg;
-      if (op > 0.001 && d === d) {
-        const ad = Math.abs(d);
-        if (isClass) {
-          const k = chgClass(ad, cLim);
-          if (k >= 0 && ad > cThr) {
-            const c = (d < 0 ? CHG_RGB.loss : CHG_RGB.gain)[k], f = 0.82 + 0.26 * hs;
-            r += (c[0] * f - r) * op; gr += (c[1] * f - gr) * op; b += (c[2] * f - b) * op;
-          }
-        } else if (ad > cThr * 0.5) {
-          const a = Math.min(1, (ad - cThr * 0.5) / Math.max(1e-3, cThr * 0.5 + 0.2 * (cLim - cThr))) * op;
-          const t = Math.min(1, ad / cLim);
-          const c = d < 0 ? CHG_LOSS(t) : CHG_GAIN(t), k = 0.72 + 0.4 * hs;
-          r += (c[0] * k - r) * a; gr += (c[1] * k - gr) * a; b += (c[2] * k - b) * a;
-        }
-      }
+      const f = isClass ? (0.82 + 0.26 * hs) : (0.72 + 0.4 * hs);
+      const r = c[0] * f, gr = c[1] * f, b = c[2] * f, o = i * 4;
       px[o] = r > 255 ? 255 : r < 0 ? 0 : r;
       px[o + 1] = gr > 255 ? 255 : gr < 0 ? 0 : gr;
       px[o + 2] = b > 255 ? 255 : b < 0 ? 0 : b;
-      px[o + 3] = 255;
+      px[o + 3] = Math.round(af * 255);
     }
     g.putImageData(im, 0, 0);
     rec.cv = cv;

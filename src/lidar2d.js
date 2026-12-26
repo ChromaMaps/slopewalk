@@ -592,12 +592,14 @@ export function createLidar2D(ctx) {
               setChgProg('');
             }
           }
-        } else if (!wantChg && HI2D && on && myGen === gatherGen && getINDEX() === INDEX) {
-          // Progressive zoom-detail 2D LiDAR (Hillshade, Slope & Elevation): sharpens automatically by screen m/px up to native 0.5 m
+        }
+        if (HI2D && on && myGen === gatherGen && getINDEX() === INDEX) {
+          // Progressive zoom-detail 2D LiDAR (Hillshade, Slope, Elevation, and sharp Hillshade base under Change Detection)
           const tier = HI2D.tierForMpp(currentMpp());
+          const hiBaseMode = wantChg ? 'hill' : hiMode;
           if (tier > 0) {
             HI2D.syncIndex();
-            const hList = visAll.slice(0, HI2D.capForTier(tier)).filter(t => HI2D.needsWork(t, tier, hiMode, zRng));
+            const hList = visAll.slice(0, HI2D.capForTier(tier)).filter(t => HI2D.needsWork(t, tier, hiBaseMode, wantChg ? null : zRng));
             if (hList.length) {
               let hNext = 0, hDone = 0;
               const hTotal = hList.length, hConc = Math.min(PHONE ? 2 : 4, hTotal);
@@ -605,11 +607,9 @@ export function createLidar2D(ctx) {
               setChgProg(`${tLbl} 0 / ${hTotal}…`, true);
               await Promise.all(Array.from({ length: hConc }, async () => {
                 while (on && myGen === gatherGen && hNext < hTotal && getINDEX() === INDEX) {
-                  const curCol = $('colour').value;
-                  if (curCol === 'chg' && CHG && CHG.files && CHG.files.length > 0) break;
                   const tile = hList[hNext++];
                   try {
-                    await HI2D.ensureTile(tile, tier, hiMode, zRng);
+                    await HI2D.ensureTile(tile, tier, hiBaseMode, wantChg ? null : zRng);
                   } catch (e) { console.warn('hi2d tile', tile.name, e); }
                   hDone++;
                   if (on && myGen === gatherGen) {
@@ -668,9 +668,8 @@ export function createLidar2D(ctx) {
         // Skip tiles outside the canvas first using zero-alloc Web Mercator math.
         const q = screenQuadFast(s, mercScale, orgX, orgY, W, H, dpr, cwCss, chCss);
         if (!q) continue;
-        const cCv = wantChg ? CHG2D.getCanvas(tile) : null;
-        const hiCv = !cCv && HI2D ? HI2D.getCanvas(tile, wantChg ? 'hill' : hiMode, wantElev ? elevRange : null) : null;
-        let tileCv = cCv || hiCv;
+        const hiCv = HI2D ? HI2D.getCanvas(tile, wantChg ? 'hill' : hiMode, wantElev ? elevRange : null) : null;
+        let tileCv = hiCv;
         if (!tileCv) {
           // Never stall the main thread running sync ovSlope/ovElev across 200+ tiles when workers are available:
           // display the latest cached canvas while gather() shades visible tiles off-thread in parallel.
@@ -679,6 +678,15 @@ export function createLidar2D(ctx) {
           else tileCv = s.r.cv;
         }
         blit(q, tileCv);
+        if (wantChg) {
+          const cCv = CHG2D.getCanvas(tile);
+          const cOp = CHG.opacity ?? 0.9;
+          if (cCv && cOp > 0.001) {
+            gctx.globalAlpha = cOp;
+            blit(q, cCv);
+            gctx.globalAlpha = 1;
+          }
+        }
         if (drawCt) visLocalQuads.push([tile, s, { a: { x: q.a.x, y: q.a.y }, b: { x: q.b.x, y: q.b.y }, c: { x: q.c.x, y: q.c.y } }]);
       }
       const T0 = getT();
