@@ -4,7 +4,7 @@ let worker = null, broken = false, n = 0;
 const jobs = new Map();
 function ask(job) {
   if (!worker) {
-    worker = new Worker(new URL('./export-worker.js?v=2', import.meta.url));
+    worker = new Worker(new URL('./export-worker.js?v=3', import.meta.url));
     worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.retry ? j.done(null) : data.error ? j.fail(new Error(data.error)) : j.done(data.out); };
     worker.onerror = () => { broken = true; worker = null; for (const j of jobs.values()) j.done(null); jobs.clear(); };
   }
@@ -19,7 +19,7 @@ export async function runExport(job, { proj4, JSZip, defineEPSG }) {
   job = { ...job, defs };
   let out = null;
   if (!broken && typeof CompressionStream !== 'undefined') try { out = await ask(job); } catch (err) { if (err.name === 'DataCloneError' || err.name === 'SecurityError') broken = true; else throw err; }
-  if (!out) { broken = true; const { runJob } = await import('./export-core.js?v=4'); out = await runJob(job, { proj4, JSZip }); }
+  if (!out) { broken = true; const { runJob } = await import('./export-core.js?v=5'); out = await runJob(job, { proj4, JSZip }); }
   return out;
 }
 export function saveBlob(blob, name) {

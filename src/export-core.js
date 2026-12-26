@@ -127,7 +127,20 @@ export function hillshade(g, { az = 315, alt = 45 } = {}, geographic = false) {
 }
 
 const deflate = async bytes => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
-// One band, deflated strips, georeferenced by EPSG code (256 KB strips pipelined 16-way across native zlib threads)
+// TIFF floating-point predictor 3 for a strip of `stripRows` rows of `nx` Float32s (faster deflate + ~40% smaller file)
+function predictFloatStrip(f, nx, stripRows) {
+  const src = new Uint8Array(f.buffer, f.byteOffset, nx * stripRows * 4);
+  const out = new Uint8Array(src.length), rowBytes = nx * 4;
+  for (let r = 0; r < stripRows; r++) {
+    const o = r * rowBytes, b0 = o, b1 = o + nx, b2 = o + nx * 2, b3 = o + nx * 3;
+    for (let i = 0, s = o; i < nx; i++, s += 4) {
+      out[b0 + i] = src[s + 3]; out[b1 + i] = src[s + 2]; out[b2 + i] = src[s + 1]; out[b3 + i] = src[s];
+    }
+    for (let i = rowBytes - 1; i > 0; i--) out[o + i] -= out[o + i - 1];
+  }
+  return out;
+}
+// One band, deflated strips, georeferenced by EPSG code (256 KB strips pipelined 16-way across native zlib threads; Predictor 3 for Float32)
 export async function geotiff(g, { byte = null, geographic = false } = {}) {
   const { nx, ny } = g, bpp = byte ? 1 : 4, rows = Math.max(1, Math.min(ny, Math.floor(262144 / (nx * bpp)) || 1));
   const total = Math.ceil(ny / rows), strips = new Array(total);
@@ -135,13 +148,13 @@ export async function geotiff(g, { byte = null, geographic = false } = {}) {
   const conc = Math.min(16, total);
   await Promise.all(Array.from({ length: conc }, async () => {
     while (next < total) {
-      const idx = next++, r = idx * rows, n = Math.min(rows, ny - r) * nx, off = r * nx;
+      const idx = next++, r = idx * rows, sr = Math.min(rows, ny - r), n = sr * nx, off = r * nx;
       let raw;
       if (byte) raw = byte.subarray(off, off + n);
       else {
         const f = new Float32Array(n), d = g.data;
         for (let i = 0; i < n; i++) { const z = d[off + i]; f[i] = z === z ? z : ND; }
-        raw = new Uint8Array(f.buffer);
+        raw = predictFloatStrip(f, nx, sr);
       }
       strips[idx] = await deflate(raw);
     }
@@ -149,6 +162,7 @@ export async function geotiff(g, { byte = null, geographic = false } = {}) {
   const keys = geographic ? [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, g.epsg] : [1, 1, 0, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, g.epsg, 3076, 0, 1, 9001];
   const nd = byte ? '0' : String(ND), size = { 2: 1, 3: 2, 4: 4, 12: 8 };
   const tags = [[256, 4, [nx]], [257, 4, [ny]], [258, 3, [bpp * 8]], [259, 3, [8]], [262, 3, [1]], [273, 4, strips.map(() => 0)], [277, 3, [1]], [278, 4, [rows]], [279, 4, strips.map(s => s.length)], [284, 3, [1]],
+    ...(!byte ? [[317, 3, [3]]] : []),
     [339, 3, [byte ? 1 : 3]], [33550, 12, [g.cx, g.cy, 0]], [33922, 12, [0, 0, 0, g.x0, g.y1, 0]], [34735, 3, keys], [42113, 2, [...nd + '\0'].map(c => c.charCodeAt(0))]];
   let extra = 8 + 2 + tags.length * 12 + 4;
   for (const t of tags) { const n = t[2].length * size[t[1]]; if (n > 4) { extra += extra % 2; t[3] = extra; extra += n; } }
@@ -207,23 +221,37 @@ export class Text {
     }
     return this;
   }
+  bytes() {
+    if (!this.parts.length) return this.buf.subarray(0, this.n);
+    let len = this.n; for (let i = 0; i < this.parts.length; i++) len += this.parts[i].length;
+    const out = new Uint8Array(len); let at = 0;
+    for (let i = 0; i < this.parts.length; i++) { out.set(this.parts[i], at); at += this.parts[i].length; }
+    out.set(this.buf.subarray(0, this.n), at);
+    return out;
+  }
   blob(type) { return new Blob([...this.parts, this.buf.subarray(0, this.n)], { type }); }
 }
 const enc = new TextEncoder(), P10 = Array.from({ length: 17 }, (_, i) => 10 ** i);
 export function ascGrid(g) {
-  const dp = g.cx < 0.01 ? 9 : 3, t = new Text();
-  t.str(`ncols ${g.nx}\r\nnrows ${g.ny}\r\nxllcorner ${g.x0.toFixed(dp)}\r\nyllcorner ${(g.y1 - g.ny * g.cy).toFixed(dp)}\r\ncellsize ${g.cx}\r\nNODATA_value ${ND}\r\n`);
-  for (let r = 0; r < g.ny; r++) {
-    for (let c = 0; c < g.nx; c++) { const z = g.data[r * g.nx + c]; if (c) t.byte(32); if (z === z) t.num(z, 3); else t.str(String(ND)); }
-    t.str('\r\n');
+  const dp = g.cx < 0.01 ? 9 : 3, t = new Text(), ndStr = String(ND), { nx, ny, data } = g;
+  t.str(`ncols ${nx}\r\nnrows ${ny}\r\nxllcorner ${g.x0.toFixed(dp)}\r\nyllcorner ${(g.y1 - ny * g.cy).toFixed(dp)}\r\ncellsize ${g.cx}\r\nNODATA_value ${ND}\r\n`);
+  for (let r = 0; r < ny; r++) {
+    const ro = r * nx;
+    for (let c = 0; c < nx; c++) { const z = data[ro + c]; if (c) t.byte(32); if (z === z) t.num(z, 3); else t.str(ndStr); }
+    t.byte(13).byte(10);
   }
   return t.blob('text/plain');
 }
 export function xyzText(g) {
-  const dp = g.cx < 0.01 ? 8 : 3, t = new Text().str('X,Y,Z\r\n');
-  for (let r = 0; r < g.ny; r++) {
-    const y = g.y1 - (r + 0.5) * g.cy;
-    for (let c = 0; c < g.nx; c++) { const z = g.data[r * g.nx + c]; if (z === z) t.num(g.x0 + (c + 0.5) * g.cx, dp).byte(44).num(y, dp).byte(44).num(z, 3).byte(13).byte(10); }
+  const dp = g.cx < 0.01 ? 8 : 3, t = new Text().str('X,Y,Z\r\n'), { nx, ny, x0, y1, cx, cy, data } = g;
+  const xStr = new Array(nx);
+  for (let c = 0; c < nx; c++) xStr[c] = (x0 + (c + 0.5) * cx).toFixed(dp) + ',';
+  for (let r = 0; r < ny; r++) {
+    const yStr = (y1 - (r + 0.5) * cy).toFixed(dp) + ',', ro = r * nx;
+    for (let c = 0; c < nx; c++) {
+      const z = data[ro + c];
+      if (z === z) t.str(xStr[c]).str(yStr).num(z, 3).byte(13).byte(10);
+    }
   }
   return t.blob('text/plain');
 }
@@ -455,16 +483,16 @@ export async function xlsx(rows, JSZip, sheet = 'Sites', numeric = new Set()) {
   for (let i = 0; i < nCols; i++) sh.str(`<col min="${i + 1}" max="${i + 1}" width="${widths[i]}" customWidth="1"/>`);
   sh.str('</cols><sheetData>');
   for (let j = 0; j < nRows; j++) {
-    const r = rows[j], rn = j + 1;
-    sh.str('<row r="').num(rn, 0).str('">');
+    const r = rows[j], rn = String(j + 1);
+    sh.str(`<row r="${rn}">`);
     for (let i = 0; i < r.length; i++) {
       const v = r[i];
       if (v === '' || v == null) continue;
       if (j && isNum[i]) {
         const nv = +v;
-        if (Number.isFinite(nv)) { sh.str('<c r="').str(cols[i]).num(rn, 0).str('"><v>').str(String(nv)).str('</v></c>'); continue; }
+        if (Number.isFinite(nv)) { sh.str(`<c r="${cols[i]}${rn}"><v>${nv}</v></c>`); continue; }
       }
-      sh.str('<c r="').str(cols[i]).num(rn, 0).str(j ? '" t="inlineStr"><is><t xml:space="preserve">' : '" s="1" t="inlineStr"><is><t xml:space="preserve">').str(x(v)).str('</t></is></c>');
+      sh.str(j ? `<c r="${cols[i]}${rn}" t="inlineStr"><is><t xml:space="preserve">` : `<c r="${cols[i]}${rn}" s="1" t="inlineStr"><is><t xml:space="preserve">`).str(x(v)).str('</t></is></c>');
     }
     sh.str('</row>');
   }
@@ -475,7 +503,7 @@ export async function xlsx(rows, JSZip, sheet = 'Sites', numeric = new Set()) {
   z.file('xl/workbook.xml', `${H}<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="${x(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`);
   z.file('xl/_rels/workbook.xml.rels', `${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`);
   z.file('xl/styles.xml', `${H}<styleSheet xmlns="${M}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
-  z.file('xl/worksheets/sheet1.xml', sh.blob('application/xml'));
+  z.file('xl/worksheets/sheet1.xml', sh.bytes());
   return z.blob('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 

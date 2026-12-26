@@ -49,7 +49,7 @@ const LAYERS = (() => {
   el.addEventListener('keydown', e => { if (e.key === 'Tab' || e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) e.stopPropagation(); });
   for (const k of ['keydown', 'keyup']) $('lyQ').addEventListener(k, e => e.stopPropagation());   // typing is not driving
 
-  let open = false, sel = 'ground', q = '', sig = '', selSig = '', opened = new Set(), clicked = 0, lastCont = '2', lastCol = 'hill';
+  let open = false, sel = 'ground', q = '', sig = '', selSig = '', selSigId = '', opened = new Set(), clicked = 0, lastCont = '2', lastCol = 'hill';
   let lastBg = 'hrdem', live = false, naming = '';      // live: the panel was the last thing used, so Delete and F2 are meant for it
   const base = $('colour'), bg = $('lidBg'), cont = $('contours'), fades = {};
   const text = s => s.options[s.selectedIndex]?.textContent || '';
@@ -191,8 +191,8 @@ const LAYERS = (() => {
     if (force || s !== sig) {
       sig = s;
       const held = document.activeElement?.closest?.('#lyList button')?.dataset.k, find = q.trim().toLowerCase(), has = t => t.toLowerCase().includes(find);
-      const row = r => r.more ? `<p class="lyNone kid${r.kid}">${r.more}</p>` : `<div class="lyRow${r.id === sel ? ' sel' : ''}${r.eye === false || r.off ? ' off' : ''}${r.kid ? ' kid kid' + r.kid : ''}${r.drag ? ' drag' : ''}">` +
-        (r.drag ? '<span class="lyGrip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>' : '') +
+      const row = r => r.more ? `<p class="lyNone kid${r.kid}">${r.more}</p>` : `<div class="lyRow${r.id === sel ? ' sel' : ''}${r.eye === false || r.off ? ' off' : ''}${r.kid ? ' kid kid' + r.kid : ''}${r.drag && !find ? ' drag' : ''}">` +
+        (r.drag && !find ? '<span class="lyGrip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>' : '') +
         (r.folds ? `<button type="button" class="lyFold" data-k="o:${esc(r.id)}" aria-expanded="${opened.has(r.id)}" aria-label="Open ${esc(r.name)}">${svg(opened.has(r.id) ? 'M5 8l5 5 5-5' : 'M8 5l5 5-5 5', 1.9)}</button>` : '') +
         `<button type="button" class="lyName" data-k="n:${esc(r.id)}" aria-pressed="${r.id === sel}"><i style="color:${r.col}">${svg(SYM[r.sym], 1.8)}</i>${nameOf(r.name)}<span class="sb">${esc(r.sub)}</span></button>` +
         (r.eye === undefined ? '' : `<button type="button" class="lyEye" data-k="e:${esc(r.id)}" aria-pressed="${!!r.eye}" aria-label="Show ${esc(r.name)}" title="${r.eye ? 'Hide' : 'Show'}">${r.eye ? EYE : SHUT}</button>`) + '</div>';
@@ -228,8 +228,8 @@ const LAYERS = (() => {
     const set = setOfRow(sel), pho = photoOf(sel), fade = set ? 1 - set.fade : sel === 'change' ? 1 - (CHG.opacity ?? .9) : 1 - (fades[sel] ?? 1), onMap = document.body.classList.contains('bigmap'),
       canFade = !!set || sel === 'change' || sel === 'contours' || (!onMap && ['pipes', 'water'].includes(sel));
     const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, LMAP.on, PUB_LIDAR.on, PUB_LIDAR.wmsActive, set?.by, set?.labels, one && SITES_UI.rev, !!LAYOUT.layers.change.textContent.trim()]);
-    if (s === selSig || box.contains(document.activeElement) && document.activeElement.matches('input,select') && selSig.startsWith(`["${sel}"`)) return;
-    selSig = s; const by = set ? ATTR.choices(set) : [];
+    if (s === selSig || box.contains(document.activeElement) && document.activeElement.matches('input,select') && selSigId === sel) return;
+    selSig = s; selSigId = sel; const by = set ? ATTR.choices(set) : [], lbls = set ? ATTR.labelChoices(set) : [];
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);
     const isL = !!r.src, can = able(r), acts = [];
     if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
@@ -253,7 +253,7 @@ const LAYERS = (() => {
       (canFade ? `<label class="lyF"><span>See-through</span><input type="range" id="lyFade" min="0" max="90" step="5" value="${Math.round(fade * 100)}"><output>${Math.round(fade * 100)}%</output></label>` : '') +
       (set ? `<div class="lyF"><span>Colour</span><div class="lyCols" role="group" aria-label="Colour">${SET_COLORS.map((c, i) => `<button type="button" data-c="${c}" class="${c === set.color ? 'on' : ''}" style="--c:${c || 'conic-gradient(#3aa0e0 33%,#e8603c 0 66%,#4fd1c5 0)'}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"></button>`).join('')}</div></div>` : '') +
       (set && by.length ? `<label class="lyF"><span>Group by</span><select id="lyBy"><option value="">Not grouped</option>${by.map(o => `<option value="${esc(o)}"${o === set.by ? ' selected' : ''}>${esc(ATTR.title(o))}</option>`).join('')}</select></label>` : '') +
-      (set ? `<label class="lyF"><span>2D labels</span><select id="lyLbl"><option value=""${!set.labels ? ' selected' : ''}>Off (hover only)</option><option value="name"${set.labels === 'name' ? ' selected' : ''}>Name</option>${by.map(o => `<option value="${esc(o)}"${o === set.labels ? ' selected' : ''}>${esc(ATTR.title(o))}</option>`).join('')}</select></label>` : '') +
+      (set ? `<label class="lyF"><span>2D labels</span><select id="lyLbl"><option value=""${!set.labels ? ' selected' : ''}>Off (hover only)</option><option value="name"${set.labels === 'name' ? ' selected' : ''}>Name</option>${lbls.map(o => `<option value="${esc(o)}"${o === set.labels ? ' selected' : ''}>${esc(ATTR.title(o))}</option>`).join('')}</select></label>` : '') +
       (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
       (acts.length ? `<div class="lyActs">${acts.join('')}</div>` : '');
@@ -464,6 +464,7 @@ else if (id.startsWith('ep_')) {
   // ---- dragging: a layer, a group, a sub-group inside a layer, LiDAR up or down, or a photo onto the ground or the map ----
   let carry = null;
   $('lyList').addEventListener('pointerdown', e => {
+    if (q.trim()) return;
     const row = e.target.closest('.lyRow.drag'), id = row?.querySelector('[data-k^="n:"]')?.dataset.k.slice(2);
     if (!id || e.button || e.target.closest('.lyEye,.lyFold')) return;
     if (e.pointerType === 'touch' && !e.target.closest('.lyGrip')) return;
@@ -569,9 +570,9 @@ else if (id.startsWith('ep_')) {
     if (can.name) m.push({ t: 'Rename', key: 'F2', go: () => rename(id) });
     if (can.color) m.push({ t: 'Colour', sub: () => SET_COLORS.map((c, i) => ({ t: COLOR_NAMES[i], on: c === setOfRow(id).color, dot: c, go: () => paintSet(setOfRow(id), c) })) });
     if (isSites(id) && !fold(id)) {
-      const k = setOfRow(id), by = ATTR.choices(k), dirs = [...new Set(SETS.map(x => x.dir).filter(Boolean))];
+      const k = setOfRow(id), by = ATTR.choices(k), lbls = ATTR.labelChoices(k), dirs = [...new Set(SETS.map(x => x.dir).filter(Boolean))];
       m.push({ t: 'Group by', sub: () => [{ t: 'Not grouped', on: !k.by, go: () => regroup(k, '') }, ...by.map(o => ({ t: ATTR.title(o), on: o === k.by, go: () => regroup(k, o) }))] });
-      m.push({ t: '2D labels', sub: () => [{ t: 'Off (hover only)', on: !k.labels, go: () => labelSet(k, '') }, { t: 'Name', on: k.labels === 'name', go: () => labelSet(k, 'name') }, ...by.map(o => ({ t: ATTR.title(o), on: o === k.labels, go: () => labelSet(k, o) }))] });
+      m.push({ t: '2D labels', sub: () => [{ t: 'Off (hover only)', on: !k.labels, go: () => labelSet(k, '') }, { t: 'Name', on: k.labels === 'name', go: () => labelSet(k, 'name') }, ...lbls.map(o => ({ t: ATTR.title(o), on: o === k.labels, go: () => labelSet(k, o) }))] });
       m.push({ t: 'Move to group', sub: () => [...dirs.map(d => ({ t: d, on: d === k.dir, go: () => moveSets([k], d) })), ...(k.dir ? [{ t: 'Out of the group', go: () => moveSets([k], '') }] : []), { t: 'New group', go: () => newGroup(k) }] });
     }
     if (isDir(id)) m.push({ t: 'Ungroup', go: () => { for (const k of setsIn(id)) k.dir = ''; sel = 'ground'; tidy(); } });

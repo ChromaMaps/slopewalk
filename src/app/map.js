@@ -198,6 +198,7 @@ function labelTextOf(s, mode) {
   if (!mode) return '';
   if (mode === 'name') return s.name || '';
   if (mode === 'folder') return s.folder || '';
+  if (mode === 'desc') return s.desc || '';
   if (mode.startsWith('d:')) return String(s.data?.[mode.slice(2)] ?? '').trim();
   return '';
 }

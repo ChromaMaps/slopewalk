@@ -1,6 +1,6 @@
 import 'sw/layers';   // keeps the start-up order: this file runs right after layers.js
 import { $, PHONE, T, esc, toast, orbit } from 'sw/core';
-import { ll, map } from 'sw/map';
+import { ll, map, refreshSiteLabelsOnMap, setSiteLabelsOn } from 'sw/map';
 import { pick } from 'sw/view';
 import { SITES, SETS, goSite, pickSites, siteHidden, groupOf, groupBy } from 'sw/sites-3d';
 import { LAYOUT } from 'sw/layout';
@@ -15,13 +15,13 @@ import { numOf, angleOf } from '../table.js?v=2';
 //  Only the rows in view are in the page, so long tables stay quick. Not on phones.
 // ======================================================================
 const ATTR = (() => {
-  if (PHONE) return { open: false, show() {}, follow() {}, refresh() {}, find() {}, choices: () => [], title: () => '', take: () => false };
+  if (PHONE) return { open: false, show() {}, follow() {}, refresh() {}, find() {}, choices: () => [], labelChoices: () => [], title: () => '', take: () => false };
   const RH = 32, NUM = 52, CORE = /^(name|folder|kind|notes|description|latitude|longitude|easting|northing|epsg|elevation_m|color)$/i;
   const el = document.createElement('section');
   el.id = 'attr'; el.className = 'hidden'; el.setAttribute('aria-label', 'Attribute table');
   el.innerHTML = `<div class="atSize" title="Drag to change the height"></div>
     <div class="atTop"><b></b><span class="atN" role="status"></span><button type="button" class="atS" data-b="sync" hidden><i></i><span></span></button><button type="button" data-b="out">Export</button><button type="button" class="atX" data-b="x" aria-label="Close the table">✕</button></div>
-    <div class="atTop two"><select id="atBy" aria-label="Group by" title="Group by"></select><select id="atIn" aria-label="Show group" title="Show one group"></select><input type="search" id="atQ" placeholder="Filter rows" aria-label="Filter rows" autocomplete="off">
+    <div class="atTop two"><select id="atBy" aria-label="Group by" title="Group by"></select><select id="atIn" aria-label="Show group" title="Show one group"></select><select id="atLbl" aria-label="2D map labels" title="2D map labels"></select><input type="search" id="atQ" placeholder="Filter rows" aria-label="Filter rows" autocomplete="off">
       <span class="atB"><button type="button" data-b="go">Go to</button><button type="button" data-b="del">Delete rows</button><button type="button" data-b="undo">Undo</button></span>
       <span class="atB"><button type="button" data-b="row">Add row</button><button type="button" data-b="col">Add column</button></span></div>
     <div class="atG" role="grid" tabindex="0" aria-label="Sites"><div class="atH" role="row"></div><div class="atR"></div></div>`;
@@ -77,7 +77,7 @@ const ATTR = (() => {
   }
   function settle(s) { const [lon, lat] = s.geoms[0].lonlat[0]; [s.E, s.N] = SITES_UI.toPlane(lat, lon); }      // the next cell of the same row needs the new position
   // 0: an attribute, 1: a name or folder, 2: a position
-  function store(kind) { if (kind < 2 && layer()?.by) groupLost(); if (kind === 2) SITES_UI.moved(id); else if (kind === 1) { if (layer()?.off.size) SITES_UI.changed(); else SITES_UI.renamed(id); } else SITES_UI.saveSoon(id); rev = SITES_UI.rev; SYNC.hint(id); }
+  function store(kind) { if (kind < 2 && layer()?.by) groupLost(); if (kind === 2) SITES_UI.moved(id); else if (kind === 1) { if (layer()?.off.size) SITES_UI.changed(); else SITES_UI.renamed(id); } else { SITES_UI.saveSoon(id); if (layer()?.labels) refreshSiteLabelsOnMap(id); } rev = SITES_UI.rev; SYNC.hint(id); }
   function groupLost() { const k = layer(), c = k.by.slice(2); if (k.by !== 'folder' && !SITES.some(s => s.set === id && s.data && c in s.data)) { groupBy(k, ''); folder = null; } }      // its column is gone
   function remember(back) { stack.push({ id, folder, back }); if (stack.length > 100) stack.shift(); }
   function undo() {
@@ -139,7 +139,30 @@ const ATTR = (() => {
   }
   // Group by, the group shown, and the link with the file
   let barSig = '';
-  const title = by => by === 'folder' ? 'Folder' : by.slice(2);
+  const title = by => by === 'name' ? 'Name' : by === 'desc' ? 'Notes' : by === 'folder' ? 'Folder' : by.slice(2);
+  // Every table header available to use as a 2D map label (all columns, including unique IDs & numeric fields)
+  const lblMap = new WeakMap();
+  function labelChoices(k) {
+    if (!k) return [];
+    const hit = lblMap.get(k);
+    if (hit && hit.rev === SITES_UI.rev && hit.len === SITES.length) return hit.out;
+    const out = [], seen = new Set();
+    let hasFolder = false, hasDesc = false;
+    for (let i = 0; i < SITES.length; i++) {
+      const s = SITES[i];
+      if (s.set !== k.id) continue;
+      if (!hasFolder && s.folder) hasFolder = true;
+      if (!hasDesc && s.desc) hasDesc = true;
+      const d = s.data;
+      if (!d) continue;
+      for (const c in d) if (!seen.has(c) && !CORE.test(c)) { seen.add(c); out.push('d:' + c); }
+    }
+    if (hasFolder) out.unshift('folder');
+    if (hasDesc) out.push('desc');
+    if (k.labels && k.labels !== 'name' && !out.includes(k.labels)) out.push(k.labels);
+    lblMap.set(k, { rev: SITES_UI.rev, len: SITES.length, out });
+    return out;
+  }
   // What a layer can be grouped by: the folders of its file, and columns in which values come back
   const askedMap = new WeakMap();
   function choices(k) {
@@ -173,8 +196,16 @@ const ATTR = (() => {
   function groupBar(k) {
     const B = $('atBy'), I = $('atIn'), y = k && SYNC.state(id), sync = btn('sync');
     sync.hidden = !y; if (y) { sync.className = 'atS ' + y.tone; sync.lastChild.textContent = y.say; sync.title = y.on ? y.say : `Save edits in ${y.name} too, and take over what is changed there`; }
-    const s = JSON.stringify([id, k?.by, folder, SITES_UI.rev]); if (s === barSig) return; barSig = s; const opts = k ? choices(k) : [];
+    const L = $('atLbl');
+    const s = JSON.stringify([id, k?.by, k?.labels, folder, SITES_UI.rev]); if (s === barSig) return; barSig = s; const opts = k ? choices(k) : [];
     B.hidden = !opts.length; I.hidden = !k?.by; if (opts.length) B.innerHTML = '<option value="">Not grouped</option>' + opts.map(o => `<option value="${esc(o)}"${o === k.by ? ' selected' : ''}>By ${esc(title(o))}</option>`).join('');
+    if (L) {
+      L.hidden = !k;
+      if (k) {
+        const lOpts = labelChoices(k);
+        L.innerHTML = `<option value=""${!k.labels ? ' selected' : ''}>2D labels: Off</option><option value="name"${k.labels === 'name' ? ' selected' : ''}>Label: Name</option>` + lOpts.map(o => `<option value="${esc(o)}"${o === k.labels ? ' selected' : ''}>Label: ${esc(title(o))}</option>`).join('');
+      }
+    }
     if (k?.by) { const n = new Map(); for (const x of SITES) if (x.set === id) { const g = groupOf(x, k); n.set(g, (n.get(g) || 0) + 1); } I.innerHTML = '<option value="*">All groups</option>' + [...n].sort((a, b) => order.compare(a[0], b[0])).map(([g, c]) => `<option value="=${esc(g)}"${g === folder ? ' selected' : ''}>${esc(g || 'Blank')} (${c.toLocaleString()})</option>`).join(''); }
   }
   let from = -1, to = -1, poolCols = -1;
@@ -311,8 +342,10 @@ const ATTR = (() => {
   function swap(old, now) {
     const was = list.map(s => [s, s.data]);
     for (const s of list) if (s.data) s.data = Object.fromEntries(Object.entries(s.data).flatMap(([k, v]) => k !== old ? [[k, v]] : now ? [[now, v]] : []));
-    const k = layer(), by = k.by; if (now && by === 'd:' + old) groupBy(k, 'd:' + now);
-    hay = new WeakMap(); remember(() => { for (const [s, d] of was) s.data = d; if (k.by !== by) groupBy(k, by); return 0; }); store(0);
+    const k = layer(), by = k.by, lbl = k.labels;
+    if (now && by === 'd:' + old) groupBy(k, 'd:' + now);
+    if (lbl === 'd:' + old) { k.labels = now ? 'd:' + now : ''; refreshSiteLabelsOnMap(k.id); }
+    hay = new WeakMap(); remember(() => { for (const [s, d] of was) s.data = d; if (k.by !== by) groupBy(k, by); if (k.labels !== lbl) { k.labels = lbl; refreshSiteLabelsOnMap(k.id); } return 0; }); store(0);
   }
   function order1(k, dir) { sort = dir ? { k, dir } : null; view(); }
 
@@ -350,6 +383,15 @@ const ATTR = (() => {
   });
   $('atBy').onchange = e => { const k = layer(), was = [...SEL]; if (!k) return; groupBy(k, e.target.value); folder = null; e.target.blur(); SITES_UI.metaChanged(false); build(); for (const s of was) SEL.add(s); light(); syncBar(); draw(true); };
   $('atIn').onchange = e => { const v = e.target.value; e.target.blur(); show(id, v === '*' ? null : v.slice(1)); };
+  function setLayerLabel(mode) {
+    const k = layer(); if (!k) return;
+    k.labels = mode || '';
+    if (k.labels) setSiteLabelsOn(true);
+    else refreshSiteLabelsOnMap(k.id);
+    SITES_UI.metaChanged(false);
+    barSig = ''; groupBar(k);
+  }
+  $('atLbl').onchange = e => { const v = e.target.value; e.target.blur(); setLayerLabel(v); };
   let qTimer = 0;
   $('atQ').oninput = e => {
     q = e.target.value;
@@ -381,7 +423,10 @@ const ATTR = (() => {
   H.addEventListener('click', e => { const h = e.target.closest('[data-c]'); if (!h || e.target.closest('i,input')) return; finish(true); const k = cols[+h.dataset.c].k; order1(k, sort?.k !== k ? 1 : sort.dir > 0 ? -1 : 0); });
   H.addEventListener('contextmenu', e => {
     const h = e.target.closest('[data-c]'); if (!h || e.target.closest('input')) return; e.preventDefault(); finish(true); const c = cols[+h.dataset.c];
+    const k = layer(), lblMode = c.k === 'name' || c.k === 'folder' || c.k === 'desc' || c.data ? c.k : '';
+    const isLbl = !!(k && lblMode && k.labels === lblMode);
     LAYERS.menu([{ t: 'Sort up', on: sort?.k === c.k && sort.dir > 0, go: () => order1(c.k, 1) }, { t: 'Sort down', on: sort?.k === c.k && sort.dir < 0, go: () => order1(c.k, -1) }, ...(sort ? [{ t: 'File order', go: () => order1() }] : []),
+      ...(lblMode ? [{ hr: 1 }, { t: 'Use as 2D map label', on: isLbl, go: () => setLayerLabel(isLbl ? '' : lblMode) }] : []),
       ...(c.data ? [{ hr: 1 }, { t: 'Rename', go: () => { naming = c.k; head(); } }, { t: 'Delete column', red: 1, go: () => { swap(c.data, ''); if (sort?.k === c.k) sort = null; build(true); toast(`Deleted “${c.data}”`, 1600); } }] : [])], { left: e.clientX, top: e.clientY });
   });
   const drag = (e, step, done) => { e.preventDefault(); const mv = x => step(x), up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); done?.(); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); };
@@ -429,7 +474,7 @@ const ATTR = (() => {
     else if (ctrl && e.key.toLowerCase() === 'z') undo();
     else if (ctrl && e.key.toLowerCase() === 'a') { for (const s of rows) SEL.add(s); light(); syncBar(); draw(false); }
     else if (e.key === 'Escape') { if (!SEL.size) return; SEL.clear(); light(); syncBar(); draw(false); }
-    else if (e.key.length === 1 && !ctrl && !e.altKey) { if (!locked(rows[r] || {}, cols[c])) edit(e.key); }
+    else if (e.key.length === 1 && !ctrl && !e.altKey) { if (rows[r] && cols[c] && !locked(rows[r], cols[c])) edit(e.key); }
     else return;
     e.preventDefault();
   });
@@ -467,7 +512,7 @@ const ATTR = (() => {
     if (!open || document.hidden || editing || naming || SITES_UI.rev === rev) return;
     hay = new WeakMap(); if (!layer() && !stack.length) return toggle(false); build(true);
   }, 400);
-  return { get open() { return open; }, choices, title, refresh: () => { if (open) groupBar(layer()); }, find: s => { show(s.set); take(s); }, get id() { return id; }, show, take, follow: (k, f) => { if (open && (k !== id || f !== folder)) { show(k, f); return true; } }, close: () => toggle(false) };
+  return { get open() { return open; }, choices, labelChoices, title, refresh: () => { if (open) groupBar(layer()); }, find: s => { show(s.set); take(s); }, get id() { return id; }, show, take, follow: (k, f) => { if (open && (k !== id || f !== folder)) { show(k, f); return true; } }, close: () => toggle(false) };
 })();
 
 export { ATTR };
