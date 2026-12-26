@@ -928,7 +928,7 @@ export function createSitesTool(ctx) {
     if (!n) return toast('No sites to export', 1600);
     busy('Exporting…'); await tick();
     try {
-      const { runExport, saveBlob } = await import('./export-run.js?v=1');
+      const { runExport, saveBlob } = await import('./export-run.js?v=2');
       const [f] = await runExport(exportJob(fmt), { proj4, JSZip, defineEPSG });
       saveBlob(f.blob, f.name);
       toast(`Exported ${n} ${n === 1 ? 'site' : 'sites'} → ${f.name}`, 2200);

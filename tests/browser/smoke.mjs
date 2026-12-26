@@ -1148,16 +1148,16 @@ await check('Package: LiDAR inside a polygon, sites and photos go into one file,
   if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
   await page.locator('#layers [data-k^="n:ep_"]').first().click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Save as package' }).click();
   await page.fill('#pkName', 'Made: up'); await page.selectOption('#pkArea', { label: 'Inside “Inner”' });
-  const [d] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]); assert.equal(d.suggestedFilename(), 'Made_ up.slopewalk');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]); assert.equal(d.suggestedFilename(), 'Made_ up.swp');
   const { readFile } = await import('node:fs/promises'), bytes = await readFile(await d.path());
   assert.equal(await page.locator('#packDlg').count(), 0);
   const ground = p => p.evaluate(async ([E, N]) => { const s = window.__slopeWalk; await s.loadArea(E, N, 60); return [s.T.H.length, [...s.T.H].filter(Number.isFinite).reduce((a, b) => a + b, 0)]; }, [AREA.x0 + 500, AREA.y0 + 500]), before = await ground(page);
   // A new visit: nothing is saved in this browser
   const next = await app.open(); const p = next.page;
-  const drop = b64 => p.evaluate(t => { const b = Uint8Array.from(atob(t), c => c.charCodeAt(0)), x = new DataTransfer(); x.items.add(new File([b], 'Made up.slopewalk', { lastModified: 5 })); dispatchEvent(new DragEvent('drop', { dataTransfer: x, bubbles: true, cancelable: true })); }, b64);
+  const drop = b64 => p.evaluate(t => { const b = Uint8Array.from(atob(t), c => c.charCodeAt(0)), x = new DataTransfer(); x.items.add(new File([b], 'Made up.swp', { lastModified: 5 })); dispatchEvent(new DragEvent('drop', { dataTransfer: x, bubbles: true, cancelable: true })); }, b64);
   const said = t => p.waitForFunction(x => document.getElementById('toast').textContent.includes(x), t);
   await drop(bytes.subarray(0, bytes.length - 90).toString('base64')); await said('it is not complete');
-  await drop(bytes.toString('base64')); await said('Opened Made up.slopewalk: 1 LiDAR layer, 1 sites layer, 1 photo');
+  await drop(bytes.toString('base64')); await said('Opened Made up.swp: 1 LiDAR layer, 1 sites layer, 1 photo');
   assert.deepEqual(await p.evaluate(() => window.__slopeWalk.SITES.map(s => s.name).sort()), ['In', 'Inner']);
   const ph = await p.evaluate(() => { const r = window.__slopeWalk.PHOTOS.list[0]; return [r.name, r.year, r.site, r.hand, Number.isFinite(r.lat)]; }); assert.deepEqual(ph, ['a.jpg', '2025', 'North', true, true]);
   assert.deepEqual(await ground(p), before, 'The ground is exactly the same');

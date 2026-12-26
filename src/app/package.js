@@ -8,18 +8,18 @@ import { PHOTOS } from 'sw/photos';
 import { SITES_UI } from 'sw/controls-ui';
 
 // ======================================================================
-//  PACK: LiDAR, sites and photos in one .slopewalk file. Saving is in the menu of a LiDAR layer; dropping the file anywhere
+//  PACK: LiDAR, sites and photos in one .swp package file (also opens legacy .slopewalk files). Saving is in the menu of a LiDAR layer; dropping the file anywhere
 //  opens it. Tiles are read straight out of the file, only where you look, as with a folder. The format is in
 //  src/package-core.js (lazy-loaded on first use). Everything stays on the device.
 // ======================================================================
 const PACK = (() => {
-  const RE = /\.slopewalk(\.zip)?$/i, mb = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`;
+  const RE = /\.(swp|slopewalk)(\.zip)?$/i, mb = n => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : n < 1e9 ? `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB` : `${(n / 1e9).toFixed(2)} GB`;
   const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
   const safeName = (name, or = 'LiDAR') => String(name).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/^[\s.]+|[\s.]+$/g, '').slice(0, 90) || or;
   let coreP = null, opsP = null, runP = null;
-  const loadCore = () => coreP ||= import('../package-core.js?v=2');
+  const loadCore = () => coreP ||= import('../package-core.js?v=3');
   const loadOps = () => opsP ||= import('../shape-ops.js');
-  const loadRun = () => runP ||= import('../export-run.js?v=1');
+  const loadRun = () => runP ||= import('../export-run.js?v=2');
 
   // ---- open ----
   let opening = false;
@@ -70,8 +70,9 @@ const PACK = (() => {
   // ---- save ----
   // Tiles are made by a few workers; where a worker cannot run, on the page.
   let pool = null;
+  const poolN = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   async function tile(job) {
-    pool ||= workerPool('./src/package-worker.js?v=2', Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1)));
+    pool ||= workerPool('./src/package-worker.js?v=3', poolN);
     if (pool.ok) try { return (await pool.ask({ job })).tile; } catch (err) { if (!/Worker unavailable/.test(err.message)) throw err; }
     const { makeTile } = await loadCore();
     return makeTile(job, { GeoTIFF, rasterOf: async (img, f, win) => (await img.readRasters({ ...(win && { window: win }), interleave: false }))[0] });
@@ -103,7 +104,7 @@ const PACK = (() => {
       halt();
     }
     let done = 0, line = Promise.resolve();
-    await runPool(jobs, pool?.size || 3, async j => {
+    await runPool(jobs, pool?.size || poolN, async j => {
       halt(); step(`LiDAR tile ${Math.min(done + 1, jobs.length).toLocaleString()} of ${jobs.length.toLocaleString()}`, done / Math.max(1, jobs.length) * .92);
       const file = await j.entry.getFile(), asc = DEM_ASCII.isAsciiDem(j.entry.name), t = await tile({ file: asc ? null : file, raster: asc ? await DEM_ASCII.readRaster(file, j.entry.name) : null, rings: j.rings, small: o.small, epsg: j.epsg });
       halt(); done++; if (!t) return;
@@ -142,7 +143,7 @@ const PACK = (() => {
       const k = out.push(w === 'in' ? e : null) - 1; if (w === 'edge') jobs.push({ e, k, r, code });
     });
     let n = 0;
-    await runPool(jobs, pool?.size || 3, async ({ e, k, r, code }) => {
+    await runPool(jobs, pool?.size || poolN, async ({ e, k, r, code }) => {
       const file = await e.getFile(), asc = DEM_ASCII.isAsciiDem(e.name), t = await tile({ file: asc ? null : file, raster: asc ? await DEM_ASCII.readRaster(file, e.name) : null, rings: r, small: false, epsg: code });
       step?.(++n, jobs.length); if (!t) return; const name = e.name.replace(/\.[^.]+$/, '') + '.tif', f = new File([t.blob], name, { type: 'image/tiff', lastModified: now });
       out[k] = { name, path: tag + (e.path || e.name), getFile: async () => f };
@@ -181,14 +182,14 @@ const PACK = (() => {
       const name = safeName($('pkName').value.replace(RE, ''), 'LiDAR'), a = $('pkArea').value, o = { name, sets: EPOCHS.list.filter(x => want(x.id)), sites: want('sites'), photos: want('photos'), small: $('pkZ').value === 'small',
         area: a === 'all' ? null : a === 'view' || a === 'box' ? { type: 'poly', lonlat: box(a) } : list[+a].geoms[0] };
       let handle = null, out = null; const parts = [];
-      if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ id: 'slopewalk-pack', suggestedName: name + '.slopewalk', types: [{ description: 'SlopeWalk package', accept: { 'application/octet-stream': ['.slopewalk'] } }] }); }
+      if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ id: 'slopewalk-pack', suggestedName: name + '.swp', types: [{ description: 'SlopeWalk package (.swp)', accept: { 'application/octet-stream': ['.swp', '.slopewalk'] } }] }); }
         catch (err) { if (err.name === 'AbortError') return; console.warn('Save picker', err); }
       run = true; go.textContent = 'Stop'; go.classList.remove('pri'); for (const x of dlg.querySelectorAll('input,select')) x.disabled = true; q('.pkBar').classList.remove('hidden');
       try {
         if (handle) out = await handle.createWritable();
         const r = await write(o, out || { write: async b => { parts.push(b); } }, (t, k) => { if (!stop) say.textContent = t; if (k !== undefined) q('.pkBar i').style.width = `${Math.round(k * 100)}%`; }, () => stop);
-        if (out) await out.close(); else (await loadRun()).saveBlob(new Blob(parts, { type: 'application/octet-stream' }), name + '.slopewalk');
-        run = false; shut(); toast(`Saved ${handle?.name || name + '.slopewalk'}, ${mb(r.size)}. Drop it onto SlopeWalk to open it.`, 5000);
+        if (out) await out.close(); else (await loadRun()).saveBlob(new Blob(parts, { type: 'application/octet-stream' }), name + '.swp');
+        run = false; shut(); toast(`Saved ${handle?.name || name + '.swp'}, ${mb(r.size)}. Drop it onto SlopeWalk to open it.`, 5000);
       } catch (err) {
         await out?.abort?.().catch(() => {}); await unmade(handle); run = false; if (err.stopped || stop) { shut(); toast('Stopped. Nothing was saved.', 2200); return; }
         console.error(err); go.textContent = 'Save'; go.classList.add('pri'); for (const x of dlg.querySelectorAll('input,select')) x.disabled = false; q('.pkBar').classList.add('hidden');
@@ -197,10 +198,10 @@ const PACK = (() => {
     };
     $('pkName').focus(); $('pkName').select();
   }
-  const inp = document.createElement('input'); inp.type = 'file'; inp.id = 'packIn'; inp.className = 'hidden'; inp.multiple = true; if (!PHONE) inp.accept = '.slopewalk'; document.body.appendChild(inp);
+  const inp = document.createElement('input'); inp.type = 'file'; inp.id = 'packIn'; inp.className = 'hidden'; inp.multiple = true; if (!PHONE) inp.accept = '.swp,.slopewalk'; document.body.appendChild(inp);
   inp.onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) await open(f); };
   async function pick() {                                      // with the file's handle, it can be reopened next time
-    if (window.showOpenFilePicker) try { const [h] = await showOpenFilePicker({ id: 'slopewalk-pack', types: [{ description: 'SlopeWalk package', accept: { 'application/octet-stream': ['.slopewalk'] } }] }); return open(await h.getFile(), h); }
+    if (window.showOpenFilePicker) try { const [h] = await showOpenFilePicker({ id: 'slopewalk-pack', types: [{ description: 'SlopeWalk package (.swp)', accept: { 'application/octet-stream': ['.swp', '.slopewalk'] } }] }); return open(await h.getFile(), h); }
       catch (err) { if (err.name === 'AbortError') return; console.warn('Open picker', err); }
     inp.click();
   }

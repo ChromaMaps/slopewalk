@@ -1,17 +1,22 @@
 // Writes a zip with the browser's own compressor, off the page's thread. JSZip compresses in thousands of short turns
 // that wait behind the 3D view, so a large export took minutes. JSZip is still used where the browser has no compressor.
 let table = null;
-export function crc32(b) {
+function crcTable() {
   if (!table) {
     table = Array.from({ length: 4 }, () => new Uint32Array(256));
     for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; table[0][i] = c; }
     for (let i = 0; i < 256; i++) for (let k = 1; k < 4; k++) table[k][i] = (table[k - 1][i] >>> 8) ^ table[0][table[k - 1][i] & 255];
   }
-  const [a, d, e, f] = table; let c = -1, i = 0;
+  return table;
+}
+export function crc32Update(c, b) {
+  const [a, d, e, f] = crcTable(); let i = 0;
   for (; i + 4 <= b.length; i += 4) { c ^= b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24; c = f[c & 255] ^ e[c >>> 8 & 255] ^ d[c >>> 16 & 255] ^ a[c >>> 24]; }
   for (; i < b.length; i++) c = a[(c ^ b[i]) & 255] ^ (c >>> 8);
-  return (c ^ -1) >>> 0;
+  return c;
 }
+export function crc32(b) { return (crc32Update(-1, b) ^ -1) >>> 0; }
+export function crc32Parts(chunks) { let c = -1; for (const ch of chunks) c = crc32Update(c, ch); return (c ^ -1) >>> 0; }
 export class Zip {
   constructor(JSZip) { this.JSZip = JSZip; this.files = []; }
   file(name, data) { this.files.push([name, data]); }
@@ -22,11 +27,16 @@ export class Zip {
       const z = new this.JSZip(); for (const f of this.files) z.file(...f);
       return z.generateAsync({ type: 'blob', mimeType: type, compression: compress ? 'DEFLATE' : 'STORE' });
     }
+    const enc = new TextEncoder();
     const now = new Date(), time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1, date = (now.getFullYear() - 1980) << 9 | (now.getMonth() + 1) << 5 | now.getDate();
-    const parts = [], central = []; let at = 0;
-    for (const [name, data] of this.files) {
-      const src = new Uint8Array(await new Blob([data]).arrayBuffer()), crc = crc32(src), id = new TextEncoder().encode(name);
+    const prepared = await Promise.all(this.files.map(async ([name, data]) => {
+      const src = data instanceof Uint8Array ? data : typeof data === 'string' ? enc.encode(data) : new Uint8Array(await new Blob([data]).arrayBuffer());
+      const crc = crc32(src), id = enc.encode(name);
       const body = compress && src.length ? new Uint8Array(await new Response(new Blob([src]).stream().pipeThrough(raw())).arrayBuffer()) : src;
+      return { src, crc, id, body };
+    }));
+    const parts = [], central = []; let at = 0;
+    for (const { src, crc, id, body } of prepared) {
       if (at + body.length > 0xfffffff0 || src.length > 0xfffffff0) throw new Error('The export is over 4 GB. Export fewer sites at once.');
       const head = (sig, extra) => {
         const v = new DataView(new ArrayBuffer(extra ? 46 : 30)), o = extra ? 2 : 0;

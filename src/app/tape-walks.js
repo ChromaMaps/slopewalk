@@ -2,7 +2,7 @@ import 'sw/photos';   // keeps the start-up order: this file runs right after ph
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { CREW } from '../crew.js';
-import { saveBlob } from '../export-run.js?v=1';
+import { saveBlob } from '../export-run.js?v=2';
 import { $, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
 import { INDEX } from 'sw/tiles';
 import { loadArea, heightAt } from 'sw/load-terrain';

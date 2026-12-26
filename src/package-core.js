@@ -1,9 +1,9 @@
 // ======================================================================
-//  .slopewalk: one file with LiDAR, sites and photos (src/package-core.js). No page, no map: used by the page, by
+//  .swp: one file with LiDAR, sites and photos (src/package-core.js). No page, no map: used by the page, by
 //  package-worker.js and by the tests. The file is a zip whose parts are stored one after another, so that SlopeWalk can
 //  read a single tile out of the middle without opening the rest. Named .zip, it opens anywhere: normal GeoTIFFs and a KMZ.
 // ======================================================================
-import { crc32 } from './zip.js';
+import { crc32, crc32Parts } from './zip.js';
 
 export const FORMAT = 'slopewalk-package', VERSION = 1, MANIFEST = 'slopewalk.json', ND = -9999, TILE = 256;
 const pack = async (bytes, how) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream(how))).arrayBuffer());
@@ -49,10 +49,36 @@ export function heights(src, nodata) {
 // Half the cells each way; a cell is the mean of the heights under it
 function half(data, w, h) {
   const W = Math.ceil(w / 2), H = Math.ceil(h / 2), out = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let n = 0, sum = 0;
-    for (let j = 2 * y; j < Math.min(h, 2 * y + 2); j++) for (let i = 2 * x; i < Math.min(w, 2 * x + 2); i++) { const z = data[j * w + i]; if (z !== ND) { sum += z; n++; } }
-    out[y * W + x] = n ? sum / n : ND;
+  const w2 = w >> 1, h2 = h >> 1;
+  for (let y = 0; y < h2; y++) {
+    const r0 = (y << 1) * w, r1 = r0 + w, dst = y * W;
+    for (let x = 0; x < w2; x++) {
+      const c = x << 1;
+      const a = data[r0 + c], b = data[r0 + c + 1], d = data[r1 + c], e = data[r1 + c + 1];
+      let n = 0, sum = 0;
+      if (a !== ND) { sum += a; n++; }
+      if (b !== ND) { sum += b; n++; }
+      if (d !== ND) { sum += d; n++; }
+      if (e !== ND) { sum += e; n++; }
+      out[dst + x] = n ? sum / n : ND;
+    }
+    if (W > w2) {
+      const c = w2 << 1, a = data[r0 + c], d = data[r1 + c];
+      let n = 0, sum = 0;
+      if (a !== ND) { sum += a; n++; }
+      if (d !== ND) { sum += d; n++; }
+      out[dst + w2] = n ? sum / n : ND;
+    }
+  }
+  if (H > h2) {
+    const r0 = (h2 << 1) * w, dst = h2 * W;
+    for (let x = 0; x < W; x++) {
+      const c = x << 1, a = data[r0 + c], b = c + 1 < w ? data[r0 + c + 1] : ND;
+      let n = 0, sum = 0;
+      if (a !== ND) { sum += a; n++; }
+      if (b !== ND) { sum += b; n++; }
+      out[dst + x] = n ? sum / n : ND;
+    }
   }
   return { data: out, w: W, h: H };
 }
@@ -60,33 +86,55 @@ function half(data, w, h) {
 const round = data => { for (let i = 0; i < data.length; i++) if (data[i] !== ND) data[i] = Math.round(data[i] * 128) / 128; };
 
 // A GeoTIFF in tiles of 256, deflated with the floating-point predictor, with smaller copies for zooming out
-export async function geotiff(g, { small = false } = {}) {
+export async function geotiff(g, { small = false, withCrc = false } = {}) {
   if (small) round(g.data);
   const levels = [g]; while (Math.max(levels.at(-1).w, levels.at(-1).h) > TILE) { const l = levels.at(-1), n = half(l.data, l.w, l.h); round(n.data); levels.push(n); }
   let blank = null; const images = [];
+  const fScratch = new Float32Array(TILE * TILE);
   for (const { data, w, h } of levels) {
-    const across = Math.ceil(w / TILE), down = Math.ceil(h / TILE), tiles = [];
-    for (let ty = 0; ty < down; ty++) for (let tx = 0; tx < across; tx++) tiles.push([tx, ty]);
-    const made = new Array(tiles.length);
-    for (let i = 0; i < tiles.length; i += 8) await Promise.all(tiles.slice(i, i + 8).map(async ([tx, ty], k) => {
-      const f = new Float32Array(TILE * TILE).fill(ND); let any = false;
-      for (let y = 0; y < Math.min(TILE, h - ty * TILE); y++) { const from = (ty * TILE + y) * w + tx * TILE, row = data.subarray(from, from + Math.min(TILE, w - tx * TILE)); f.set(row, y * TILE); any ||= row.some(z => z !== ND); }
-      made[i + k] = any ? await pack(predict(f), 'deflate') : (blank ||= pack(predict(f), 'deflate'), await blank);
+    const across = Math.ceil(w / TILE), down = Math.ceil(h / TILE), total = across * down;
+    const made = new Array(total);
+    let next = 0;
+    const conc = Math.min(16, total);
+    await Promise.all(Array.from({ length: conc }, async () => {
+      while (next < total) {
+        const idx = next++;
+        const ty = (idx / across) | 0, tx = idx - ty * across;
+        const rows = Math.min(TILE, h - ty * TILE), cols = Math.min(TILE, w - tx * TILE);
+        const partial = rows < TILE || cols < TILE;
+        if (partial) fScratch.fill(ND);
+        let any = false;
+        for (let y = 0; y < rows; y++) {
+          const from = (ty * TILE + y) * w + tx * TILE, to = y * TILE;
+          const row = data.subarray(from, from + cols);
+          fScratch.set(row, to);
+          if (!any) { for (let c = 0; c < cols; c++) if (row[c] !== ND) { any = true; break; } }
+        }
+        if (any) {
+          const pred = predict(fScratch);
+          made[idx] = await pack(pred, 'deflate');
+        } else {
+          if (!blank) { if (!partial) fScratch.fill(ND); blank = pack(predict(fScratch), 'deflate'); }
+          made[idx] = await blank;
+        }
+      }
     }));
     images.push({ w, h, made });
   }
-  return assemble(images, g);
+  return assemble(images, g, withCrc);
 }
 function predict(f) {                                          // TIFF predictor 3: the bytes of a row in four planes, then differences
   const src = new Uint8Array(f.buffer), out = new Uint8Array(src.length), n = TILE * 4;
   for (let r = 0; r < TILE; r++) {
-    const o = r * n;
-    for (let b = 0; b < 4; b++) for (let i = 0; i < TILE; i++) out[o + b * TILE + i] = src[o + i * 4 + 3 - b];
+    const o = r * n, b0 = o, b1 = o + TILE, b2 = o + TILE * 2, b3 = o + TILE * 3;
+    for (let i = 0, s = o; i < TILE; i++, s += 4) {
+      out[b0 + i] = src[s + 3]; out[b1 + i] = src[s + 2]; out[b2 + i] = src[s + 1]; out[b3 + i] = src[s];
+    }
     for (let i = n - 1; i > 0; i--) out[o + i] -= out[o + i - 1];
   }
   return out;
 }
-function assemble(images, g) {
+function assemble(images, g, withCrc = false) {
   const SIZE = { 2: 1, 3: 2, 4: 4, 12: 8 }, keys = [[1024, 1], [1025, g.point ? 2 : 1], [3072, g.epsg], [3076, 9001], ...(g.vertical ? [[4096, g.vertical]] : [])];
   const ifds = images.map(({ w, h, made }, i) => [
     ...(i ? [[254, 4, [1]]] : []), [256, 4, [w]], [257, 4, [h]], [258, 3, [32]], [259, 3, [8]], [262, 3, [1]], [277, 3, [1]], [317, 3, [3]], [322, 3, [TILE]], [323, 3, [TILE]],
@@ -104,7 +152,9 @@ function assemble(images, g) {
     for (const [tag, type, vals, where] of tags) { v.setUint16(p, tag, true); v.setUint16(p + 2, type, true); v.setUint32(p + 4, vals.length, true); if (where) v.setUint32(p + 8, where, true); vals.forEach((x, k) => set(type, (where || p + 8) + k * SIZE[type], x)); p += 12; }
     v.setUint32(p, starts[i + 1] || 0, true);
   });
-  return new Blob([v.buffer, ...body], { type: 'image/tiff' });
+  const blob = new Blob([v.buffer, ...body], { type: 'image/tiff' });
+  if (!withCrc) return blob;
+  return { blob, crc: crc32Parts([new Uint8Array(v.buffer), ...body]) };
 }
 
 // ---- the file: write ----
@@ -201,12 +251,24 @@ export async function makeTile({ file, rings, small, epsg, raster }, { GeoTIFF, 
     const tiff = await GeoTIFF.fromBlob(file), img = await tiff.getImage(), [ox, oy] = img.getOrigin(), [rx, ry] = img.getResolution().map(Math.abs), geo = img.getGeoKeys() || {}, W = img.getWidth(), H = img.getHeight();
     const win = rings ? reach(rings, ox, oy, rx, ry, W, H) : [0, 0, W, H]; if (!win) return null;
     const whole = win[2] - win[0] === W && win[3] - win[1] === H;
+    const comp = img.fileDirectory?.Compression ?? 1;
+    // Already-compressed tiled/pyramided GeoTIFF with valid CRS and no crop/rounding: copy verbatim without decoding or recompressing
+    if (!rings && !small && whole && !!geo.ProjectedCSTypeGeoKey && comp !== 1 && (await tiff.getImageCount()) > 1) {
+      const blob = file.slice(0, file.size, 'image/tiff');
+      return { blob, crc: crc32(new Uint8Array(await blob.arrayBuffer())), x0: ox, y0: oy - H * ry, x1: ox + W * rx, y1: oy, epsg: geo.ProjectedCSTypeGeoKey };
+    }
     g = { data: heights(await rasterOf(img, file, whole ? null : win), img.getGDALNoData()), w: win[2] - win[0], h: win[3] - win[1], x0: ox + win[0] * rx, y1: oy - win[1] * ry, rx, ry,
       epsg: geo.ProjectedCSTypeGeoKey || epsg, point: geo.GTRasterTypeGeoKey === 2, vertical: Number.isInteger(geo.VerticalCSTypeGeoKey) && geo.VerticalCSTypeGeoKey < 65536 ? geo.VerticalCSTypeGeoKey : 0 };
     tidy = whole && !!geo.ProjectedCSTypeGeoKey && await tiff.getImageCount() > 1;
   }
-  if (rings) { const m = mask(g, rings); if (!m.left) return null; if (m.out) tidy = false; } else if (!g.data.some(z => z !== ND)) return null;
-  let blob = await geotiff(g, { small });
-  if (tidy && !small && file.size <= blob.size) blob = file.slice(0, file.size, 'image/tiff');              // the original is already the smaller one
-  return { blob, crc: crc32(new Uint8Array(await blob.arrayBuffer())), x0: g.x0, y0: g.y1 - g.h * g.ry, x1: g.x0 + g.w * g.rx, y1: g.y1, epsg: g.epsg };
+  if (rings) { const m = mask(g, rings); if (!m.left) return null; if (m.out) tidy = false; } else {
+    let any = false; for (let i = 0; i < g.data.length; i++) if (g.data[i] !== ND) { any = true; break; }
+    if (!any) return null;
+  }
+  let { blob, crc } = await geotiff(g, { small, withCrc: true });
+  if (tidy && !small && file.size <= blob.size) {
+    blob = file.slice(0, file.size, 'image/tiff');              // the original is already the smaller one
+    crc = crc32(new Uint8Array(await blob.arrayBuffer()));
+  }
+  return { blob, crc, x0: g.x0, y0: g.y1 - g.h * g.ry, x1: g.x0 + g.w * g.rx, y1: g.y1, epsg: g.epsg };
 }

@@ -42,18 +42,39 @@ export function warp(g, { epsg, cell, toDst, toSrc, geographic, maxCells = 64e6 
   else { X0 = Math.floor(X0 / cell) * cell; Y1 = Math.ceil(Y1 / cell) * cell; }
   const nx = Math.max(2, Math.ceil((X1 - X0) / dx - 1e-6)), ny = Math.max(2, Math.ceil((Y1 - Y0) / dy - 1e-6));
   if (nx * ny > maxCells) throw new Error('The result is too large. Pick a bigger cell size.');
-  const out = new Float32Array(nx * ny), at = sampler(g), S = 16, bw = Math.ceil(nx / S) + 1;
-  // exact conversion on a 16-cell lattice, linear in between
+  const out = new Float32Array(nx * ny), S = 16, invS = 1 / S, bw = Math.ceil(nx / S) + 1;
+  const gnx = g.nx, gny = g.ny, gx0 = g.x0, gy1 = g.y1, invCx = 1 / g.cx, invCy = 1 / g.cy, gd = g.data;
+  const maxC = gnx - 2, maxR = gny - 2, maxC1 = gnx - 1, maxR1 = gny - 1;
+  // exact conversion on a 16-cell lattice, linear in between (zero inner closures)
   let top = null;
   const line = r => { const a = new Float64Array(bw * 2); for (let k = 0; k < bw; k++) { const p = toSrc(X0 + (k * S + 0.5) * dx, Y1 - (r + 0.5) * dy); a[k * 2] = p[0]; a[k * 2 + 1] = p[1]; } return a; };
   for (let r0 = 0; r0 < ny; r0 += S) {
     top = top || line(r0); const bot = line(r0 + S);
-    for (let r = r0; r < Math.min(ny, r0 + S); r++) {
-      const fr = (r - r0) / S;
-      for (let c = 0; c < nx; c++) {
-        const k = (c / S) | 0, fc = (c - k * S) / S, j = k * 2;
-        const mix = o => (top[j + o] * (1 - fc) + top[j + 2 + o] * fc) * (1 - fr) + (bot[j + o] * (1 - fc) + bot[j + 2 + o] * fc) * fr;
-        out[r * nx + c] = at(mix(0), mix(1));
+    const rEnd = Math.min(ny, r0 + S);
+    for (let r = r0; r < rEnd; r++) {
+      const fr = (r - r0) * invS, fr1 = 1 - fr, dstRow = r * nx;
+      let c = 0;
+      for (let k = 0; c < nx; k++) {
+        const j = k * 2, cEnd = Math.min(nx, c + S);
+        const sxL = top[j] * fr1 + bot[j] * fr, sxR = top[j + 2] * fr1 + bot[j + 2] * fr;
+        const syL = top[j + 1] * fr1 + bot[j + 1] * fr, syR = top[j + 3] * fr1 + bot[j + 3] * fr;
+        const dsx = (sxR - sxL) * invS, dsy = (syR - syL) * invS;
+        for (let t = 0; c < cEnd; c++, t++) {
+          const u = (sxL + dsx * t - gx0) * invCx - 0.5, v = (gy1 - (syL + dsy * t)) * invCy - 0.5;
+          if (u < -0.5 || v < -0.5 || u > gnx - 0.5 || v > gny - 0.5) { out[dstRow + c] = NaN; continue; }
+          let cc = Math.floor(u), rr = Math.floor(v);
+          if (cc < 0) cc = 0; else if (cc > maxC) cc = maxC;
+          if (rr < 0) rr = 0; else if (rr > maxR) rr = maxR;
+          const fu = u - cc, fv = v - rr, idx = rr * gnx + cc;
+          const z = (gd[idx] * (1 - fu) + gd[idx + 1] * fu) * (1 - fv) + (gd[idx + gnx] * (1 - fu) + gd[idx + gnx + 1] * fu) * fv;
+          if (z === z) { out[dstRow + c] = z; }
+          else {
+            let rc = Math.round(u), rrr = Math.round(v);
+            if (rc < 0) rc = 0; else if (rc > maxC1) rc = maxC1;
+            if (rrr < 0) rrr = 0; else if (rrr > maxR1) rrr = maxR1;
+            out[dstRow + c] = gd[rrr * gnx + rc];
+          }
+        }
       }
     }
     top = bot;
@@ -65,36 +86,66 @@ export function hillshade(g, { az = 315, alt = 45 } = {}, geographic = false) {
   const mx = geographic ? g.cx * 111320 * Math.cos((g.y1 - g.ny * g.cy / 2) * Math.PI / 180) : g.cx, my = geographic ? g.cy * 111320 : g.cy;
   const inv2x = 1 / (2 * mx), inv2y = 1 / (2 * my), inv1x = 1 / mx, inv1y = 1 / my;
   const a = az * Math.PI / 180, e = alt * Math.PI / 180, lx = Math.sin(a) * Math.cos(e), ly = Math.cos(a) * Math.cos(e), lz = Math.sin(e);
+  const cLast = nx - 1;
   for (let r = 0; r < ny; r++) {
     const ro = r * nx, hasN = r > 0, hasS = r < ny - 1, iy = hasN && hasS ? inv2y : inv1y;
-    for (let c = 0; c < nx; c++) {
+    const rN = hasN ? ro - nx : ro, rS = hasS ? ro + nx : ro;
+    // Left border c = 0
+    if (nx > 0) {
+      const z = data[ro];
+      if (z === z) {
+        const xv = cLast > 0 ? data[ro + 1] : z, nv = data[rN], sv = data[rS];
+        const gx = ((xv === xv ? xv : z) - z) * inv1x, gy = ((nv === nv ? nv : z) - (sv === sv ? sv : z)) * iy;
+        const dot = -gx * lx - gy * ly + lz;
+        const v = dot > 0 ? Math.round(32 + 212 * dot / Math.sqrt(gx * gx + gy * gy + 1)) : 32;
+        out[ro] = v > 255 ? 255 : v < 1 ? 1 : v;
+      }
+    }
+    // Interior columns: zero bounds ternaries
+    for (let c = 1; c < cLast; c++) {
       const i = ro + c, z = data[i]; if (z !== z) continue;
-      const hasW = c > 0, hasE = c < nx - 1;
-      const wv = hasW ? data[i - 1] : z, xv = hasE ? data[i + 1] : z;
-      const nv = hasN ? data[i - nx] : z, sv = hasS ? data[i + nx] : z;
-      const gx = ((xv === xv ? xv : z) - (wv === wv ? wv : z)) * (hasW && hasE ? inv2x : inv1x);
-      const gy = ((nv === nv ? nv : z) - (sv === sv ? sv : z)) * iy;
+      let wv = data[i - 1], xv = data[i + 1], nv = data[rN + c], sv = data[rS + c];
+      if (wv !== wv) wv = z; if (xv !== xv) xv = z; if (nv !== nv) nv = z; if (sv !== sv) sv = z;
+      const gx = (xv - wv) * inv2x, gy = (nv - sv) * inv2y;
       const dot = -gx * lx - gy * ly + lz;
-      const v = dot > 0 ? Math.round(32 + 212 * dot / Math.sqrt(gx * gx + gy * gy + 1)) : 32;
+      const v = dot > 0 ? (32.5 + 212 * dot / Math.sqrt(gx * gx + gy * gy + 1)) | 0 : 32;
       out[i] = v > 255 ? 255 : v < 1 ? 1 : v;
+    }
+    // Right border c = cLast
+    if (cLast > 0) {
+      const i = ro + cLast, z = data[i];
+      if (z === z) {
+        const wv = data[i - 1], nv = data[rN + cLast], sv = data[rS + cLast];
+        const gx = (z - (wv === wv ? wv : z)) * inv1x, gy = ((nv === nv ? nv : z) - (sv === sv ? sv : z)) * iy;
+        const dot = -gx * lx - gy * ly + lz;
+        const v = dot > 0 ? Math.round(32 + 212 * dot / Math.sqrt(gx * gx + gy * gy + 1)) : 32;
+        out[i] = v > 255 ? 255 : v < 1 ? 1 : v;
+      }
     }
   }
   return out;
 }
 
 const deflate = async bytes => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
-// One band, deflated strips, georeferenced by EPSG code
+// One band, deflated strips, georeferenced by EPSG code (256 KB strips pipelined 16-way across native zlib threads)
 export async function geotiff(g, { byte = null, geographic = false } = {}) {
-  const { nx, ny } = g, bpp = byte ? 1 : 4, rows = Math.max(1, Math.min(ny, Math.floor(1048576 / (nx * bpp)) || 1)), strips = [];
-  for (let r = 0; r < ny; r += rows) {
-    const n = Math.min(rows, ny - r) * nx;
-    let raw;
-    if (byte) raw = byte.subarray(r * nx, r * nx + n);
-    else { const f = new Float32Array(n); for (let i = 0; i < n; i++) { const z = g.data[r * nx + i]; f[i] = z === z ? z : ND; } raw = new Uint8Array(f.buffer); }
-    strips.push(deflate(raw));
-    if (strips.length % 8 === 0) await Promise.all(strips);            // a few at a time, to limit memory
-  }
-  for (let i = 0; i < strips.length; i++) strips[i] = await strips[i];
+  const { nx, ny } = g, bpp = byte ? 1 : 4, rows = Math.max(1, Math.min(ny, Math.floor(262144 / (nx * bpp)) || 1));
+  const total = Math.ceil(ny / rows), strips = new Array(total);
+  let next = 0;
+  const conc = Math.min(16, total);
+  await Promise.all(Array.from({ length: conc }, async () => {
+    while (next < total) {
+      const idx = next++, r = idx * rows, n = Math.min(rows, ny - r) * nx, off = r * nx;
+      let raw;
+      if (byte) raw = byte.subarray(off, off + n);
+      else {
+        const f = new Float32Array(n), d = g.data;
+        for (let i = 0; i < n; i++) { const z = d[off + i]; f[i] = z === z ? z : ND; }
+        raw = new Uint8Array(f.buffer);
+      }
+      strips[idx] = await deflate(raw);
+    }
+  }));
   const keys = geographic ? [1, 1, 0, 3, 1024, 0, 1, 2, 1025, 0, 1, 1, 2048, 0, 1, g.epsg] : [1, 1, 0, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, g.epsg, 3076, 0, 1, 9001];
   const nd = byte ? '0' : String(ND), size = { 2: 1, 3: 2, 4: 4, 12: 8 };
   const tags = [[256, 4, [nx]], [257, 4, [ny]], [258, 3, [bpp * 8]], [259, 3, [8]], [262, 3, [1]], [273, 4, strips.map(() => 0)], [277, 3, [1]], [278, 4, [rows]], [279, 4, strips.map(s => s.length)], [284, 3, [1]],
@@ -190,41 +241,99 @@ export const FRESH = /^(easting|northing|epsg|elevation_m|color)$/i;
 const own = data => Object.entries(data || {}).filter(([k, v]) => !FRESH.test(k) && v != null && v !== '');
 
 export function shapefile(type, recs, fields) {
-  const code = { point: 1, line: 3, poly: 5 }[type], box = [Infinity, Infinity, -Infinity, -Infinity], body = [], shx = new DataView(new ArrayBuffer(recs.length * 8));
+  const code = { point: 1, line: 3, poly: 5 }[type], box = [Infinity, Infinity, -Infinity, -Infinity], shx = new DataView(new ArrayBuffer(recs.length * 8));
   const grow = (b, p) => { for (let i = 0; i < p.length; i += 2) { const x = p[i], y = p[i + 1]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; } };
+  let totalBytes = 100;
+  const lens = new Int32Array(recs.length);
+  for (let i = 0; i < recs.length; i++) {
+    const parts = recs[i].parts;
+    let n = 0;
+    if (type !== 'point') for (let k = 0; k < parts.length; k++) n += parts[k].length >> 1;
+    const len = type === 'point' ? 20 : 44 + parts.length * 4 + n * 16;
+    lens[i] = len;
+    totalBytes += 8 + len;
+  }
+  if (totalBytes > 2147483000) throw new Error('The shapefile would be over 2 GB. Export fewer sites at once.');
+  const shpBuf = new ArrayBuffer(totalBytes), r = new DataView(shpBuf), rows = new Uint8Array(shpBuf);
   let off = 100;
-  recs.forEach(({ parts }, i) => {
-    const b = [Infinity, Infinity, -Infinity, -Infinity]; for (const p of parts) grow(b, p); grow(box, b);
-    const n = parts.reduce((a, p) => a + p.length / 2, 0), len = type === 'point' ? 20 : 44 + parts.length * 4 + n * 16;
-    const r = new DataView(new ArrayBuffer(8 + len)), rows = new Uint8Array(r.buffer);
-    r.setInt32(0, i + 1); r.setInt32(4, len / 2); r.setInt32(8, code, true);
-    if (type === 'point') { r.setFloat64(12, parts[0][0], true); r.setFloat64(20, parts[0][1], true); }
-    else {
-      b.forEach((v, k) => r.setFloat64(12 + k * 8, v, true));
-      r.setInt32(44, parts.length, true); r.setInt32(48, n, true);
-      let at = 52 + parts.length * 4, from = 0;
-      parts.forEach((p, k) => { r.setInt32(52 + k * 4, from, true); from += p.length / 2; rows.set(new Uint8Array(Float64Array.from(p).buffer), at); at += p.length * 8; });
+  for (let i = 0; i < recs.length; i++) {
+    const parts = recs[i].parts, len = lens[i];
+    r.setInt32(off, i + 1); r.setInt32(off + 4, len >> 1); r.setInt32(off + 8, code, true);
+    if (type === 'point') {
+      const x = parts[0][0], y = parts[0][1];
+      if (x < box[0]) box[0] = x; if (y < box[1]) box[1] = y; if (x > box[2]) box[2] = x; if (y > box[3]) box[3] = y;
+      r.setFloat64(off + 12, x, true); r.setFloat64(off + 20, y, true);
+    } else {
+      const b = [Infinity, Infinity, -Infinity, -Infinity];
+      let n = 0;
+      for (let k = 0; k < parts.length; k++) { grow(b, parts[k]); n += parts[k].length >> 1; }
+      grow(box, b);
+      r.setFloat64(off + 12, b[0], true); r.setFloat64(off + 20, b[1], true); r.setFloat64(off + 28, b[2], true); r.setFloat64(off + 36, b[3], true);
+      r.setInt32(off + 44, parts.length, true); r.setInt32(off + 48, n, true);
+      let at = off + 52 + parts.length * 4, from = 0;
+      for (let k = 0; k < parts.length; k++) {
+        const p = parts[k];
+        r.setInt32(off + 52 + k * 4, from, true); from += p.length >> 1;
+        const f64 = p instanceof Float64Array ? p : Float64Array.from(p);
+        rows.set(new Uint8Array(f64.buffer, f64.byteOffset, f64.byteLength), at);
+        at += p.length * 8;
+      }
     }
-    body.push(r); shx.setInt32(i * 8, off / 2); shx.setInt32(i * 8 + 4, len / 2); off += 8 + len;
-  });
-  if (off > 2147483000) throw new Error('The shapefile would be over 2 GB. Export fewer sites at once.');
-  const head = len => { const h = new DataView(new ArrayBuffer(100)); h.setInt32(0, 9994); h.setInt32(24, len / 2); h.setInt32(28, 1000, true); h.setInt32(32, code, true); box.forEach((v, i) => h.setFloat64(36 + i * 8, v, true)); return h; };
+    shx.setInt32(i * 8, off >> 1); shx.setInt32(i * 8 + 4, len >> 1);
+    off += 8 + len;
+  }
+  const writeHead = (dv, len) => { dv.setInt32(0, 9994); dv.setInt32(24, len >> 1); dv.setInt32(28, 1000, true); dv.setInt32(32, code, true); for (let i = 0; i < 4; i++) dv.setFloat64(36 + i * 8, box[i], true); };
+  writeHead(r, off);
+  const shxHead = new DataView(new ArrayBuffer(100)); writeHead(shxHead, 100 + recs.length * 8);
   // attributes: dBASE, UTF-8 text up to 254 bytes, names up to 10 characters. Columns that hold only numbers become number fields.
   const used = new Set(), cut = (s, n) => { let b = enc.encode(s); if (b.length > n) { while (n > 0 && (b[n] & 0xc0) === 0x80) n--; b = b.slice(0, n); } return b; };
   const cols = fields.slice(0, 250).map(f => {
     const base = (String(f.name).normalize('NFKD').replace(/[^\w]+/g, '_').replace(/^_+/, '') || 'FIELD').slice(0, 10); let nm = base;
     for (let i = 1; used.has(nm.toUpperCase()); i++) nm = base.slice(0, 10 - String(i).length) + i;
     used.add(nm.toUpperCase());
-    const text = recs.map(x => String(f.get(x) ?? '')), number = !f.text && text.some(Boolean) && text.every(t => !t || plain(t));
-    const cells = text.map(t => cut(t, 254)), len = Math.max(1, ...cells.map(c => c.length));
-    return { nm, cells, len, number, dp: number ? Math.max(0, ...text.map(t => (t.split('.')[1] || '').length)) : 0 };
+    const nRecs = recs.length, text = new Array(nRecs);
+    let anyVal = false, allNum = !f.text, maxLen = 1, maxDp = 0, asciiOnly = true;
+    for (let i = 0; i < nRecs; i++) {
+      const raw = f.get(recs[i]);
+      const t = raw == null ? '' : String(raw);
+      text[i] = t;
+      if (t) {
+        anyVal = true;
+        if (allNum) {
+          if (!plain(t)) allNum = false;
+          else { const dot = t.indexOf('.'); if (dot >= 0) { const dp = t.length - dot - 1; if (dp > maxDp) maxDp = dp; } }
+        }
+        if (asciiOnly) {
+          const tl = t.length;
+          if (tl > maxLen) maxLen = tl > 254 ? 254 : tl;
+          for (let j = 0; j < tl; j++) if (t.charCodeAt(j) > 127) { asciiOnly = false; break; }
+        }
+      }
+    }
+    const number = allNum && anyVal;
+    if (asciiOnly) return { nm, text, cells: null, len: number ? Math.max(maxLen, maxDp + 2) : maxLen, number, dp: number ? maxDp : 0 };
+    const cells = text.map(t => cut(t, 254));
+    let len = 1; for (let i = 0; i < cells.length; i++) if (cells[i].length > len) len = cells[i].length;
+    return { nm, text: null, cells, len: number ? Math.max(len, maxDp + 2) : len, number, dp: number ? maxDp : 0 };
   });
-  for (const c of cols) if (c.number) c.len = Math.max(c.len, c.dp + 2);
   const rl = 1 + cols.reduce((a, c) => a + c.len, 0), hl = 33 + cols.length * 32, dbf = new Uint8Array(hl + rl * recs.length + 1).fill(32), dv = new DataView(dbf.buffer), now = new Date();
   dbf.fill(0, 0, hl); dbf.set([3, now.getFullYear() - 1900, now.getMonth() + 1, now.getDate()]); dv.setUint32(4, recs.length, true); dv.setUint16(8, hl, true); dv.setUint16(10, rl, true);
   cols.forEach((c, k) => { const at = 32 + k * 32; dbf.set(enc.encode(c.nm), at); dbf[at + 11] = c.number ? 78 : 67; dbf[at + 16] = c.len; dbf[at + 17] = c.dp; }); dbf[hl - 1] = 13;
-  recs.forEach((_, i) => { let at = hl + i * rl + 1; for (const c of cols) { dbf.set(c.cells[i], c.number ? at + c.len - c.cells[i].length : at); at += c.len; } }); dbf[dbf.length - 1] = 26;
-  return { shp: new Blob([head(off), ...body]), shx: new Blob([head(100 + recs.length * 8), shx]), dbf: new Blob([dbf]) };
+  for (let i = 0; i < recs.length; i++) {
+    let at = hl + i * rl + 1;
+    for (let k = 0; k < cols.length; k++) {
+      const c = cols[k];
+      if (c.cells) { const b = c.cells[i]; dbf.set(b, c.number ? at + c.len - b.length : at); }
+      else {
+        const t = c.text[i], tl = t.length < 254 ? t.length : 254;
+        const dst = c.number ? at + c.len - tl : at;
+        for (let j = 0; j < tl; j++) dbf[dst + j] = t.charCodeAt(j);
+      }
+      at += c.len;
+    }
+  }
+  dbf[dbf.length - 1] = 26;
+  return { shp: new Blob([shpBuf]), shx: new Blob([shxHead, shx]), dbf: new Blob([dbf]) };
 }
 export function dxf(feats, geographic) {
   const t = new Text(), dp = geographic ? 8 : 3, p = (...a) => { for (const v of a) t.str(v + '\r\n'); }, xy = (x, y, z) => { t.str('10\r\n').num(x, dp).str('\r\n20\r\n').num(y, dp).str(`\r\n30\r\n${z}\r\n`); };
@@ -265,11 +374,14 @@ export function geojson(feats) {
   });
   return t.str('\n]}\n').blob('application/geo+json');
 }
-const xml = v => String(v ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '').replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
+const XML_BAD = /[<>&'"\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/;
+const XML_MAP = { '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' };
+const xml = v => { const s = String(v ?? ''); return XML_BAD.test(s) ? s.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '').replace(/[<>&'"]/g, c => XML_MAP[c]) : s; };
 export function kml(feats, { title, epsg }) {
   const colour = f => f.color || (f.kind === 'line' ? '#e8603c' : f.kind === 'poly' ? '#4fd1c5' : '#3aa0e0');
   const abgr = hex => { const c = hex.replace('#', ''); return c.length === 6 ? 'ff' + c.slice(4, 6) + c.slice(2, 4) + c.slice(0, 2) : 'ffe0a03a'; };
-  const palette = [...new Set(feats.map(colour))], t = new Text(), groups = new Map();
+  const palette = [], palIdx = new Map(), t = new Text(), groups = new Map();
+  for (let i = 0; i < feats.length; i++) { const c = colour(feats[i]); if (!palIdx.has(c)) { palIdx.set(c, palette.length); palette.push(c); } }
   t.str(`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document><name>${xml(title)}</name>\n`);
   palette.forEach((c, i) => t.str(`<Style id="s${i}"><IconStyle><color>${abgr(c)}</color><scale>1.05</scale><Icon><href>http://maps.google.com/mapfiles/kml/paddle/wht-circle.png</href></Icon></IconStyle><LineStyle><color>${abgr(c)}</color><width>2.5</width></LineStyle><PolyStyle><color>44${abgr(c).slice(2)}</color></PolyStyle></Style>\n`));
   const coords = p => { t.str('<coordinates>'); for (let i = 0; i < p.length; i += 2) { if (i) t.byte(32); t.num(p[i], 7).byte(44).num(p[i + 1], 7).str(',0'); } t.str('</coordinates>'); };
@@ -282,18 +394,28 @@ export function kml(feats, { title, epsg }) {
       t.str('</Polygon>');
     }
   };
-  for (const f of feats) (groups.get(f.folder || '') || groups.set(f.folder || '', []).get(f.folder || '')).push(f);
+  const epsgTag = `<Data name="epsg"><value>${xml(epsg)}</value></Data>`;
+  for (const f of feats) { const k = f.folder || ''; let arr = groups.get(k); if (!arr) { arr = []; groups.set(k, arr); } arr.push(f); }
   for (const [folder, list] of groups) {
-    if (folder) t.str(`<Folder><name>${xml(folder)}</name>\n`);
-    for (const f of list) {
-      const data = [];
-      if (Number.isFinite(f.E)) data.push(['easting', f.E.toFixed(2)]);
-      if (Number.isFinite(f.N)) data.push(['northing', f.N.toFixed(2)]);
-      data.push(['epsg', epsg]);
-      if (Number.isFinite(f.z)) data.push(['elevation_m', f.z.toFixed(2)]);
-      if (f.color) data.push(['color', f.color]);
-      data.push(...own(f.data));
-      t.str(`<Placemark><name>${xml(f.name)}</name>${f.desc ? `<description>${xml(f.desc)}</description>` : ''}<styleUrl>#s${palette.indexOf(colour(f))}</styleUrl><ExtendedData>${data.map(([k, v]) => `<Data name="${xml(k)}"><value>${xml(v)}</value></Data>`).join('')}</ExtendedData>`);
+    if (folder) t.str('<Folder><name>').str(xml(folder)).str('</name>\n');
+    for (let li = 0; li < list.length; li++) {
+      const f = list[li];
+      t.str('<Placemark><name>').str(xml(f.name)).str('</name>');
+      if (f.desc) t.str('<description>').str(xml(f.desc)).str('</description>');
+      t.str('<styleUrl>#s').num(palIdx.get(colour(f)), 0).str('</styleUrl><ExtendedData>');
+      if (Number.isFinite(f.E)) t.str('<Data name="easting"><value>').num(f.E, 2).str('</value></Data>');
+      if (Number.isFinite(f.N)) t.str('<Data name="northing"><value>').num(f.N, 2).str('</value></Data>');
+      t.str(epsgTag);
+      if (Number.isFinite(f.z)) t.str('<Data name="elevation_m"><value>').num(f.z, 2).str('</value></Data>');
+      if (f.color) t.str('<Data name="color"><value>').str(xml(f.color)).str('</value></Data>');
+      if (f.data) {
+        for (const k in f.data) {
+          const v = f.data[k];
+          if (v == null || v === '' || FRESH.test(k)) continue;
+          t.str('<Data name="').str(xml(k)).str('"><value>').str(xml(v)).str('</value></Data>');
+        }
+      }
+      t.str('</ExtendedData>');
       if (f.geoms.length > 1) t.str('<MultiGeometry>'); f.geoms.forEach(shape); if (f.geoms.length > 1) t.str('</MultiGeometry>');
       t.str('</Placemark>\n');
     }
@@ -306,18 +428,54 @@ export async function xlsx(rows, JSZip, sheet = 'Sites', numeric = new Set()) {
   numeric = new Set(numeric);
   if (rows.length > 1048576) throw new Error('Excel holds 1,048,576 rows. Use CSV instead.');
   // Columns that hold only numbers are saved as numbers. Excel takes at most 32,767 characters in a cell.
-  rows[0].forEach((_, i) => { if (!numeric.has(i) && rows.some((r, j) => j && r[i] !== '' && r[i] != null) && rows.every((r, j) => !j || r[i] === '' || r[i] == null || plain(String(r[i])))) numeric.add(i); });
-  const x = t => String(t ?? '').slice(0, 32767).replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '');
-  const col = i => { let s = ''; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
-  const body = rows.map((r, j) => `<row r="${j + 1}">${r.map((v, i) => v === '' || v == null ? '' : j && numeric.has(i) && Number.isFinite(+v) ? `<c r="${col(i)}${j + 1}"><v>${+v}</v></c>` : `<c r="${col(i)}${j + 1}"${j ? '' : ' s="1"'} t="inlineStr"><is><t xml:space="preserve">${x(v)}</t></is></c>`).join('')}</row>`).join('');
+  const nCols = rows[0].length, nRows = rows.length;
+  for (let i = 0; i < nCols; i++) {
+    if (numeric.has(i)) continue;
+    let any = false, ok = true;
+    for (let j = 1; j < nRows; j++) {
+      const v = rows[j][i];
+      if (v === '' || v == null) continue;
+      any = true;
+      if (!plain(String(v))) { ok = false; break; }
+    }
+    if (any && ok) numeric.add(i);
+  }
+  const x = t => {
+    const s = String(t ?? '');
+    const cut = s.length > 32767 ? s.slice(0, 32767) : s;
+    return XML_BAD.test(cut) ? cut.replace(/[<>&"]/g, c => XML_MAP[c]).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '') : cut;
+  };
+  const colName = i => { let s = ''; for (i++; i; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; };
+  const cols = Array.from({ length: nCols }, (_, i) => colName(i));
+  const isNum = Array.from({ length: nCols }, (_, i) => numeric.has(i));
   const widths = rows[0].map((_, i) => Math.min(44, Math.max(9, ...rows.slice(0, 200).map(r => String(r[i] ?? '').length + 2))));
-  const z = new Zip(JSZip), H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', P = 'http://schemas.openxmlformats.org/package/2006';
+  const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', M = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', P = 'http://schemas.openxmlformats.org/package/2006';
+  const sh = new Text();
+  sh.str(`${H}<worksheet xmlns="${M}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>`);
+  for (let i = 0; i < nCols; i++) sh.str(`<col min="${i + 1}" max="${i + 1}" width="${widths[i]}" customWidth="1"/>`);
+  sh.str('</cols><sheetData>');
+  for (let j = 0; j < nRows; j++) {
+    const r = rows[j], rn = j + 1;
+    sh.str('<row r="').num(rn, 0).str('">');
+    for (let i = 0; i < r.length; i++) {
+      const v = r[i];
+      if (v === '' || v == null) continue;
+      if (j && isNum[i]) {
+        const nv = +v;
+        if (Number.isFinite(nv)) { sh.str('<c r="').str(cols[i]).num(rn, 0).str('"><v>').str(String(nv)).str('</v></c>'); continue; }
+      }
+      sh.str('<c r="').str(cols[i]).num(rn, 0).str(j ? '" t="inlineStr"><is><t xml:space="preserve">' : '" s="1" t="inlineStr"><is><t xml:space="preserve">').str(x(v)).str('</t></is></c>');
+    }
+    sh.str('</row>');
+  }
+  sh.str('</sheetData></worksheet>');
+  const z = new Zip(JSZip);
   z.file('[Content_Types].xml', `${H}<Types xmlns="${P}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`);
   z.file('_rels/.rels', `${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
   z.file('xl/workbook.xml', `${H}<workbook xmlns="${M}" xmlns:r="${R}"><sheets><sheet name="${x(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`);
   z.file('xl/_rels/workbook.xml.rels', `${H}<Relationships xmlns="${P}/relationships"><Relationship Id="rId1" Type="${R}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${R}/styles" Target="styles.xml"/></Relationships>`);
   z.file('xl/styles.xml', `${H}<styleSheet xmlns="${M}"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
-  z.file('xl/worksheets/sheet1.xml', `${H}<worksheet xmlns="${M}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${body}</sheetData></worksheet>`);
+  z.file('xl/worksheets/sheet1.xml', sh.blob('application/xml'));
   return z.blob('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 

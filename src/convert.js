@@ -2,8 +2,8 @@
 //  Convert & export dialog (src/convert.js). The files are written by export-core.js.
 //  Everything is made in the browser. Nothing is uploaded.
 // ======================================================================
-import { runExport, saveBlob } from './export-run.js?v=1';
-export { xlsx } from './export-core.js?v=3';
+import { runExport, saveBlob } from './export-run.js?v=2';
+export { xlsx } from './export-core.js?v=4';
 
 // ---- dialog ----
 export function createConverter(ctx) {

@@ -517,7 +517,7 @@ async function takeDrop(dirHandles, webkitDirs, plainFiles, handles) {
     await PHOTOS.loadFiles(jpgs);
   }
   const other = plainFiles.filter(f => !PACK.RE.test(f.name) && !siteFiles.includes(f) && !vec.includes(f) && !beside.includes(f) && !(vec.length && /\.xml$/i.test(f.name)) && !DEM_RE.test(f.name) && !isPhoto(f.name) && !(tifs.length && /\.(prj|tfw|xml|ovr)$/i.test(f.name)));
-  if (other.length) toast(`Cannot open ${other.length === 1 ? `“${other[0].name}”` : `${other.length} of these files`}. SlopeWalk reads GeoTIFF, ASC, XYZ, KMZ, KML, shapefiles, DXF, CSV, Excel, JPEG and .slopewalk files.${other.some(f => /\.dwg$/i.test(f.name)) ? ' Save a DWG as DXF first.' : ''}`, 6000);
+  if (other.length) toast(`Cannot open ${other.length === 1 ? `“${other[0].name}”` : `${other.length} of these files`}. SlopeWalk reads GeoTIFF, ASC, XYZ, KMZ, KML, shapefiles, DXF, CSV, Excel, JPEG and .swp files.${other.some(f => /\.dwg$/i.test(f.name)) ? ' Save a DWG as DXF first.' : ''}`, 6000);
 }
 async function loadFiles(files) {
   if (loading) return toast('Still loading — one moment.', 1500);

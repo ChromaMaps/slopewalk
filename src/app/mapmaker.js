@@ -21,7 +21,7 @@ const MAKER = (() => {
   if (PHONE) return { on: false, close() {} };
   const PAGE_NAMES = { letter: 'Letter', tabloid: '11 × 17', archd: '24 × 36' };
   let PDF = null, EXP = null, RUN = null, depsP = null;
-  const loadDeps = () => depsP ||= Promise.all([import('../geopdf.js?v=4'), import('../export-core.js?v=3'), import('../export-run.js?v=1')]).then(([p, e, r]) => { PDF = p; EXP = e; RUN = r; });
+  const loadDeps = () => depsP ||= Promise.all([import('../geopdf.js?v=4'), import('../export-core.js?v=4'), import('../export-run.js?v=2')]).then(([p, e, r]) => { PDF = p; EXP = e; RUN = r; });
   const box = document.createElement('div'); box.id = 'maker'; box.className = 'hidden'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Georeferenced PDF');
   const PROJ = [['utm', 'UTM, NAD83'], ['3400', 'Alberta 10TM, Forest'], ['3401', 'Alberta 10TM, Resource']];
   box.innerHTML = `<form><div class="hd"><b>Georeferenced PDF</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
@@ -159,13 +159,29 @@ const MAKER = (() => {
       if (!t) return;
       const c = [[t.x0, t.y0], [t.x1, t.y0], [t.x0, t.y1], [t.x1, t.y1]].map(p => back.forward(p)), xa = cl(Math.floor((min(c.map(p => p[0])) - F.x0) / res) - 2, w), xb = cl(Math.ceil((max(c.map(p => p[0])) - F.x0) / res) + 2, w), ya = cl(Math.floor((F.y1 - max(c.map(p => p[1]))) / res) - 2, h), yb = cl(Math.ceil((F.y1 - min(c.map(p => p[1]))) / res) + 2, h);
       if (t.rx * 1.5 < res) t = coarse(t, Math.min(16, Math.round(res / t.rx)));
-      const d = t.data, nd = t.nd, ok = z => z !== nd && z > -1e5 && z < 1e5;
+      const d = t.data, nd = t.nd, tw = t.w, th = t.h, tx0 = t.x0, ty1 = t.y1, invRx = 1 / t.rx, invRy = 1 / t.ry;
+      const maxC0 = tw > 2 ? tw - 2 : 0, maxR0 = th > 2 ? th - 2 : 0, tw1 = tw - 1, th1 = th - 1;
       for (let y = ya; y < yb; y++) {
         W.row(y + .5, xa, xb, ox, oy);
+        const yOff = y * w;
         for (let x = xa; x < xb; x++) {
-          const i = y * w + x; if (H[i] === H[i]) continue; const u = (ox[x] - t.x0) / t.rx - .5, v = (t.y1 - oy[x]) / t.ry - .5; if (u < -.5 || v < -.5 || u > t.w - .5 || v > t.h - .5) continue;
-          const c0 = cl(Math.floor(u), Math.max(0, t.w - 2)), r0 = cl(Math.floor(v), Math.max(0, t.h - 2)), c1 = Math.min(t.w - 1, c0 + 1), r1 = Math.min(t.h - 1, r0 + 1), a = u - c0, b = v - r0,      /* past the last cell the slope goes on, so that tiles meet without a line */ z0 = d[r0 * t.w + c0], z1 = d[r0 * t.w + c1], z2 = d[r1 * t.w + c0], z3 = d[r1 * t.w + c1];
-          if (ok(z0) && ok(z1) && ok(z2) && ok(z3)) H[i] = (z0 * (1 - a) + z1 * a) * (1 - b) + (z2 * (1 - a) + z3 * a) * b; else { const z = d[cl(Math.round(v), t.h - 1) * t.w + cl(Math.round(u), t.w - 1)]; if (ok(z)) H[i] = z; }
+          const i = yOff + x; if (H[i] === H[i]) continue;
+          const u = (ox[x] - tx0) * invRx - .5, v = (ty1 - oy[x]) * invRy - .5;
+          if (u < -.5 || v < -.5 || u > tw - .5 || v > th - .5) continue;
+          let c0 = Math.floor(u), r0 = Math.floor(v);
+          if (c0 < 0) c0 = 0; else if (c0 > maxC0) c0 = maxC0;
+          if (r0 < 0) r0 = 0; else if (r0 > maxR0) r0 = maxR0;
+          const c1 = c0 < tw1 ? c0 + 1 : tw1, r1 = r0 < th1 ? r0 + 1 : th1, a = u - c0, b = v - r0;
+          const z0 = d[r0 * tw + c0], z1 = d[r0 * tw + c1], z2 = d[r1 * tw + c0], z3 = d[r1 * tw + c1];
+          if (z0 !== nd && z1 !== nd && z2 !== nd && z3 !== nd && z0 > -1e5 && z0 < 1e5 && z1 > -1e5 && z1 < 1e5 && z2 > -1e5 && z2 < 1e5 && z3 > -1e5 && z3 < 1e5) {
+            H[i] = (z0 * (1 - a) + z1 * a) * (1 - b) + (z2 * (1 - a) + z3 * a) * b;
+          } else {
+            let rc = Math.round(u), rr = Math.round(v);
+            if (rc < 0) rc = 0; else if (rc > tw1) rc = tw1;
+            if (rr < 0) rr = 0; else if (rr > th1) rr = th1;
+            const z = d[rr * tw + rc];
+            if (z !== nd && z > -1e5 && z < 1e5) H[i] = z;
+          }
         }
       }
     });
