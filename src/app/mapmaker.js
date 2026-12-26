@@ -21,7 +21,7 @@ const MAKER = (() => {
   if (PHONE) return { on: false, close() {} };
   const PAGE_NAMES = { letter: 'Letter', tabloid: '11 × 17', archd: '24 × 36' };
   let PDF = null, EXP = null, RUN = null, depsP = null;
-  const loadDeps = () => depsP ||= Promise.all([import('../geopdf.js?v=4'), import('../export-core.js?v=5'), import('../export-run.js?v=2')]).then(([p, e, r]) => { PDF = p; EXP = e; RUN = r; });
+  const loadDeps = () => depsP ||= Promise.all([import('../geopdf.js?v=4'), import('../export-core.js?v=6'), import('../export-run.js?v=2')]).then(([p, e, r]) => { PDF = p; EXP = e; RUN = r; });
   const box = document.createElement('div'); box.id = 'maker'; box.className = 'hidden'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'Georeferenced PDF');
   const PROJ = [['utm', 'UTM, NAD83'], ['3400', 'Alberta 10TM, Forest'], ['3401', 'Alberta 10TM, Resource']];
   box.innerHTML = `<form><div class="hd"><b>Georeferenced PDF</b><button type="button" data-a="x" aria-label="Close">✕</button></div>

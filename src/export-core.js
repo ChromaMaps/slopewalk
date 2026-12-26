@@ -221,6 +221,7 @@ export class Text {
     }
     return this;
   }
+  raw(u8) { this.room(u8.length); this.buf.set(u8, this.n); this.n += u8.length; return this; }
   bytes() {
     if (!this.parts.length) return this.buf.subarray(0, this.n);
     let len = this.n; for (let i = 0; i < this.parts.length; i++) len += this.parts[i].length;
@@ -394,12 +395,38 @@ export function geojson(feats) {
     else if (g.type === 'line') { t.str('{"type":"LineString","coordinates":'); line(g.flat); t.byte(125); }
     else { t.str('{"type":"Polygon","coordinates":['); line(ring(g.flat, false)); for (const q of g.holes || []) { t.byte(44); line(ring(q, true)); } t.str(']}'); }
   };
-  feats.forEach((f, k) => {
-    const props = { ...Object.fromEntries(own(f.data)), name: f.name, folder: f.folder || undefined, description: f.desc || undefined, color: f.color || undefined, elevation_m: Number.isFinite(f.z) ? +f.z.toFixed(2) : undefined };
-    t.str(`${k ? ',' : ''}\n{"type":"Feature","properties":${JSON.stringify(props)},"geometry":`);
+  const JBAD = /["\\\x00-\x1f]/;
+  const jstr = s => {
+    const v = String(s);
+    if (!JBAD.test(v)) { t.byte(34).str(v).byte(34); return; }
+    t.str(JSON.stringify(v));
+  };
+  for (let k = 0; k < feats.length; k++) {
+    const f = feats[k];
+    t.str(k ? ',\n{"type":"Feature","properties":{' : '\n{"type":"Feature","properties":{');
+    let sep = false;
+    const kv = (key, val) => { if (sep) t.byte(44); sep = true; jstr(key); t.byte(58); jstr(val); };
+    if (f.data) {
+      for (const dk in f.data) {
+        const dv = f.data[dk];
+        if (dv == null || dv === '' || FRESH.test(dk)) continue;
+        if (sep) t.byte(44); sep = true;
+        jstr(dk); t.byte(58);
+        if (typeof dv === 'string') jstr(dv);
+        else if (typeof dv === 'number' && Number.isFinite(dv)) t.str(String(dv));
+        else if (typeof dv === 'boolean') t.str(dv ? 'true' : 'false');
+        else t.str(JSON.stringify(dv));
+      }
+    }
+    if (f.name !== undefined) kv('name', f.name);
+    if (f.folder) kv('folder', f.folder);
+    if (f.desc) kv('description', f.desc);
+    if (f.color) kv('color', f.color);
+    if (Number.isFinite(f.z)) { if (sep) t.byte(44); sep = true; t.str('"elevation_m":').num(f.z, 2, true); }
+    t.str('},"geometry":');
     if (f.geoms.length === 1) shape(f.geoms[0]); else { t.str('{"type":"GeometryCollection","geometries":['); f.geoms.forEach((g, i) => { if (i) t.byte(44); shape(g); }); t.str(']}'); }
     t.byte(125);
-  });
+  }
   return t.str('\n]}\n').blob('application/geo+json');
 }
 const XML_BAD = /[<>&'"\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/;
@@ -451,7 +478,24 @@ export function kml(feats, { title, epsg }) {
   }
   return t.str('</Document>\n</kml>\n').blob('application/vnd.google-earth.kml+xml');
 }
-export const csv = rows => new Blob(['\uFEFF' + rows.map(r => r.map(v => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+const CSV_Q = /[",\r\n]/;
+export function csv(rows) {
+  const t = new Text();
+  t.byte(0xef).byte(0xbb).byte(0xbf);
+  for (let j = 0; j < rows.length; j++) {
+    const r = rows[j];
+    for (let i = 0; i < r.length; i++) {
+      if (i) t.byte(44);
+      const raw = r[i];
+      if (raw == null || raw === '') continue;
+      const s = typeof raw === 'string' ? raw : String(raw);
+      if (CSV_Q.test(s)) t.byte(34).str(s.replace(/"/g, '""')).byte(34);
+      else t.str(s);
+    }
+    t.byte(13).byte(10);
+  }
+  return t.blob('text/csv;charset=utf-8');
+}
 export async function xlsx(rows, JSZip, sheet = 'Sites', numeric = new Set()) {
   numeric = new Set(numeric);
   if (rows.length > 1048576) throw new Error('Excel holds 1,048,576 rows. Use CSV instead.');

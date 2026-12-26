@@ -3,7 +3,7 @@
 //  Everything is made in the browser. Nothing is uploaded.
 // ======================================================================
 import { runExport, saveBlob } from './export-run.js?v=2';
-export { xlsx } from './export-core.js?v=5';
+export { xlsx } from './export-core.js?v=6';
 
 // ---- dialog ----
 export function createConverter(ctx) {

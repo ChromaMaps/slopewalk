@@ -460,12 +460,16 @@ export function createStream(ctx) {
     tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     tex.needsUpdate = true;
 
-    // 100% opaque chunks with outward-facing skirts (FrontSide backface culling); distant chunks gently settle up out of fog
+    // 100% opaque chunks with outward-facing skirts (FrontSide backface culling); newly streamed chunks rise fluidly with a soft spring settle
     const mat = SNOWMAT(new THREE.MeshLambertMaterial({ map: tex, side: THREE.FrontSide }));
     const m = new THREE.Mesh(g, mat);
-    const isFar = !old && (d.lod || 0) >= 1;
-    const settleStart = isFar ? 1 : 0;
-    m.position.set(d.cx - T.cx, settleStart ? -5.5 : 0, -(d.cy - T.cy));
+    const fNow = focusEN();
+    const chebNow = fNow ? Math.max(Math.abs(ch.ix - Math.floor(fNow[0] / S)), Math.abs(ch.iy - Math.floor(fNow[1] / S))) : 2;
+    const baseVis = !!getMesh()?.visible;
+    const doAnim = !old && !(baseVis && chebNow === 0);
+    const animDrop = (d.lod || 0) >= 1 ? 10 : 5.5;
+    const animDur = (d.lod || 0) >= 1 ? 0.52 : 0.38;
+    m.position.set(d.cx - T.cx, doAnim ? -animDrop : 0, -(d.cy - T.cy));
     group.add(m);
     group.scale.y = getVex();
     group.visible = true;
@@ -474,7 +478,7 @@ export function createStream(ctx) {
       state: 'ready', x0: d.x0, y0: d.y0, size: d.size, cell: d.cell, N: d.N, nx: d.nx, ny: d.ny,
       vx: d.vx, vy: d.vy, step: d.step, lod: d.lod || 0, lodPending: false, cx: d.cx, cy: d.cy,
       H: d.H, GX: d.GX, GY: d.GY, C: d.C || null, curvScale: d.C ? job.curvScale : 0,
-      rgba: d.rgba, tex, mesh: m, opacity: 1, settle: settleStart, imgTex: null, imgMeta: null, imgLoading: false,
+      rgba: d.rgba, tex, mesh: m, opacity: 1, animT: doAnim ? 0 : 1, animDrop, animDur, imgTex: null, imgMeta: null, imgLoading: false,
     });
     if (!ch.refill) ch.public = null; // Future LODs reuse H/GX/GY.
     if (old) {
@@ -492,7 +496,7 @@ export function createStream(ctx) {
     readyCount++;
     coverageChanged();
     rev++;
-    if (settleStart) fading = true;
+    if (doAnim) fading = true;
     if ($('colour').value === 'elev') scheduleElevation();
     if ($('colour').value === 'img') loadChunkImagery(ch);
     scheduleOverlaySync();
@@ -718,18 +722,27 @@ export function createStream(ctx) {
     if (changed || force) { fetchPublic(); pump(); if (changed) { scheduleOverlaySync(); renderInfo(); } }
   }
 
+  const SPRING_END = 1 - Math.exp(-4.8) * Math.cos(4.8);
   function frame(dt) {
     if (!streaming()) return;
     let anySettle = false;
+    const stepDt = Math.min(dt, 0.05);
     for (const ch of chunks.values()) {
-      if (ch.state === 'ready' && ch.mesh && ch.settle > 0) {
-        ch.settle = Math.max(0, ch.settle - Math.min(dt, 0.05) * 2.4);
-        const e = ch.settle * ch.settle * ch.settle;   // smooth cubic ease-out into exact alignment
-        ch.mesh.position.y = -5.5 * e;
-        if (ch.settle > 0) anySettle = true;
+      if (ch.state === 'ready' && ch.mesh && ch.animT < 1) {
+        const u = Math.min(1, ch.animT + stepDt / (ch.animDur || 0.42));
+        ch.animT = u;
+        if (u >= 1) {
+          ch.mesh.position.y = 0;
+        } else {
+          // Damped harmonic spring: fluid rise with a gentle ~4% overshoot bounce, settling cleanly to 0
+          const s = (1 - Math.exp(-4.8 * u) * Math.cos(4.8 * u)) + (1 - SPRING_END) * u * u;
+          ch.mesh.position.y = ch.animDrop * (s - 1);
+          anySettle = true;
+        }
       }
     }
     fading = anySettle;
+    if (anySettle) kick();
     const now = performance.now();
     if (now - lastScan < 180) return;
     const dtScan = Math.max(0.05, (now - lastScan) / 1000);

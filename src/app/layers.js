@@ -49,7 +49,7 @@ const LAYERS = (() => {
   el.addEventListener('keydown', e => { if (e.key === 'Tab' || e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) e.stopPropagation(); });
   for (const k of ['keydown', 'keyup']) $('lyQ').addEventListener(k, e => e.stopPropagation());   // typing is not driving
 
-  let open = false, sel = 'ground', q = '', sig = '', selSig = '', selSigId = '', opened = new Set(), clicked = 0, lastCont = '2', lastCol = 'hill';
+  let open = false, sel = 'ground', q = '', sig = '', selSig = '', selSigId = '', fastSig = '', opened = new Set(), clicked = 0, lastCont = '2', lastCol = 'hill';
   let lastBg = 'hrdem', live = false, naming = '';      // live: the panel was the last thing used, so Delete and F2 are meant for it
   const base = $('colour'), bg = $('lidBg'), cont = $('contours'), fades = {};
   const text = s => s.options[s.selectedIndex]?.textContent || '';
@@ -183,9 +183,13 @@ const LAYERS = (() => {
     else if (id === 'contours') { if (!v) lastCont = cont.value; change(cont, v ? lastCont : '0'); if (v && !T && !LMAP.on) toast('Contours show in 3D or 2D LiDAR view', 1800); }
     else LAYOUT.layers.act(id, 'eye');
   }
-  function paint(force) {
+  function paint(force, poll = false) {
     if (!open || naming || carry) return;
     if (base.value !== 'chg') lastCol = base.value;             // Change off goes back to the colour you had
+    const ab = AB_INFRA.state;
+    const fk = `${sel}|${q}|${opened.size}|${SITES_UI.rev}|${SITES.length}|${SETS.length}|${EPOCHS.list.length}|${EPOCHS.primaryId}|${EPOCHS.compareId}|${PHOTOS.list.length}|${PHOTOS.visible}|${PINS.list.length}|${PINS.visible}|${base.value}|${cont.value}|${bg.value}|${ab.pipes}|${ab.pipeCount}|${ab.hydro}|${ab.hydroCount}|${CHG.files?.length || 0}|${CHG.sign}|${LMAP.on}|${PUB_LIDAR.on}|${PUB_LIDAR.wmsActive}|${document.body.classList.contains('bigmap')}|${!!INDEX}`;
+    if (poll && !force && fk === fastSig) return;
+    fastSig = fk;
     const G = groups(), s = JSON.stringify([G, sel, q, [...opened], q.trim() ? SITES_UI.rev : 0, q.trim() ? PHOTOS.list.length : 0]);
     if (!G.some(g => g[1].some(r => r.id === sel))) sel = 'ground';
     if (force || s !== sig) {
@@ -655,10 +659,10 @@ else if (id.startsWith('ep_')) {
   function toggle(v = !open) {
     open = v; el.classList.toggle('hidden', !v); document.body.classList.toggle('lyOpen', v);
     const b = $('tLidar'); b.classList.toggle('open', v); b.setAttribute('aria-expanded', v);
-    if (v) { LAYOUT.layers.paint(true); sig = selSig = ''; paint(true); } else { menu(false); shut(); live = false; }
+    if (v) { LAYOUT.layers.paint(true); sig = selSig = fastSig = ''; paint(true); } else { menu(false); shut(); live = false; }
   }
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
-  setInterval(() => { if (open && !document.hidden) paint(); }, 500);
+  setInterval(() => { if (open && !document.hidden) paint(false, true); }, 500);
   return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut,
     exportMenu: (some, at, note) => popup([...(note ? [{ note }] : []), ...VEC.map(([fmt, t]) => ({ t, go: () => save('', fmt, some) }))], at, true),
     get target() { return !open ? '' : sel.startsWith('k:') ? sel.slice(2) : fold(sel) ? parts(sel)[0] : ''; } };       // the layer new sites go to

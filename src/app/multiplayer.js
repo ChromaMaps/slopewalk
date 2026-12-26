@@ -1069,12 +1069,15 @@ const MP = (() => {
     if (h) pingAt(h.x + T.cx, T.cy - h.z);
   });
 
-  // Clean minimal waiting card for phone/web guests (replaces desktop LiDAR instructions)
+  // Clean minimal waiting card for phone/web guests (replaces desktop LiDAR instructions; never reveals main page)
   function showGuestWait(msg) {
-    const c = $('empty')?.querySelector('.card');
-    if (c && !T && !st.emptyNodes) {
-      st.emptyNodes = Array.from(c.childNodes);
-      c.innerHTML = `<h1>SlopeWalk</h1><p id="mpWait" style="color:var(--acc);margin-top:8px">${esc(msg)}</p>`;
+    const empty = $('empty'), c = empty?.querySelector('.card');
+    if (c && (guestOnly || !T)) {
+      if (!st.emptyNodes) st.emptyNodes = Array.from(c.childNodes);
+      const wait = $('mpWait');
+      if (wait) wait.textContent = msg;
+      else c.innerHTML = `<h1 class="mpGuestHdr">SlopeWalk</h1><p id="mpWait" style="color:var(--acc);margin-top:8px">${esc(msg)}</p>`;
+      if (guestOnly && !st.want) empty.classList.remove('hidden');
     }
   }
   // name prompt (join by code / QR link; when allowCodeEdit is true, guest can rejoin or enter another room code)
@@ -1113,8 +1116,28 @@ const MP = (() => {
   const guestOnly = qr.length >= 4 || !!(back && back.guestOnly) || savedGuestOnly;
   if (guestOnly) {
     try { sessionStorage.setItem('sw.mpGuestOnly', '1'); } catch (e) {}
+    document.documentElement.classList.add('mp-guest-lock');
+    document.body.classList.remove('bigmap');
     document.body.classList.add('mp-guest', 'mp-guest-only');
     showGuestWait(qr ? `Room ${qr}` : 'Enter a room code to join');
+    document.body.classList.add('mp-guest-ready');
+    // Trap browser Back button / swipe-back on phones so guests never flash or exit to the main tool
+    try { history.pushState({ mpGuest: 1 }, ''); } catch (e) {}
+    addEventListener('popstate', () => {
+      try { history.pushState({ mpGuest: 1 }, ''); } catch (e) {}
+      document.documentElement.classList.add('mp-guest-lock');
+      document.body.classList.remove('bigmap');
+      document.body.classList.add('mp-guest', 'mp-guest-only', 'mp-guest-ready');
+      if (!st.want) {
+        showGuestWait('Enter a room code to join');
+        if (!$('mpDlg')) askName(qr || '', true);
+      }
+    });
+    addEventListener('pageshow', () => {
+      document.documentElement.classList.add('mp-guest-lock');
+      document.body.classList.remove('bigmap');
+      document.body.classList.add('mp-guest', 'mp-guest-only', 'mp-guest-ready');
+    });
   }
   if (back && back.code && nameIn.value.trim() && (!qr || qr === back.code)) {   // page reloaded mid-session: straight back in
     setTimeout(() => {

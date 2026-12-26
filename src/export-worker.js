@@ -3,7 +3,7 @@
 let core = null;
 onmessage = async ({ data: { id, job, lib } }) => {
   try {
-    if (!core) { importScripts(lib); core = await import('./export-core.js?v=5'); }
+    if (!core) { importScripts(lib); core = await import('./export-core.js?v=6'); }
   } catch (err) { return postMessage({ id, retry: true }); }          // the page does the job itself
   try { postMessage({ id, out: await core.runJob(job, { proj4: self.proj4 }) }); }
   catch (err) { postMessage({ id, error: err.message || String(err) }); }

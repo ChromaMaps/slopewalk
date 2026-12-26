@@ -5,11 +5,19 @@
 <script>
 // Front door: the bare address opens the landing page. Links with options (?room=...), index.html itself and a
 // refresh inside a multiplayer room open the tool. So does "Skip intro next time" on the landing page.
+// Also lock QR-scanned multiplayer guests BEFORE first paint so the main page never flashes on load or Back.
 (() => {
-  let inRoom = false, skip = false;
-  try { inRoom = !!sessionStorage.getItem('sw.mproom'); } catch (e) {}
+  let inRoom = false, skip = false, guestOnly = false;
+  const qr = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  try {
+    const rm = JSON.parse(sessionStorage.getItem('sw.mproom') || 'null');
+    inRoom = !!rm;
+    guestOnly = qr.length >= 4 || !!(rm && rm.guestOnly) || sessionStorage.getItem('sw.mpGuestOnly') === '1';
+    if (guestOnly) sessionStorage.setItem('sw.mpGuestOnly', '1');
+  } catch (e) { guestOnly = qr.length >= 4; }
+  if (guestOnly) document.documentElement.classList.add('mp-guest-lock');
   try { skip = localStorage.getItem('sw.skipIntro') === '1'; } catch (e) {}
-  if (/^https?:$/.test(location.protocol) && location.pathname.endsWith('/') && !location.search && !location.hash && !inRoom && !skip) location.replace('landing.html');
+  if (!guestOnly && /^https?:$/.test(location.protocol) && location.pathname.endsWith('/') && !location.search && !location.hash && !inRoom && !skip) location.replace('landing.html');
 })();
 </script>
 <title>SlopeWalk</title>
@@ -26,6 +34,21 @@
 <link rel="preconnect" href="https://datacube.services.geo.ca">
 <link rel="stylesheet" href="./src/styles.css?mobile=23">
 <style>
+html.mp-guest-lock #mapWrap,
+html.mp-guest-lock #layers,
+html.mp-guest-lock #attr,
+html.mp-guest-lock #tLidar,
+html.mp-guest-lock #tView,
+html.mp-guest-lock #tWx,
+html.mp-guest-lock #tSet,
+html.mp-guest-lock #mpStart,
+html.mp-guest-lock #empty .card > *:not(#mpWait):not(.mpGuestHdr) { display:none !important }
+html.mp-guest-lock body:not(.mp-guest-ready) #empty,
+html.mp-guest-lock body:not(.mp-guest-ready) #top,
+html.mp-guest-lock body:not(.mp-guest-ready) #bar,
+html.mp-guest-lock body:not(.mp-guest-ready) #info,
+html.mp-guest-lock body:not(.mp-guest-ready) #read,
+html.mp-guest-lock body:not(.mp-guest-ready) #help { opacity:0 !important; visibility:hidden !important; pointer-events:none !important }
 body.mp #tIdentify3, body.mp #mapId { display:none !important }
 body.bigmap #tIdentify3 { display:none }
 #tIdentify3 svg { color:#76d9ff }
@@ -47,11 +70,11 @@ body.bigmap #tIdentify3 { display:none }
   "sw/view": "./src/app/view.js?v=0b4ad602",
   "sw/truck": "./src/app/truck.js?v=68f6c273",
   "sw/heli": "./src/app/heli.js?v=f290acc8",
-  "sw/autoload": "./src/app/autoload.js?v=9767dff8",
+  "sw/autoload": "./src/app/autoload.js?v=a90cd15d",
   "sw/gamepad-touch": "./src/app/gamepad-touch.js?v=579f4674",
   "sw/area-package": "./src/app/area-package.js?v=fdc243d4",
   "sw/honk": "./src/app/honk.js?v=4d1b6884",
-  "sw/multiplayer": "./src/app/multiplayer.js?v=a8467cad",
+  "sw/multiplayer": "./src/app/multiplayer.js?v=15653b78",
   "sw/sky": "./src/app/sky.js?v=26d9f72f",
   "sw/water": "./src/app/water.js?v=9feea3fd",
   "sw/weather": "./src/app/weather.js?v=98fb7ef3",
@@ -65,12 +88,12 @@ body.bigmap #tIdentify3 { display:none }
   "sw/map2d": "./src/app/map2d.js?v=7990538d",
   "sw/sim": "./src/app/sim.js?v=6d88ad7d",
   "sw/controls-ui": "./src/app/controls-ui.js?v=5ba8d59a",
-  "sw/layers": "./src/app/layers.js?v=7e75aa65",
+  "sw/layers": "./src/app/layers.js?v=d2a0652f",
   "sw/attr": "./src/app/attr.js?v=96877ab0",
   "sw/sync": "./src/app/sync.js?v=21feaa90",
   "sw/shapes": "./src/app/shapes.js?v=e0d56ff5",
   "sw/package": "./src/app/package.js?v=ee1c7e3a",
-  "sw/mapmaker": "./src/app/mapmaker.js?v=73418935",
+  "sw/mapmaker": "./src/app/mapmaker.js?v=a67c6e1a",
   "sw/start": "./src/app/start.js?v=6bb8906c"
 } }
 </script>
