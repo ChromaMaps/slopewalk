@@ -79,7 +79,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/water": "./src/app/water.js?v=ffe3c396",
   "sw/weather": "./src/app/weather.js?v=d44636ab",
   "sw/loop": "./src/app/loop.js?v=4ba66a5e",
-  "sw/layout": "./src/app/layout.js?v=bd08c379",
+  "sw/layout": "./src/app/layout.js?v=670be10b",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9d915c6c",
   "sw/pins": "./src/app/pins.js?v=9cae4fb7",
   "sw/photos": "./src/app/photos.js?v=79068434",
@@ -88,10 +88,10 @@ body.bigmap #tIdentify3 { display:none }
   "sw/map2d": "./src/app/map2d.js?v=7990538d",
   "sw/sim": "./src/app/sim.js?v=80955815",
   "sw/controls-ui": "./src/app/controls-ui.js?v=69f7f979",
-  "sw/layers": "./src/app/layers.js?v=8fa8ddbc",
-  "sw/attr": "./src/app/attr.js?v=96877ab0",
-  "sw/sync": "./src/app/sync.js?v=548bdb65",
-  "sw/shapes": "./src/app/shapes.js?v=fbe39619",
+  "sw/layers": "./src/app/layers.js?v=a0c4e881",
+  "sw/attr": "./src/app/attr.js?v=8dc14585",
+  "sw/sync": "./src/app/sync.js?v=e89ba8d6",
+  "sw/shapes": "./src/app/shapes.js?v=8969cfb7",
   "sw/package": "./src/app/package.js?v=ee1c7e3a",
   "sw/mapmaker": "./src/app/mapmaker.js?v=ef7c8a48",
   "sw/start": "./src/app/start.js?v=6bb8906c"
@@ -269,9 +269,8 @@ addEventListener('load', () => setTimeout(() => {
       <option value="hill" selected>Hillshade</option>
       <option value="elev">Elevation</option>
       <option value="slope">Slope angle</option>
-      <option value="curv">Curvature</option>
       <option value="wet">Wetness (drainage)</option>
-      <option value="chg">Change (2 LiDAR sets)</option>
+      <option value="chg">Change detections</option>
     </select>
     <select id="curvScale" class="hidden" title="Curvature smoothing scale">
       <option value="2">fine (2 m)</option>
@@ -332,7 +331,7 @@ addEventListener('load', () => setTimeout(() => {
   <div id="phoneRow" class="group hidden"><button id="infoBtn">Info panel</button><button id="fsBtn">Full screen</button></div>
   <div class="group" id="streamGrp" title="Explore mode: smoothly stream terrain chunks in a background worker as you drive or fly instead of pausing to reload. Automatically pauses for Change Detection and Wetness.">
     <label>Streaming terrain</label>
-    <select id="streamMode" autocomplete="off"><option value="0" selected>Off</option><option value="1">On</option></select>
+    <select id="streamMode" autocomplete="off"><option value="0">Off</option><option value="1" selected>On</option></select>
   </div>
   <div id="streamNote" class="stat hidden" style="margin:-2px 0 4px 2px;font-size:11px;color:#ffd27a"></div>
   <div class="group" id="htGrp" title="On-device webcam head tracking (Walk, Fly, Truck/Argo Cab, Heli Cockpit). Zero installs; video never leaves your PC. Press H to recenter.">

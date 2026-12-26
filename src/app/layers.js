@@ -187,7 +187,7 @@ const LAYERS = (() => {
     if (!open || naming || carry) return;
     if (base.value !== 'chg') lastCol = base.value;             // Change off goes back to the colour you had
     const ab = AB_INFRA.state;
-    const fk = `${sel}|${q}|${opened.size}|${SITES_UI.rev}|${SITES.length}|${SETS.length}|${EPOCHS.list.length}|${EPOCHS.primaryId}|${EPOCHS.compareId}|${PHOTOS.list.length}|${PHOTOS.visible}|${PINS.list.length}|${PINS.visible}|${base.value}|${cont.value}|${bg.value}|${ab.pipes}|${ab.pipeCount}|${ab.hydro}|${ab.hydroCount}|${CHG.files?.length || 0}|${CHG.sign}|${LMAP.on}|${PUB_LIDAR.on}|${PUB_LIDAR.wmsActive}|${document.body.classList.contains('bigmap')}|${!!INDEX}`;
+    const fk = `${sel}|${q}|${opened.size}|${SITES_UI.rev}|${SITES.length}|${SETS.length}|${EPOCHS.list.length}|${EPOCHS.primaryId}|${EPOCHS.compareId}|${PHOTOS.list.length}|${PHOTOS.visible}|${PINS.list.length}|${PINS.visible}|${INSTR.stations.length}|${INSTR.visible}|${INSTR.name}|${base.value}|${cont.value}|${bg.value}|${ab.pipes}|${ab.pipeCount}|${ab.hydro}|${ab.hydroCount}|${CHG.files?.length || 0}|${CHG.sign}|${LMAP.on}|${PUB_LIDAR.on}|${PUB_LIDAR.wmsActive}|${document.body.classList.contains('bigmap')}|${!!INDEX}`;
     if (poll && !force && fk === fastSig) return;
     fastSig = fk;
     const G = groups(), s = JSON.stringify([G, sel, q, [...opened], q.trim() ? SITES_UI.rev : 0, q.trim() ? PHOTOS.list.length : 0]);
@@ -238,7 +238,7 @@ const LAYERS = (() => {
     const isL = !!r.src, can = able(r), acts = [];
     if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
     if (isDir(sel)) acts.push(act('ungroup', 'Ungroup'));
-    if (can.formats) acts.push(act('export', 'Export')); if (can.rm) acts.push(act('rm', 'Remove'));
+    if (can.formats) acts.push(act('export', 'Export')); if (can.rm && !set) acts.push(act('rm', 'Remove'));
     const in2dLidar = onMap && LMAP.on;
     const pick = (from, id, label, filter) => `<label class="lyF"><span>${label}</span><select id="${id}">${[...from.options].filter(o => !filter || filter(o)).map(o => `<option value="${o.value}"${o.value === from.value ? ' selected' : ''}>${esc(o.textContent)}</option>`).join('')}</select></label>`;
     const col2dOk = o => ['hill', 'slope', 'elev', 'chg'].includes(o.value);
@@ -252,12 +252,17 @@ const LAYERS = (() => {
     const contNote = sel === 'contours' && onMap && !LMAP.on && cont.value !== '0'
       ? '<p class="lyNote">Switch the map to <b>LiDAR</b> (or open 3D) to view contour lines.</p>'
       : '';
+    const instrNote = sel === 'instr' && INSTR.stations.length ? (() => {
+      const counts = new Map();
+      for (const o of INSTR.stations) for (const it of o.items) counts.set(it.t, (counts.get(it.t) || 0) + 1);
+      const total = INSTR.stations.reduce((a, o) => a + o.items.length, 0);
+      return `<p class="lyNote">${total} instruments at ${INSTR.stations.length} stations · ${[...counts.entries()].map(([k, n]) => `${esc(k)} ${n}`).join(' · ')}</p>`;
+    })() : '';
     box.innerHTML = `<div class="lyHd"><b title="${esc(r.name)}">${esc(sel === 'ground' ? 'Ground colour' : r.name)}</b><span>${r.eye === undefined ? '' : r.eye ? 'Showing' : 'Hidden'}</span></div>` +
       (sel === 'ground' ? pick(base, 'lyCol', 'Colour by', in2dLidar ? col2dOk : null) + groundNote : '') + (sel === 'outside' ? '<p class="lyNote">Fills areas without local LiDAR on the 2D map (NRCan 1–2 m HRDEM + Mapterhorn).</p>' : '') + (sel === 'contours' ? pick(cont, 'lyCont', 'Every') + contNote : '') +
+      instrNote +
       (canFade ? `<label class="lyF"><span>See-through</span><input type="range" id="lyFade" min="0" max="90" step="5" value="${Math.round(fade * 100)}"><output>${Math.round(fade * 100)}%</output></label>` : '') +
       (set ? `<div class="lyF"><span>Colour</span><div class="lyCols" role="group" aria-label="Colour">${SET_COLORS.map((c, i) => `<button type="button" data-c="${c}" class="${c === set.color ? 'on' : ''}" style="--c:${c || 'conic-gradient(#3aa0e0 33%,#e8603c 0 66%,#4fd1c5 0)'}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"></button>`).join('')}</div></div>` : '') +
-      (set && by.length ? `<label class="lyF"><span>Group by</span><select id="lyBy"><option value="">Not grouped</option>${by.map(o => `<option value="${esc(o)}"${o === set.by ? ' selected' : ''}>${esc(ATTR.title(o))}</option>`).join('')}</select></label>` : '') +
-      (set ? `<label class="lyF"><span>2D labels</span><select id="lyLbl"><option value=""${!set.labels ? ' selected' : ''}>Off (hover only)</option><option value="name"${set.labels === 'name' ? ' selected' : ''}>Name</option>${lbls.map(o => `<option value="${esc(o)}"${o === set.labels ? ' selected' : ''}>${esc(ATTR.title(o))}</option>`).join('')}</select></label>` : '') +
       (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
       (acts.length ? `<div class="lyActs">${acts.join('')}</div>` : '');
@@ -576,7 +581,7 @@ else if (id.startsWith('ep_')) {
     if (isSites(id) && !fold(id)) {
       const k = setOfRow(id), by = ATTR.choices(k), lbls = ATTR.labelChoices(k), dirs = [...new Set(SETS.map(x => x.dir).filter(Boolean))];
       m.push({ t: 'Group by', sub: () => [{ t: 'Not grouped', on: !k.by, go: () => regroup(k, '') }, ...by.map(o => ({ t: ATTR.title(o), on: o === k.by, go: () => regroup(k, o) }))] });
-      m.push({ t: '2D labels', sub: () => [{ t: 'Off (hover only)', on: !k.labels, go: () => labelSet(k, '') }, { t: 'Name', on: k.labels === 'name', go: () => labelSet(k, 'name') }, ...lbls.map(o => ({ t: ATTR.title(o), on: o === k.labels, go: () => labelSet(k, o) }))] });
+      m.push({ t: 'Labels', sub: () => [{ t: 'Off', on: !k.labels, go: () => labelSet(k, '') }, { t: 'Name', on: k.labels === 'name', go: () => labelSet(k, 'name') }, ...lbls.map(o => ({ t: ATTR.title(o), on: o === k.labels, go: () => labelSet(k, o) }))] });
       m.push({ t: 'Move to group', sub: () => [...dirs.map(d => ({ t: d, on: d === k.dir, go: () => moveSets([k], d) })), ...(k.dir ? [{ t: 'Out of the group', go: () => moveSets([k], '') }] : []), { t: 'New group', go: () => newGroup(k) }] });
     }
     if (isDir(id)) m.push({ t: 'Ungroup', go: () => { for (const k of setsIn(id)) k.dir = ''; sel = 'ground'; tidy(); } });
@@ -586,7 +591,7 @@ else if (id.startsWith('ep_')) {
       const in2d = document.body.classList.contains('bigmap') && LMAP.on;
       const items = radio(base, v => change(base, v));
       if (!in2d) return items;
-      const ok = new Set(['Hillshade', 'Slope angle', 'Elevation', 'Change (2 LiDAR sets)']);
+      const ok = new Set(['Hillshade', 'Slope angle', 'Elevation', 'Change detections']);
       return items.filter(it => ok.has(it.t));
     } });
     if (id === 'contours') m.push({ t: 'Every', sub: () => radio(cont, v => change(cont, v)) });

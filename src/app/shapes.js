@@ -299,17 +299,23 @@ const SHAPES = (() => {
     editSite = s;
     editLayer.addTo(map);
     const raw = cloneGeoms(s);
-    const preview = L.layerGroup().addTo(editLayer);
+    const preview = L.layerGroup().addTo(editLayer), preLayers = [];
+    for (const g of raw) {
+      if (g.type === 'point') { preLayers.push(null); continue; }
+      const l = g.type === 'line'
+        ? L.polyline([], { color: '#ffd166', weight: 3, dashArray: '6 4', interactive: false })
+        : L.polygon([], { color: '#ffd166', weight: 2.5, fillColor: '#ffd166', fillOpacity: .16, interactive: false });
+      l.addTo(preview); preLayers.push(l);
+    }
     const drawPreview = () => {
-      preview.clearLayers();
-      for (const g of raw) {
-        if (g.type === 'point') continue;
+      for (let gi = 0; gi < raw.length; gi++) {
+        const g = raw[gi], l = preLayers[gi]; if (!l) continue;
         const ll = g.lonlat.map(([x, y]) => [y, x]);
-        if (g.type === 'line') L.polyline(ll, { color: '#ffd166', weight: 3, dashArray: '6 4', interactive: false }).addTo(preview);
-        else L.polygon([ll, ...(g.holes || []).map(h => h.map(([x, y]) => [y, x]))], { color: '#ffd166', weight: 2.5, fillColor: '#ffd166', fillOpacity: .16, interactive: false }).addTo(preview);
+        l.setLatLngs(g.type === 'line' ? ll : [ll, ...(g.holes || []).map(h => h.map(([x, y]) => [y, x]))]);
       }
     };
     drawPreview();
+    const subHandles = L.layerGroup().addTo(editLayer);
 
     // Whole-feature move handle (centroid of all outer vertices)
     let sx = 0, sy = 0, sc = 0;
@@ -321,7 +327,7 @@ const SHAPES = (() => {
       const c0 = [sy / sc, sx / sc];
       const mm = L.marker(c0, { icon: moveIcon, draggable: true, zIndexOffset: 900 }).addTo(editLayer);
       let startLL = null, origRaw = null;
-      mm.on('dragstart', () => { startLL = mm.getLatLng(); origRaw = raw.map(g => ({ ...g, lonlat: g.lonlat.map(p => [...p]), holes: g.holes?.map(h => h.map(p => [...p])) })); });
+      mm.on('dragstart', () => { editLayer.removeLayer(subHandles); startLL = mm.getLatLng(); origRaw = raw.map(g => ({ ...g, lonlat: g.lonlat.map(p => [...p]), holes: g.holes?.map(h => h.map(p => [...p])) })); });
       mm.on('drag', () => {
         const cur = mm.getLatLng(), dx = cur.lng - startLL.lng, dy = cur.lat - startLL.lat;
         for (let gi = 0; gi < raw.length; gi++) {
@@ -343,7 +349,7 @@ const SHAPES = (() => {
         const closed = isPoly && g.lonlat.length > 1 && g.lonlat[0][0] === g.lonlat.at(-1)[0] && g.lonlat[0][1] === g.lonlat.at(-1)[1];
         const n = closed ? g.lonlat.length - 1 : g.lonlat.length;
         for (let i = 0; i < n; i++) {
-          const mk = L.marker([g.lonlat[i][1], g.lonlat[i][0]], { icon: vtxIcon, draggable: true, zIndexOffset: 700 }).addTo(editLayer);
+          const mk = L.marker([g.lonlat[i][1], g.lonlat[i][0]], { icon: vtxIcon, draggable: true, zIndexOffset: 700 }).addTo(subHandles);
           mk.on('drag', () => {
             const p = pair(mk.getLatLng());
             g.lonlat[i] = p;
@@ -363,7 +369,7 @@ const SHAPES = (() => {
           const j = (i + 1) % n;
           if (!isPoly && i === n - 1) continue;
           const midLat = (g.lonlat[i][1] + g.lonlat[j][1]) * 0.5, midLng = (g.lonlat[i][0] + g.lonlat[j][0]) * 0.5;
-          const midMk = L.marker([midLat, midLng], { icon: midIcon, draggable: true, zIndexOffset: 500 }).addTo(editLayer);
+          const midMk = L.marker([midLat, midLng], { icon: midIcon, draggable: true, zIndexOffset: 500 }).addTo(subHandles);
           let inserted = false;
           midMk.on('drag', () => {
             const p = pair(midMk.getLatLng());
@@ -400,7 +406,7 @@ const SHAPES = (() => {
     if (e.key === 'Escape') { if (tool) arm(''); else if (SITES_UI.editing || others() || ZBOX.armed) return; else if (picks().length) { clear(); paint(); } else toggle(false); }
     else if (e.key === 'Enter' && tool) finish();
     else if (e.key === 'Backspace' && tool) takeBack();
-    else if (e.key === 'Delete' && !tool && picks().length) remove();
+    else if (e.key === 'Delete' && (!tool || tool === 'edit') && picks().length) remove();
     else if (ctrl && e.key.toLowerCase() === 'z' && (undo.length || pts.length)) takeBack();
     else return;
     e.preventDefault(); e.stopImmediatePropagation();

@@ -106,7 +106,9 @@ const SYNC = (() => {
   async function stepKml(k, l, force = false) {
     if (l.busy || !l.on || l.wait || l.ask && !force) return; l.busy = true;
     try {
-      const f = await l.handle.getFile(), stamp = stampOf(f), mine = () => sitesOf(k);
+      const f = await l.handle.getFile(), stamp = stampOf(f);
+      if (stamp === l.stamp && l.rev === SITES_UI.rev && l.nowSig) return;
+      const mine = () => sitesOf(k);
       const list0 = mine(), cur0 = kmlSig(list0);
       if (!l.nowSig) {
         if (stamp === l.stamp || !list0.length) { l.nowSig = cur0; l.lastCount = list0.length; }

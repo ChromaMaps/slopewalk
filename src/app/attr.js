@@ -203,7 +203,7 @@ const ATTR = (() => {
       L.hidden = !k;
       if (k) {
         const lOpts = labelChoices(k);
-        L.innerHTML = `<option value=""${!k.labels ? ' selected' : ''}>2D labels: Off</option><option value="name"${k.labels === 'name' ? ' selected' : ''}>Label: Name</option>` + lOpts.map(o => `<option value="${esc(o)}"${o === k.labels ? ' selected' : ''}>Label: ${esc(title(o))}</option>`).join('');
+        L.innerHTML = `<option value=""${!k.labels ? ' selected' : ''}>Labels: Off</option><option value="name"${k.labels === 'name' ? ' selected' : ''}>Label: Name</option>` + lOpts.map(o => `<option value="${esc(o)}"${o === k.labels ? ' selected' : ''}>Label: ${esc(title(o))}</option>`).join('');
       }
     }
     if (k?.by) { const n = new Map(); for (const x of SITES) if (x.set === id) { const g = groupOf(x, k); n.set(g, (n.get(g) || 0) + 1); } I.innerHTML = '<option value="*">All groups</option>' + [...n].sort((a, b) => order.compare(a[0], b[0])).map(([g, c]) => `<option value="=${esc(g)}"${g === folder ? ' selected' : ''}>${esc(g || 'Blank')} (${c.toLocaleString()})</option>`).join(''); }

@@ -812,7 +812,8 @@ await check('Streamed LiDAR from the folder does not wait for a slow NRCan, and 
   assert.ok(Number.isNaN(await gap()), 'Public heights cannot be here yet');
   free();
   await page.waitForFunction(() => { const s = window.__slopeWalk.STREAM.stats; return s.ready === s.total && !s.filling; }, null, { timeout: 60000 });
-  assert.ok(Number.isFinite(await gap()), 'The empty strip was never filled');
+  assert.ok(Number.isNaN(await gap()), 'Public HRDEM should not stream outside local LiDAR folder');
+  assert.equal(asked, 0, 'NRCan STAC should not be queried when local LiDAR is loaded');
   assert.ok(asked <= 8, `${asked} searches for one small area`);
 });
 
@@ -1235,7 +1236,7 @@ await check('Sites from a table are not grouped until asked, open down to each s
   for (const [i, t] of ['north', 'south', 'east'].entries()) { await page.evaluate(() => document.getElementById('appendSiteBtn').click()); await page.setInputFiles('#kmzIn', { name: t + '.csv', mimeType: 'text/csv', buffer: Buffer.from(csv(t, 5)) }); await page.waitForFunction(n => window.__slopeWalk.SITES.length === n, (i + 1) * 5); }
   const key = k => page.locator(`#layers [data-k="${k}"]`), rows = () => page.evaluate(() => [...document.querySelectorAll('#lyList .lyRow .nm')].map(e => e.title)); await page.click('#tLidar');
   await key('o:k:a1').click(); assert.equal(await page.locator('#lyList [data-k^="n:x:"]').count(), 5); assert.equal(await page.locator('#lyList [data-k^="n:f:"]').count(), 0);
-  await key('n:k:a1').click(); await page.selectOption('#lyBy', 'd:Type'); assert.equal(await page.locator('#lyList [data-k^="n:f:"]').count(), 2); await key('o:f:a1/Watercourse').click(); assert.deepEqual(await page.locator('#lyList [data-k^="n:x:"] .nm').allTextContents(), ['north1', 'north3', 'north5']);
+  await key('n:k:a1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Group by' }).click(); await page.locator('.lyCtx').nth(1).locator('button', { hasText: 'Type' }).click(); assert.equal(await page.locator('#lyList [data-k^="n:f:"]').count(), 2); await key('o:f:a1/Watercourse').click(); assert.deepEqual(await page.locator('#lyList [data-k^="n:x:"] .nm').allTextContents(), ['north1', 'north3', 'north5']);
   await key('e:f:a1/Watercourse').click(); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.filter(s => s.set === 'a1' && s.data.Type).length), 5);
   await page.locator('#lyList [data-k^="n:x:"]').nth(1).click(); assert.match(await page.textContent('#lySel'), /Type\s*Watercourse/); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 14); await page.click('#lyUndo button'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 15);
   // The table shows one group, or all
@@ -1478,9 +1479,10 @@ await check('The 2D LiDAR map draws contours and elevation colour, defaults to P
     for (let i = 3; i < d.length; i += 64) if (d[i] > 20) return true;
     return false;
   }, null, { timeout: 15000 });
-  // Sub-group drag reordering inside Layers (Group by Type -> drag Slope above Creek)
-  await page.click('#lyList .lyName:has-text("sites")');
-  await page.selectOption('#lyBy', 'd:Type');
+  // Sub-group drag reordering inside Layers (right-click Group by Type -> drag Slope above Creek)
+  await page.locator('#lyList .lyName:has-text("sites")').click({ button: 'right' });
+  await page.locator('.lyCtx button', { hasText: 'Group by' }).click();
+  await page.locator('.lyCtx').nth(1).locator('button', { hasText: 'Type' }).click();
   await page.locator('#lyList .lyRow:has(.lyName:has-text("Slope"))').waitFor();
   const subOrder = () => page.evaluate(() => [...document.querySelectorAll('#lyList .lyRow.kid1 .nm')].map(e => e.textContent.trim()));
   assert.deepEqual(await subOrder(), ['Creek', 'Slope']);

@@ -333,17 +333,13 @@ export function createLidar2D(ctx) {
 
     // Live 2D map hover readout (works in both Satellite and 2D LiDAR modes; shows Elev/Slope over loaded or cached LiDAR)
     const DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
-    let lastHover = 0;
-    map.on('mousemove', e => {
-      if (!document.body.classList.contains('bigmap') || dragging || zooming) return;
-      const now = performance.now();
-      if (now - lastHover < 65) return;
-      lastHover = now;
-      const [E, N] = utm(e.latlng.lat, e.latlng.lng);
+    let lastHover = 0, lastEv = null;
+    function showReadout(latlng) {
+      const [E, N] = utm(latlng.lat, latlng.lng);
       const s = sampleAt(E, N);
       const rt = $('readTitle'), rs = $('rSlope'), rr = $('rRest'), rm = $('rMore');
       if (!rt || !rs || !rr || !rm) return;
-      const llTxt = `${e.latlng.lat.toFixed(5)}°, ${e.latlng.lng.toFixed(5)}°`;
+      const llTxt = `${latlng.lat.toFixed(5)}°, ${latlng.lng.toFixed(5)}°`;
       const utmTxt = `E ${E.toFixed(1)} · N ${N.toFixed(1)}`;
       const isLL = window.__swCoordFmt === 'll';
       const mainCoord = isLL ? llTxt : utmTxt, altCoord = isLL ? utmTxt : llTxt;
@@ -379,6 +375,15 @@ export function createLidar2D(ctx) {
       const asp = isFinite(s.aspect) ? `Faces ${DIRS[Math.round(s.aspect / 45) % 8]} (${s.aspect.toFixed(0)}°)` : '';
       const demSrc = s.hiRes ? 'High-res DEM' : s.cell ? `2D LiDAR (${s.cell.toFixed(1)} m)` : 'Overview DEM';
       rm.innerHTML = [altCoord, asp, dcSrc || demSrc].filter(Boolean).join('<br>');
+    }
+    addEventListener('sw-coordfmt', () => { if (lastEv && document.body.classList.contains('bigmap')) showReadout(lastEv); });
+    map.on('mousemove', e => {
+      if (!document.body.classList.contains('bigmap') || dragging || zooming) return;
+      const now = performance.now();
+      if (now - lastHover < 65) return;
+      lastHover = now;
+      lastEv = e.latlng;
+      showReadout(e.latlng);
     });
     function mount() {
       if (pane) return;

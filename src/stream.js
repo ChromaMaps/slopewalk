@@ -20,10 +20,11 @@ export function createStream(ctx) {
   group.visible = false;
   scene.add(group);
 
-  let enabled = false;
-  try { enabled = localStorage.getItem('sw.streamMode') === '1'; } catch (e) {}
+  let enabled = true;
+  try { const sv = localStorage.getItem('sw.streamMode'); if (sv === '0') enabled = false; } catch (e) {}
   const sel = $('streamMode'), note = $('streamNote');
   if (sel) sel.value = enabled ? '1' : '0';
+  document.body.classList.toggle('streamOn', enabled);
 
   const POOL_N = PHONE ? 1 : 2;
   const chunks = new Map(), workerKeys = Array.from({ length: POOL_N }, () => new Set());
@@ -664,7 +665,7 @@ export function createStream(ctx) {
         syncBaseMeshVisibility();
         continue;
       }
-      if (hitTiles.length && loadPublicChunk && !best.edgeSeen) {
+      if (hitTiles.length && !getINDEX() && loadPublicChunk && !best.edgeSeen) {
         best.edgeSeen = true;
         if (hasGap(x0, y0, hitTiles)) { best.net = 'want'; fetchPublic(); }
       }
@@ -710,7 +711,7 @@ export function createStream(ctx) {
           }
           const x0 = ix * S, y0 = iy * S;
           // Local LiDAR wins. Public HRDEM fills chunks the open folder doesn't cover.
-          const local = tilesIn(x0, y0, x0 + S, y0 + S).length > 0, pub = !local && !!loadPublicChunk;
+          const local = tilesIn(x0, y0, x0 + S, y0 + S).length > 0, pub = !local && !getINDEX() && !!loadPublicChunk;
           const hasCov = local || pub;
           chunks.set(k, { ix, iy, key: k, epoch, pub, net: pub ? 'want' : null, state: hasCov ? 'queued' : 'empty', lod: wantLod });
           if (hasCov) { rev++; changed = true; }
@@ -851,6 +852,7 @@ export function createStream(ctx) {
   function setEnabled(v) {
     enabled = !!v;
     if (sel) sel.value = enabled ? '1' : '0';
+    document.body.classList.toggle('streamOn', enabled);
     try { localStorage.setItem('sw.streamMode', enabled ? '1' : '0'); } catch (e) {}
     updateNote();
     if (!enabled) {

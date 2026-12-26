@@ -610,6 +610,7 @@ const LAYOUT = (() => {
       try { localStorage.setItem('sw.coordFmt', window.__swCoordFmt); } catch (er) {}
       syncCoordB();
       set_readoutStale?.(true);
+      dispatchEvent(new Event('sw-coordfmt'));
     };
   }
   MAP_TOOL.onChange(() => sw());
