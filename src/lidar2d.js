@@ -471,18 +471,8 @@ export function createLidar2D(ctx) {
       if (idxFor !== INDEX) { srcs.clear(); contourCache.clear(); if (CHG2D) CHG2D.clear(); if (HI2D) HI2D.clear(); idxFor = INDEX; }
       try {
         const curSun = MAP2D.sunKey ? MAP2D.sunKey() : '';
-        const kind = $('colour').value === 'img' ? 'hill' : $('colour').value, key = T ? T.x0 + ',' + T.y0 + ',' + T.x1 + ',' + T.y1 + ',' + kind + ',' + curSun + ',' + (kind === 'chg' ? CHG.opacity + ',' : '') + (T.CH ? CHG.view() && T.CH.vk : '') : '';
-        if (!T) freeLoaded();
-        else if (!loaded || loaded.key !== key) {
-          freeLoaded();
-          let tx; try { tx = makeTexture(kind); } catch (e) { console.warn('lidar map colour', kind, e); tx = makeTexture('hill'); }
-          // makeTexture returns raw pixels ({data,width,height}); drawImage needs a canvas
-          const im = tx.image, lcv = document.createElement('canvas');
-          lcv.width = im.width; lcv.height = im.height;
-          lcv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.data.buffer, im.data.byteOffset, im.data.length), im.width, im.height), 0, 0);
-          loaded = { key, cv: lcv, ...cornersOf(T.x0, T.y0, T.x1, T.y1) };
-          tx.dispose();
-        }
+        const kind = $('colour').value === 'img' ? 'hill' : $('colour').value;
+        freeLoaded();
         const wantSlope = kind === 'slope' && typeof MAP2D.ovPreShadeSlope === 'function';
         const wantElev = kind === 'elev' && typeof MAP2D.ovPreShadeElev === 'function';
         const hiMode = wantSlope ? 'slope' : wantElev ? 'elev' : 'hill';
@@ -689,9 +679,6 @@ export function createLidar2D(ctx) {
         }
         if (drawCt) visLocalQuads.push([tile, s, { a: { x: q.a.x, y: q.a.y }, b: { x: q.b.x, y: q.b.y }, c: { x: q.c.x, y: q.c.y } }]);
       }
-      const T0 = getT();
-      const skipCoarseLoaded = (wantChg && T0 && T0.cell > 1.8) || (!wantChg && HI2D && HI2D.tierForMpp(mppNow) > 0 && T0 && T0.cell > 2.2);
-      if (loaded && !skipCoarseLoaded) blit(screenQuadFast(loaded, mercScale, orgX, orgY, W, H, dpr, cwCss, chCss), loaded.cv);
       gctx.setTransform(1, 0, 0, 1, 0, 0);
 
       // Draw crisp 2D contour lines over Public HRDEM / Mapterhorn AND Local LiDAR.

@@ -393,14 +393,7 @@ function drawSitesOnMap() {
 function drawMini() {
   sitesChangedOnMap();
   areaLayer.clearLayers();
-  if (T) {
-    const lid = document.body.classList.contains('lidarMap');
-    if (!lid) {
-      areaLayer.addLayer(L.polygon([ll(T.x0, T.y0), ll(T.x1, T.y0), ll(T.x1, T.y1), ll(T.x0, T.y1)],
-        { color: '#ffffff', weight: 1.4, opacity: 0.65, dashArray: '3 5', fill: false, interactive: false }));
-    }
-    if (!map.hasLayer(camMarker)) camMarker.addTo(map);
-  }
+  if (T && !map.hasLayer(camMarker)) camMarker.addTo(map);
 }
 // called whenever the folder index or the KMZ changes: redraw and fit the map cleanly without mid-fade jitter
 function miniFit(instant = true) {
@@ -529,7 +522,7 @@ const PIN = (() => {
     const { lat, lng } = mk.getLatLng(), [E, N] = utm(lat, lng), localOk = covered(E, N);
     const wasChg = $('colour').value === 'chg';
     hide(); if (goMarker) { map.removeLayer(goMarker); goMarker = null; }
-    if (!stay2d && document.body.classList.contains('bigmap')) toggleBig(false);
+    const wasBig = !stay2d && document.body.classList.contains('bigmap');
     const loadedOk = localOk
       ? await loadArea(E, N, +$('radius').value, false, null, null, stay2d ? { fast2D: true } : undefined)
       : await loadPublicArea(lat, lng, +$('radius').value, false);
@@ -539,6 +532,10 @@ const PIN = (() => {
       $('colour').value = 'chg';
       if (!CHG.files.length) { toast('Choose a comparison LiDAR folder for Change Detection', 3200); CHG.pick('dir'); }
       else if (stay2d || !wasChg) await applyColour('chg');
+    }
+    if (wasBig && document.body.classList.contains('bigmap')) {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      toggleBig(false);
     }
     if (stay2d && typeof LMAP !== 'undefined' && LMAP.on) { LMAP.refresh(); drawMini(); hide(); }
   }

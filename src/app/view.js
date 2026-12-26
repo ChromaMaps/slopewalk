@@ -120,7 +120,7 @@ function setMode(m, at, reset) {
   const helpKey = m === 'drive' && driveKind === 'argo' && PAD.idx == null ? 'argo' : m;
   $('help').innerHTML = (PAD.idx != null ? HELP_PAD : HELP)[helpKey].replace(document.body.classList.contains('mp') ? ' · <b>F</b> pin · <b>T</b> tape' : '\u0000', '');   // rooms have no pins or tape
   syncAim();
-  $('patrolGrp').classList.toggle('hidden', m !== 'heli');
+  if (m !== 'heli') $('patrolGrp').classList.add('hidden');
   $('readTitle').textContent = m === 'orbit' ? 'Cursor' : m === 'drive' ? (driveKind === 'argo' ? 'Argo' : 'Truck') : m === 'heli' ? 'Helicopter' : centreAim() ? 'Crosshair' : 'Cursor';
   orbit.enabled = m === 'orbit';
   if (!T) return;

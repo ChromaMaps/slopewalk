@@ -75,7 +75,7 @@ class TileLine {
   get coords() { return this.geom.lonlat; }
 }
 
-export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getVex, ll, getSites = () => [], siteParts, siteShape }) {
+export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getINDEX = () => null, getVex, ll, getSites = () => [], siteParts, siteShape }) {
   const ensurePane = (name, z) => {
     let p = map.getPane(name);
     if (!p) { p = map.createPane(name); p.style.zIndex = String(z); }
@@ -489,14 +489,40 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     if (!item) lineGeoms.set(f, item = { f, parts: f.geom ? [f.geom] : f.rings ? f.rings.map(r => new SiteLine('poly', flatten(r))) : [new SiteLine('line', flatten(f.coords))] });
     return item;
   }
-  let previousFill, paintedLines, paintedPolys, paintedHydro, paintedPipes;
+  let previousFill, paintedLines, paintedPolys, paintedHydro, paintedPipes, paintedIdx;
+  function inLidarFrame(idx, lon, lat) {
+    const b = idx.bounds;
+    const [E, N] = utm(lat, lon);
+    if (E < b.x0 - 2 || E > b.x1 + 2 || N < b.y0 - 2 || N > b.y1 + 2) return false;
+    for (let i = 0; i < idx.tiles.length; i++) {
+      const t = idx.tiles[i];
+      if (E >= t.x0 - 2 && E <= t.x1 + 2 && N >= t.y0 - 2 && N <= t.y1 + 2) return true;
+    }
+    return false;
+  }
+  function clipHydroToLidar(lines, polys, idx) {
+    if (!idx?.tiles?.length || !utm) return { lines, polys };
+    const outLines = [];
+    for (const s of lines) {
+      let run = null;
+      for (const pt of s.coords) {
+        if (inLidarFrame(idx, pt[0], pt[1])) { (run ||= []).push(pt); }
+        else { if (run && run.length >= 2) outLines.push({ ...s, coords: run }); run = null; }
+      }
+      if (run && run.length >= 2) outLines.push({ ...s, coords: run });
+    }
+    const outPolys = polys.filter(p => p.rings?.some(r => r.some(pt => inLidarFrame(idx, pt[0], pt[1]))));
+    return { lines: outLines, polys: outPolys };
+  }
   function paint2D() {
+    const curIdx = getINDEX();
     if (paintedHydro !== state.hydro || previousFill !== state.fillWater ||
-        paintedLines !== lastHydroLines || paintedPolys !== lastHydroPolys) {
+        paintedLines !== lastHydroLines || paintedPolys !== lastHydroPolys || paintedIdx !== curIdx) {
       drawWater();
       paintedHydro = state.hydro;
       paintedLines = lastHydroLines;
       paintedPolys = lastHydroPolys;
+      paintedIdx = curIdx;
     }
     if (!paintedPipes || paintedPipes.data !== lastPipes || paintedPipes.on !== state.pipes ||
         paintedStatus !== state.st || paintedPipes.sub !== state.sub || paintedPipes.co !== state.co) {
@@ -517,11 +543,11 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   function drawWater() {
     if (previousFill !== state.fillWater) water[1].setStyle({ weight: state.fillWater ? 3 : 2 });
     previousFill = state.fillWater;
-    const lines = state.hydro ? lastHydroLines : [];
-    water[0].setItems(state.hydro && state.fillWater ? lastHydroPolys.map(itemOf) : []);
-    water[1].setItems(lines.filter(s => !s.inter).map(itemOf));
-    water[2].setItems(lines.filter(s => s.inter).map(itemOf));
-    const any = state.hydro && (lastHydroLines.length || lastHydroPolys.length);
+    const clipped = state.hydro ? clipHydroToLidar(lastHydroLines, lastHydroPolys, getINDEX()) : { lines: [], polys: [] };
+    water[0].setItems(state.hydro && state.fillWater ? clipped.polys.map(itemOf) : []);
+    water[1].setItems(clipped.lines.filter(s => !s.inter).map(itemOf));
+    water[2].setItems(clipped.lines.filter(s => s.inter).map(itemOf));
+    const any = state.hydro && (clipped.lines.length || clipped.polys.length);
     if (any && !map.hasLayer(hydroGroup)) hydroGroup.addTo(map);
     else if (!any && map.hasLayer(hydroGroup)) map.removeLayer(hydroGroup);
   }

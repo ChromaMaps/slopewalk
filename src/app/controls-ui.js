@@ -1,6 +1,6 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=14';
+import { createLidar2D } from '../lidar2d.js?public=15';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createChg2D } from '../chg2d.js?v=4';
@@ -169,11 +169,11 @@ const AB_INFRA = (() => {
       const y = WATER.surfY(T, (E - T.x0) / T.cell - .5, (T.y1 - N) / T.cell - .5) + T.z0;
       return Number.isFinite(y) ? Math.max(z, y) : z;
     },
-    getT: infraTerrain, getVex: () => vex, ll: (E, N) => ll(E, N),
+    getT: infraTerrain, getINDEX: () => INDEX, getVex: () => vex, ll: (E, N) => ll(E, N),
   });
   function ensure() {
     if (real) return Promise.resolve(real);
-    return loadP ||= import('../ab-infra.js?qa=17').then(({ createAlbertaInfra }) => {
+    return loadP ||= import('../ab-infra.js?qa=18').then(({ createAlbertaInfra }) => {
       real = createAlbertaInfra(cfg());
       emptyGroups.pipes.push(...real.groups.pipes);
       emptyGroups.water.push(...real.groups.water);

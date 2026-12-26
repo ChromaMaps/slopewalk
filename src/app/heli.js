@@ -659,6 +659,7 @@ const apUI = (() => {
       if (list.some(l => l.key === keep)) sel.value = keep;
     }
     sel.disabled = !list.length; $('apGo').disabled = !list.length && !AP;
+    $('patrolGrp').classList.toggle('hidden', mode !== 'heli' || (!list.length && !AP));
   }
   // The list follows the helicopter. It is left alone while you are choosing or on patrol.
   function frame(t) {
