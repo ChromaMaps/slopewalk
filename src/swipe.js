@@ -17,7 +17,7 @@ export function createSwipe(ctx) {
   let x = 0.5;                                // normalized [0.02 .. 0.98]
   let dragging = false, dragOffX = 0;
   let raf = 0, viewW = innerWidth;
-  let meshB = null, meshBFor = null, meshBKey = '';
+  let meshB = null, meshBFor = null, meshBGeoKey = '', meshBTexKey = '';
   const texCache = new Map();                 // kind -> { key, tex }
 
   // ---- Overlay DOM ----
@@ -166,7 +166,7 @@ export function createSwipe(ctx) {
     meshB.geometry?.dispose?.();
     meshB.material?.map?.dispose?.();
     meshB.material?.dispose?.();
-    meshB = null; meshBFor = null; meshBKey = '';
+    meshB = null; meshBFor = null; meshBGeoKey = ''; meshBTexKey = '';
   }
 
   function clearTexCache() {
@@ -174,13 +174,90 @@ export function createSwipe(ctx) {
     texCache.clear();
   }
 
+  function buildMeshBTex(T, B) {
+    const { nx, ny, cell } = T;
+    const tStep = Math.max(1, Math.ceil(Math.max(nx, ny) / 1024));
+    const tw = Math.floor((nx - 1) / tStep) + 1, th = Math.floor((ny - 1) / tStep) + 1;
+    const px = new Uint8Array(tw * th * 4);
+    const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
+    const inv2c = 1 / (2 * cell * tStep);
+    if (SUN.multi) {
+      const a0 = 225 * Math.PI / 180, a1 = 270 * Math.PI / 180, a2 = 315 * Math.PI / 180, a3 = 360 * Math.PI / 180;
+      const l0x = Math.sin(a0) * ca, l0y = Math.cos(a0) * ca;
+      const l1x = Math.sin(a1) * ca, l1y = Math.cos(a1) * ca;
+      const l2x = Math.sin(a2) * ca, l2y = Math.cos(a2) * ca;
+      const l3x = Math.sin(a3) * ca, l3y = Math.cos(a3) * ca;
+      for (let r = 0; r < th; r++) {
+        const sr = Math.min(ny - 1, r * tStep);
+        const rU = sr >= tStep ? sr - tStep : 0, rD = sr + tStep < ny ? sr + tStep : ny - 1;
+        const ro = sr * nx, ruo = rU * nx, rdo = rD * nx, po = r * tw;
+        for (let c = 0; c < tw; c++) {
+          const sc = Math.min(nx - 1, c * tStep), z = B[ro + sc];
+          if (!(z === z)) continue;
+          const zL = B[ro + (sc >= tStep ? sc - tStep : 0)], zR = B[ro + (sc + tStep < nx ? sc + tStep : nx - 1)];
+          const zU = B[ruo + sc], zD = B[rdo + sc];
+          const gxV = (zR === zR && zL === zL) ? (zR - zL) * inv2c : 0;
+          const gyV = (zU === zU && zD === zD) ? (zU - zD) * inv2c : 0;
+          const inv = 1 / Math.sqrt(gxV * gxV + gyV * gyV + 1);
+          const nxv = -gxV * inv, nyv = -gyV * inv, iz = inv * sa;
+          let hs = 0;
+          const d0 = nxv * l0x + nyv * l0y + iz; if (d0 > 0) hs += d0;
+          const d1 = nxv * l1x + nyv * l1y + iz; if (d1 > 0) hs += d1;
+          const d2 = nxv * l2x + nyv * l2y + iz; if (d2 > 0) hs += d2;
+          const d3 = nxv * l3x + nyv * l3y + iz; if (d3 > 0) hs += d3;
+          hs = (hs * 0.25 - 0.35) * 1.6 + 0.35;
+          hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
+          const shade = 75 + 180 * hs, o = (po + c) * 4;
+          px[o] = shade; px[o + 1] = shade * 0.99; px[o + 2] = shade * 0.96; px[o + 3] = 255;
+        }
+      }
+    } else {
+      const ar = SUN.az * Math.PI / 180, lx = Math.sin(ar) * ca, ly = Math.cos(ar) * ca;
+      for (let r = 0; r < th; r++) {
+        const sr = Math.min(ny - 1, r * tStep);
+        const rU = sr >= tStep ? sr - tStep : 0, rD = sr + tStep < ny ? sr + tStep : ny - 1;
+        const ro = sr * nx, ruo = rU * nx, rdo = rD * nx, po = r * tw;
+        for (let c = 0; c < tw; c++) {
+          const sc = Math.min(nx - 1, c * tStep), z = B[ro + sc];
+          if (!(z === z)) continue;
+          const zL = B[ro + (sc >= tStep ? sc - tStep : 0)], zR = B[ro + (sc + tStep < nx ? sc + tStep : nx - 1)];
+          const zU = B[ruo + sc], zD = B[rdo + sc];
+          const gxV = (zR === zR && zL === zL) ? (zR - zL) * inv2c : 0;
+          const gyV = (zU === zU && zD === zD) ? (zU - zD) * inv2c : 0;
+          const inv = 1 / Math.sqrt(gxV * gxV + gyV * gyV + 1);
+          let hs = (-gxV * lx - gyV * ly + sa) * inv;
+          hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
+          const shade = 75 + 180 * hs, o = (po + c) * 4;
+          px[o] = shade; px[o + 1] = shade * 0.99; px[o + 2] = shade * 0.96; px[o + 3] = 255;
+        }
+      }
+    }
+    const tex = new THREE.DataTexture(px, tw, th, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   function buildMeshB(T) {
     const B = T?.CH?.B;
     if (!T || !B) return null;
     const vex = getVex();
     const off = CHG.align && T.CH ? T.CH.med : 0;
-    const key = `${T._gid || T.x0}|${T.CH.id}|${vex}|${CHG.align}|${SUN.az}|${SUN.alt}|${SUN.multi}`;
-    if (meshB && meshBFor === T && meshBKey === key) return meshB;
+    const geoKey = `${T._gid || T.x0}|${T.CH.id}|${vex}|${CHG.align}`;
+    const texKey = `${T._gid || T.x0}|${T.CH.id}|${SUN.az}|${SUN.alt}|${SUN.multi}`;
+    if (meshB && meshBFor === T && meshBGeoKey === geoKey) {
+      if (meshBTexKey !== texKey) {
+        meshB.material.map?.dispose?.();
+        meshB.material.map = buildMeshBTex(T, B);
+        meshB.material.needsUpdate = true;
+        meshBTexKey = texKey;
+      }
+      return meshB;
+    }
     disposeMeshB();
 
     const { nx, ny, cell, x0, y1, cx, cy, z0 } = T;
@@ -188,82 +265,45 @@ export function createSwipe(ctx) {
     const gx = Math.floor((nx - 1) / step) + 1, gy = Math.floor((ny - 1) / step) + 1;
     const pos = new Float32Array(gx * gy * 3), uv = new Float32Array(gx * gy * 2);
     const valid = new Uint8Array(gx * gy);
+    const invNx = 1 / (nx - 1), invNy = 1 / (ny - 1);
     for (let r = 0; r < gy; r++) {
       const sr = Math.min(ny - 1, r * step);
       const wz = cy - (y1 - sr * cell);
-      const vv = sr / (ny - 1);
+      const vv = sr * invNy, ro = sr * nx, rg = r * gx;
       for (let c = 0; c < gx; c++) {
         const sc = Math.min(nx - 1, c * step);
-        const vi = r * gx + c;
-        const z = B[sr * nx + sc];
-        const wx = (x0 + sc * cell) - cx;
-        pos[vi * 3] = wx;
+        const vi = rg + c, z = B[ro + sc];
+        pos[vi * 3] = (x0 + sc * cell) - cx;
         pos[vi * 3 + 2] = wz;
-        uv[vi * 2] = sc / (nx - 1);
+        uv[vi * 2] = sc * invNx;
         uv[vi * 2 + 1] = vv;
-        if (z === z) {
-          pos[vi * 3 + 1] = (z + off - z0) * vex;
-          valid[vi] = 1;
-        } else {
-          pos[vi * 3 + 1] = 0;
-        }
+        if (z === z) { pos[vi * 3 + 1] = (z + off - z0) * vex; valid[vi] = 1; }
       }
     }
-    const idx = [];
+    const idx = new Uint32Array((gx - 1) * (gy - 1) * 6);
+    let ic = 0;
     for (let r = 0; r < gy - 1; r++) {
+      const rg = r * gx;
       for (let c = 0; c < gx - 1; c++) {
-        const a = r * gx + c, b = a + 1, d = a + gx, e = d + 1;
-        if (valid[a] && valid[b] && valid[d]) idx.push(a, d, b);
-        if (valid[b] && valid[d] && valid[e]) idx.push(b, d, e);
+        const a = rg + c, b = a + 1, d = a + gx, e = d + 1;
+        if (valid[a] && valid[b] && valid[d]) { idx[ic++] = a; idx[ic++] = d; idx[ic++] = b; }
+        if (valid[b] && valid[d] && valid[e]) { idx[ic++] = b; idx[ic++] = d; idx[ic++] = e; }
       }
     }
-    if (!idx.length) return null;
+    if (!ic) return null;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(idx);
+    geo.setIndex(new THREE.BufferAttribute(ic === idx.length ? idx : idx.subarray(0, ic), 1));
     geo.computeVertexNormals();
 
-    // Crisp hillshade DataTexture from B heights
-    const px = new Uint8Array(nx * ny * 4);
-    const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
-    const dirs = SUN.multi ? [225, 270, 315, 360] : [SUN.az];
-    const Ls = dirs.map(a => { const ar = a * Math.PI / 180; return [Math.sin(ar) * ca, Math.cos(ar) * ca, sa]; });
-    const inv2c = 1 / (2 * cell);
-    for (let r = 0; r < ny; r++) {
-      const rU = r > 0 ? r - 1 : 0, rD = r < ny - 1 ? r + 1 : ny - 1;
-      for (let c = 0; c < nx; c++) {
-        const i = r * nx + c, z = B[i], o = i * 4;
-        if (!(z === z)) continue;
-        const zL = B[r * nx + (c > 0 ? c - 1 : 0)], zR = B[r * nx + (c < nx - 1 ? c + 1 : nx - 1)];
-        const zU = B[rU * nx + c], zD = B[rD * nx + c];
-        const gxV = (zR === zR && zL === zL) ? (zR - zL) * inv2c : 0;
-        const gyV = (zU === zU && zD === zD) ? (zU - zD) * inv2c : 0;
-        const inv = 1 / Math.sqrt(gxV * gxV + gyV * gyV + 1);
-        const nxv = -gxV * inv, nyv = -gyV * inv;
-        let hs = 0;
-        for (let k = 0; k < Ls.length; k++) { const dot = nxv * Ls[k][0] + nyv * Ls[k][1] + inv * Ls[k][2]; if (dot > 0) hs += dot; }
-        hs /= Ls.length;
-        if (SUN.multi) hs = (hs - 0.35) * 1.6 + 0.35;
-        hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
-        const shade = 75 + 180 * hs;
-        px[o] = shade; px[o + 1] = shade * 0.99; px[o + 2] = shade * 0.96; px[o + 3] = 255;
-      }
-    }
-    const tex = new THREE.DataTexture(px, nx, ny, THREE.RGBAFormat);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.generateMipmaps = true;
-    tex.flipY = false;
-    tex.needsUpdate = true;
-
-    const mat = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide });
+    const mat = new THREE.MeshLambertMaterial({ map: buildMeshBTex(T, B), side: THREE.DoubleSide });
     meshB = new THREE.Mesh(geo, mat);
     meshB.visible = false;
     scene.add(meshB);
     meshBFor = T;
-    meshBKey = key;
+    meshBGeoKey = geoKey;
+    meshBTexKey = texKey;
     return meshB;
   }
 

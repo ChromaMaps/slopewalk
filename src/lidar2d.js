@@ -119,7 +119,7 @@ export function createLidar2D(ctx) {
       if (swipeFrac == null) {
         cv.style.clipPath = '';
         if (ctCv) ctCv.style.clipPath = '';
-        if (cvA) { cvA.style.display = 'none'; cvA.style.clipPath = ''; }
+        if (cvA) { cvA.style.display = 'none'; cvA.style.clipPath = ''; cvA.width = 0; cvA.height = 0; }
         swipeDual = false; cvRectDirty = true;
         return;
       }
@@ -550,10 +550,11 @@ export function createLidar2D(ctx) {
         const curSun = MAP2D.sunKey ? MAP2D.sunKey() : '';
         const kind = $('colour').value === 'img' ? 'hill' : $('colour').value;
         freeLoaded();
-        const wantSlope = kind === 'slope' && typeof MAP2D.ovPreShadeSlope === 'function';
-        const wantElev = kind === 'elev' && typeof MAP2D.ovPreShadeElev === 'function';
+        const wantSlope = (kind === 'slope' || (swipeFrac != null && (swipeA === 'slope' || swipeB === 'slope'))) && typeof MAP2D.ovPreShadeSlope === 'function';
+        const wantElev = (kind === 'elev' || (swipeFrac != null && (swipeA === 'elev' || swipeB === 'elev'))) && typeof MAP2D.ovPreShadeElev === 'function';
         const hiMode = wantSlope ? 'slope' : wantElev ? 'elev' : 'hill';
         const wantChg = (kind === 'chg' || (swipeFrac != null && (swipeA === 'older' || swipeB === 'older' || swipeA === 'chg' || swipeB === 'chg'))) && CHG && CHG.files && CHG.files.length > 0 && !!CHG2D;
+        const chgOldOnly = kind !== 'chg' && swipeFrac != null && swipeA !== 'chg' && swipeB !== 'chg';
         if (!wantChg) setChgProg('');
         draw();
         const c = map.getCenter(), [E, N] = utm(c.lat, c.lng), vb = map.getBounds(), cs = [vb.getNorthWest(), vb.getNorthEast(), vb.getSouthWest(), vb.getSouthEast()].map(q => utm(q.lat, q.lng));
@@ -636,20 +637,20 @@ export function createLidar2D(ctx) {
           }
           if (on && myGen === gatherGen && getINDEX() === INDEX && ($('colour').value === 'chg' || swipeFrac != null)) {
             const cap = PHONE ? 16 : 42;
-            const cList = visAll.slice(0, cap).filter(t => CHG2D.needsWork(t));
+            const cList = visAll.slice(0, cap).filter(t => CHG2D.needsWork(t, { oldOnly: chgOldOnly }));
             if (cList.length) {
               let cNext = 0, cDone = 0;
-              const cTotal = cList.length, cConc = Math.min(2, cTotal);
-              setChgProg(`Change tiles 0 / ${cTotal}…`);
+              const cTotal = cList.length, cConc = Math.min(chgOldOnly ? (PHONE ? 3 : 4) : 2, cTotal), lbl = chgOldOnly ? 'Swipe tiles' : 'Change tiles';
+              setChgProg(`${lbl} 0 / ${cTotal}…`);
               await Promise.all(Array.from({ length: cConc }, async () => {
                 while (on && myGen === gatherGen && cNext < cTotal && getINDEX() === INDEX && ($('colour').value === 'chg' || swipeFrac != null)) {
                   const tile = cList[cNext++];
                   try {
-                    await CHG2D.ensureTile(tile);
+                    await CHG2D.ensureTile(tile, { oldOnly: chgOldOnly });
                   } catch (e) { console.warn('chg2d tile', tile.name, e); }
                   cDone++;
                   if (on && myGen === gatherGen && ($('colour').value === 'chg' || swipeFrac != null)) {
-                    setChgProg(cDone < cTotal ? `Change tiles ${cDone} / ${cTotal}…` : '');
+                    setChgProg(cDone < cTotal ? `${lbl} ${cDone} / ${cTotal}…` : '');
                     redraw();
                   }
                 }
@@ -753,25 +754,32 @@ export function createLidar2D(ctx) {
       const visLocalQuads = [];
       const W = cwCss * dpr, H = chCss * dpr;
       const asyncShade = MAP2D.hasWorker && MAP2D.hasWorker();
+      const singleSwipeKind = (swipeFrac != null && !dualSwipe) ? (swipeA === 'sat' ? swipeB : swipeA) : null;
       for (const [tile, s] of srcs.entries()) {
         // Skip tiles outside the canvas first using zero-alloc Web Mercator math.
         const q = screenQuadFast(s, mercScale, orgX, orgY, W, H, dpr, cwCss, chCss);
         if (!q) continue;
-        const hiCv = HI2D ? HI2D.getCanvas(tile, wantChg ? 'hill' : hiMode, wantElev ? elevRange : null) : null;
-        let tileCv = hiCv;
-        if (!tileCv) {
-          // Never stall the main thread running sync ovSlope/ovElev across 200+ tiles when workers are available:
-          // display the latest cached canvas while gather() shades visible tiles off-thread in parallel.
-          if (wantSlope) tileCv = (s.r.slopeCv && s.r.slopeCv.width > 0) ? s.r.slopeCv : (asyncShade ? s.r.cv : MAP2D.ovSlope(s.r));
-          else if (wantElev) tileCv = (s.r.elevCv && s.r.elevCv.width > 0) ? s.r.elevCv : (asyncShade ? s.r.cv : MAP2D.ovElev(s.r, elevRange[0], elevRange[1]));
-          else tileCv = s.r.cv;
-        }
         if (dualSwipe && gctxA) {
           blitTo(gctxA, q, pickCanvasFor(tile, s, swipeA));
           if (swipeA === 'chg' && CHG2D) { const cCv = CHG2D.getCanvas(tile), cOp = CHG.opacity ?? 0.9; if (cCv && cOp > 0.001) { gctxA.globalAlpha = cOp; blitTo(gctxA, q, cCv); gctxA.globalAlpha = 1; } }
           blitTo(gctx, q, pickCanvasFor(tile, s, swipeB));
           if (swipeB === 'chg' && CHG2D) { const cCv = CHG2D.getCanvas(tile), cOp = CHG.opacity ?? 0.9; if (cCv && cOp > 0.001) { gctx.globalAlpha = cOp; blitTo(gctx, q, cCv); gctx.globalAlpha = 1; } }
+        } else if (singleSwipeKind) {
+          blit(q, pickCanvasFor(tile, s, singleSwipeKind));
+          if (singleSwipeKind === 'chg' && CHG2D) {
+            const cCv = CHG2D.getCanvas(tile), cOp = CHG.opacity ?? 0.9;
+            if (cCv && cOp > 0.001) { gctx.globalAlpha = cOp; blit(q, cCv); gctx.globalAlpha = 1; }
+          }
         } else {
+          const hiCv = HI2D ? HI2D.getCanvas(tile, wantChg ? 'hill' : hiMode, wantElev ? elevRange : null) : null;
+          let tileCv = hiCv;
+          if (!tileCv) {
+            // Never stall the main thread running sync ovSlope/ovElev across 200+ tiles when workers are available:
+            // display the latest cached canvas while gather() shades visible tiles off-thread in parallel.
+            if (wantSlope) tileCv = (s.r.slopeCv && s.r.slopeCv.width > 0) ? s.r.slopeCv : (asyncShade ? s.r.cv : MAP2D.ovSlope(s.r));
+            else if (wantElev) tileCv = (s.r.elevCv && s.r.elevCv.width > 0) ? s.r.elevCv : (asyncShade ? s.r.cv : MAP2D.ovElev(s.r, elevRange[0], elevRange[1]));
+            else tileCv = s.r.cv;
+          }
           blit(q, tileCv);
           if (wantChg) {
             const cCv = CHG2D.getCanvas(tile);

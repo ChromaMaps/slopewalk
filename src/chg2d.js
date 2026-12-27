@@ -215,7 +215,31 @@ export function createChg2D(ctx) {
     corridorMed = s[s.length >> 1];
   }
 
-  async function computeTile(tile) {
+  function shadeB(B, nx, ny, cell) {
+    const N = nx * ny, hsB = new Uint8Array(N), inv1 = 1 / cell, inv2 = 0.5 / cell, cLast = nx - 1;
+    const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
+    const az = (SUN.az ?? 315) * Math.PI / 180, lx = Math.sin(az) * ca, ly = Math.cos(az) * ca;
+    for (let r = 0; r < ny; r++) {
+      const ro = r * nx, ruo = (r > 0 ? r - 1 : 0) * nx, rdo = (r < ny - 1 ? r + 1 : ny - 1) * nx;
+      const iy = r > 0 && r < ny - 1 ? inv2 : inv1;
+      for (let c = 0; c < nx; c++) {
+        const i = ro + c, z = B[i];
+        if (!(z === z)) continue;
+        const zl = c > 0 && B[i - 1] === B[i - 1] ? B[i - 1] : z;
+        const zr = c < cLast && B[i + 1] === B[i + 1] ? B[i + 1] : z;
+        const zu = B[ruo + c] === B[ruo + c] ? B[ruo + c] : z;
+        const zd = B[rdo + c] === B[rdo + c] ? B[rdo + c] : z;
+        const gx = (zr - zl) * (c > 0 && c < cLast ? inv2 : inv1), gy = (zu - zd) * iy;
+        const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+        const dot = Math.max(0, Math.min(1, (-gx * lx - gy * ly + sa) * inv));
+        hsB[i] = Math.max(1, Math.min(255, Math.round(70 + 180 * dot)));
+      }
+    }
+    return hsB;
+  }
+
+  async function computeTile(tile, opts) {
+    const oldOnly = !!(opts && opts.oldOnly);
     const mySig = currentCmpSig();
     const wM = tile.x1 - tile.x0, hM = tile.y1 - tile.y0;
     const cell = Math.max(tile.res || 0.5, wM / MAX_SIDE, hM / MAX_SIDE);
@@ -257,9 +281,48 @@ export function createChg2D(ctx) {
       return emptyRec;
     }
 
-    const SA = new Float64Array(N), CA = new Uint16Array(N);
     const SB = new Float64Array(N), CB = new Uint16Array(N);
     const readOpts = { noCache: true };
+
+    // Fast path for 2D Swipe (oldOnly): read ONLY Year B -> shade hsB, skipping Year A read, GX/GY, and coregAsync!
+    if (oldOnly) {
+      let usedB = 0;
+      await Promise.all(hitsB.map(item => (async () => {
+        try {
+          const tB = await readTileWindow(await CHG.fileOf(item.f), item.f.name, item.wnd, want, 'cmp/' + CHG.pathOf(item.f), readOpts);
+          if (!tB || currentCmpSig() !== mySig) return;
+          const fwd = item.fwd || fwdFor(tB.epsg);
+          accInto(tB, win, nx, ny, cell, SB, CB, fwd);
+          usedB++;
+        } catch (e) { console.warn('chg2d skip', item.f.name, e); }
+      })()));
+      if (currentCmpSig() !== mySig) return null;
+      if (!usedB) {
+        const emptyRec = { empty: true, nx: 0, ny: 0, cell, x0: tile.x0, y0: tile.y0, x1: tile.x1, y1: tile.y1, cv: null, renderKey: '' };
+        if (currentCmpSig() === mySig) putCache(tile, emptyRec);
+        return emptyRec;
+      }
+      const B = new Float32Array(N);
+      let validB = 0;
+      for (let i = 0; i < N; i++) {
+        if (CB[i]) { B[i] = SB[i] / CB[i]; validB++; } else B[i] = NaN;
+      }
+      if (validB < 25) {
+        const emptyRec = { empty: true, nx: 0, ny: 0, cell, x0: tile.x0, y0: tile.y0, x1: tile.x1, y1: tile.y1, cv: null, renderKey: '' };
+        if (currentCmpSig() === mySig) putCache(tile, emptyRec);
+        return emptyRec;
+      }
+      const rec = {
+        empty: false, oldOnly: true, nx, ny, cell,
+        x0: tile.x0, y0: tile.y0, x1: tile.x1, y1: tile.y1,
+        hsB: shadeB(B, nx, ny, cell),
+        cv: null, oldCv: null, renderKey: '',
+      };
+      if (currentCmpSig() === mySig) putCache(tile, rec);
+      return rec;
+    }
+
+    const SA = new Float64Array(N), CA = new Uint16Array(N);
 
     // Read Year A and all overlapping Year B tiles in parallel without evicting active 3D tiles from TILECACHE
     let usedA = false, usedB = 0;
@@ -335,27 +398,7 @@ export function createChg2D(ctx) {
     }
 
     // Compute shaded Year B (comparison survey) byte buffer BEFORE coregAsync transfers/detaches B.buffer!
-    const hsB = new Uint8Array(N);
-    {
-      const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
-      const az = (SUN.az ?? 315) * Math.PI / 180, lx = Math.sin(az) * ca, ly = Math.cos(az) * ca;
-      for (let r = 0; r < ny; r++) {
-        const ro = r * nx, ruo = (r > 0 ? r - 1 : 0) * nx, rdo = (r < ny - 1 ? r + 1 : ny - 1) * nx;
-        const iy = r > 0 && r < ny - 1 ? inv2 : inv1;
-        for (let c = 0; c < nx; c++) {
-          const i = ro + c, z = B[i];
-          if (!(z === z)) continue;
-          const zl = c > 0 && B[i - 1] === B[i - 1] ? B[i - 1] : z;
-          const zr = c < cLast && B[i + 1] === B[i + 1] ? B[i + 1] : z;
-          const zu = B[ruo + c] === B[ruo + c] ? B[ruo + c] : z;
-          const zd = B[rdo + c] === B[rdo + c] ? B[rdo + c] : z;
-          const gx = (zr - zl) * (c > 0 && c < cLast ? inv2 : inv1), gy = (zu - zd) * iy;
-          const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
-          const dot = Math.max(0, Math.min(1, (-gx * lx - gy * ly + sa) * inv));
-          hsB[i] = Math.max(1, Math.min(255, Math.round(70 + 180 * dot)));
-        }
-      }
-    }
+    const hsB = shadeB(B, nx, ny, cell);
 
     const gm0 = gentleMedian(D0, GX, GY);
     const reliable = gm0.nGentle >= 320;
@@ -483,24 +526,27 @@ export function createChg2D(ctx) {
     return cv;
   }
 
-  async function ensureTile(tile) {
+  async function ensureTile(tile, opts) {
+    const oldOnly = !!(opts && opts.oldOnly);
     syncSig();
     if (!CHG.files.length) return null;
     let rec = cache.get(tile);
-    if (rec) {
+    if (rec && !(rec.oldOnly && !oldOnly)) {
       // refresh LRU position
       cache.delete(tile); cache.set(tile, rec);
       if (rec.empty) return null;
-      return await renderTile(rec);
+      return oldOnly ? getOldCanvas(tile) : await renderTile(rec);
     }
     if (inflight.has(tile)) {
       rec = await inflight.get(tile);
-      return rec && !rec.empty ? await renderTile(rec) : null;
+      if (rec && !(rec.oldOnly && !oldOnly)) {
+        return !rec.empty ? (oldOnly ? getOldCanvas(tile) : await renderTile(rec)) : null;
+      }
     }
-    const p = computeTile(tile).finally(() => { if (inflight.get(tile) === p) inflight.delete(tile); });
+    const p = computeTile(tile, { oldOnly }).finally(() => { if (inflight.get(tile) === p) inflight.delete(tile); });
     inflight.set(tile, p);
     rec = await p;
-    return rec && !rec.empty ? await renderTile(rec) : null;
+    return rec && !rec.empty ? (oldOnly ? getOldCanvas(tile) : await renderTile(rec)) : null;
   }
 
   function getCanvas(tile) {
@@ -528,11 +574,13 @@ export function createChg2D(ctx) {
     return cv;
   }
 
-  function needsWork(tile) {
+  function needsWork(tile, opts) {
     syncSig();
     const rec = cache.get(tile);
     if (!rec) return true;
     if (rec.empty) return false;
+    if (opts && opts.oldOnly) return false;
+    if (rec.oldOnly) return true;
     return !(rec.cv && rec.cv.width > 0 && rec.renderKey === renderKey());
   }
 
