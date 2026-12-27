@@ -355,7 +355,7 @@
   #sayPop,#mpQR{top:calc(80px + env(safe-area-inset-top))}
   #empty{display:none!important}
   #empty .card{border:1px solid rgba(255,255,255,.14);background:rgba(16,22,27,.8);border-radius:22px}
-  body.presenter #top,body.presenter .pnl,body.presenter #fpanel,body.presenter #mapOv{display:none!important}
+  body.presenter #top,body.presenter .pnl,body.presenter #fpanel,body.presenter #mapOv,body.presenter :is(#shapes,#siteEdCard,#id3d,#lidChgPop,#lidSunPop,#mapAct,#profBox,#measBox,#lidScale,#chgProg,#vmenu){display:none!important}
   body.mp-guest #tLidar{display:none}
   #pingBtn,#sayBtn{display:none}
   body.mp #pingBtn,body.mp #sayBtn{display:inline-flex}
@@ -798,7 +798,7 @@
   #tFull .t{display:none}
   html.phone .seg button svg.i{width:20px;height:20px}
   /* guests (phones joining a room): clean, fun minimal bar — Walk, Fly, Vehicle, Crew, Chat/Emote, Room */
-  body.mp-guest #tLidar,body.mp-guest #tView,body.mp-guest #tWx,body.mp-guest #tSet,body.mp-guest #mpDiagBar,body.mp-guest #mpDiag{display:none!important}
+  body.mp-guest #tLidar,body.mp-guest #tView,body.mp-guest #tSwipe,body.mp-guest #tWx,body.mp-guest #tSet,body.mp-guest #mpDiagBar,body.mp-guest #mpDiag,body.mp-guest :is(#shapes,#siteEdCard,#id3d,#lidChgPop,#lidSunPop,#mapAct,#profBox,#measBox,#lidScale,#chgProg){display:none!important}
   html.phone body.mp-guest #top .brand,html.phone body.mp-guest #barFold,html.phone body.mp-guest #barOpen,html.phone body.mp-guest #pingBtn,html.phone body.mp-guest [data-mode=orbit]{display:none!important}
   body.mp-guest .lbl{display:none!important}
   body.mp-guest #p_mp h4{font-size:0}

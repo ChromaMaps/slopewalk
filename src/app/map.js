@@ -699,6 +699,7 @@ function toggleBig(on) {
   } else {
     plc.unlock();
     $('id3d')?.classList.add('hidden');
+    $('vmenu')?.classList.add('hidden');
     for (const p of document.querySelectorAll('.pnl.on')) p.classList.remove('on');
     for (const b of document.querySelectorAll('#top .gb.open:not(#tLidar):not(#tMap):not(#tSwipe)')) {
       b.classList.remove('open'); b.setAttribute('aria-expanded', 'false');

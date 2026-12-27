@@ -94,8 +94,14 @@ let wUp = 0, walkDt = 0.016;
 function loop(now) {
   requestAnimationFrame(loop);
   if (isBusy) { clock.getDelta(); return; }   // don't compete with tile decoding
-  LAYOUT.draw(now || 0); LAYERS.frame();
   const dt = Math.min(clock.getDelta(), 0.1);
+  if (document.body.classList.contains('bigmap')) {
+    if (T) updateCamMarker(now || 0);
+    MP.frame(now || 0);
+    if (RADIO) RADIO.frame(dt);
+    return;
+  }
+  LAYOUT.draw(now || 0); LAYERS.frame();
   let p = mergePads(readPad(), readTouch());
   PHOTOS.camStep();
   if (p && PHOTOS.padView(p)) p = null;                 // photo open: B closes, D-pad steps; nothing else moves
@@ -156,13 +162,6 @@ function loop(now) {
     wVel.set(0, 0, 0); wUp = 0;
     if (T && p) padOrbit(p, dt);
     if (orbit.update()) kick();
-  }
-  const mapFull = document.body.classList.contains('bigmap');
-  if (mapFull) {
-    if (T) updateCamMarker(now || 0);
-    MP.frame(now || 0);
-    if (RADIO) RADIO.frame(dt);
-    return;
   }
   MYCREW.frame(dt); PINS.frame(); TAPE.frame(); WALKS.frame(dt); INSTR.frame(dt); SIM.frame(dt);
   if (T) { updateReadout(now || 0); }

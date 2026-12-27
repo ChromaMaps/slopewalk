@@ -538,13 +538,13 @@ const LAYOUT = (() => {
   const qrWatch = new MutationObserver(m => placeQR(m.at(-1).target));
   for (const el of [$('mpQR'), ...Object.values(panels).map(x => x.p)]) qrWatch.observe(el, { attributes: true, attributeFilter: ['class'] });
   addEventListener('resize', () => placeQR(null));
-  bL.onclick = e => { e.currentTarget.blur(); close(); LAYERS.toggle(); };
+  bL.onclick = e => { e.currentTarget.blur(); close(); vClose(); LAYERS.toggle(); };
   for (const k in panels) panels[k].b.onclick = e => { e.currentTarget.blur(); show(k); };
   panels.crew.b0 = panels.crew.b;
   const crewAnchor = () => { panels.crew.b = body.classList.contains('mp-guest') ? panels.crew.b0 : bG; };
   const show0 = show; show = k => { if (k === 'crew') crewAnchor(); show0(k); };
   addEventListener('pointerdown', e => { if (open && !e.target.closest('.pnl,#top')) close(); });
-  addEventListener('keydown', e => { if (e.key === 'Escape' && open) close(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && open) { close(); e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   // loading from a panel → close it so you see the result
   $('siteList').addEventListener('click', () => setTimeout(close, 50));
   // ---------- full-screen map ----------
