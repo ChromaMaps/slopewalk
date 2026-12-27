@@ -20,7 +20,7 @@ export function createLidar2D(ctx) {
   // ---- LMAP: LiDAR layer on Leaflet (exact view sync with satellite + full-map Hillshade/Slope/Elevation/Change + 2D Contours) ----
   const LMAP = (() => {
     let on = false, loaded = null, building = false, dirty = false, gatherGen = 0, pane = null, cv = null, gctx = null, cvA = null, gctxA = null, ctCv = null, ctCtx = null, phL = null, phFor = null, zooming = false, dragging = false, idxFor = null, shrinkT = 0;
-    let swipeFrac = null, swipeA = null, swipeB = null;
+    let swipeFrac = null, swipeA = null, swipeB = null, swipeEdge = null, swipeHy = 0.5;
     let paintOrigin = null, paintOriginLL = null, paintZoom = null;
     let elevRange = [0, 1000], contourAlpha = 1;
     const contourCache = new Map();
@@ -121,14 +121,40 @@ export function createLidar2D(ctx) {
         if (cvA) { cvA.style.display = 'none'; cvA.style.clipPath = ''; }
         return;
       }
-      const splitPx = Math.round(swipeFrac * innerWidth);
       const r = cv.getBoundingClientRect();
+      const splitPx = swipeFrac * innerWidth;
+      const edgePx = (swipeEdge ?? swipeFrac) * innerWidth;
       const localX = Math.max(0, Math.min(r.width, splitPx - r.left));
+      const localEx = Math.max(0, Math.min(r.width, edgePx - r.left));
       const rightInset = Math.max(0, r.width - localX);
+      const curved = Math.abs(localEx - localX) >= 0.4;
+      let clipLeft, clipRight;
+      if (!curved) {
+        clipLeft = `inset(0 ${rightInset.toFixed(1)}px 0 0)`;
+        clipRight = `inset(0 0 0 ${localX.toFixed(1)}px)`;
+      } else {
+        // Sample the exact same cubic Bézier curve as swipe.js so the clipped terrain hugs the bendy divider pixel-for-pixel!
+        const H = innerHeight, py = swipeHy * H;
+        const pts = [];
+        const sampleCubic = (x0, y0, cx1, cy1, cx2, cy2, x1, y1, steps) => {
+          for (let i = 0; i <= steps; i++) {
+            const t = i / steps, u = 1 - t;
+            const sx = u * u * u * x0 + 3 * u * u * t * cx1 + 3 * u * t * t * cx2 + t * t * t * x1;
+            const sy = u * u * u * y0 + 3 * u * u * t * cy1 + 3 * u * t * t * cy2 + t * t * t * y1;
+            pts.push(`${(sx - r.left).toFixed(1)}px ${(sy - r.top).toFixed(1)}px`);
+          }
+        };
+        sampleCubic(edgePx, 0, edgePx, py * 0.58, splitPx, py * 0.42, splitPx, py, 6);
+        sampleCubic(splitPx, py, splitPx, py + (H - py) * 0.42, edgePx, py + (H - py) * 0.58, edgePx, H, 6);
+        const curve = pts.join(','), ex = localEx.toFixed(1), rh = r.height.toFixed(1), rw = r.width.toFixed(1);
+        clipLeft = `polygon(0px 0px,${ex}px 0px,${curve},${ex}px ${rh}px,0px ${rh}px)`;
+        clipRight = `polygon(${rw}px 0px,${rw}px ${rh}px,${ex}px ${rh}px,${pts.slice().reverse().join(',')},${ex}px 0px)`;
+      }
       const dual = swipeA !== 'sat' && swipeB !== 'sat';
       if (dual) {
         if (!cvA && pane) {
           cvA = document.createElement('canvas');
+          cvA.className = 'leaflet-zoom-animated';
           cvA.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;will-change:transform;';
           pane.insertBefore(cvA, cv);
           gctxA = cvA.getContext('2d');
@@ -136,22 +162,20 @@ export function createLidar2D(ctx) {
         if (cvA) {
           cvA.style.display = '';
           cvA.style.opacity = String(alpha);
-          cvA.style.clipPath = `inset(0 ${rightInset.toFixed(1)}px 0 0)`;
+          cvA.style.clipPath = clipLeft;
         }
-        cv.style.clipPath = `inset(0 0 0 ${localX.toFixed(1)}px)`;
+        cv.style.clipPath = clipRight;
         if (ctCv) ctCv.style.clipPath = '';
       } else {
         if (cvA) { cvA.style.display = 'none'; cvA.style.clipPath = ''; }
-        const clip = swipeA === 'sat'
-          ? `inset(0 0 0 ${localX.toFixed(1)}px)`
-          : `inset(0 ${rightInset.toFixed(1)}px 0 0)`;
+        const clip = swipeA === 'sat' ? clipRight : clipLeft;
         cv.style.clipPath = clip;
         if (ctCv) ctCv.style.clipPath = clip;
       }
     }
-    function setSwipe(frac, a, b) {
+    function setSwipe(frac, a, b, edgeFrac = frac, hy = 0.5) {
       const modeChanged = a !== swipeA || b !== swipeB;
-      swipeFrac = frac; swipeA = a; swipeB = b;
+      swipeFrac = frac; swipeA = a; swipeB = b; swipeEdge = edgeFrac; swipeHy = hy;
       applySwipeClip();
       if (modeChanged && on) redraw();
     }
@@ -463,6 +487,7 @@ export function createLidar2D(ctx) {
         const sc = map.getZoomScale(e.zoom, paintZoom != null ? paintZoom : map.getZoom());
         const off = map._latLngToNewLayerPoint(paintOriginLL || map.containerPointToLatLng([-PAD, -PAD]), e.zoom, e.center);
         L.DomUtil.setTransform(cv, off, sc);
+        if (cvA) L.DomUtil.setTransform(cvA, off, sc);
         L.DomUtil.setTransform(ctCv, off, sc);
       });
       map.on('dragstart', () => {
@@ -486,6 +511,7 @@ export function createLidar2D(ctx) {
           const sc = map.getZoomScale(map.getZoom(), paintZoom);
           const pos = map.latLngToLayerPoint(paintOriginLL);
           L.DomUtil.setTransform(cv, pos, sc);
+          if (cvA) L.DomUtil.setTransform(cvA, pos, sc);
           L.DomUtil.setTransform(ctCv, pos, sc);
           if (sc < 0.52 || sc > 2.5) redraw();
           return;

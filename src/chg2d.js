@@ -334,27 +334,7 @@ export function createChg2D(ctx) {
       }
     }
 
-    const gm0 = gentleMedian(D0, GX, GY);
-    const reliable = gm0.nGentle >= 320;
-    let med0 = safeTileMed(gm0.med, gm0.nGentle);
-    let DA = null, medA = med0;
-
-    if (reliable) {
-      try {
-        const cr = await CHG.coregAsync(A, B, D0, nx, ny, cell, true);
-        if (currentCmpSig() !== mySig) return null;
-        if (cr && cr.D) {
-          DA = cr.D;
-          const gmA = gentleMedian(DA, GX, GY);
-          medA = safeTileMed(gmA.nGentle >= 320 ? gmA.med : cr.med, gmA.nGentle);
-        }
-      } catch (e) { console.warn('chg2d coreg', tile.name, e); }
-      if (Math.abs((DA ? medA : med0) - corridorMed) <= 0.25 || corridorMeds.length < 2) {
-        recordCorridorMed(DA ? medA : med0);
-      }
-    }
-
-    // Compact shaded Year B (comparison survey) byte buffer for 2D split-screen Swipe comparison
+    // Compute shaded Year B (comparison survey) byte buffer BEFORE coregAsync transfers/detaches B.buffer!
     const hsB = new Uint8Array(N);
     {
       const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
@@ -374,6 +354,26 @@ export function createChg2D(ctx) {
           const dot = Math.max(0, Math.min(1, (-gx * lx - gy * ly + sa) * inv));
           hsB[i] = Math.max(1, Math.min(255, Math.round(70 + 180 * dot)));
         }
+      }
+    }
+
+    const gm0 = gentleMedian(D0, GX, GY);
+    const reliable = gm0.nGentle >= 320;
+    let med0 = safeTileMed(gm0.med, gm0.nGentle);
+    let DA = null, medA = med0;
+
+    if (reliable) {
+      try {
+        const cr = await CHG.coregAsync(A, B, D0, nx, ny, cell, true);
+        if (currentCmpSig() !== mySig) return null;
+        if (cr && cr.D) {
+          DA = cr.D;
+          const gmA = gentleMedian(DA, GX, GY);
+          medA = safeTileMed(gmA.nGentle >= 320 ? gmA.med : cr.med, gmA.nGentle);
+        }
+      } catch (e) { console.warn('chg2d coreg', tile.name, e); }
+      if (Math.abs((DA ? medA : med0) - corridorMed) <= 0.25 || corridorMeds.length < 2) {
+        recordCorridorMed(DA ? medA : med0);
       }
     }
 

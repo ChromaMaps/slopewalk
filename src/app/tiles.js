@@ -219,8 +219,20 @@ const EPOCHS = (() => {
     } else {
       ep.index = idx; ep.entries = entries; ep.dirHandle = dirHandle || null;
     }
+    const prevPriId = primaryId;
     primaryId = ep.id;
-    if (compareId === primaryId) compareId = null;
+    if (compareId === primaryId) {
+      const alt = byId(prevPriId) || list.find(e => e.id !== primaryId) || null;
+      if (alt) {
+        compareId = alt.id;
+        CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true, epoch: alt, keepColour: true });
+      } else {
+        compareId = null;
+        CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
+        if (T) T.CH = null;
+        try { if (CHG2D) CHG2D.clear(); } catch (e) {}
+      }
+    }
     return ep;
   }
 
@@ -257,9 +269,20 @@ const EPOCHS = (() => {
       ep.entries = entries;
       ep.index = updated;
     } catch (err) { busy(null); toast(err.message, 8500); return false; }
+    const prevPriId = primaryId;
     primaryId = ep.id;
     if (T) T.CH = null;
     try { if (CHG2D) CHG2D.clear(); } catch (e) {}
+    if (compareId === primaryId) {
+      const alt = byId(prevPriId) || list.find(e => e.id !== primaryId) || null;
+      if (alt) {
+        compareId = alt.id;
+        await CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true, epoch: alt, keepColour: true });
+      } else {
+        compareId = null;
+        CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
+      }
+    }
     if (reloadTerrain && prevT && (!T?.isPublic || +T.epsg !== WORK_EPSG)) {
       const [e,n] = utm(...prevT.center);
       if (!await loadArea(e,n,prevT.r)) return false;
@@ -267,34 +290,39 @@ const EPOCHS = (() => {
     return true;
   }
 
-  async function setPair(newerId, baseId) {
+  async function setPair(newerId, baseId, opts) {
+    const keepColour = !!(opts && opts.keepColour);
     if (newerId === baseId) return toast('Pick two different LiDAR sets to compare', 1800);
     const epN = byId(newerId), epB = byId(baseId);
     if (!epN || !epB) return;
     // Fast path: if either requested epoch is already Primary, never rebuild 3D terrain!
     if (newerId === primaryId) {
-      if (compareId !== baseId) {
-        if (await CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, epoch: epB, signOverride: 1 })) compareId = baseId;
+      if (compareId !== baseId || !CHG.files?.length) {
+        if (await CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, epoch: epB, signOverride: 1, keepColour })) compareId = baseId;
       } else {
         CHG.sign = 1;
-        $('colour').value = 'chg';
-        if (mesh) applyColour('chg'); else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+        if (!keepColour) {
+          $('colour').value = 'chg';
+          if (mesh) applyColour('chg'); else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+        }
       }
       return;
     }
     if (baseId === primaryId) {
-      if (compareId !== newerId) {
-        if (await CHG.takeEntries(epN.entries, epN.label, { fromEpochs: true, epoch: epN, signOverride: -1 })) compareId = newerId;
+      if (compareId !== newerId || !CHG.files?.length) {
+        if (await CHG.takeEntries(epN.entries, epN.label, { fromEpochs: true, epoch: epN, signOverride: -1, keepColour })) compareId = newerId;
       } else {
         CHG.sign = -1;
-        $('colour').value = 'chg';
-        if (mesh) applyColour('chg'); else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+        if (!keepColour) {
+          $('colour').value = 'chg';
+          if (mesh) applyColour('chg'); else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+        }
       }
       return;
     }
     // Neither is currently Primary: promote Newer to Primary, load Baseline into CHG
     if (!await activatePrimary(epN, true)) return;
-    if (await CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, epoch: epB, signOverride: 1 })) compareId = epB.id;
+    if (await CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, epoch: epB, signOverride: 1, keepColour })) compareId = epB.id;
   }
 
   async function remove(id) {

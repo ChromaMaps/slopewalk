@@ -805,6 +805,7 @@ const LAYOUT = (() => {
     if (lb) {
       lb.blur();
       const k = lb.dataset.c;
+      if (SWIPE.on) SWIPE.setOn(false);
       if (k === 'chg') {
         const hasPair = EPOCHS.list.length >= 2 || !!CHG.files?.length;
         if (!hasPair) return;

@@ -109,10 +109,12 @@ export function createSwipe(ctx) {
   function paintDivider() {
     const W = innerWidth, H = innerHeight;
     const px = x * W, py = handleY * H;
-    const ex = Math.max(2, Math.min(W - 2, edgeX * W));
+    // In 2D, CSS polygon clip-path matches the exact bendy curve pixel-for-pixel; in 3D, WebGL scissor is strictly vertical so keep line straight & locked!
+    const useCurve = in2D();
+    const ex = useCurve ? Math.max(2, Math.min(W - 2, edgeX * W)) : px;
     const lag = Math.abs(ex - px);
     let d;
-    if (lag < 0.35) {
+    if (!useCurve || lag < 0.35) {
       d = `M ${px.toFixed(1)},0 L ${px.toFixed(1)},${H}`;
     } else {
       // Smooth S/C-curve: handle pulls ahead while top & bottom ends trail behind elastically
@@ -122,15 +124,12 @@ export function createSwipe(ctx) {
     }
     mainPath.setAttribute('d', d);
 
-    // Subtle liquid squash & stretch on the circular handle
-    const spd = Math.abs(v) * W;
-    const sx = 1 + Math.min(0.2, spd * 0.00016);
-    const sy = 1 - Math.min(0.12, spd * 0.0001);
-    const tilt = Math.max(-10, Math.min(10, v * W * 0.006));
-    knob.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) translate(-50%,-50%) skewX(${tilt.toFixed(1)}deg) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
+    // Keep knob a crisp circle (subtle lift on drag, no ugly oval squash)
+    const sc = dragging ? 1.07 : 1;
+    knob.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) translate(-50%,-50%) scale(${sc})`;
 
-    if (in2D()) {
-      LMAP?.setSwipe?.(on ? x : null, sideA, sideB);
+    if (useCurve) {
+      LMAP?.setSwipe?.(on ? x : null, sideA, sideB, edgeX, handleY);
     } else {
       kick();
     }
@@ -358,16 +357,16 @@ export function createSwipe(ctx) {
       if (LMAP && !LMAP.on) LMAP.setOn(true);
       if ((sideA === 'older' || sideB === 'older' || sideA === 'chg' || sideB === 'chg') && CHG && !CHG.files?.length && EPOCHS.list.length >= 2) {
         const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
-        if (pId && cId) await EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId);
+        if (pId && cId) await EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId, { keepColour: true });
       }
-      LMAP?.setSwipe?.(x, sideA, sideB);
+      LMAP?.setSwipe?.(x, sideA, sideB, edgeX, handleY);
       LMAP?.refresh?.();
     } else {
       const T = getT();
       if (T && (sideA === 'older' || sideB === 'older' || sideA === 'chg' || sideB === 'chg')) {
         if (!CHG.files?.length && EPOCHS.list.length >= 2) {
           const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
-          if (pId && cId) await EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId);
+          if (pId && cId) await EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId, { keepColour: true });
         }
         if (CHG.files?.length && !T.CH) await CHG.compute();
         if (T.CH?.B) buildMeshB(T);
@@ -386,11 +385,12 @@ export function createSwipe(ctx) {
     document.body.classList.toggle('swipeOn', on);
     if (on) {
       x = 0.5; target = 0.5; v = 0; edgeX = 0.5; edgeV = 0; handleY = 0.5;
-      // Turn Change Detection colour overlay OFF automatically in Swipe mode
+      // Turn Change Detection colour overlay & popover OFF automatically in Swipe mode
+      const chgPop = document.getElementById('lidChgPop'); if (chgPop) chgPop.classList.add('hidden');
       const colEl = $('colour');
       if (colEl && colEl.value === 'chg') {
         colEl.value = 'hill';
-        if (getT()) applyColour('hill');
+        applyColour('hill');
       }
       sideA = hasTwo() ? 'older' : 'sat';
       sideB = hasTwo() ? 'newer' : 'hill';

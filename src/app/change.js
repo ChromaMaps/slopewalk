@@ -66,9 +66,13 @@ const CHG = (() => {
     else if (C.years) C.sign = yA > yB ? 1 : -1;
     if (T) T.CH = null;
     if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
-    $('colour').value = 'chg';
-    if (mesh) applyColour('chg');
-    else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+    if (!(opts && opts.keepColour)) {
+      $('colour').value = 'chg';
+      if (mesh) applyColour('chg');
+      else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
+    } else if (typeof LMAP !== 'undefined' && LMAP.on) {
+      LMAP.refresh();
+    }
     return true;
   }
   function take(list) {
