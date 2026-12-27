@@ -60,24 +60,16 @@ export function createSwipe(ctx) {
   }
 
   function optionsFor() {
-    const two = hasTwo();
-    const opts = [];
-    if (two) {
-      const { older, newer } = epochLabels();
-      opts.push(['older', older], ['newer', newer]);
-    }
-    opts.push(['sat', 'Satellite']);
-    if (!two) opts.push(['hill', 'Hillshade']);
-    opts.push(['slope', 'Slope'], ['elev', 'Elevation']);
-    if (two) opts.push(['chg', 'Change']);
-    return opts;
+    if (!hasTwo()) return [];
+    const { older, newer } = epochLabels();
+    return [['older', older], ['newer', newer]];
   }
 
   function syncPills() {
     const opts = optionsFor();
     const valid = new Set(opts.map(o => o[0]));
-    if (!valid.has(sideA)) sideA = hasTwo() ? 'older' : 'sat';
-    if (!valid.has(sideB)) sideB = hasTwo() ? 'newer' : 'hill';
+    if (!valid.has(sideA)) sideA = 'older';
+    if (!valid.has(sideB)) sideB = 'newer';
     const html = cur => opts.map(([k, lbl]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(lbl)}</option>`).join('');
     selA.innerHTML = html(sideA);
     selB.innerHTML = html(sideB);
@@ -351,6 +343,7 @@ export function createSwipe(ctx) {
   function setOn(next) {
     const want = !!next;
     if (want === on) return;
+    if (want && !hasTwo()) return toast('Load a second LiDAR set to compare', 2200);
     if (want && !in2D() && !getT()) return toast('Load a 3D area or open 2D LiDAR first', 1800);
     on = want;
     root.classList.toggle('hidden', !on);
@@ -365,8 +358,8 @@ export function createSwipe(ctx) {
         colEl.value = 'hill';
         applyColour('hill');
       }
-      sideA = hasTwo() ? 'older' : 'sat';
-      sideB = hasTwo() ? 'newer' : 'hill';
+      sideA = 'older';
+      sideB = 'newer';
       syncPills();
       applyMode();
     } else {
@@ -450,7 +443,7 @@ export function createSwipe(ctx) {
     get x() { return x; },
     setOn,
     toggle: () => setOn(!on),
-    sync: () => { if (on) { syncPills(); applyMode(); } else updateButtons(); },
+    sync: () => { if (on && !hasTwo()) setOn(false); else if (on) { syncPills(); applyMode(); } else updateButtons(); },
     render3D,
     invalidate: () => { disposeMeshB(); clearTexCache(); if (on) applyMode(); },
   };

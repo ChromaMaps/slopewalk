@@ -1562,15 +1562,26 @@ await check('The 2D LiDAR map draws contours and elevation colour, defaults to P
   // 5) CSV export omits empty Folder column when no site has a folder
   const csvHeader = await page.evaluate(() => window.__slopeWalk.SITES_UI.exporter.job('csv').rows[0]);
   assert.ok(!csvHeader.includes('Folder'), 'Empty Folder column should be omitted from CSV export: ' + csvHeader.join(','));
-  // 6) Liquid Swipe comparison slider works in 2D LiDAR mode and closes cleanly
+  // 6) Swipe compares LiDAR sets only: prompts with 1 set, opens & drags cleanly with 2 sets
+  await page.click('#lidSwipe');
+  await page.waitForFunction(() => /second LiDAR/i.test(document.getElementById('toast').textContent));
+  assert.equal(await page.locator('#swipeUI').isVisible(), false);
+  await page.evaluate(files => {
+    const dt = new DataTransfer();
+    for (const [n, b] of files) dt.items.add(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n));
+    document.getElementById('layers').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, syntheticFiles().map(f => ['epoch2_' + f.name, f.buffer.toString('base64')]));
+  await page.waitForFunction(() => (window.__slopeWalk?.CHG?.files?.length || 0) > 0, null, { timeout: 20000 });
   await page.click('#lidSwipe');
   await page.locator('#swipeUI .swKnob').waitFor({ state: 'visible' });
+  const swOpts = await page.evaluate(() => [...document.querySelectorAll('#swSideA option')].map(o => o.value));
+  assert.deepEqual(swOpts, ['older', 'newer'], 'Swipe dropdowns must only list LiDAR sets');
   const kb = await page.locator('#swipeUI .swKnob').boundingBox();
   await page.mouse.move(kb.x + kb.width / 2, kb.y + kb.height / 2);
   await page.mouse.down();
   await page.mouse.move(kb.x + kb.width / 2 + 120, kb.y + kb.height / 2, { steps: 5 });
   await page.mouse.up();
-  await page.waitForTimeout(180);
+  await page.waitForTimeout(120);
   await page.click('#lidSwipe');
   await page.locator('#swipeUI').waitFor({ state: 'hidden' });
 });

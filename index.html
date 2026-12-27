@@ -87,7 +87,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/instruments": "./src/app/instruments.js?v=b0445ba4",
   "sw/map2d": "./src/app/map2d.js?v=7990538d",
   "sw/sim": "./src/app/sim.js?v=80955815",
-  "sw/controls-ui": "./src/app/controls-ui.js?v=c26c079e",
+  "sw/controls-ui": "./src/app/controls-ui.js?v=ebc69b00",
   "sw/layers": "./src/app/layers.js?v=a606dbcb",
   "sw/attr": "./src/app/attr.js?v=5b0eaafd",
   "sw/sync": "./src/app/sync.js?v=e51a089b",
@@ -151,8 +151,8 @@ addEventListener('load', () => setTimeout(() => {
           <option value="topo">Topo</option>
           <option value="street">Streets</option>
         </select>
-        <label id="lidBgW" title="What to show outside your LiDAR">Outside
-          <select id="lidBg">
+        <label id="lidBgW" title="What to show outside your LiDAR">
+          <select id="lidBg" aria-label="Background outside LiDAR">
             <option value="hrdem">HRDEM</option>
             <option value="img">Imagery</option>
             <option value="topo">Topo</option>
