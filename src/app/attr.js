@@ -834,7 +834,7 @@ const ATTR = (() => {
   }
   setInterval(() => {                                          // changed somewhere else: the site card, the Layers panel, Undo
     if (!open || document.hidden || editing || naming || SITES_UI.rev === rev) return;
-    hay = new WeakMap(); if (!layer() && !stack.length) return toggle(false); build(true);
+    hay = new WeakMap(); if (!layer()) return toggle(false); build(true);
   }, 400);
   return { get open() { return open; }, choices, labelChoices, title, refresh: () => { if (open) groupBar(layer()); }, find: s => { show(s.set); take(s); }, get id() { return id; }, show, take, selectSites, follow: (k, f) => { if (open && (k !== id || f !== folder)) { show(k, f); return true; } }, close: () => toggle(false) };
 })();

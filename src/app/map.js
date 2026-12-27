@@ -683,16 +683,28 @@ try { const r0 = localStorage.getItem('sw.radius'); if (r0 && [...$('radius').op
 // expand / collapse
 function toggleBig(on) {
   document.body.classList.toggle('bigmap', on ?? !document.body.classList.contains('bigmap'));
-  if (!document.body.classList.contains('bigmap')) {
+  const big = document.body.classList.contains('bigmap');
+  if (!big) {
     if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.setOn(false);
+    if (typeof SHAPES !== 'undefined' && SHAPES.on) SHAPES.close();
     if (typeof MEAS2D !== 'undefined' && MEAS2D.open) MEAS2D.cancel();
+    if (typeof PROF2D !== 'undefined' && (PROF2D.armed || PROF2D.open)) PROF2D.cancel();
     if (typeof ZBOX !== 'undefined' && ZBOX.armed) ZBOX.cancel();
     try { if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false); } catch (e) {}
     if (typeof SITES_UI !== 'undefined' && SITES_UI.busy) SITES_UI.cancelModes();
     if (typeof PIN !== 'undefined') PIN.hide();
+    $('lidChgPop')?.classList.add('hidden');
+    $('lidSunPop')?.classList.add('hidden');
+    $('lidSun')?.classList.remove('on');
+  } else {
+    plc.unlock();
+    $('id3d')?.classList.add('hidden');
+    for (const p of document.querySelectorAll('.pnl.on')) p.classList.remove('on');
+    for (const b of document.querySelectorAll('#top .gb.open:not(#tLidar):not(#tMap):not(#tSwipe)')) {
+      b.classList.remove('open'); b.setAttribute('aria-expanded', 'false');
+    }
   }
-  if (document.body.classList.contains('bigmap')) plc.unlock();
-  $('bigBtn').textContent = document.body.classList.contains('bigmap') ? '✕' : '⤢';
+  $('bigBtn').textContent = big ? '✕' : '⤢';
   map.invalidateSize(false);
   if (typeof LMAP !== 'undefined' && LMAP.updateScale) LMAP.updateScale();
   if (typeof SWIPE !== 'undefined' && SWIPE.on) SWIPE.sync();

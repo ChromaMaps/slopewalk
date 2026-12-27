@@ -470,13 +470,13 @@ const LAYERS = (() => {
   }
   async function remove(id) {
     const r = rowOf(id); if (!r || !able(r).rm) return;
-    if (isSites(id) || isDir(id) || siteOf(id)) dropSites(sitesOf(id), r.name, id);
+    if (isSites(id) || isDir(id) || siteOf(id)) { if (SITES_UI?.editing) SITES_UI.closeEditor(); dropSites(sitesOf(id), r.name, id); }
     else if (isPhotos(id)) { const g = photosOf(id); offer(id === 'photos' ? 'the photos' : r.name, PHOTOS.remove(g)); }
     else if (id === 'pins') offer('the pins', PINS.removeAll());
     else if (id === 'instr') { const t = INSTR.source, n = INSTR.name, v = INSTR.visible; LAYOUT.layers.act(id, 'rm'); offer(r.name, () => { INSTR.build(t, n, true); if (!v) INSTR.setVisible(false); }); }
 else if (id.startsWith('ep_')) {
       const n = +id.slice(3), ep = EPOCHS.byId(n), at = EPOCHS.list.indexOf(ep), was = { primary: EPOCHS.primaryId, compare: EPOCHS.compareId, sign: CHG.sign, chg: base.value === 'chg' };
-      await EPOCHS.remove(n); offer(r.name, () => EPOCHS.restore(ep, at, was));
+      await EPOCHS.remove(n); SWIPE?.sync?.(); offer(r.name, async () => { await EPOCHS.restore(ep, at, was); SWIPE?.sync?.(); });
     } else LAYOUT.layers.act(id, 'rm');
     paint();
   }
@@ -489,7 +489,7 @@ else if (id.startsWith('ep_')) {
     const end = keep => {
       if (!naming) return; naming = ''; const v = inp.value.trim();
       if (keep && v && v !== r.name) {
-        if (id.startsWith('ep_')) EPOCHS.rename(+id.slice(3), v);
+        if (id.startsWith('ep_')) { EPOCHS.rename(+id.slice(3), v); SWIPE?.sync?.(); }
         else if (siteOf(id)) { const s = siteOf(id); s.name = v; SITES_UI.renamed(s.set); }
         else if (isDir(id)) { for (const k of setsIn(id)) k.dir = v.slice(0, 80); opened.delete(id); opened.add('d:' + v.slice(0, 80)); sel = 'd:' + v.slice(0, 80); tidy(false); }
         else if (!fold(id)) { const k = setOfRow(id); k.name = freeName(v, k); SITES_UI.metaChanged(false); }

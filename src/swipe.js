@@ -443,7 +443,7 @@ export function createSwipe(ctx) {
     get x() { return x; },
     setOn,
     toggle: () => setOn(!on),
-    sync: () => { if (on && !hasTwo()) setOn(false); else if (on) { syncPills(); applyMode(); } else updateButtons(); },
+    sync: () => { if (on && (!hasTwo() || (!in2D() && !getT()))) setOn(false); else if (on) { syncPills(); applyMode(); } else updateButtons(); },
     render3D,
     invalidate: () => { disposeMeshB(); clearTexCache(); if (on) applyMode(); },
   };
