@@ -329,7 +329,16 @@ async function loadArea(E, N, R, focus, keep, customWin, opts) {
 
 // Manual: open/drop CSV, KMZ, KML or GeoTIFFs anywhere on the page (3D view or 2D map)
 $('openFiles').onclick = () => $('fileIn').click();
-$('fileIn').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) loadFiles(await openZips(fs, JSZip, DEM_RE)); };
+$('fileIn').onchange = async e => {
+  const fs = [...e.target.files]; e.target.value = '';
+  if (!fs.length) return;
+  const opened = await openZips(fs, JSZip, DEM_RE);
+  if (INDEX && typeof CHG !== 'undefined') {
+    if (await CHG.loadFiles(opened, { keepColour: true })) toast(`Added ${opened.length} LiDAR file${opened.length === 1 ? '' : 's'}`, 2400);
+  } else {
+    loadFiles(opened);
+  }
+};
 let dragDepth = 0;
 const hasDropFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
 addEventListener('dragenter', e => { if (!hasDropFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); }, true);
@@ -438,12 +447,12 @@ async function takeDrop(dirHandles, webkitDirs, plainFiles, handles) {
     const tifEntries = [];
     await walkHandle(dir, '', tifEntries);
     if (tifEntries.length) {
-      if (!INDEX && !T) {
+      if (!INDEX) {
         await openDirHandle(dir);
       } else if (typeof CHG !== 'undefined') {
         kv.set('cmpDir', dir).catch(() => {});
-        if (!await CHG.openHandle(dir)) continue;
-        toast(EPOCHS.list.length >= 3 ? `Added “${dir.name}” (${EPOCHS.list.length} LiDAR sets) · Change ON` : `Loaded “${dir.name}” for Change Detection`, 2600);
+        if (!await CHG.openHandle(dir, { keepColour: true })) continue;
+        toast(EPOCHS.list.length >= 3 ? `Added “${dir.name}” (${EPOCHS.list.length} LiDAR sets)` : `Added “${dir.name}” (ready for Change / Swipe)`, 2600);
       }
       continue;
     }
@@ -475,13 +484,13 @@ async function takeDrop(dirHandles, webkitDirs, plainFiles, handles) {
     const tifs = allEnt.filter(x => DEM_RE.test(x.name));
     withPrj(tifs, allEnt);
     if (tifs.length) {
-      if (!INDEX && !T) {
+      if (!INDEX) {
         try { await indexEntries(tifs, ent.name); }
         catch (err) { busy(null); toast(err.message, 8500); return; }
       }
       else if (typeof CHG !== 'undefined') {
-        if (!await CHG.takeEntries(tifs, ent.name)) continue;
-        toast(EPOCHS.list.length >= 3 ? `Added “${ent.name}” (${EPOCHS.list.length} LiDAR sets) · Change ON` : `Loaded “${ent.name}” for Change Detection`, 2600);
+        if (!await CHG.takeEntries(tifs, ent.name, { keepColour: true })) continue;
+        toast(EPOCHS.list.length >= 3 ? `Added “${ent.name}” (${EPOCHS.list.length} LiDAR sets)` : `Added “${ent.name}” (ready for Change / Swipe)`, 2600);
       }
       continue;
     }
@@ -506,10 +515,10 @@ async function takeDrop(dirHandles, webkitDirs, plainFiles, handles) {
   if (vec.length || beside.length) await SITES_UI.loadVectors([...vec, ...beside], { append: true });
   const tifs = withPrj(plainFiles.filter(f => DEM_RE.test(f.name)), plainFiles);
   if (tifs.length) {
-    if (!INDEX && !T) await loadFiles(tifs);
+    if (!INDEX) await loadFiles(tifs);
     else if (typeof CHG !== 'undefined') {
-      if (!await CHG.loadFiles([...tifs, ...tifs._prjs])) return;
-      toast(`Loaded ${tifs.length} tile${tifs.length > 1 ? 's' : ''} for Change Detection`, 2600);
+      if (!await CHG.loadFiles([...tifs, ...tifs._prjs], { keepColour: true })) return;
+      toast(`Added ${tifs.length} LiDAR tile${tifs.length > 1 ? 's' : ''} (ready for Change / Swipe)`, 2600);
     }
   }
   const jpgs = plainFiles.filter(f => isPhoto(f.name));

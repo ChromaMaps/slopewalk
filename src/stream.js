@@ -806,7 +806,7 @@ export function createStream(ctx) {
         clearChunks(true);
         clearWorkerKeys();
         postAllWorkers({ op: 'clear' });
-        if (announce) toast(`Streaming paused for ${r} (fixed area)`, 2400);
+        if (announce && !document.body.classList.contains('swipeOn')) toast(`Streaming paused for ${r} (fixed area)`, 2400);
         if (hadChunks) ensureFixedAreaCentered();
       }
       renderInfo();
@@ -816,7 +816,7 @@ export function createStream(ctx) {
       wasLocked = false;
       if (enabled && streaming()) {
         onTerrainLoaded();
-        if (announce) toast('Streaming terrain resumed', 1600);
+        if (announce && !document.body.classList.contains('swipeOn')) toast('Streaming terrain resumed', 1600);
       }
       renderInfo();
     }
@@ -862,21 +862,21 @@ export function createStream(ctx) {
       killWorker();
       if (hadChunks) ensureFixedAreaCentered();
       renderInfo();
-      toast('Streaming terrain off (fixed area)', 1500);
+      if (!document.body.classList.contains('swipeOn')) toast('Streaming terrain off (fixed area)', 1500);
       return;
     }
     if (isLocked()) {
       wasLocked = true;
-      toast(`Streaming enabled — paused while ${lockReason()} is active`, 2400);
+      if (!document.body.classList.contains('swipeOn')) toast(`Streaming enabled — paused while ${lockReason()} is active`, 2400);
       renderInfo();
       return;
     }
     const T = getT();
     if (streaming()) {
       onTerrainLoaded();
-      toast(`Streaming terrain on (${S} m chunks)`, 1800);
+      if (!document.body.classList.contains('swipeOn')) toast(`Streaming terrain on (${S} m chunks)`, 1800);
     } else {
-      toast('Streaming terrain on (open a LiDAR folder to stream)', 2000);
+      if (!document.body.classList.contains('swipeOn')) toast('Streaming terrain on (open a LiDAR folder to stream)', 2000);
     }
     renderInfo();
   }

@@ -75,19 +75,19 @@ const CHG = (() => {
     }
     return true;
   }
-  function take(list) {
+  function take(list, opts) {
     const fs = [...list].filter(f => DEM_RE.test(f.name));
     if (!fs.length) return toast('No GeoTIFFs in that selection', 2000);
     const dir = (fs[0].webkitRelativePath || '').split('/')[0];
-    return takeEntries(withPrj(fs.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, getFile: async () => f })), list), dir);
+    return takeEntries(withPrj(fs.map(f => ({ name: f.name, path: f.webkitRelativePath || f.name, getFile: async () => f })), list), dir, opts);
   }
-  async function openCmpHandle(dir) {
+  async function openCmpHandle(dir, opts) {
     busy('Listing comparison folder…'); await tick();
     try {
       const entries = [];
       await walkHandle(dir, '', entries);
       busy(null);
-      return await takeEntries(entries, dir.name, { dirHandle: dir });
+      return await takeEntries(entries, dir.name, { dirHandle: dir, ...opts });
     } catch (err) { busy(null); toast('Could not open comparison folder: ' + err.message, 5000); }
   }
   async function pickDir() {

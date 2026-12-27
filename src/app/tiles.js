@@ -443,7 +443,12 @@ $('openFolder').onclick = async () => {
   if (window.showDirectoryPicker) {
     try {
       const dir = await showDirectoryPicker({ id: 'slopewalk-lidar', mode: 'read' });
-      await openDirHandle(dir);
+      if (INDEX && typeof CHG !== 'undefined') {
+        kv.set('cmpDir', dir).catch(() => {});
+        if (await CHG.openHandle(dir, { keepColour: true })) toast(`Added “${dir.name}”`, 2400);
+      } else {
+        await openDirHandle(dir);
+      }
       return;
     } catch (err) { if (err.name === 'AbortError') return; console.warn('picker failed, using fallback', err); }
   }
@@ -455,7 +460,12 @@ $('dirIn').onchange = async e => {
   e.target.value = '';
   if (!files.length) return toast('No .tif files in that folder.');
   const root = (files[0].webkitRelativePath || '').split('/')[0] || 'folder';
-  try { await indexEntries(withPrj(files.map(f => ({ name: f.name, path: f.webkitRelativePath, getFile: async () => f })), picked), root); }
+  const entries = withPrj(files.map(f => ({ name: f.name, path: f.webkitRelativePath, getFile: async () => f })), picked);
+  if (INDEX && typeof CHG !== 'undefined') {
+    if (await CHG.takeEntries(entries, root, { keepColour: true })) toast(`Added “${root}”`, 2400);
+    return;
+  }
+  try { await indexEntries(entries, root); }
   catch (err) { busy(null); toast(err.message, 7000); }
 };
 async function openDirHandle(dir) {
