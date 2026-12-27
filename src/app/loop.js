@@ -20,6 +20,7 @@ import { MYCREW } from 'sw/tow-crew';
 import { PINS } from 'sw/pins';
 import { PHOTOS } from 'sw/photos';
 import { TAPE, WALKS } from 'sw/tape-walks';
+import { SWIPE } from 'sw/controls-ui';
 import { INSTR } from 'sw/instruments';
 import { SIM } from 'sw/sim';
 import { HEADTRACK, MIRRORS, RADIO } from 'sw/start';
@@ -178,7 +179,7 @@ function loop(now) {
   const ht3 = HEADTRACK ? HEADTRACK.beforeRender() : false;
   RENDER_BUDGET.beforeFrame(t);
   if (MIRRORS) MIRRORS.render();
-  renderer.render(scene, camera);
+  if (!SWIPE || !SWIPE.render3D(renderer, scene, camera)) renderer.render(scene, camera);
   if (has3DLabels()) {
     // WebGL just updated all world matrices. Reuse them for this label pass.
     const auto = scene.matrixWorldAutoUpdate;

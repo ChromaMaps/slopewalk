@@ -545,7 +545,7 @@
   /* context-aware top bar: in 2D desktop mode hide 3D-only controls & promote 2D map controls into #top */
   #top2d{display:none;align-items:center;gap:6px}
   html:not(.phone) body.bigmap:not(.mp-guest) #top2d{display:inline-flex}
-  html:not(.phone) body.bigmap #top :is(.seg,#tView,#tSites,#tPhotos,#tIdentify3,#pinBtn){display:none!important}
+  html:not(.phone) body.bigmap #top :is(.seg,#tView,#tSwipe,#tSites,#tPhotos,#tIdentify3,#pinBtn){display:none!important}
   #top2d .mswitch{background:rgba(14,20,25,.85);margin-top:0;align-self:center}
   #top2d #mapNav{margin-top:0;align-self:center}
   .mswitch button.dim{opacity:.45} .mswitch{display:inline-flex;border:1px solid rgba(255,255,255,.18);border-radius:999px;overflow:hidden} .mswitch button{border:0;background:none;color:#cfd8dc;padding:4px 11px;font:inherit;cursor:pointer;border-radius:0} .mswitch button.on{background:#4fd1c5;color:#0d1418;font-weight:600} .mswitch button:disabled{opacity:.4;cursor:default}
@@ -1154,3 +1154,29 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   #atFiltPop .afList{max-height:175px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin}
   #atFiltPop .afList label{display:flex;align-items:center;gap:7px;padding:3px 5px;border-radius:6px;cursor:pointer} #atFiltPop .afList label:hover{background:rgba(255,255,255,.08)}
   #atFiltPop .afList span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #atFiltPop .afList em{font-style:normal;color:#93a2ab;font-size:11px}
+
+  /* Liquid Split-Screen Comparison Slider (2D & 3D) */
+  #swipeUI{position:fixed;inset:0;z-index:21;pointer-events:none;overflow:hidden}
+  body.bigmap #swipeUI{z-index:595}
+  #swipeUI.hidden,body.presenter #swipeUI,body.mp-guest #swipeUI{display:none}
+  #swipeUI .swSvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+  #swipeUI .swGlow{fill:none;stroke:rgba(79,209,197,.42);stroke-width:8;filter:blur(4px)}
+  #swipeUI .swPath{fill:none;stroke:rgba(255,255,255,.94);stroke-width:2.2}
+  #swipeUI .swKnob{position:absolute;left:0;top:0;width:44px;height:44px;padding:0;border-radius:50%;pointer-events:auto;cursor:ew-resize;touch-action:none;
+    display:grid;place-items:center;color:#0d1418;background:linear-gradient(145deg,#ffffff,#d8f5f1);
+    border:2px solid #4fd1c5;box-shadow:0 8px 26px rgba(0,0,0,.5),0 0 0 4px rgba(79,209,197,.22);
+    will-change:transform;transition:box-shadow .18s ease}
+  #swipeUI .swKnob:hover,#swipeUI .swKnob.drag{box-shadow:0 12px 32px rgba(0,0,0,.6),0 0 0 7px rgba(79,209,197,.32)}
+  #swipeUI .swPill{position:fixed;top:calc(74px + env(safe-area-inset-top));z-index:22;pointer-events:auto;
+    display:inline-flex;align-items:center;gap:6px;padding:5px 8px 5px 10px;border-radius:999px;
+    background:rgba(14,20,25,.9);border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 26px -10px #000;
+    color:#eef2f4;font:600 12px system-ui,Segoe UI,Roboto,sans-serif}
+  body.bigmap #swipeUI .swPill{top:calc(122px + env(safe-area-inset-top));z-index:596}
+  #swipeUI .swPill.a{left:14px}
+  html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #swipeUI .swPill.a{left:344px}
+  #swipeUI .swPill.b{right:14px}
+  #swipeUI .swPill span{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:rgba(79,209,197,.22);color:#7fe3d9;font-size:11px;font-weight:700}
+  #swipeUI .swPill select{background:transparent;border:0;color:#fff;font:600 12px system-ui;padding:2px 4px;cursor:pointer;max-width:165px}
+  #swipeUI .swPill select option{background:#161d22;color:#eef2f4}
+  #swipeUI .swPill .swX{width:22px;height:22px;padding:0;border-radius:50%;border:0;background:rgba(255,255,255,.1);color:#cfd8dc;font-size:11px;display:grid;place-items:center;cursor:pointer}
+  #swipeUI .swPill .swX:hover{background:rgba(255,255,255,.22);color:#fff}

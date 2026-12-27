@@ -1,16 +1,17 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=17';
+import { createLidar2D } from '../lidar2d.js?public=18';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
-import { createChg2D } from '../chg2d.js?v=4';
+import { createChg2D } from '../chg2d.js?v=5';
+import { createSwipe } from '../swipe.js?v=1';
 import { createSitesTool } from '../sites.js?table=16';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
   CTRL, $, PHONE, defineEPSG, sameCrs, WORK_EPSG, busy, tick, toast, esc, kv, renderer, scene, camera, overlay, orbit, plc, vw, vh,
   kick, T, mesh, mode, vex
 } from 'sw/core';
-import { INDEX, tilesIn } from 'sw/tiles';
+import { INDEX, EPOCHS, tilesIn } from 'sw/tiles';
 import { readTileWindow, loading, loadArea, heightAt, gradAt, cellVal } from 'sw/load-terrain';
 import { SUN, makeTexture, CHG_GAIN, CHG_LOSS, CHG_RGB, chgClass } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
@@ -345,6 +346,14 @@ const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = c
 });
 var PROF2D = _PROF2D, BOX2D = _BOX2D, MEAS2D = _MEAS2D, ZBOX = _ZBOX;
 
+// Liquid Split-Screen Comparison Slider (2D & 3D) -> src/swipe.js
+const SWIPE = createSwipe({
+  THREE, $, scene, renderer, kick, toast, esc,
+  getT: () => T, getMesh: () => mesh, getINDEX: () => INDEX,
+  EPOCHS, CHG, CHG2D, LMAP, makeTexture,
+  getSatTex: () => T?.satTex || null, applyColour, getVex: () => vex, SUN,
+});
+
 // Universal CSV / KML / KMZ Site Importer, Editor & Exporter -> src/sites.js
 var SITES_UI = createSitesTool({
   $, map, L, proj4, defineEPSG, kv, esc, busy, tick, toast,
@@ -376,4 +385,4 @@ SITES_UI.restoreSaved();
   $('pinBtn').addEventListener('click', () => show('pinsSec'));        // dropping a pin: the Pins tab is the one you'll want next
 })();
 
-export { CTRLUI, CHG2D, PUB_LIDAR, AB_INFRA, ID3D, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI };
+export { CTRLUI, CHG2D, PUB_LIDAR, AB_INFRA, ID3D, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI, SWIPE };

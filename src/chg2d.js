@@ -35,7 +35,8 @@ export function createChg2D(ctx) {
   function freeRec(rec) {
     if (!rec) return;
     if (rec.cv) { rec.cv.width = 0; rec.cv.height = 0; rec.cv = null; }
-    rec.d0Q = null; rec.daQ = null; rec.gxQ = null; rec.gyQ = null;
+    if (rec.oldCv) { rec.oldCv.width = 0; rec.oldCv.height = 0; rec.oldCv = null; }
+    rec.d0Q = null; rec.daQ = null; rec.gxQ = null; rec.gyQ = null; rec.hsB = null;
   }
 
   function clear() {
@@ -353,6 +354,29 @@ export function createChg2D(ctx) {
       }
     }
 
+    // Compact shaded Year B (comparison survey) byte buffer for 2D split-screen Swipe comparison
+    const hsB = new Uint8Array(N);
+    {
+      const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
+      const az = (SUN.az ?? 315) * Math.PI / 180, lx = Math.sin(az) * ca, ly = Math.cos(az) * ca;
+      for (let r = 0; r < ny; r++) {
+        const ro = r * nx, ruo = (r > 0 ? r - 1 : 0) * nx, rdo = (r < ny - 1 ? r + 1 : ny - 1) * nx;
+        const iy = r > 0 && r < ny - 1 ? inv2 : inv1;
+        for (let c = 0; c < nx; c++) {
+          const i = ro + c, z = B[i];
+          if (!(z === z)) continue;
+          const zl = c > 0 && B[i - 1] === B[i - 1] ? B[i - 1] : z;
+          const zr = c < cLast && B[i + 1] === B[i + 1] ? B[i + 1] : z;
+          const zu = B[ruo + c] === B[ruo + c] ? B[ruo + c] : z;
+          const zd = B[rdo + c] === B[rdo + c] ? B[rdo + c] : z;
+          const gx = (zr - zl) * (c > 0 && c < cLast ? inv2 : inv1), gy = (zu - zd) * iy;
+          const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+          const dot = Math.max(0, Math.min(1, (-gx * lx - gy * ly + sa) * inv));
+          hsB[i] = Math.max(1, Math.min(255, Math.round(70 + 180 * dot)));
+        }
+      }
+    }
+
     const rec = {
       empty: false, nx, ny, cell,
       x0: tile.x0, y0: tile.y0, x1: tile.x1, y1: tile.y1,
@@ -360,8 +384,9 @@ export function createChg2D(ctx) {
       daQ: DA ? quantizeD(DA) : null,
       gxQ: quantizeG(GX),
       gyQ: quantizeG(GY),
+      hsB,
       med0, medA, reliable,
-      cv: null, renderKey: '',
+      cv: null, oldCv: null, renderKey: '',
     };
     if (currentCmpSig() === mySig) putCache(tile, rec);
     return rec;
@@ -484,6 +509,25 @@ export function createChg2D(ctx) {
     return rec.cv;
   }
 
+  function getOldCanvas(tile) {
+    const rec = cache.get(tile);
+    if (!rec || rec.empty || !rec.hsB) return null;
+    if (rec.oldCv && rec.oldCv.width === rec.nx && rec.oldCv.height === rec.ny) return rec.oldCv;
+    const { nx, ny, hsB } = rec, N = nx * ny;
+    const cv = rec.oldCv || document.createElement('canvas');
+    cv.width = nx; cv.height = ny;
+    const g = cv.getContext('2d'), im = g.createImageData(nx, ny), px = im.data;
+    for (let i = 0; i < N; i++) {
+      const v = hsB[i];
+      if (!v) continue;
+      const o = i * 4;
+      px[o] = v; px[o + 1] = v * 0.99; px[o + 2] = v * 0.96; px[o + 3] = 255;
+    }
+    g.putImageData(im, 0, 0);
+    rec.oldCv = cv;
+    return cv;
+  }
+
   function needsWork(tile) {
     syncSig();
     const rec = cache.get(tile);
@@ -525,7 +569,7 @@ export function createChg2D(ctx) {
   addEventListener('pagehide', e => { if (!e.persisted) clear(); });
 
   return {
-    ensureTile, getCanvas, needsWork, clear, sampleAt, sampleAtXY, syncSig,
+    ensureTile, getCanvas, getOldCanvas, needsWork, clear, sampleAt, sampleAtXY, syncSig,
     get size() { return cache.size; },
     get corridorMed() { return corridorMed; },
   };

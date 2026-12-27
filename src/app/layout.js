@@ -17,7 +17,7 @@ import { WEATHER } from 'sw/weather';
 import { fwd } from 'sw/loop';
 import { PHOTOS } from 'sw/photos';
 import { INSTR } from 'sw/instruments';
-import { CTRLUI, PUB_LIDAR, AB_INFRA, ID3D, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
+import { CTRLUI, PUB_LIDAR, AB_INFRA, ID3D, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI, SWIPE } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
 
 // ======================================================================
@@ -124,6 +124,9 @@ const LAYOUT = (() => {
   };
   setTimeout(vUpd, 0); setInterval(() => { if (!document.hidden) vUpd(); }, 500);
   const bV = btn('tView', 'view', 'View');
+  const bSw = h('button', { type: 'button', id: 'tSwipe', class: 'gb', title: 'Split-screen comparison slider', 'aria-pressed': 'false' }, '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18M8 8l-4 4 4 4M16 8l4 4-4 4"/></svg><span class="t">Swipe</span>');
+  bSw.onclick = e => { e.currentTarget.blur(); SWIPE.toggle(); };
+  top.appendChild(bSw);
   const bS = btn('tSites', 'pin', 'Sites');
   const bPh = btn('tPhotos', 'cam', 'Photos', 'Photos from a folder, placed on the terrain by their GPS');
   const bC = btn('tCrew', 'crew', 'Crew', 'Your character, gear, camera and vehicles');
@@ -670,6 +673,7 @@ const LAYOUT = (() => {
     '<div class="lseg"><button type="button" data-c="hill">Hillshade</button><button type="button" data-c="slope">Slope</button><button type="button" data-c="elev">Elev</button><button type="button" data-c="chg">Change</button></div>' +
     '<label class="lop" id="lidBlendW" title="Blend 2D LiDAR over Satellite imagery"><span>LiDAR</span><input type="range" id="lidBlend" min="0.15" max="1" step="0.05" value="1"></label>' +
     '<label class="lop hidden" id="lidOpW" title="Blend Change Detection colours over LiDAR hillshade"><span>Change</span><input type="range" id="lidOp" min="0" max="1" step="0.05" value="0.9"></label>' +
+    '<button type="button" class="lbtn" id="lidSwipe" title="Split-screen comparison slider" aria-pressed="false">Swipe</button>' +
     '<button type="button" class="lbtn" id="lidSun" title="Adjust 2D LiDAR sun angle &amp; multi-direction hillshade">Sun</button>' +
     '<button type="button" class="lbtn" id="lidProf" title="Click two points anywhere on the 2D LiDAR map to plot an elevation &amp; Change profile">Profile</button>' +
     '<button type="button" class="lbtn" id="lidMeas" title="Click two points on the 2D LiDAR map to measure distance, bearing, elevation &amp; grade">Measure</button>');
@@ -832,6 +836,7 @@ const LAYOUT = (() => {
       PIN.refresh(); sw();
       return;
     }
+    if (e.target.closest('#lidSwipe')) { e.target.closest('#lidSwipe').blur(); SWIPE.toggle(); sw(); return; }
     if (e.target.closest('#lidSun')) {
       const sb = e.target.closest('#lidSun'); sb.blur();
       const willOpen = lidSunPop.classList.contains('hidden');
@@ -863,6 +868,7 @@ const LAYOUT = (() => {
     lidTools.querySelector('#lidOpW').classList.toggle('hidden', !isChg);
     const opIn = lidTools.querySelector('#lidOp'); if (document.activeElement !== opIn) { opIn.value = String(CHG.opacity ?? 0.9); syncRangeFill(opIn); }
     const sb = lidTools.querySelector('#lidSun'); if (sb) sb.classList.toggle('on', !lidSunPop.classList.contains('hidden'));
+    const swb = lidTools.querySelector('#lidSwipe'); if (swb) { swb.classList.toggle('on', SWIPE.on); swb.setAttribute('aria-pressed', String(SWIPE.on)); }
     const zOn = typeof ZBOX !== 'undefined' && ZBOX.armed;
     const idOn = (() => { try { return !!AB_INFRA.identifyArmed; } catch (e) { return false; } })();
     const profOn = typeof PROF2D !== 'undefined' && PROF2D.armed;

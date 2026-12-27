@@ -19,7 +19,8 @@ export function createLidar2D(ctx) {
 
   // ---- LMAP: LiDAR layer on Leaflet (exact view sync with satellite + full-map Hillshade/Slope/Elevation/Change + 2D Contours) ----
   const LMAP = (() => {
-    let on = false, loaded = null, building = false, dirty = false, gatherGen = 0, pane = null, cv = null, gctx = null, ctCv = null, ctCtx = null, phL = null, phFor = null, zooming = false, dragging = false, idxFor = null, shrinkT = 0;
+    let on = false, loaded = null, building = false, dirty = false, gatherGen = 0, pane = null, cv = null, gctx = null, cvA = null, gctxA = null, ctCv = null, ctCtx = null, phL = null, phFor = null, zooming = false, dragging = false, idxFor = null, shrinkT = 0;
+    let swipeFrac = null, swipeA = null, swipeB = null;
     let paintOrigin = null, paintOriginLL = null, paintZoom = null;
     let elevRange = [0, 1000], contourAlpha = 1;
     const contourCache = new Map();
@@ -111,6 +112,48 @@ export function createLidar2D(ctx) {
       syncBackground();
       const want = on && wantPublic();
       if (PUB_LIDAR.on !== want) PUB_LIDAR.setOn(want);
+    }
+    function applySwipeClip() {
+      if (!cv) return;
+      if (swipeFrac == null) {
+        cv.style.clipPath = '';
+        if (ctCv) ctCv.style.clipPath = '';
+        if (cvA) { cvA.style.display = 'none'; cvA.style.clipPath = ''; }
+        return;
+      }
+      const splitPx = Math.round(swipeFrac * innerWidth);
+      const r = cv.getBoundingClientRect();
+      const localX = Math.max(0, Math.min(r.width, splitPx - r.left));
+      const rightInset = Math.max(0, r.width - localX);
+      const dual = swipeA !== 'sat' && swipeB !== 'sat';
+      if (dual) {
+        if (!cvA && pane) {
+          cvA = document.createElement('canvas');
+          cvA.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;will-change:transform;';
+          pane.insertBefore(cvA, cv);
+          gctxA = cvA.getContext('2d');
+        }
+        if (cvA) {
+          cvA.style.display = '';
+          cvA.style.opacity = String(alpha);
+          cvA.style.clipPath = `inset(0 ${rightInset.toFixed(1)}px 0 0)`;
+        }
+        cv.style.clipPath = `inset(0 0 0 ${localX.toFixed(1)}px)`;
+        if (ctCv) ctCv.style.clipPath = '';
+      } else {
+        if (cvA) { cvA.style.display = 'none'; cvA.style.clipPath = ''; }
+        const clip = swipeA === 'sat'
+          ? `inset(0 0 0 ${localX.toFixed(1)}px)`
+          : `inset(0 ${rightInset.toFixed(1)}px 0 0)`;
+        cv.style.clipPath = clip;
+        if (ctCv) ctCv.style.clipPath = clip;
+      }
+    }
+    function setSwipe(frac, a, b) {
+      const modeChanged = a !== swipeA || b !== swipeB;
+      swipeFrac = frac; swipeA = a; swipeB = b;
+      applySwipeClip();
+      if (modeChanged && on) redraw();
     }
     function syncAlpha() {
       if (cv) cv.style.opacity = on && getINDEX() ? String(alpha) : '0';
@@ -496,7 +539,7 @@ export function createLidar2D(ctx) {
         const wantSlope = kind === 'slope' && typeof MAP2D.ovPreShadeSlope === 'function';
         const wantElev = kind === 'elev' && typeof MAP2D.ovPreShadeElev === 'function';
         const hiMode = wantSlope ? 'slope' : wantElev ? 'elev' : 'hill';
-        const wantChg = kind === 'chg' && CHG && CHG.files && CHG.files.length > 0 && !!CHG2D;
+        const wantChg = (kind === 'chg' || (swipeFrac != null && (swipeA === 'older' || swipeB === 'older' || swipeA === 'chg' || swipeB === 'chg'))) && CHG && CHG.files && CHG.files.length > 0 && !!CHG2D;
         if (!wantChg) setChgProg('');
         draw();
         const c = map.getCenter(), [E, N] = utm(c.lat, c.lng), vb = map.getBounds(), cs = [vb.getNorthWest(), vb.getNorthEast(), vb.getSouthWest(), vb.getSouthEast()].map(q => utm(q.lat, q.lng));
@@ -577,7 +620,7 @@ export function createLidar2D(ctx) {
             setChgProg('Indexing comparison folder…');
             await CHG.ensureIndexed();
           }
-          if (on && myGen === gatherGen && getINDEX() === INDEX && $('colour').value === 'chg') {
+          if (on && myGen === gatherGen && getINDEX() === INDEX && ($('colour').value === 'chg' || swipeFrac != null)) {
             const cap = PHONE ? 16 : 42;
             const cList = visAll.slice(0, cap).filter(t => CHG2D.needsWork(t));
             if (cList.length) {
@@ -585,13 +628,13 @@ export function createLidar2D(ctx) {
               const cTotal = cList.length, cConc = Math.min(2, cTotal);
               setChgProg(`Change tiles 0 / ${cTotal}…`);
               await Promise.all(Array.from({ length: cConc }, async () => {
-                while (on && myGen === gatherGen && cNext < cTotal && getINDEX() === INDEX && $('colour').value === 'chg') {
+                while (on && myGen === gatherGen && cNext < cTotal && getINDEX() === INDEX && ($('colour').value === 'chg' || swipeFrac != null)) {
                   const tile = cList[cNext++];
                   try {
                     await CHG2D.ensureTile(tile);
                   } catch (e) { console.warn('chg2d tile', tile.name, e); }
                   cDone++;
-                  if (on && myGen === gatherGen && $('colour').value === 'chg') {
+                  if (on && myGen === gatherGen && ($('colour').value === 'chg' || swipeFrac != null)) {
                     setChgProg(cDone < cTotal ? `Change tiles ${cDone} / ${cTotal}…` : '');
                     redraw();
                   }
@@ -653,6 +696,28 @@ export function createLidar2D(ctx) {
       const bw = Math.round(cwCss * dpr), bh = Math.round(chCss * dpr);
       if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; cv.style.width = cwCss + 'px'; cv.style.height = chCss + 'px'; }
       gctx.setTransform(1, 0, 0, 1, 0, 0); gctx.clearRect(0, 0, cv.width, cv.height); gctx.imageSmoothingEnabled = true;
+      const dualSwipe = swipeFrac != null && swipeA !== 'sat' && swipeB !== 'sat';
+      if (dualSwipe && cvA && gctxA) {
+        L.DomUtil.setPosition(cvA, paintOrigin);
+        if (cvA.width !== bw || cvA.height !== bh) { cvA.width = bw; cvA.height = bh; cvA.style.width = cwCss + 'px'; cvA.style.height = chCss + 'px'; }
+        gctxA.setTransform(1, 0, 0, 1, 0, 0); gctxA.clearRect(0, 0, cvA.width, cvA.height); gctxA.imageSmoothingEnabled = true;
+      }
+      const blitTo = (ctx2, q, src) => {
+        if (!q || !src || !src.width || !src.height) return;
+        const { a, b, c } = q;
+        ctx2.setTransform((b.x - a.x) / src.width, (b.y - a.y) / src.width, (c.x - a.x) / src.height, (c.y - a.y) / src.height, a.x, a.y);
+        ctx2.drawImage(src, 0, 0);
+      };
+      const pickCanvasFor = (tile, s, modeK) => {
+        if (modeK === 'older' && CHG2D) return (CHG.sign > 0 ? CHG2D.getOldCanvas?.(tile) : null) || (HI2D ? HI2D.getCanvas(tile, 'hill', null) : null) || s.r.cv;
+        if (modeK === 'newer' && CHG2D) return (CHG.sign < 0 ? CHG2D.getOldCanvas?.(tile) : null) || (HI2D ? HI2D.getCanvas(tile, 'hill', null) : null) || s.r.cv;
+        const hm = modeK === 'slope' ? 'slope' : modeK === 'elev' ? 'elev' : 'hill';
+        const hi = HI2D ? HI2D.getCanvas(tile, hm, modeK === 'elev' ? elevRange : null) : null;
+        if (hi) return hi;
+        if (modeK === 'slope') return (s.r.slopeCv && s.r.slopeCv.width > 0) ? s.r.slopeCv : (asyncShade ? s.r.cv : MAP2D.ovSlope(s.r));
+        if (modeK === 'elev') return (s.r.elevCv && s.r.elevCv.width > 0) ? s.r.elevCv : (asyncShade ? s.r.cv : MAP2D.ovElev(s.r, elevRange[0], elevRange[1]));
+        return s.r.cv;
+      };
       const col = $('colour').value;
       const wantSlope = col === 'slope' && typeof MAP2D.ovSlope === 'function';
       const wantElev = col === 'elev' && typeof MAP2D.ovElev === 'function';
@@ -687,19 +752,28 @@ export function createLidar2D(ctx) {
           else if (wantElev) tileCv = (s.r.elevCv && s.r.elevCv.width > 0) ? s.r.elevCv : (asyncShade ? s.r.cv : MAP2D.ovElev(s.r, elevRange[0], elevRange[1]));
           else tileCv = s.r.cv;
         }
-        blit(q, tileCv);
-        if (wantChg) {
-          const cCv = CHG2D.getCanvas(tile);
-          const cOp = CHG.opacity ?? 0.9;
-          if (cCv && cOp > 0.001) {
-            gctx.globalAlpha = cOp;
-            blit(q, cCv);
-            gctx.globalAlpha = 1;
+        if (dualSwipe && gctxA) {
+          blitTo(gctxA, q, pickCanvasFor(tile, s, swipeA));
+          if (swipeA === 'chg' && CHG2D) { const cCv = CHG2D.getCanvas(tile), cOp = CHG.opacity ?? 0.9; if (cCv && cOp > 0.001) { gctxA.globalAlpha = cOp; blitTo(gctxA, q, cCv); gctxA.globalAlpha = 1; } }
+          blitTo(gctx, q, pickCanvasFor(tile, s, swipeB));
+          if (swipeB === 'chg' && CHG2D) { const cCv = CHG2D.getCanvas(tile), cOp = CHG.opacity ?? 0.9; if (cCv && cOp > 0.001) { gctx.globalAlpha = cOp; blitTo(gctx, q, cCv); gctx.globalAlpha = 1; } }
+        } else {
+          blit(q, tileCv);
+          if (wantChg) {
+            const cCv = CHG2D.getCanvas(tile);
+            const cOp = CHG.opacity ?? 0.9;
+            if (cCv && cOp > 0.001) {
+              gctx.globalAlpha = cOp;
+              blit(q, cCv);
+              gctx.globalAlpha = 1;
+            }
           }
         }
         if (drawCt) visLocalQuads.push([tile, s, { a: { x: q.a.x, y: q.a.y }, b: { x: q.b.x, y: q.b.y }, c: { x: q.c.x, y: q.c.y } }]);
       }
       gctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (gctxA) gctxA.setTransform(1, 0, 0, 1, 0, 0);
+      if (swipeFrac != null) applySwipeClip();
 
       // Draw crisp 2D contour lines over Public HRDEM / Mapterhorn AND Local LiDAR.
       // Per-frame extraction budget (10 ms) prevents 500 ms zoom-out stalls over 200+ tiles; cached tiles always draw immediately.
@@ -828,7 +902,7 @@ export function createLidar2D(ctx) {
     }
     addEventListener('pagehide', e => { if (e.persisted) return; clearTimeout(shrinkT); clearTimeout(gatherT); freeLoaded(); srcs.clear(); contourCache.clear(); if (cv) { cv.width = 0; cv.height = 0; } if (ctCv) { ctCv.width = 0; ctCv.height = 0; } });
     return {
-      setOn, setAlpha, setContourAlpha, sampleAt, hasLocalDataAt, publicAt, loadElevation, updateScale, photos,
+      setOn, setAlpha, setContourAlpha, setSwipe, sampleAt, hasLocalDataAt, publicAt, loadElevation, updateScale, photos,
       refreshContours: () => { if (!on) return; syncAlpha(); redraw(); },
       get elevRange() { return elevRange; }, get dataRev() { return dataRev; },
       get alpha() { return alpha; }, get on() { return on; }, get n() { return srcs.size; }, get busy() { return building; },

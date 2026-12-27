@@ -1562,6 +1562,17 @@ await check('The 2D LiDAR map draws contours and elevation colour, defaults to P
   // 5) CSV export omits empty Folder column when no site has a folder
   const csvHeader = await page.evaluate(() => window.__slopeWalk.SITES_UI.exporter.job('csv').rows[0]);
   assert.ok(!csvHeader.includes('Folder'), 'Empty Folder column should be omitted from CSV export: ' + csvHeader.join(','));
+  // 6) Liquid Swipe comparison slider works in 2D LiDAR mode and closes cleanly
+  await page.click('#lidSwipe');
+  await page.locator('#swipeUI .swKnob').waitFor({ state: 'visible' });
+  const kb = await page.locator('#swipeUI .swKnob').boundingBox();
+  await page.mouse.move(kb.x + kb.width / 2, kb.y + kb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(kb.x + kb.width / 2 + 120, kb.y + kb.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(180);
+  await page.click('#lidSwipe');
+  await page.locator('#swipeUI').waitFor({ state: 'hidden' });
 });
 
 await app.stop();

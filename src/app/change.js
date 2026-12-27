@@ -562,7 +562,7 @@ const CHG = (() => {
     smp.sort((x, y) => x - y);
     const med = smp.length ? smp[smp.length >> 1] : 0;
     const ep = [...epsgs].join(', '), mism = !!ep && [...epsgs].some(e => !sameCrs(e, WORK_EPSG) && !defineEPSG(e));   // only a CRS we can't reproject is a problem now
-    T.CH = { D, D0: D, med, med0: med, id: ++C.id, cover: n / N, ep, mism, S: null };
+    T.CH = { D, D0: D, B, med, med0: med, id: ++C.id, cover: n / N, ep, mism, S: null };
     busy('Lining up the two flights…'); await tick();
     if (T !== myT) { busy(null); return; }
     try { const cr = await coregAsync(A, B, D, nx, ny, cell); if (cr && T === myT) { Object.assign(T.CH, { DA: cr.D, shift: cr, medA: cr.med }); if (C.coreg) { T.CH.D = cr.D; T.CH.med = cr.med; } } } catch (e) { console.warn('coreg', e); } finally { busy(null); }

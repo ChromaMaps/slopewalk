@@ -19,7 +19,7 @@ Loading, streaming, ground colours, change detection.
 
 ## 3. 2D map
 Basemaps, LiDAR map, public maps, measuring, drawing.
-`app/map.js` `app/map2d.js` `app/shapes.js` `shape-ops.js` `lidar2d.js` `lidar2d-tools.js` `lidar2d-hi.js` `public-lidar2d.js` `pub-lidar-worker.js` `map-smooth.js` `ab-infra.js` `pipe-tiles.js` `pipe-worker.js`
+`app/map.js` `app/map2d.js` `app/shapes.js` `shape-ops.js` `lidar2d.js` `lidar2d-tools.js` `lidar2d-hi.js` `public-lidar2d.js` `pub-lidar-worker.js` `map-smooth.js` `swipe.js` `ab-infra.js` `pipe-tiles.js` `pipe-worker.js`
 
 ## 4. Moving around
 Walk, truck, helicopter, controller, phone, weather, top bar and start-up.

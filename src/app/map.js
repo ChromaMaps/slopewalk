@@ -14,7 +14,7 @@ import { SITES, selected, set_selected, renderSites, goSite, updateLabelSel, sit
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
-import { PUB_LIDAR, AB_INFRA, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
+import { PUB_LIDAR, AB_INFRA, LMAP, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI, SWIPE } from 'sw/controls-ui';
 
 // ======================================================================
 //  MAP (Leaflet + Esri basemaps)
@@ -675,6 +675,7 @@ function toggleBig(on) {
   $('bigBtn').textContent = document.body.classList.contains('bigmap') ? '✕' : '⤢';
   map.invalidateSize(false);
   if (typeof LMAP !== 'undefined' && LMAP.updateScale) LMAP.updateScale();
+  if (typeof SWIPE !== 'undefined' && SWIPE.on) SWIPE.sync();
 }
 $('bigBtn').onclick = () => toggleBig();
 
