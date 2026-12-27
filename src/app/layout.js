@@ -278,6 +278,7 @@ const LAYOUT = (() => {
           $('colour').value = next;
           $('colour').dispatchEvent(new Event('change'));
           paintLayers(true);
+          LAYERS?.refresh?.();
         };
         q('cmpSwap').onclick = e => {
           e.currentTarget.blur();
@@ -307,6 +308,7 @@ const LAYOUT = (() => {
           $('colour').value = next;
           $('colour').dispatchEvent(new Event('change'));
           paintLayers(true);
+          LAYERS?.refresh?.();
         };
         q('cmpSwap').onclick = e => {
           e.currentTarget.blur();

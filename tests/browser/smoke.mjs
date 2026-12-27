@@ -1008,7 +1008,10 @@ await check('Attribute table: sort, edit with Undo, move a point, columns, rows,
   await type(1, 'Latitude', 'nonsense'); assert.ok(Math.abs(await site('Site 2', 'N') - N) < .02, 'A position that makes no sense is refused');
   await cell(0, 'Name').click(); await cell(2, 'Name').click({ modifiers: ['Shift'] });
   await page.waitForFunction(() => document.querySelectorAll('.lbl.sel').length === 3);
-  await page.locator('#attr .atL[data-r="2"] .atC.num').click(); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
+  await page.locator('#attr .atL[data-r="2"] .atC[data-c="3"]').click(); await page.keyboard.press('Delete');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), 3, 'Delete key clears cell only, never deletes row');
+  await page.keyboard.press('Control+z');
+  await page.locator('#attr .atL[data-r="2"] .atC.num').click(); await page.click('#attr [data-b=del]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
   await page.keyboard.press('Control+z'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3); assert.deepEqual(await column('Name'), ['Site 10', 'Site 2', 'Site 1']);
   await page.click('#attr [data-b=col]'); await page.keyboard.type('Status'); await page.keyboard.press('Enter');
   assert.ok((await heads()).includes('Status'));
@@ -1073,11 +1076,14 @@ await check('Layers panel: Delete in a table opened from the panel takes the cho
   if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
   await page.click('#layers [data-k^="n:k:"]'); await page.click('#lySel [data-a=table]');
   const names = () => page.evaluate(() => window.__slopeWalk.SITES.map(s => s.name).join());
-  // Delete on a data cell clears only the cell, not the row; Delete on row-number selection deletes the row
+  // Delete key clears cell only (never deletes a row); explicit Delete rows button deletes the row
   await page.locator('#attr .atL[data-r="1"] [data-c="1"]').click(); await page.keyboard.press('Delete');
   assert.equal(await names(), 'A,B,C', 'Delete on a cell clears cell only, keeping the row');
   await page.keyboard.press('Control+z');
   await page.locator('#attr .atL[data-r="1"] .atC.num').click(); await page.keyboard.press('Delete');
+  assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.length), 3, 'Delete on row number never deletes the row');
+  await page.keyboard.press('Control+z');
+  await page.locator('#attr .atL[data-r="1"] .atC.num').click(); await page.click('#attr [data-b=del]');
   assert.equal(await names(), 'A,C'); assert.ok(await page.locator('#attr').isVisible());
   await page.keyboard.press('Control+z'); assert.equal(await names(), 'A,B,C');
   const c = await page.evaluate(() => [...document.querySelectorAll('#attr .atH [data-c] span')].findIndex(e => e.textContent === 'Weather')), cell = page.locator(`#attr .atL[data-r="0"] [data-c="${c}"]`);

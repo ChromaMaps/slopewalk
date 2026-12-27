@@ -11,7 +11,7 @@ import { ll, map } from 'sw/map';
 import { imgTex, imgFor, ensureImagery } from 'sw/imagery';
 import { pick, set_readoutStale } from 'sw/view';
 import { STREAM } from 'sw/autoload';
-import { CHG2D, LMAP } from 'sw/controls-ui';
+import { CHG2D, LMAP, SWIPE } from 'sw/controls-ui';
 
 // ======================================================================
 //  CHG: change detection. Pick a second LiDAR set (GeoTIFF tiles from another year); it is read for the loaded area,
@@ -874,6 +874,7 @@ function SNOWMAT(m) {
   return m;
 }
 async function applyColour(kind) {
+  if (kind === 'chg' && typeof SWIPE !== 'undefined' && SWIPE?.on) SWIPE.setOn(false);
   if (!T) { renderLegend(kind); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); return; }
   if (T.meshDeferred || !mesh) {
     const req = set_colourReq(colourReq + 1), myT = T;

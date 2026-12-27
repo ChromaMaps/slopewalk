@@ -601,7 +601,7 @@ const ATTR = (() => {
   el.addEventListener('click', e => { if (!e.target.closest('.atTop,.atFind')) return;
     const b = e.target.closest('[data-b]'); if (!b) return; const k = b.dataset.b;
     if (e.detail) b.blur(); finish(true);
-    if (k === 'x') toggle(false); else if (k === 'go') fit([...SEL]); else if (k === 'del') delRows(); else if (k === 'undo') undo(); else if (k === 'row') addRow(); else if (k === 'sync') SYNC.press(layer(), b.getBoundingClientRect());
+    if (k === 'x') toggle(false); else if (k === 'go') fit([...SEL]); else if (k === 'del') { delRows(); G.focus({ preventScroll: true }); } else if (k === 'undo') { undo(); G.focus({ preventScroll: true }); } else if (k === 'row') addRow(); else if (k === 'sync') SYNC.press(layer(), b.getBoundingClientRect());
     else if (k === 'selOnly') { selOnly = !selOnly; view(false); }
     else if (k === 'repAll') runReplaceAll();
     else if (k === 'findX') openFind(false);
@@ -697,10 +697,10 @@ const ATTR = (() => {
       { t: 'Find & replace', key: 'Ctrl H', go: () => openFind(true) },
       { t: 'Copy', key: 'Ctrl C', go: () => navigator.clipboard?.writeText(copyText()).catch(() => {}) },
       { t: 'Paste', key: 'Ctrl V', go: () => navigator.clipboard?.readText().then(pasteText).catch(() => toast('Press Ctrl+V to paste', 1600)) },
-      { t: 'Clear cells', key: 'Bksp', go: clearCells },
+      { t: 'Clear cells', key: 'Del', go: clearCells },
       { hr: 1 },
       { t: 'Go to', go: () => n > 1 ? fit([...SEL]) : goSite(one) },
-      { t: n > 1 ? `Delete ${n} rows` : 'Delete row', key: 'Delete', red: 1, go: delRows }
+      { t: n > 1 ? `Delete ${n} rows` : 'Delete row', red: 1, go: delRows }
     ], { left: e.clientX, top: e.clientY });
   });
   H.addEventListener('click', e => { const h = e.target.closest('[data-c]'); if (!h || e.target.closest('i,input')) return; finish(true); const k = cols[+h.dataset.c].k; order1(k, sort?.k !== k ? 1 : sort.dir > 0 ? -1 : 0); });
@@ -775,12 +775,11 @@ const ATTR = (() => {
       else if (e.key === 'Escape') { finish(false); G.focus({ preventScroll: true }); }
       return;
     }
-    if (e.target !== G) return;
+    if (!G.contains(e.target) || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     const [r, c] = act, ctrl = e.ctrlKey || e.metaKey, page = Math.max(1, Math.floor(G.clientHeight / RH) - 2), to = { ArrowUp: [r - 1, c], ArrowDown: [r + 1, c], ArrowLeft: [r, c - 1], ArrowRight: [r, c + 1], PageUp: [r - page, c], PageDown: [r + page, c], Home: ctrl ? [0, 0] : [r, 0], End: ctrl ? [rows.length - 1, c] : [r, cols.length - 1] }[e.key];
     if (to) { last = [-1, -1, 0]; move(...to, e.shiftKey ? 'to' : to[0] === r ? false : undefined); }
     else if (e.key === 'Enter' || e.key === 'F2') edit();
-    else if (e.key === 'Backspace') clearCells();
-    else if (e.key === 'Delete') { if (rng?.rowsOnly && SEL.size) delRows(); else clearCells(); }
+    else if (e.key === 'Backspace' || e.key === 'Delete') clearCells();
     else if (ctrl && e.key.toLowerCase() === 'd') fillDown();
     else if (ctrl && e.key.toLowerCase() === 'h') openFind(FBar.classList.contains('hidden'));
     else if (ctrl && e.key.toLowerCase() === 'z') undo();
