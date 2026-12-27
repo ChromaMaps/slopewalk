@@ -4,7 +4,7 @@ import { createLidar2D } from '../lidar2d.js?public=18';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createChg2D } from '../chg2d.js?v=5';
-import { createSwipe } from '../swipe.js?v=1';
+import { createSwipe } from '../swipe.js?v=2';
 import { createSitesTool } from '../sites.js?table=16';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
@@ -350,7 +350,7 @@ var PROF2D = _PROF2D, BOX2D = _BOX2D, MEAS2D = _MEAS2D, ZBOX = _ZBOX;
 const SWIPE = createSwipe({
   THREE, $, scene, renderer, kick, toast, esc,
   getT: () => T, getMesh: () => mesh, getINDEX: () => INDEX,
-  EPOCHS, CHG, CHG2D, LMAP, makeTexture,
+  EPOCHS, CHG, CHG2D, LMAP, STREAM, makeTexture,
   getSatTex: () => T?.satTex || null, applyColour, getVex: () => vex, SUN,
 });
 

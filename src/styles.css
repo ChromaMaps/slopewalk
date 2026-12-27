@@ -321,7 +321,7 @@
          background:#0f1418;visibility:hidden;opacity:0;transform:none;transition:opacity .2s,visibility 0s .2s}
   body.bigmap #mapOv{visibility:visible;opacity:1;transform:none;transition:opacity .2s}
   #mapOv #mapWrap,body.bigmap #mapWrap{position:absolute!important;inset:0!important;height:auto!important;border:0!important;border-radius:0!important;z-index:auto!important}
-  #mapHead{position:absolute;z-index:600;left:14px;top:calc(68px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
+  #mapHead{position:absolute;z-index:600;left:14px;top:calc(74px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
   #mapHead > *{pointer-events:auto}
   #mapHead .box{display:flex;gap:6px;align-items:center;padding:6px;border-radius:16px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12)}
   #mapHead #goRow{margin:0;width:min(420px,60vw)}
@@ -1160,13 +1160,12 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   body.bigmap #swipeUI{z-index:595}
   #swipeUI.hidden,body.presenter #swipeUI,body.mp-guest #swipeUI{display:none}
   #swipeUI .swSvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-  #swipeUI .swGlow{fill:none;stroke:rgba(79,209,197,.42);stroke-width:8;filter:blur(4px)}
-  #swipeUI .swPath{fill:none;stroke:rgba(255,255,255,.94);stroke-width:2.2}
-  #swipeUI .swKnob{position:absolute;left:0;top:0;width:44px;height:44px;padding:0;border-radius:50%;pointer-events:auto;cursor:ew-resize;touch-action:none;
-    display:grid;place-items:center;color:#0d1418;background:linear-gradient(145deg,#ffffff,#d8f5f1);
-    border:2px solid #4fd1c5;box-shadow:0 8px 26px rgba(0,0,0,.5),0 0 0 4px rgba(79,209,197,.22);
+  #swipeUI .swPath{fill:none;stroke:rgba(255,255,255,.86);stroke-width:1.75;filter:drop-shadow(0 0 2px rgba(0,0,0,.65))}
+  #swipeUI .swKnob{position:absolute;left:0;top:0;width:40px;height:40px;padding:0;border-radius:50%;pointer-events:auto;cursor:ew-resize;touch-action:none;
+    display:grid;place-items:center;color:#0d1418;background:#f4f8fa;
+    border:1.5px solid rgba(255,255,255,.95);box-shadow:0 6px 20px rgba(0,0,0,.45),0 0 0 1px rgba(0,0,0,.22);
     will-change:transform;transition:box-shadow .18s ease}
-  #swipeUI .swKnob:hover,#swipeUI .swKnob.drag{box-shadow:0 12px 32px rgba(0,0,0,.6),0 0 0 7px rgba(79,209,197,.32)}
+  #swipeUI .swKnob:hover,#swipeUI .swKnob.drag{box-shadow:0 10px 26px rgba(0,0,0,.55),0 0 0 3px rgba(79,209,197,.45)}
   #swipeUI .swPill{position:fixed;top:calc(74px + env(safe-area-inset-top));z-index:22;pointer-events:auto;
     display:inline-flex;align-items:center;gap:6px;padding:5px 8px 5px 10px;border-radius:999px;
     background:rgba(14,20,25,.9);border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 26px -10px #000;

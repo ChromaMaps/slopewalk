@@ -10,13 +10,14 @@
 export function createSwipe(ctx) {
   const {
     THREE, $, scene, renderer, kick, toast, esc,
-    getT, getMesh, getINDEX, EPOCHS, CHG, CHG2D, LMAP,
+    getT, getMesh, getINDEX, EPOCHS, CHG, CHG2D, LMAP, STREAM,
     makeTexture, getSatTex, applyColour, getVex, SUN,
   } = ctx;
 
   let on = false;
   let sideA = 'sat', sideB = 'hill';
-  let x = 0.5, v = 0, target = 0.5;          // normalized [0.02 .. 0.98]
+  let x = 0.5, v = 0, target = 0.5;          // handle normalized [0.02 .. 0.98]
+  let edgeX = 0.5, edgeV = 0;                // top/bottom endpoints lag behind handle for bendy elastic drag
   let dragging = false, dragOffX = 0, lastPtrX = 0, lastPtrT = 0, ptrVel = 0;
   let handleY = 0.5;                          // normalized vertical handle position
   let raf = 0, lastT = 0;
@@ -28,7 +29,7 @@ export function createSwipe(ctx) {
   root.id = 'swipeUI';
   root.className = 'hidden';
   root.innerHTML =
-    `<svg class="swSvg" preserveAspectRatio="none"><path class="swGlow" d=""/><path class="swPath" d=""/></svg>` +
+    `<svg class="swSvg" preserveAspectRatio="none"><path class="swPath" d=""/></svg>` +
     `<button type="button" class="swKnob" aria-label="Drag comparison slider" title="Drag to compare (Left/Right arrows)">` +
       `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>` +
     `</button>` +
@@ -37,7 +38,6 @@ export function createSwipe(ctx) {
   document.body.appendChild(root);
 
   const svg = root.querySelector('.swSvg');
-  const glowPath = root.querySelector('.swGlow');
   const mainPath = root.querySelector('.swPath');
   const knob = root.querySelector('.swKnob');
   const selA = root.querySelector('#swSideA');
@@ -105,24 +105,29 @@ export function createSwipe(ctx) {
     applyMode();
   };
 
-  // ---- Liquid / Spring Physics ----
+  // ---- Bendy Top & Bottom Liquid Spring Physics ----
   function paintDivider() {
     const W = innerWidth, H = innerHeight;
     const px = x * W, py = handleY * H;
-    // Liquid elastic bow proportional to horizontal velocity
-    const bend = Math.max(-34, Math.min(34, -v * W * 0.038));
-    const d = Math.abs(bend) < 0.25
-      ? `M ${px.toFixed(1)},0 L ${px.toFixed(1)},${H}`
-      : `M ${px.toFixed(1)},0 Q ${(px + bend).toFixed(1)},${py.toFixed(1)} ${px.toFixed(1)},${H}`;
-    glowPath.setAttribute('d', d);
+    const ex = Math.max(2, Math.min(W - 2, edgeX * W));
+    const lag = Math.abs(ex - px);
+    let d;
+    if (lag < 0.35) {
+      d = `M ${px.toFixed(1)},0 L ${px.toFixed(1)},${H}`;
+    } else {
+      // Smooth S/C-curve: handle pulls ahead while top & bottom ends trail behind elastically
+      const cy1 = (py * 0.58).toFixed(1), cy2 = (py * 0.42).toFixed(1);
+      const cy3 = (py + (H - py) * 0.42).toFixed(1), cy4 = (py + (H - py) * 0.58).toFixed(1);
+      d = `M ${ex.toFixed(1)},0 C ${ex.toFixed(1)},${cy1} ${px.toFixed(1)},${cy2} ${px.toFixed(1)},${py.toFixed(1)} C ${px.toFixed(1)},${cy3} ${ex.toFixed(1)},${cy4} ${ex.toFixed(1)},${H}`;
+    }
     mainPath.setAttribute('d', d);
 
     // Subtle liquid squash & stretch on the circular handle
     const spd = Math.abs(v) * W;
-    const sx = 1 + Math.min(0.22, spd * 0.00018);
-    const sy = 1 - Math.min(0.14, spd * 0.00011);
+    const sx = 1 + Math.min(0.2, spd * 0.00016);
+    const sy = 1 - Math.min(0.12, spd * 0.0001);
     const tilt = Math.max(-10, Math.min(10, v * W * 0.006));
-    knob.style.transform = `translate3d(${(px + bend * 0.35).toFixed(1)}px,${py.toFixed(1)}px,0) translate(-50%,-50%) skewX(${tilt.toFixed(1)}deg) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
+    knob.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) translate(-50%,-50%) skewX(${tilt.toFixed(1)}deg) scale(${sx.toFixed(3)},${sy.toFixed(3)})`;
 
     if (in2D()) {
       LMAP?.setSwipe?.(on ? x : null, sideA, sideB);
@@ -153,14 +158,24 @@ export function createSwipe(ctx) {
       target = x;
     }
 
+    // Secondary softer spring for top & bottom edges so they bend & trail behind the handle
+    const ek = 115, ec = 14.5;
+    edgeV += ((x - edgeX) * ek - edgeV * ec) * dt;
+    edgeX += edgeV * dt;
+    // Clamp max visual bend so extreme flicks stay graceful (~55 px max)
+    const maxLag = 55 / Math.max(320, innerWidth);
+    if (edgeX - x > maxLag) edgeX = x + maxLag;
+    else if (x - edgeX > maxLag) edgeX = x - maxLag;
+
     paintDivider();
 
-    const settled = !dragging && Math.abs(v) < 0.0008;
-    const caught = dragging && Math.abs(target - x) < 0.0005 && Math.abs(v) < 0.0008;
+    const edgeSettled = Math.abs(edgeX - x) < 0.0005 && Math.abs(edgeV) < 0.0008;
+    const settled = !dragging && Math.abs(v) < 0.0008 && edgeSettled;
+    const caught = dragging && Math.abs(target - x) < 0.0005 && Math.abs(v) < 0.0008 && edgeSettled;
     if (!settled && !caught) {
       raf = requestAnimationFrame(stepSpring);
     } else if (!dragging) {
-      v = 0;
+      v = 0; edgeV = 0; edgeX = x;
       paintDivider();
     }
   }
@@ -370,7 +385,13 @@ export function createSwipe(ctx) {
     root.classList.toggle('hidden', !on);
     document.body.classList.toggle('swipeOn', on);
     if (on) {
-      x = 0.5; target = 0.5; v = 0; handleY = 0.5;
+      x = 0.5; target = 0.5; v = 0; edgeX = 0.5; edgeV = 0; handleY = 0.5;
+      // Turn Change Detection colour overlay OFF automatically in Swipe mode
+      const colEl = $('colour');
+      if (colEl && colEl.value === 'chg') {
+        colEl.value = 'hill';
+        if (getT()) applyColour('hill');
+      }
       sideA = hasTwo() ? 'older' : 'sat';
       sideB = hasTwo() ? 'newer' : 'hill';
       syncPills();
@@ -401,16 +422,25 @@ export function createSwipe(ctx) {
     const W = _sz.x, H = _sz.y;
     const split = Math.max(1, Math.min(W - 1, Math.round(x * W)));
     const origMap = m.material.map, origVis = m.visible;
+    const streamGrp = STREAM?.group || null, origStreamVis = streamGrp ? streamGrp.visible : false;
 
     const showSide = (kind, useB) => {
       if (useB && meshB) {
+        if (streamGrp) streamGrp.visible = false;
         m.visible = false;
         meshB.visible = true;
       } else {
         if (meshB) meshB.visible = false;
-        m.visible = origVis;
-        const tex = texFor3D(kind);
-        if (tex && m.material.map !== tex) { m.material.map = tex; m.material.needsUpdate = true; }
+        const primaryDefault = (kind === 'newer' || kind === 'hill') && origStreamVis;
+        if (primaryDefault) {
+          if (streamGrp) streamGrp.visible = true;
+          m.visible = false;
+        } else {
+          if (streamGrp) streamGrp.visible = false;
+          m.visible = true;
+          const tex = texFor3D(kind);
+          if (tex && m.material.map !== tex) { m.material.map = tex; m.material.needsUpdate = true; }
+        }
       }
     };
 
@@ -428,6 +458,7 @@ export function createSwipe(ctx) {
     } finally {
       r.setScissorTest(false);
       m.visible = origVis;
+      if (streamGrp) streamGrp.visible = origStreamVis;
       if (m.material.map !== origMap) { m.material.map = origMap; m.material.needsUpdate = true; }
       if (meshB) meshB.visible = false;
     }
