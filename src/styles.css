@@ -591,7 +591,8 @@
   body.bigmap :is(#packDlg,#convDlg,#csvMapDlg){z-index:700}      /* over the Layers panel, which is over the map */
   /* floating draggable Draw palette (vertical or horizontal) */
   #shapes:not(.on),body:not(.bigmap) #shapes{display:none!important}
-  #shapes.shFloat{position:fixed;z-index:615;left:14px;top:122px;padding:6px;border-radius:16px;background:rgba(16,22,27,.94);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 40px -14px #000}
+  #shapes.shFloat{position:fixed;z-index:625;left:14px;top:122px;padding:6px;border-radius:16px;background:rgba(16,22,27,.94);border:1px solid rgba(255,255,255,.15);box-shadow:0 16px 40px -14px #000}
+  body.atOpen #shapes.shFloat.vert{max-height:calc(100dvh - var(--at) - 136px);overflow-y:auto;scrollbar-width:none}
   html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #shapes.shFloat:not([style*="left"]){left:344px}
   @media(max-width:900px){html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #shapes.shFloat:not([style*="left"]){left:324px}}
   body.streamOn #mapHead .areaBox{display:none}

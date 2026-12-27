@@ -613,6 +613,7 @@ const ATTR = (() => {
   function setLayerLabel(mode) {
     const k = layer(); if (!k) return;
     k.labels = mode || '';
+    k.labelsOff = !k.labels;
     if (k.labels) setSiteLabelsOn(true);
     else refreshSiteLabelsOnMap(k.id);
     SITES_UI.metaChanged(false);

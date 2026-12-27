@@ -388,7 +388,7 @@ function show3DLabel(s) {
   let masterOn = true;
   try { if (localStorage.getItem('sw.siteLabels') === '0') masterOn = false; } catch (_) {}
   if (!masterOn) return false;
-  if (k.labels === 'off') return false;
+  if (k.labelsOff || k.labels === 'off') return false;
   if (k.labels) return !!labelText3D(s);
   return s.kind === 'point';
 }
@@ -399,7 +399,9 @@ function makeLabel(s) {
   if (siteColor(s)) el.style.borderColor = siteColor(s);
   el.onclick = e => { e.stopPropagation(); if (ID3D.armed) ID3D.site(s, e.clientX, e.clientY); else if (!ATTR.take(s, e)) goSite(s); };
   const o = new CSS2DObject(el); o.userData.site = s; o.userData.set = s.set;
-  o.visible = show3DLabel(s);
+  const vis = show3DLabel(s);
+  o.visible = vis;
+  el.style.display = vis ? '' : 'none';
   return o;
 }
 function syncLabels3D(setId = null) {
@@ -410,6 +412,8 @@ function syncLabels3D(setId = null) {
     const s = o.userData.site, txt = labelText3D(s), vis = show3DLabel(s);
     if (o.element.textContent !== txt) { o.element.textContent = txt; changed = true; }
     if (o.visible !== vis) { o.visible = vis; changed = true; }
+    const disp = vis ? '' : 'none';
+    if (o.element.style.display !== disp) { o.element.style.display = disp; changed = true; }
   }
   if (changed) kick();
 }

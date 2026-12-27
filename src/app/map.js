@@ -593,12 +593,14 @@ const PIN = (() => {
     if (mk) { map.removeLayer(mk); mk = null; }
     if (map.hasLayer(sq)) map.removeLayer(sq);
     bar.classList.add('hidden');
-    if (prevPicked && selected === prevPicked) {
-      set_selected(null);
-      updateLabelSel();
-      lightOnMap([prevPicked]);
+    if (prevPicked) {
+      if (selected === prevPicked) {
+        set_selected(null);
+        updateLabelSel();
+        lightOnMap([prevPicked]);
+      }
+      if (PICKED.size) pickSites([]);
     }
-    if (PICKED.size) pickSites([]);
   }
   // In default Pan mode Leaflet handles double-click zoom; in Open 3D mode double-click opens 3D right at that spot.
   map.on('dblclick', e => {

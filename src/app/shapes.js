@@ -1,6 +1,6 @@
 import 'sw/sync';   // keeps the start-up order: this file runs right after sync.js
 import { $, PHONE, T, esc, toast, busy, tick } from 'sw/core';
-import { ll, map, toggleBig, PIN, MAP_TOOL } from 'sw/map';
+import { ll, map, toggleBig, PIN, MAP_TOOL, refreshSiteLabelsOnMap } from 'sw/map';
 import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
 import { AB_INFRA, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
@@ -192,7 +192,7 @@ const SHAPES = (() => {
       const pts2 = g.lonlat; if (!pts2?.length) continue;
       for (let i = 0; i < pts2.length; i++) if (ptInPoly(pts2[i][0], pts2[i][1], poly)) return true;
       if (g.type !== 'point') {
-        if (g.type === 'poly' && ptInPoly(poly[0][0], poly[0][1], pts2)) return true;
+        if (g.type === 'poly' && ptInPoly(poly[0][0], poly[0][1], pts2) && !(g.holes || []).some(h => h.length > 2 && ptInPoly(poly[0][0], poly[0][1], h))) return true;
         for (let i = 0; i < pts2.length - 1; i++) {
           const [ax, ay] = pts2[i], [bx, by] = pts2[i + 1];
           for (let j = 0, k = poly.length - 1; j < poly.length; k = j++) {
@@ -498,7 +498,8 @@ const SHAPES = (() => {
     toggle(true); if (!on) return;
     if (id.startsWith('ep_')) { const ep = EPOCHS.byId(+id.slice(3)), p = picks(), a = p.length === 1 && p[0].kind === 'poly' ? p[0] : null; return ep && startCrop({ name: `“${short(ep.label)}”`, lidar: [ep] }, a); }
     const k = SETS.find(x => x.id === id); goal = id;
-    if (t === 'crop') startCrop({ name: `“${short(k.name)}”`, sites: () => SITES.filter(s => s.set === id && !siteHidden(s)) }); else arm(t);
+    const p = picks(), area = p.length === 1 && p[0].kind === 'poly' && p[0].set !== id ? p[0] : null;
+    if (t === 'crop') startCrop({ name: `“${short(k.name)}”`, sites: () => SITES.filter(s => s.set === id && !siteHidden(s)) }, area); else arm(t);
   }
   // ---- Global Mapper-style Buffer Zone dialog (distance in m + combine overlapping buffers) ----
   let bufDlg = null;
@@ -553,6 +554,7 @@ const SHAPES = (() => {
       const g0 = s.geoms?.[0], pts = g0?.lonlat;
       if (!pts?.length) return null;
       if (g0.type === 'point' || pts.length === 1) return pts[0];
+      if (g0.type === 'poly' && isFinite(s.E) && isFinite(s.N)) { const [lat, lon] = ll(s.E, s.N); return [lon, lat]; }
       return pts[Math.floor(pts.length / 2)];
     };
     const matchOf = s => {
@@ -592,7 +594,8 @@ const SHAPES = (() => {
     }
     if (!updated) return toast(`No overlapping features in “${short(srcName)}” had new attributes to copy`, 2600);
     SITES_UI.renamed();
-    undo.push(() => { for (const b of before) { b.s.desc = b.desc; b.s.folder = b.folder; b.s.data = b.data; } SITES_UI.renamed(); });
+    refreshSiteLabelsOnMap();
+    undo.push(() => { for (const b of before) { b.s.desc = b.desc; b.s.folder = b.folder; b.s.data = b.data; } SITES_UI.renamed(); refreshSiteLabelsOnMap(); });
     if (undo.length > 30) undo.shift();
     toast(`Copied attributes from “${short(srcName)}” to ${updated.toLocaleString()} feature${updated === 1 ? '' : 's'}`, 2800);
   }
