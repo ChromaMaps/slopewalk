@@ -433,7 +433,7 @@ export function createSwipe(ctx) {
 
   addEventListener('resize', () => { viewW = Math.max(1, innerWidth); if (on) paintDivider(); });
   addEventListener('keydown', e => {
-    if (on && e.key === 'Escape' && !e.target.closest('input,textarea,select')) {
+    if (on && e.key === 'Escape' && !e.defaultPrevented && !e.target.closest('input,textarea,select') && !document.querySelector('.lyCtx,#atFiltPop:not(.hidden),#lidChgPop:not(.hidden),#lidSunPop:not(.hidden),#siteEdCard:not(.hidden)') && !document.body.classList.contains('atOpen')) {
       setOn(false);
     }
   });

@@ -4,7 +4,7 @@ import { createLidar2D } from '../lidar2d.js?public=21';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createChg2D } from '../chg2d.js?v=7';
-import { createSwipe } from '../swipe.js?v=6';
+import { createSwipe } from '../swipe.js?v=7';
 import { createSitesTool } from '../sites.js?table=17';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {

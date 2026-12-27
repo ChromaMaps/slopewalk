@@ -85,7 +85,7 @@ const SHAPES = (() => {
   function toggle(v = !on) {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true);
     if (v && !document.body.classList.contains('bigmap')) return;            // a guest in a room has no map
-    on = v; box.classList.toggle('on', v); openB.setAttribute('aria-pressed', v); bar.classList.toggle('hidden', !v); arm('');
+    on = v; box.classList.toggle('on', v); document.body.classList.toggle('shOpen', v); openB.setAttribute('aria-pressed', v); bar.classList.toggle('hidden', !v); arm('');
     if (v) { loadOps(); MAKER.close(); quiet(); requestAnimationFrame(clampBox); } else { clear(); goal = null; }
   }
   function arm(t) {

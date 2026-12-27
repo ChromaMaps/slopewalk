@@ -347,7 +347,7 @@
   #read{border-radius:14px;background:rgba(16,22,27,.92);contain:layout style}
   body.bigmap #read{right:14px;bottom:28px;z-index:23}   /* map open: sits cleanly in the bottom-right above attribution */
   html:not(.phone) body.bigmap #fpanel{top:180px}   /* below the map's own buttons */
-  body.bigmap #busy{z-index:35} body.bigmap #toast{z-index:36}
+  body.bigmap #busy{z-index:35} body.bigmap #toast{top:calc(122px + env(safe-area-inset-top));z-index:36}
   body.bigmap.lidarMap #legend{right:26px;top:128px;z-index:23}
   #toast{top:calc(80px + env(safe-area-inset-top))}
   #followBar{top:calc(80px + env(safe-area-inset-top))}
@@ -848,7 +848,7 @@
   .site:hover .sEd,.site.sel .sEd{opacity:1}
   .site .sEd:hover{background:#4fd1c5;color:#0d1418;border-color:#4fd1c5}
   #addSiteBtn.on{background:#4fd1c5;color:#0d1418;border-color:#4fd1c5;font-weight:600}
-  #siteEdCard{position:fixed;right:18px;bottom:68px;z-index:45;width:min(350px,calc(100vw - 24px));padding:12px 14px;border-radius:16px;background:rgba(14,20,25,.92);border:1px solid rgba(255,255,255,.16);border-top:3px solid #4fd1c5;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#eef2f4;font:12.5px/1.35 system-ui;box-shadow:0 14px 36px rgba(0,0,0,.5)}
+  #siteEdCard{position:fixed;right:18px;bottom:108px;z-index:45;width:min(350px,calc(100vw - 24px));padding:12px 14px;border-radius:16px;background:rgba(14,20,25,.92);border:1px solid rgba(255,255,255,.16);border-top:3px solid #4fd1c5;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#eef2f4;font:12.5px/1.35 system-ui;box-shadow:0 14px 36px rgba(0,0,0,.5)}
   #siteEdCard .hd{display:flex;align-items:center;gap:8px;margin-bottom:9px}
   #siteEdCard .hd b{font-size:14px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #siteEdCard .hd button,#csvMapDlg .hd button{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#dfe6ea;border-radius:8px;padding:2px 8px;cursor:pointer}
@@ -1108,7 +1108,7 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   .atC.ro{color:#a9b7bf} .atG:focus .atC.act,.atG:focus-within .atC.act{box-shadow:inset 0 0 0 2px #4fd1c5} .atC.act{box-shadow:inset 0 0 0 1px rgba(79,209,197,.6)}
   .atE,#atNew{box-sizing:border-box;width:calc(100% + 16px);height:28px;margin:2px -8px;padding:0 8px;border:0;border-radius:4px;outline:2px solid #4fd1c5;background:#0c1215;color:#fff;font:inherit;user-select:text;display:block} .atNone{margin:12px 16px;color:#aebbc3}
   .atE.big{position:absolute;z-index:4;margin:0;padding:8px 10px;border-radius:10px;resize:none;line-height:1.45;box-shadow:0 16px 40px -12px #000}
-  body.atOpen #help{display:none!important} body.atOpen :is(#read,#info,#lidScale,#profBox,#mapAct,#feed,#map .leaflet-bottom){margin-bottom:var(--at)}
+  body.atOpen #help{display:none!important} body.atOpen :is(#read,#info,#lidScale,#profBox,#mapAct,#feed,#map .leaflet-bottom,#mapOv .mapBtns){margin-bottom:var(--at)}
   @media(max-width:900px){body.lyOpen:not(.presenter):not(.mp-guest) #attr{left:324px} .atTop [data-b=go]{display:none}}
   .lyNote{margin:0;font-size:12.5px;color:#aebbc3}
   #lyNew{flex:1;min-width:0;height:28px;margin:3px 8px 3px 30px;padding:0 10px;border-radius:9px;border:1px solid #4fd1c5;background:rgba(0,0,0,.4);color:#fff;font:inherit}
@@ -1172,7 +1172,9 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
     color:#eef2f4;font:600 12px system-ui,Segoe UI,Roboto,sans-serif}
   body.bigmap #swipeUI .swPill{top:calc(122px + env(safe-area-inset-top));z-index:451}
   #swipeUI .swPill.a{left:14px}
+  html:not(.phone) body.shOpen:not(.lyOpen):not(.presenter):not(.mp-guest) #swipeUI .swPill.a{left:70px}
   html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #swipeUI .swPill.a{left:344px}
+  html:not(.phone) body.lyOpen.shOpen:not(.presenter):not(.mp-guest) #swipeUI .swPill.a{left:402px}
   #swipeUI .swPill.b{right:14px}
   #swipeUI .swPill span{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:rgba(79,209,197,.22);color:#7fe3d9;font-size:11px;font-weight:700}
   #swipeUI .swPill select{background:transparent;border:0;color:#fff;font:600 12px system-ui;padding:2px 4px;cursor:pointer;max-width:165px}

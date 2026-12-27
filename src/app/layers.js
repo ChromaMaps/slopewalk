@@ -7,7 +7,7 @@ import { CHG } from 'sw/change';
 import { SITES, goSite, siteHidden, siteColor, groupSites, SETS, SET_COLORS, putSet, freeName, hideSets, hideFolder, fadeSet, styleSet3D, recolorSet, groupOf, groupBy } from 'sw/sites-3d';
 import { LAYOUT } from 'sw/layout';
 import { PINS } from 'sw/pins';
-import { AB_INFRA, SITES_UI, LMAP, PUB_LIDAR } from 'sw/controls-ui';
+import { AB_INFRA, SITES_UI, LMAP, PUB_LIDAR, SWIPE } from 'sw/controls-ui';
 import { INDEX, EPOCHS } from 'sw/tiles';
 import { INSTR } from 'sw/instruments';
 import { PHOTOS } from 'sw/photos';
@@ -184,6 +184,7 @@ const LAYERS = (() => {
     else if (id === 'water') { AB_INFRA.setHydro(v); LAYOUT.layers.paint(); }
     else if (id === 'change') {
       if (v && !T && !document.body.classList.contains('lidarMap')) return toast('Load an area first', 1600);
+      if (v && SWIPE?.on) SWIPE.setOn(false);
       if (v && !CHG.files?.length && EPOCHS.list.length >= 2) {
         const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
         if (pId && cId) EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId).then(() => change(base, 'chg'));
@@ -294,7 +295,7 @@ const LAYERS = (() => {
   box.addEventListener('change', e => {
     if (e.target.id === 'lyBy') { const k = setOfRow(sel), v = e.target.value; e.target.blur(); return regroup(k, v); }
     if (e.target.id === 'lyLbl') { const k = setOfRow(sel), v = e.target.value; e.target.blur(); return labelSet(k, v); }
-    if (e.target.id === 'lyCol') change(base, e.target.value);
+    if (e.target.id === 'lyCol') { if (e.target.value === 'chg' && SWIPE?.on) SWIPE.setOn(false); change(base, e.target.value); }
     else if (e.target.id === 'lyBg') change(bg, e.target.value);
     else if (e.target.id === 'lyCont') change(cont, e.target.value);
     else if ((e.target.id === 'lyFade' || e.target.id === 'lyLine' || e.target.id === 'lyFill') && setOfRow(sel)) { SITES_UI.saveMeta(); }

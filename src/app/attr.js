@@ -806,6 +806,7 @@ const ATTR = (() => {
     if (!v) { SEL.clear(); rng = null; selOnly = false; light(); list = rows = []; clearPool(); R.innerHTML = ''; }
   }
   function show(k, f = null) {                                 // a layer, or one folder of it
+    if (SITES_UI?.editing) SITES_UI.closeEditor();
     finish(true); const same = open && k === id && f === folder; id = k; folder = f;
     if (!same) { SEL.clear(); rng = null; selOnly = false; sort = null; q = $('atQ').value = ''; act = [0, 0]; G.scrollLeft = 0; }
     if (!open) toggle(true); build(same); G.focus({ preventScroll: true });

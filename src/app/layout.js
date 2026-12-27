@@ -273,7 +273,9 @@ const LAYOUT = (() => {
         q('cmpToggle').onclick = e => {
           e.currentTarget.blur();
           if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
-          $('colour').value = $('colour').value === 'chg' ? 'hill' : 'chg';
+          const next = $('colour').value === 'chg' ? 'hill' : 'chg';
+          if (next === 'chg' && typeof SWIPE !== 'undefined' && SWIPE.on) SWIPE.setOn(false);
+          $('colour').value = next;
           $('colour').dispatchEvent(new Event('change'));
           paintLayers(true);
         };
@@ -300,7 +302,9 @@ const LAYOUT = (() => {
         q('cmpToggle').onclick = e => {
           e.currentTarget.blur();
           if (!T && !document.body.classList.contains('lidarMap')) return toast('Load an area or open 2D LiDAR first', 1600);
-          $('colour').value = $('colour').value === 'chg' ? 'hill' : 'chg';
+          const next = $('colour').value === 'chg' ? 'hill' : 'chg';
+          if (next === 'chg' && typeof SWIPE !== 'undefined' && SWIPE.on) SWIPE.setOn(false);
+          $('colour').value = next;
           $('colour').dispatchEvent(new Event('change'));
           paintLayers(true);
         };
