@@ -4,7 +4,7 @@ import { ll, map, sitesChangedOnMap, refreshSiteLabelsOnMap, setSiteLabelsOn } f
 import { pick } from 'sw/view';
 import { contourGroup } from 'sw/terrain-mesh';
 import { CHG } from 'sw/change';
-import { SITES, goSite, siteHidden, siteColor, groupSites, SETS, SET_COLORS, putSet, freeName, hideSets, hideFolder, fadeSet, recolorSet, groupOf, groupBy } from 'sw/sites-3d';
+import { SITES, goSite, siteHidden, siteColor, groupSites, SETS, SET_COLORS, putSet, freeName, hideSets, hideFolder, fadeSet, styleSet3D, recolorSet, groupOf, groupBy } from 'sw/sites-3d';
 import { LAYOUT } from 'sw/layout';
 import { PINS } from 'sw/pins';
 import { AB_INFRA, SITES_UI, LMAP, PUB_LIDAR } from 'sw/controls-ui';
@@ -243,9 +243,12 @@ const LAYERS = (() => {
     const r = G.flatMap(g => g[1]).find(x => x.id === sel); if (!r) return;
     const set = setOfRow(sel), pho = photoOf(sel), fade = set ? 1 - set.fade : sel === 'change' ? 1 - (CHG.opacity ?? .9) : 1 - (fades[sel] ?? 1), onMap = document.body.classList.contains('bigmap'),
       canFade = !!set || sel === 'change' || sel === 'contours' || (!onMap && ['pipes', 'water'].includes(sel));
-    const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, LMAP.on, PUB_LIDAR.on, PUB_LIDAR.wmsActive, set?.by, set?.labels, one && SITES_UI.rev, !!LAYOUT.layers.change.textContent.trim()]);
+    const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, LMAP.on, PUB_LIDAR.on, PUB_LIDAR.wmsActive, set?.by, set?.labels, set?.lineWidth, set?.fillOpacity, one && SITES_UI.rev, !!LAYOUT.layers.change.textContent.trim()]);
     if (s === selSig || box.contains(document.activeElement) && document.activeElement.matches('input,select') && selSigId === sel) return;
     selSig = s; selSigId = sel; const by = set ? ATTR.choices(set) : [], lbls = set ? ATTR.labelChoices(set) : [];
+    const hasShapes = !!set && SITES.some(x => x.set === set.id && x.kind !== 'point');
+    const hasPolys = !!set && SITES.some(x => x.set === set.id && x.kind === 'poly');
+    const lwVal = set?.lineWidth ?? 2, foVal = Math.round((set?.fillOpacity ?? 0.18) * 100);
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);
     const isL = !!r.src, can = able(r), acts = [];
     if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
@@ -274,6 +277,8 @@ const LAYERS = (() => {
       (sel === 'ground' ? pick(base, 'lyCol', 'Colour by', in2dLidar ? col2dOk : null) + groundNote : '') + (sel === 'outside' ? '<p class="lyNote">Fills areas without local LiDAR on the 2D map (NRCan 1–2 m HRDEM + Mapterhorn).</p>' : '') + (sel === 'contours' ? pick(cont, 'lyCont', 'Every') + contNote : '') +
       instrNote +
       (canFade ? `<label class="lyF"><span>Opacity</span><input type="range" id="lyFade" min="10" max="100" step="5" value="${Math.round((1 - fade) * 100)}"><output>${Math.round((1 - fade) * 100)}%</output></label>` : '') +
+      (hasShapes ? `<label class="lyF"><span>Line</span><input type="range" id="lyLine" min="0" max="6" step="0.5" value="${lwVal}"><output>${lwVal ? lwVal + ' px' : 'Off'}</output></label>` : '') +
+      (hasPolys ? `<label class="lyF"><span>Fill</span><input type="range" id="lyFill" min="0" max="80" step="5" value="${foVal}"><output>${foVal ? foVal + '%' : 'Off'}</output></label>` : '') +
       (set ? `<div class="lyF"><span>Colour</span><div class="lyCols" role="group" aria-label="Colour">${SET_COLORS.map((c, i) => `<button type="button" data-c="${c}" class="${c === set.color ? 'on' : ''}" style="--c:${c || 'conic-gradient(#3aa0e0 33%,#e8603c 0 66%,#4fd1c5 0)'}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"></button>`).join('')}</div></div>` : '') +
       (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
@@ -283,6 +288,8 @@ const LAYERS = (() => {
     if (sel === 'pipes' || sel === 'water') { LAYOUT.layers.infra.dataset.for = sel; box.appendChild(LAYOUT.layers.infra); }
     if (pho) { const im = box.querySelector('.lyPh img'); PHOTOS.thumb(pho).then(u => { im.src = u; }, () => im.remove()); }
     const f = $('lyFade'); if (f) f.style.setProperty('--fill', (f.value - 10) / 90 * 100 + '%');
+    const fl = $('lyLine'); if (fl) fl.style.setProperty('--fill', (fl.value / 6) * 100 + '%');
+    const ff = $('lyFill'); if (ff) ff.style.setProperty('--fill', (ff.value / 80) * 100 + '%');
   }
   box.addEventListener('change', e => {
     if (e.target.id === 'lyBy') { const k = setOfRow(sel), v = e.target.value; e.target.blur(); return regroup(k, v); }
@@ -290,12 +297,26 @@ const LAYERS = (() => {
     if (e.target.id === 'lyCol') change(base, e.target.value);
     else if (e.target.id === 'lyBg') change(bg, e.target.value);
     else if (e.target.id === 'lyCont') change(cont, e.target.value);
-    else if (e.target.id === 'lyFade' && setOfRow(sel)) { SITES_UI.saveMeta(); }
+    else if ((e.target.id === 'lyFade' || e.target.id === 'lyLine' || e.target.id === 'lyFill') && setOfRow(sel)) { SITES_UI.saveMeta(); }
     else if (e.target.id === 'lyFade' && sel === 'change') { CHG.opacity = e.target.value / 100; if (base.value === 'chg') change(base, 'chg'); }
     else return;
     e.target.blur(); selSig = ''; paint();
   });
   box.addEventListener('input', e => {
+    if (e.target.id === 'lyLine') {
+      const v = +e.target.value, set = setOfRow(sel);
+      e.target.nextElementSibling.textContent = v ? v + ' px' : 'Off';
+      e.target.style.setProperty('--fill', (v / 6) * 100 + '%');
+      if (set) { set.lineWidth = v; styleSet3D(set.id); }
+      return;
+    }
+    if (e.target.id === 'lyFill') {
+      const v = +e.target.value, set = setOfRow(sel);
+      e.target.nextElementSibling.textContent = v ? v + '%' : 'Off';
+      e.target.style.setProperty('--fill', (v / 80) * 100 + '%');
+      if (set) { set.fillOpacity = v / 100; styleSet3D(set.id); }
+      return;
+    }
     if (e.target.id !== 'lyFade') return;
     e.target.nextElementSibling.textContent = e.target.value + '%';
     e.target.style.setProperty('--fill', (e.target.value - 10) / 90 * 100 + '%');

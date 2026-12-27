@@ -516,7 +516,7 @@ export function pointBatch(L) {
       }
       if (picked.length) {
         ctx.globalAlpha = 1;
-        ctx.fillStyle = '#e0a43a';
+        ctx.fillStyle = '#7ef9ff';
         const pRad = 7;
         ctx.beginPath();
         for (let j = 0; j < picked.length; j++) {

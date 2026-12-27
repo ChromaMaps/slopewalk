@@ -54,10 +54,12 @@ export function createSitesTool(ctx) {
     return {
       v: 2,
       name: sourceName() || 'sites',
-      sets: SETS.map(({ id, name, color, fade, by, dir, file, labels, groupOrder }) => ({
+      sets: SETS.map(({ id, name, color, fade, by, dir, file, labels, lineWidth, fillOpacity, groupOrder }) => ({
         id, name, color, fade, by,
         ...(dir && { dir }), ...(file && { file }),
         ...(labels && { labels }),
+        ...(typeof lineWidth === 'number' && lineWidth !== 2 && { lineWidth }),
+        ...(typeof fillOpacity === 'number' && Math.abs(fillOpacity - 0.18) > 0.001 && { fillOpacity }),
         ...(Array.isArray(groupOrder) && groupOrder.length && { groupOrder }),
       })),
     };
@@ -234,7 +236,7 @@ export function createSitesTool(ctx) {
           // Older saves have one list and no layers
           const had = new Map((Array.isArray(saved.sets) ? saved.sets : []).map(k => [k.id, { ...k, items: [] }])), rest = [];
           saved.items.forEach((o, i) => (had.get(o.set)?.items || rest).push(list[i]));
-          for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: k.by, dir: k.dir, file: k.file, labels: k.labels, groupOrder: k.groupOrder, last: true });
+          for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: k.by, dir: k.dir, file: k.file, labels: k.labels, lineWidth: k.lineWidth, fillOpacity: k.fillOpacity, groupOrder: k.groupOrder, last: true });
           if (rest.length) addSet(saved.name || 'Sites', rest, { color: '', last: true });
           setSelected(null);
           const sameIds = fromV2 && SETS.length === saved.sets.length && SETS.every((s, idx) => s.id === saved.sets[idx]?.id);
@@ -962,7 +964,7 @@ export function createSitesTool(ctx) {
   // ---- in and out of a .slopewalk package: plain lists of coordinates, exact ----
   const plainSite = s => ({ name: s.name || '(unnamed)', id: s.id || '', desc: s.desc || '', data: s.data || {}, folder: s.folder || '', color: s.color || '', kind: s.kind || 'point',
     geoms: s.geoms.map(g => ({ type: g.type, lonlat: g.flat ? Array.from({ length: g.count }, (_, i) => g.at(i)) : g.lonlat, ...(g.holes?.length && { holes: g.holes }) })) });
-  const pack = keep => SETS.map(k => ({ name: k.name, color: k.color, fade: k.fade, by: k.by, ...(k.dir && { dir: k.dir }), ...(k.labels && { labels: k.labels }), ...(Array.isArray(k.groupOrder) && k.groupOrder.length && { groupOrder: k.groupOrder }), hide: k.hide, off: [...k.off], items: getSITES().filter(s => s.set === k.id && keep(s)).map(plainSite) })).filter(k => k.items.length);
+  const pack = keep => SETS.map(k => ({ name: k.name, color: k.color, fade: k.fade, by: k.by, ...(k.dir && { dir: k.dir }), ...(k.labels && { labels: k.labels }), ...(typeof k.lineWidth === 'number' && k.lineWidth !== 2 && { lineWidth: k.lineWidth }), ...(typeof k.fillOpacity === 'number' && Math.abs(k.fillOpacity - 0.18) > 0.001 && { fillOpacity: k.fillOpacity }), ...(Array.isArray(k.groupOrder) && k.groupOrder.length && { groupOrder: k.groupOrder }), hide: k.hide, off: [...k.off], items: getSITES().filter(s => s.set === k.id && keep(s)).map(plainSite) })).filter(k => k.items.length);
   function unpack(sets) {                                      // returns how many layers were new
     const fresh = [];
     for (const k of sets) {
@@ -973,7 +975,7 @@ export function createSitesTool(ctx) {
     }
     if (!fresh.length) return 0;
     closeEditor(); setSITES([...getSITES(), ...fresh.flatMap(f => f[1])]); setSelected(null);
-    for (const [k, items] of fresh.reverse()) { const set = addSet(String(k.name || 'Sites'), items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: typeof k.by === 'string' ? k.by : undefined, dir: typeof k.dir === 'string' ? k.dir.slice(0, 80) : '', labels: typeof k.labels === 'string' ? k.labels : '', groupOrder: Array.isArray(k.groupOrder) ? k.groupOrder : null }); set.hide = !!k.hide; for (const f of k.off || []) set.off.add(String(f)); }
+    for (const [k, items] of fresh.reverse()) { const set = addSet(String(k.name || 'Sites'), items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: typeof k.by === 'string' ? k.by : undefined, dir: typeof k.dir === 'string' ? k.dir.slice(0, 80) : '', labels: typeof k.labels === 'string' ? k.labels : '', lineWidth: typeof k.lineWidth === 'number' ? k.lineWidth : undefined, fillOpacity: typeof k.fillOpacity === 'number' ? k.fillOpacity : undefined, groupOrder: Array.isArray(k.groupOrder) ? k.groupOrder : null }); set.hide = !!k.hide; for (const f of k.off || []) set.off.add(String(f)); }
     commitAll(false); return fresh.length;
   }
   // A layer got another name, colour, place or see-through: show it everywhere and save

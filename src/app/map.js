@@ -1,5 +1,5 @@
 import 'sw/sites-3d';   // keeps the start-up order: this file runs right after sites-3d.js
-import { siteLayers, pointBatch, labelBatch, mercPoint } from '../site-geom.js?v=6';
+import { siteLayers, pointBatch, labelBatch, mercPoint } from '../site-geom.js?v=7';
 import { smoothMap } from '../map-smooth.js?v=2';
 import { prefetchPublicDem } from '../hrdem.js?v=4';
 import { CTRL, $, PHONE, CSRS, zoneOf, WORK_EPSG, toLL, toast, esc, camera, orbit, plc, T, mode } from 'sw/core';
@@ -10,7 +10,7 @@ import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { SHAPES } from 'sw/shapes';
 import { MAKER } from 'sw/mapmaker';
-import { SITES, selected, set_selected, renderSites, goSite, updateLabelSel, siteHidden, siteColor, sitePicked, groupSites, SETS } from 'sw/sites-3d';
+import { SITES, selected, set_selected, renderSites, goSite, updateLabelSel, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, SETS, syncLabels3D } from 'sw/sites-3d';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { fwd } from 'sw/loop';
@@ -214,6 +214,7 @@ function setSiteLabelsOn(v) {
     SITES_UI?.metaChanged?.(false);
   }
   refreshSiteLabelsOnMap();
+  syncLabels3D();
 }
 
 // A click on a feature on the map selects it in Pan mode (with an Open in 3D button), opens 3D in Open 3D mode, or shows details while Identify is on
@@ -263,11 +264,14 @@ function pointMerc(s) {
 }
 function siteLook(s, g, k) {
   const sel = sitePicked(s), a = sel ? 1 : k?.fade ?? 1, own = siteColor(s);
-  if (g.type === 'line') return { color: sel ? '#e0a43a' : own || '#e8603c', weight: sel ? 4 : 3, opacity: a };
-  if (g.type !== 'point') return { color: sel ? '#e0a43a' : own || '#4fd1c5', weight: 2, opacity: a, fillOpacity: 0.12 * a };
-  return { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, opacity: a, fillOpacity: a, fillColor: sel ? '#e0a43a' : own || (s.covered === false ? '#7a8a94' : '#3aa0e0') };
+  const lw = k?.lineWidth ?? (g.type === 'line' ? 3 : 2);
+  const fo = k?.fillOpacity ?? 0.18;
+  if (g.type === 'line') return { color: sel ? '#7ef9ff' : own || '#e8603c', weight: sel ? Math.max(4, lw + 2) : lw, stroke: sel || lw > 0, opacity: a };
+  if (g.type !== 'point') return { color: sel ? '#7ef9ff' : own || '#4fd1c5', weight: sel ? Math.max(3, lw + 1.5) : lw, stroke: sel || lw > 0, opacity: a, fillColor: sel ? '#4fd1c5' : own || '#4fd1c5', fillOpacity: (sel ? Math.max(0.24, fo) : fo) * a };
+  return { radius: sel ? 7 : 5.5, color: '#0f1418', weight: 1.5, opacity: a, fillOpacity: a, fillColor: sel ? '#7ef9ff' : own || (s.covered === false ? '#7a8a94' : '#3aa0e0') };
 }
 function refreshSiteLabelsOnMap(setId = null) {
+  syncLabels3D(setId);
   if (!document.body.classList.contains('bigmap') || sitesStale) return sitesChangedOnMap();
   const targets = setId ? SETS.filter(x => x.id === setId) : SETS;
   for (const k of targets) {
@@ -594,6 +598,7 @@ const PIN = (() => {
       updateLabelSel();
       lightOnMap([prevPicked]);
     }
+    if (PICKED.size) pickSites([]);
   }
   // In default Pan mode Leaflet handles double-click zoom; in Open 3D mode double-click opens 3D right at that spot.
   map.on('dblclick', e => {
@@ -629,7 +634,20 @@ map.on('click', e => {
     return;
   }
   if (MAP_TOOL.isOpen3D) PIN.place(e.latlng);
-  else if (PIN.active) PIN.hide();
+  else if (PIN.active || selected || PICKED.size) {
+    PIN.hide();
+    if (selected) { const prev = selected; set_selected(null); updateLabelSel(); lightOnMap([prev]); }
+    if (PICKED.size) pickSites([]);
+  }
+});
+addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || !document.body.classList.contains('bigmap')) return;
+  if (SHAPES?.on || MAKER?.on || e.target.closest?.('input,textarea,select,[contenteditable],dialog,[role=dialog]')) return;
+  if (PIN.active || selected || PICKED.size) {
+    PIN.hide();
+    if (selected) { const prev = selected; set_selected(null); updateLabelSel(); lightOnMap([prev]); }
+    if (PICKED.size) pickSites([]);
+  }
 });
 map.on('contextmenu', e => {
   if (SHAPES.menu() || MAKER.on || !document.body.classList.contains('bigmap')) return;

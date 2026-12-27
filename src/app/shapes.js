@@ -65,8 +65,8 @@ const SHAPES = (() => {
   const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
   let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null, editSite = null;     // goal: the layer new shapes go to; crop: { name, sites }; editSite: site being reshaped/moved
   const undo = [];                                             // ways back, newest last
-  const LINE = { color: '#ffd166', weight: 2.5, interactive: false }, draft = L.layerGroup(), editLayer = L.layerGroup();
-  const path = L.polyline([], LINE), next = L.polyline([], { ...LINE, dashArray: '5 6', weight: 2 }), fill = L.polygon([], { stroke: false, fillColor: '#ffd166', fillOpacity: .16, interactive: false });
+  const LINE = { color: '#4fd1c5', weight: 2.5, interactive: false }, draft = L.layerGroup(), editLayer = L.layerGroup();
+  const path = L.polyline([], LINE), next = L.polyline([], { ...LINE, dashArray: '5 6', weight: 2 }), fill = L.polygon([], { stroke: false, fillColor: '#4fd1c5', fillOpacity: .16, interactive: false });
 
   // ---- what is selected: the same selection as the attribute table ----
   const live = s => SITES[s.i] === s && !siteHidden(s);
@@ -160,7 +160,7 @@ const SHAPES = (() => {
     const at = pts.map(([x, y]) => [y, x]), c = cursor && pts.length ? [cursor[1], cursor[0]] : null, area = tool === 'area' || tool === 'crop' || tool === 'select';
     path.setLatLngs(at); next.setLatLngs(c ? (area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]) : area && at.length > 2 ? [at.at(-1), at[0]] : []); fill.setLatLngs(area ? (c ? [...at, c] : at) : []);
     draft.eachLayer(l => { if (l instanceof L.CircleMarker) draft.removeLayer(l); });
-    for (const p of at) draft.addLayer(L.circleMarker(p, { radius: 4, color: '#1a1205', weight: 1.5, fillColor: '#ffd166', fillOpacity: 1, interactive: false }));
+    for (const p of at) draft.addLayer(L.circleMarker(p, { radius: 4, color: '#0d1418', weight: 1.5, fillColor: '#ffffff', fillOpacity: 1, interactive: false }));
     paint();
   }
   let trailRaf = 0;
@@ -383,8 +383,8 @@ const SHAPES = (() => {
     for (const g of raw) {
       if (g.type === 'point') { preLayers.push(null); continue; }
       const l = g.type === 'line'
-        ? L.polyline([], { color: '#ffd166', weight: 3, dashArray: '6 4', interactive: false })
-        : L.polygon([], { color: '#ffd166', weight: 2.5, fillColor: '#ffd166', fillOpacity: .16, interactive: false });
+        ? L.polyline([], { color: '#4fd1c5', weight: 3, dashArray: '6 4', interactive: false })
+        : L.polygon([], { color: '#4fd1c5', weight: 2.5, fillColor: '#4fd1c5', fillOpacity: .16, interactive: false });
       l.addTo(preview); preLayers.push(l);
     }
     const drawPreview = () => {

@@ -51,6 +51,8 @@ function addSet(name, items = [], o = {}) {
     by: o.by ?? (items.some(s => s.folder) ? 'folder' : ''),
     dir: o.dir || '',
     labels: typeof o.labels === 'string' ? o.labels : '',
+    lineWidth: typeof o.lineWidth === 'number' && o.lineWidth >= 0 && o.lineWidth <= 8 ? o.lineWidth : 2,
+    fillOpacity: typeof o.fillOpacity === 'number' && o.fillOpacity >= 0 && o.fillOpacity <= 0.9 ? o.fillOpacity : 0.18,
     groupOrder: Array.isArray(o.groupOrder) && o.groupOrder.length ? o.groupOrder.map(String) : null,
   };
   if (o.file) k.file = o.file;
@@ -73,13 +75,34 @@ function hideSets(ids, hide) { for (const id of ids) { const k = byId.get(id); i
 function hideFolder(id, folder, hide) { byId.get(id)?.off[hide ? 'add' : 'delete'](folder); sitesRedrawn(); }
 // See-through of one layer in 3D and on the 2D map, without drawing it again
 function fadeSet(id) {
-  const a = byId.get(id)?.fade ?? 1;
+  const k = byId.get(id), a = k?.fade ?? 1, fo = k?.fillOpacity ?? 0.18, lw = k?.lineWidth ?? 2;
   for (const o of overlay.children) if (o.userData.set === id) {
     if (o.isCSS2DObject) o.element.style.opacity = a < 1 ? a : '';
-    else { const m = o.material; m.opacity = a; if (m.transparent !== a < 1) { m.transparent = a < 1; m.needsUpdate = true; } }
+    else if (o.userData.isFill) {
+      const fa = fo * a;
+      o.visible = fa > 0.001;
+      o.material.opacity = fa;
+    } else if (o.isLineSegments) {
+      o.visible = lw > 0;
+      const m = o.material; m.opacity = a; if (m.transparent !== a < 1) { m.transparent = a < 1; m.needsUpdate = true; }
+    } else { const m = o.material; m.opacity = a; if (m.transparent !== a < 1) { m.transparent = a < 1; m.needsUpdate = true; } }
   }
   styleSetOnMap(id);
   kick();
+}
+function styleSet3D(id) {
+  const k = byId.get(id); if (!k) return;
+  const fo = k.fillOpacity ?? 0.18, lw = k.lineWidth ?? 2;
+  let hasFillMesh = false;
+  for (const o of overlay.children) if (o.userData.set === id) {
+    if (o.userData.isFill) hasFillMesh = true;
+  }
+  if (T && fo > 0.001 && !hasFillMesh && SITES.some(s => s.set === id && s.kind === 'poly')) {
+    buildOverlay();
+    styleSetOnMap(id);
+    return;
+  }
+  fadeSet(id);
 }
 // Recolour one layer in place on 2D map and 3D pins/labels (rebuilds 3D only if lines/polys exist in loaded T)
 function recolorSet(id) {
@@ -89,7 +112,7 @@ function recolorSet(id) {
   for (const o of overlay.children) if (o.userData.set === id) {
     if (o.isCSS2DObject) { const c = siteColor(o.userData.site); o.element.style.borderColor = c || ''; }
     else if (o.isInstancedMesh && o.userData.pinSites) updatePinColors(o);
-    else if (o.isLineSegments) needRebuild = true;
+    else if (o.isLineSegments || o.userData.isFill) needRebuild = true;
   }
   if (needRebuild) buildOverlay(); else kick();
 }
@@ -350,14 +373,45 @@ function drapedPoints(pts, closed, box) {
   if (cur.length > 1) runs.push(cur);
   return runs.filter(r => r.length > 1);
 }
+function labelText3D(s) {
+  const k = setOf(s), m = k?.labels || '';
+  if (!m) return s.name || '';
+  if (m === 'name') return s.name || '';
+  if (m === 'folder') return s.folder || '';
+  if (m === 'desc') return s.desc || '';
+  if (m.startsWith('d:')) return String(s.data?.[m.slice(2)] ?? '').trim();
+  return s.name || '';
+}
+function show3DLabel(s) {
+  const k = setOf(s);
+  if (!k) return true;
+  let masterOn = true;
+  try { if (localStorage.getItem('sw.siteLabels') === '0') masterOn = false; } catch (_) {}
+  if (!masterOn) return false;
+  if (k.labels === 'off') return false;
+  if (k.labels) return !!labelText3D(s);
+  return s.kind === 'point';
+}
 function makeLabel(s) {
   const el = document.createElement('div');
   el.className = 'lbl' + (s.kind !== 'point' ? ' ' + s.kind : '') + (sitePicked(s) ? ' sel' : '');
-  el.textContent = s.name;
+  el.textContent = labelText3D(s);
   if (siteColor(s)) el.style.borderColor = siteColor(s);
   el.onclick = e => { e.stopPropagation(); if (ID3D.armed) ID3D.site(s, e.clientX, e.clientY); else if (!ATTR.take(s, e)) goSite(s); };
   const o = new CSS2DObject(el); o.userData.site = s; o.userData.set = s.set;
+  o.visible = show3DLabel(s);
   return o;
+}
+function syncLabels3D(setId = null) {
+  let changed = false;
+  for (const o of overlay.children) {
+    if (!o.isCSS2DObject || !o.userData.site) continue;
+    if (setId && o.userData.set !== setId) continue;
+    const s = o.userData.site, txt = labelText3D(s), vis = show3DLabel(s);
+    if (o.element.textContent !== txt) { o.element.textContent = txt; changed = true; }
+    if (o.visible !== vis) { o.visible = vis; changed = true; }
+  }
+  if (changed) kick();
 }
 // One instanced mesh for the pin bodies. Labels remain separate click targets.
 function updatePinColors(pins) {
@@ -405,7 +459,8 @@ function buildOverlay() {
   const span = Math.max(T.x1 - T.x0, T.y1 - T.y0), pinH = Math.min(7, Math.max(2.6, span / 220)), headR = Math.min(0.55, Math.max(0.28, pinH * 0.105));
   const box = groundBox(), geo = geoBox(...box), bySet = groupSites();
   for (const [set, list] of bySet) {
-  const pins = [], lineRuns = [];
+  const kSet = byId.get(set), fo = kSet?.fillOpacity ?? 0.18, lw = kSet?.lineWidth ?? 2;
+  const pins = [], lineRuns = [], fillPos = [], fillCol = [];
   let vertexCount = 0;
   for (let si = 0; si < list.length; si++) {
     const s = list[si];
@@ -429,16 +484,67 @@ function buildOverlay() {
           lineRuns.push({run,color});
           vertexCount += run.length;
         }
+        // Draped 3D polygon fill mesh (triangulated in (E, N) plane with terrain heights)
+        if (g.type === 'poly' && fo > 0.001 && g.pts && g.pts.length >= 3) {
+          const ring = g.pts;
+          const nR = (ring.length > 1 && ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1]) ? ring.length - 1 : ring.length;
+          if (nR >= 3) {
+            const contour = [];
+            for (let i = 0; i < nR; i++) contour.push(new THREE.Vector2(ring[i][0], ring[i][1]));
+            const holes = [];
+            if (g.holes && g.holes.length) {
+              const fProj = proj4('EPSG:4326', 'EPSG:' + WORK_EPSG);
+              for (const h of g.holes) {
+                if (h.length < 3) continue;
+                const hp = h.map(p => fProj.forward(p));
+                const nH = (hp.length > 1 && hp[0][0] === hp.at(-1)[0] && hp[0][1] === hp.at(-1)[1]) ? hp.length - 1 : hp.length;
+                if (nH >= 3) holes.push(hp.slice(0, nH).map(p => new THREE.Vector2(p[0], p[1])));
+              }
+            }
+            const faces = THREE.ShapeUtils.triangulateShape(contour, holes);
+            const allV = [...contour, ...holes.flat()];
+            const lift = 0.14 + (T.meshStep || T.cell) * 0.14;
+            let zFallback = T.z0;
+            const wPts = allV.map(v2 => {
+              const z = heightAt(v2.x, v2.y);
+              if (isFinite(z)) { zFallback = z; return toWorld(v2.x, v2.y, z + lift); }
+              return null;
+            });
+            for (let i = 0; i < wPts.length; i++) if (!wPts[i]) wPts[i] = toWorld(allV[i].x, allV[i].y, zFallback + lift);
+            for (let i = 0; i < faces.length; i++) {
+              const [ia, ib, ic] = faces[i], va = wPts[ia], vb = wPts[ib], vc = wPts[ic];
+              fillPos.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
+              fillCol.push(color.r, color.g, color.b, color.r, color.g, color.b, color.r, color.g, color.b);
+            }
+          }
+        }
       }
     }
     if (s.kind !== 'point') {
-      const z = heightAt(s.E,s.N);
+      let lx = s.E, ly = s.N, z = heightAt(lx, ly);
+      if (!isFinite(z) && s.geoms?.[0]?.pts?.length) {
+        for (const p of s.geoms[0].pts) { const zp = heightAt(p[0], p[1]); if (isFinite(zp)) { lx = p[0]; ly = p[1]; z = zp; break; } }
+      }
       if (isFinite(z)) {
-        const lbl = makeLabel(s); lbl.position.copy(toWorld(s.E,s.N,z+pinH*.4)); overlay.add(lbl);
+        const lbl = makeLabel(s); lbl.position.copy(toWorld(lx, ly, z + pinH * .4)); overlay.add(lbl);
       }
     }
   }
   addSitePins(pins,pinH,set);
+  if (fillPos.length) {
+    const fGeo = new THREE.BufferGeometry();
+    fGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(fillPos), 3).onUpload(dropCPU));
+    fGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(fillCol), 3).onUpload(dropCPU));
+    fGeo.computeBoundingSphere();
+    const fMat = new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, opacity: fo * (kSet?.fade ?? 1),
+      side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+    });
+    const fillMesh = new THREE.Mesh(fGeo, fMat);
+    fillMesh.userData = { set, isFill: true };
+    fillMesh.renderOrder = 1;
+    overlay.add(fillMesh);
+  }
   if (vertexCount) {
     const pos = new Float32Array(vertexCount*3), colors = new Float32Array(pos.length);
     const Index = vertexCount < 65535 ? Uint16Array : Uint32Array;
@@ -455,7 +561,9 @@ function buildOverlay() {
     geometry.setAttribute('color',new THREE.BufferAttribute(colors,3).onUpload(dropCPU));
     geometry.setIndex(new THREE.BufferAttribute(indices,1).onUpload(dropCPU));
     geometry.computeBoundingSphere();
-    const lines = new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true})); lines.userData.set = set;
+    const lines = new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({vertexColors:true}));
+    lines.userData.set = set;
+    lines.visible = lw > 0;
     overlay.add(lines);
   }
   if ((byId.get(set)?.fade ?? 1) < 1) fadeSet(set);
@@ -485,5 +593,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, updateLabelSel, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet, recolorSet
+  clearOverlay, geoBox, groundBox, buildOverlay, updateLabelSel, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet, styleSet3D, recolorSet, syncLabels3D
 };

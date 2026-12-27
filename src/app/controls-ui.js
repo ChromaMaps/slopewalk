@@ -5,7 +5,7 @@ import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createChg2D } from '../chg2d.js?v=7';
 import { createSwipe } from '../swipe.js?v=6';
-import { createSitesTool } from '../sites.js?table=16';
+import { createSitesTool } from '../sites.js?table=17';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
   CTRL, $, PHONE, defineEPSG, sameCrs, WORK_EPSG, busy, tick, toast, esc, kv, renderer, scene, camera, overlay, orbit, plc, vw, vh,
