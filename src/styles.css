@@ -1155,22 +1155,21 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   #atFiltPop .afList label{display:flex;align-items:center;gap:7px;padding:3px 5px;border-radius:6px;cursor:pointer} #atFiltPop .afList label:hover{background:rgba(255,255,255,.08)}
   #atFiltPop .afList span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #atFiltPop .afList em{font-style:normal;color:#93a2ab;font-size:11px}
 
-  /* Liquid Split-Screen Comparison Slider (2D & 3D) */
-  #swipeUI{position:fixed;inset:0;z-index:21;pointer-events:none;overflow:hidden}
-  body.bigmap #swipeUI{z-index:595}
+  /* Split-Screen Comparison Slider (2D & 3D) — sits above canvas/map, under all HUD toolbars */
+  #swipeUI{position:fixed;inset:0;z-index:3;pointer-events:none;overflow:hidden}
+  body.bigmap #swipeUI{position:absolute;z-index:450}
   #swipeUI.hidden,body.presenter #swipeUI,body.mp-guest #swipeUI{display:none}
-  #swipeUI .swSvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-  #swipeUI .swPath{fill:none;stroke:rgba(255,255,255,.86);stroke-width:1.75;filter:drop-shadow(0 0 2px rgba(0,0,0,.65))}
-  #swipeUI .swKnob{position:absolute;left:0;top:0;width:40px;height:40px;padding:0;border-radius:50%;pointer-events:auto;cursor:ew-resize;touch-action:none;
+  #swipeUI .swLine{position:absolute;top:0;bottom:0;left:0;width:2px;margin-left:-1px;background:rgba(255,255,255,.92);box-shadow:0 0 4px rgba(0,0,0,.55);pointer-events:none;will-change:transform}
+  #swipeUI .swKnob{position:absolute;left:0;top:50%;width:40px;height:40px;margin-left:-20px;padding:0;border-radius:50%;pointer-events:auto;cursor:ew-resize;touch-action:none;
     display:grid;place-items:center;color:#0d1418;background:#f4f8fa;
     border:1.5px solid rgba(255,255,255,.95);box-shadow:0 6px 20px rgba(0,0,0,.45),0 0 0 1px rgba(0,0,0,.22);
     will-change:transform;transition:box-shadow .18s ease}
   #swipeUI .swKnob:hover,#swipeUI .swKnob.drag{box-shadow:0 10px 26px rgba(0,0,0,.55),0 0 0 3px rgba(79,209,197,.45)}
-  #swipeUI .swPill{position:fixed;top:calc(74px + env(safe-area-inset-top));z-index:22;pointer-events:auto;
+  #swipeUI .swPill{position:fixed;top:calc(74px + env(safe-area-inset-top));z-index:4;pointer-events:auto;
     display:inline-flex;align-items:center;gap:6px;padding:5px 8px 5px 10px;border-radius:999px;
     background:rgba(14,20,25,.9);border:1px solid rgba(255,255,255,.16);box-shadow:0 10px 26px -10px #000;
     color:#eef2f4;font:600 12px system-ui,Segoe UI,Roboto,sans-serif}
-  body.bigmap #swipeUI .swPill{top:calc(122px + env(safe-area-inset-top));z-index:596}
+  body.bigmap #swipeUI .swPill{top:calc(122px + env(safe-area-inset-top));z-index:451}
   #swipeUI .swPill.a{left:14px}
   html:not(.phone) body.lyOpen:not(.presenter):not(.mp-guest) #swipeUI .swPill.a{left:344px}
   #swipeUI .swPill.b{right:14px}

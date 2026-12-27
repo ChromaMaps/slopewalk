@@ -1,10 +1,8 @@
 // ======================================================================
-//  SWIPE: Liquid Split-Screen Comparison Slider (2D & 3D)
+//  SWIPE: Split-Screen Comparison Slider (2D & 3D)
 //  - Works with 1 LiDAR set (Satellite vs LiDAR / Slope / Elev)
 //    OR 2+ LiDAR sets (Older LiDAR vs Newer LiDAR in both 2D & 3D!)
-//  - Underdamped spring physics + flick momentum + soft edge bounce +
-//    velocity-reactive liquid Bézier divider curve & knob squash/stretch.
-//  - 2D: GPU-composited CSS clip-path (60-120 fps, 0 ms/frame).
+//  - Direct 1:1 cursor tracking coalesced to rAF (GPU transform + inset).
 //  - 3D: True dual-surface WebGL scissor render from one camera.
 // ======================================================================
 export function createSwipe(ctx) {
@@ -16,11 +14,9 @@ export function createSwipe(ctx) {
 
   let on = false;
   let sideA = 'sat', sideB = 'hill';
-  let x = 0.5, v = 0, target = 0.5;          // handle normalized [0.02 .. 0.98]
-  let edgeX = 0.5, edgeV = 0;                // top/bottom endpoints lag behind handle for bendy elastic drag
-  let dragging = false, dragOffX = 0, lastPtrX = 0, lastPtrT = 0, ptrVel = 0;
-  let handleY = 0.5;                          // normalized vertical handle position
-  let raf = 0, lastT = 0;
+  let x = 0.5;                                // normalized [0.02 .. 0.98]
+  let dragging = false, dragOffX = 0;
+  let raf = 0, viewW = innerWidth;
   let meshB = null, meshBFor = null, meshBKey = '';
   const texCache = new Map();                 // kind -> { key, tex }
 
@@ -29,7 +25,7 @@ export function createSwipe(ctx) {
   root.id = 'swipeUI';
   root.className = 'hidden';
   root.innerHTML =
-    `<svg class="swSvg" preserveAspectRatio="none"><path class="swPath" d=""/></svg>` +
+    `<div class="swLine" aria-hidden="true"></div>` +
     `<button type="button" class="swKnob" aria-label="Drag comparison slider" title="Drag to compare (Left/Right arrows)">` +
       `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg>` +
     `</button>` +
@@ -37,8 +33,7 @@ export function createSwipe(ctx) {
     `<div class="swPill b"><span>B</span><select id="swSideB" aria-label="Right side layer"></select><button type="button" class="swX" title="Close comparison slider (Esc)" aria-label="Close">✕</button></div>`;
   document.body.appendChild(root);
 
-  const svg = root.querySelector('.swSvg');
-  const mainPath = root.querySelector('.swPath');
+  const line = root.querySelector('.swLine');
   const knob = root.querySelector('.swKnob');
   const selA = root.querySelector('#swSideA');
   const selB = root.querySelector('#swSideB');
@@ -46,6 +41,12 @@ export function createSwipe(ctx) {
 
   const hasTwo = () => EPOCHS.list.length >= 2 || !!(CHG && CHG.files && CHG.files.length > 0);
   const in2D = () => document.body.classList.contains('bigmap');
+
+  // Keep slider line & knob ABOVE map/3D canvas and UNDER all HUD toolbars (#top, #mapHead, #layers, #help, #read)
+  function syncMount() {
+    const host = in2D() ? (document.getElementById('mapOv') || document.body) : document.body;
+    if (root.parentElement !== host) host.appendChild(root);
+  }
 
   function epochLabels() {
     if (EPOCHS.list.length >= 2) {
@@ -105,115 +106,45 @@ export function createSwipe(ctx) {
     applyMode();
   };
 
-  // ---- Bendy Top & Bottom Liquid Spring Physics ----
+  // ---- Direct 1:1 GPU-Composited Divider ----
   function paintDivider() {
-    const W = innerWidth, H = innerHeight;
-    const px = x * W, py = handleY * H;
-    // In 2D, CSS polygon clip-path matches the exact bendy curve pixel-for-pixel; in 3D, WebGL scissor is strictly vertical so keep line straight & locked!
-    const useCurve = in2D();
-    const ex = useCurve ? Math.max(2, Math.min(W - 2, edgeX * W)) : px;
-    const lag = Math.abs(ex - px);
-    let d;
-    if (!useCurve || lag < 0.35) {
-      d = `M ${px.toFixed(1)},0 L ${px.toFixed(1)},${H}`;
-    } else {
-      // Smooth S/C-curve: handle pulls ahead while top & bottom ends trail behind elastically
-      const cy1 = (py * 0.58).toFixed(1), cy2 = (py * 0.42).toFixed(1);
-      const cy3 = (py + (H - py) * 0.42).toFixed(1), cy4 = (py + (H - py) * 0.58).toFixed(1);
-      d = `M ${ex.toFixed(1)},0 C ${ex.toFixed(1)},${cy1} ${px.toFixed(1)},${cy2} ${px.toFixed(1)},${py.toFixed(1)} C ${px.toFixed(1)},${cy3} ${ex.toFixed(1)},${cy4} ${ex.toFixed(1)},${H}`;
-    }
-    mainPath.setAttribute('d', d);
-
-    // Keep knob a crisp circle (subtle lift on drag, no ugly oval squash)
-    const sc = dragging ? 1.07 : 1;
-    knob.style.transform = `translate3d(${px.toFixed(1)}px,${py.toFixed(1)}px,0) translate(-50%,-50%) scale(${sc})`;
-
-    if (useCurve) {
-      LMAP?.setSwipe?.(on ? x : null, sideA, sideB, edgeX, handleY);
+    raf = 0;
+    const px = Math.round(x * viewW);
+    line.style.transform = `translate3d(${px}px,0,0)`;
+    knob.style.transform = `translate3d(${px}px,-50%,0)`;
+    if (in2D()) {
+      LMAP?.setSwipe?.(on ? x : null, sideA, sideB);
     } else {
       kick();
     }
   }
 
-  function stepSpring(now) {
-    raf = 0;
-    if (!on) return;
-    const dt = Math.min(0.05, Math.max(0.001, (now - (lastT || now)) / 1000));
-    lastT = now;
-
-    if (dragging) {
-      // Stiff, silky spring chasing the pointer
-      const k = 320, c = 26;
-      const a = (target - x) * k - v * c;
-      v += a * dt;
-      x += v * dt;
-    } else {
-      // Released: glide with fluid friction + soft elastic edge bounce
-      const friction = Math.exp(-7.5 * dt);
-      v *= friction;
-      x += v * dt;
-      if (x < 0.02) { x = 0.02; v = Math.abs(v) * 0.35; }
-      else if (x > 0.98) { x = 0.98; v = -Math.abs(v) * 0.35; }
-      target = x;
-    }
-
-    // Secondary softer spring for top & bottom edges so they bend & trail behind the handle
-    const ek = 115, ec = 14.5;
-    edgeV += ((x - edgeX) * ek - edgeV * ec) * dt;
-    edgeX += edgeV * dt;
-    // Clamp max visual bend so extreme flicks stay graceful (~55 px max)
-    const maxLag = 55 / Math.max(320, innerWidth);
-    if (edgeX - x > maxLag) edgeX = x + maxLag;
-    else if (x - edgeX > maxLag) edgeX = x - maxLag;
-
-    paintDivider();
-
-    const edgeSettled = Math.abs(edgeX - x) < 0.0005 && Math.abs(edgeV) < 0.0008;
-    const settled = !dragging && Math.abs(v) < 0.0008 && edgeSettled;
-    const caught = dragging && Math.abs(target - x) < 0.0005 && Math.abs(v) < 0.0008 && edgeSettled;
-    if (!settled && !caught) {
-      raf = requestAnimationFrame(stepSpring);
-    } else if (!dragging) {
-      v = 0; edgeV = 0; edgeX = x;
-      paintDivider();
-    }
+  function schedulePaint() {
+    if (!on || raf) return;
+    raf = requestAnimationFrame(paintDivider);
   }
 
-  function wake() {
-    if (!on) return;
-    if (!raf) { lastT = performance.now(); raf = requestAnimationFrame(stepSpring); }
-  }
-
-  // Pointer drag on handle knob (and anywhere along a slim invisible hit strip)
+  // Pointer drag on handle knob (direct 1:1 tracking, rAF-coalesced)
   knob.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
     knob.setPointerCapture(e.pointerId);
+    viewW = Math.max(1, innerWidth);
     dragging = true;
-    dragOffX = e.clientX - x * innerWidth;
-    lastPtrX = e.clientX; lastPtrT = performance.now(); ptrVel = 0;
+    dragOffX = e.clientX - x * viewW;
     knob.classList.add('drag');
-    wake();
   });
   knob.addEventListener('pointermove', e => {
     if (!dragging) return;
     e.preventDefault(); e.stopPropagation();
-    const now = performance.now(), dt = Math.max(1, now - lastPtrT) / 1000;
-    const instV = (e.clientX - lastPtrX) / Math.max(1, innerWidth) / dt;
-    ptrVel = ptrVel * 0.55 + instV * 0.45;
-    lastPtrX = e.clientX; lastPtrT = now;
-    target = Math.max(0.02, Math.min(0.98, (e.clientX - dragOffX) / Math.max(1, innerWidth)));
-    handleY = Math.max(0.14, Math.min(0.86, e.clientY / Math.max(1, innerHeight)));
-    wake();
+    x = Math.max(0.02, Math.min(0.98, (e.clientX - dragOffX) / viewW));
+    schedulePaint();
   });
   const endDrag = e => {
     if (!dragging) return;
     dragging = false;
     knob.classList.remove('drag');
     try { knob.releasePointerCapture(e.pointerId); } catch (_) {}
-    // Carry flick momentum on release!
-    v = Math.max(-2.8, Math.min(2.8, ptrVel * 0.65));
-    wake();
   };
   knob.addEventListener('pointerup', endDrag);
   knob.addEventListener('pointercancel', endDrag);
@@ -221,9 +152,8 @@ export function createSwipe(ctx) {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
       const step = e.shiftKey ? 0.1 : 0.03;
-      target = x = Math.max(0.02, Math.min(0.98, x + (e.key === 'ArrowLeft' ? -step : step)));
-      v = (e.key === 'ArrowLeft' ? -0.45 : 0.45);
-      wake();
+      x = Math.max(0.02, Math.min(0.98, x + (e.key === 'ArrowLeft' ? -step : step)));
+      schedulePaint();
     } else if (e.key === 'Escape') {
       setOn(false);
     }
@@ -352,6 +282,8 @@ export function createSwipe(ctx) {
 
   async function applyMode() {
     if (!on) return;
+    syncMount();
+    viewW = Math.max(1, innerWidth);
     if (in2D()) {
       // Ensure 2D LiDAR layer is ON when swiping
       if (LMAP && !LMAP.on) LMAP.setOn(true);
@@ -359,7 +291,7 @@ export function createSwipe(ctx) {
         const pId = EPOCHS.primaryId, cId = EPOCHS.compareId || EPOCHS.list.find(e => e.id !== pId)?.id;
         if (pId && cId) await EPOCHS.setPair(CHG.sign > 0 ? pId : cId, CHG.sign > 0 ? cId : pId, { keepColour: true });
       }
-      LMAP?.setSwipe?.(x, sideA, sideB, edgeX, handleY);
+      LMAP?.setSwipe?.(x, sideA, sideB);
       LMAP?.refresh?.();
     } else {
       const T = getT();
@@ -384,7 +316,8 @@ export function createSwipe(ctx) {
     root.classList.toggle('hidden', !on);
     document.body.classList.toggle('swipeOn', on);
     if (on) {
-      x = 0.5; target = 0.5; v = 0; edgeX = 0.5; edgeV = 0; handleY = 0.5;
+      x = 0.5; viewW = Math.max(1, innerWidth);
+      syncMount();
       // Turn Change Detection colour overlay & popover OFF automatically in Swipe mode
       const chgPop = document.getElementById('lidChgPop'); if (chgPop) chgPop.classList.add('hidden');
       const colEl = $('colour');
@@ -465,7 +398,7 @@ export function createSwipe(ctx) {
     return true;
   }
 
-  addEventListener('resize', () => { if (on) paintDivider(); });
+  addEventListener('resize', () => { viewW = Math.max(1, innerWidth); if (on) paintDivider(); });
   addEventListener('keydown', e => {
     if (on && e.key === 'Escape' && !e.target.closest('input,textarea,select')) {
       setOn(false);
