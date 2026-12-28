@@ -63,7 +63,7 @@ const PACK = (() => {
   }
   async function photos(list, z) {
     const had = PHOTOS.list.length, files = [];
-    for (const p of list) { const f = new File([await z.get(p.file)], p.file.split('/').pop(), { type: 'image/jpeg', lastModified: p.time }); f._path = p.path; f._at = p.at; files.push(f); }
+    for (const p of list) { const f = new File([await z.get(p.file)], p.file.split('/').pop(), { type: 'image/jpeg', lastModified: p.time }); f._path = p.path; f._at = p.at; f._marks = p.marks; files.push(f); }
     await PHOTOS.loadFiles(files); return PHOTOS.list.length - had;
   }
 
@@ -125,7 +125,7 @@ const PACK = (() => {
       const list = PHOTOS.list.filter(p => !area || !PHOTOS.located(p) || ops.inside([p.lon, p.lat], area)); let i = 0;
       for (const p of list) {
         halt(); step(`Photo ${++i} of ${list.length}`, .94 + .05 * i / list.length); const path = p.file._path || p.file.webkitRelativePath || p.name;
-        man.photos.push({ file: await w.add('Photos/' + path.split('/').map(x => safe(x, 'photo')).join('/'), p.file), path, time: p.file.lastModified, ...(p.hand && { at: [p.lat, p.lon] }) });
+        man.photos.push({ file: await w.add('Photos/' + path.split('/').map(x => safe(x, 'photo')).join('/'), p.file), path, time: p.file.lastModified, ...(p.hand && { at: [p.lat, p.lon] }), ...(p.marks && { marks: p.marks }) });
       }
     }
     step('Finishing…', .99); await w.add('How to open.txt', `Drop this file onto SlopeWalk to open it.\r\nIn other programs: change the end of its name to .zip and unpack it. Inside are GeoTIFFs${man.sites.length ? ', a KMZ' : ''}${man.photos.length ? ' and photos' : ''}.\r\n`);

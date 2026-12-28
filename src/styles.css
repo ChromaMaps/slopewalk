@@ -419,6 +419,23 @@
   #phImg{top:42%;height:calc(100vh - 260px)}
   html.phone #phView .cap{bottom:64px} html.phone #phImg{height:calc(100vh - 150px)}
   #phView .nav{top:43%}
+  #phReelS button.mk{position:relative} #phReelS button.mk::after{content:"";position:absolute;right:5px;bottom:5px;width:9px;height:9px;border-radius:50%;background:#4fd1c5;box-shadow:0 0 0 2px #10181d}
+  /* ===== mark up a picture (src/mark-editor.js) ===== */
+  #markUp{position:fixed;inset:0;z-index:740;display:flex;flex-direction:column;gap:10px;padding:12px;box-sizing:border-box;background:#0d1317;color:#eef2f4;font:13.5px/1.4 system-ui,Segoe UI,Roboto,sans-serif;outline:0}
+  #markUp .muTop{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+  #markUp .muBar{display:flex;flex-wrap:wrap;gap:2px;align-items:center;padding:5px 8px;border-radius:18px;background:rgba(20,28,34,.94);border:1px solid rgba(255,255,255,.14)}
+  #markUp .muBar button{display:grid;place-items:center;min-width:32px;height:34px;padding:0;border:0;border-radius:10px;background:none;color:#e6ecef;font:inherit;cursor:pointer}
+  #markUp .muBar button.tx{padding:0 11px} #markUp .muBar button:hover{background:rgba(255,255,255,.1)} #markUp .muBar button.on{background:#4fd1c5;color:#08211e} #markUp .muBar button:disabled{opacity:.35;cursor:default;background:none;color:#e6ecef}
+  #markUp .muBar button:focus-visible,#markUp select:focus-visible{outline:2px solid #fff;outline-offset:1px}
+  #markUp .muBar svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  #markUp .muBar hr{width:1px;height:22px;margin:0 3px;border:0;background:rgba(255,255,255,.16)}
+  #markUp .muBar button.sw{min-width:26px;width:26px} #markUp .muBar button.sw::before{content:"";width:18px;height:18px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px rgba(255,255,255,.5)} #markUp .muBar button.sw.on{background:none} #markUp .muBar button.sw.on::before{box-shadow:0 0 0 2px #141c22,0 0 0 4px #4fd1c5}
+  #markUp select{height:34px;padding:0 8px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#10181d;color:#fff;font:inherit;cursor:pointer} #markUp .muQ{width:120px}
+  #markUp .muAct{display:flex;gap:8px;margin-left:auto} #markUp .muDone{--gl:#17786f}
+  #markUp .muStage{position:relative;flex:1;min-height:0;overflow:hidden;border-radius:12px} #markUp canvas{position:absolute;inset:0;width:100%;height:100%} #markUp .muInk{touch-action:none;cursor:crosshair}
+  #markUp .muStage[data-t=select] .muInk{cursor:default} #markUp .muStage[data-t=text] .muInk{cursor:text} #markUp .muStage.grab .muInk{cursor:move} #markUp .muStage.pan .muInk{cursor:grabbing}
+  #markUp .muSay{position:absolute;width:230px;height:36px;box-sizing:border-box;padding:0 11px;border:2px solid #4fd1c5;border-radius:9px;background:#fff;color:#111;font:bold 15px Arial,Helvetica,sans-serif;outline:0} #markUp .muSay[hidden]{display:none}
+  #markUp .muHint{margin:0;min-height:19px;text-align:center;color:#b9c5cc}
   #phView .side{position:fixed;left:18px;top:18px;display:flex;gap:8px}
   /* sightline view: the photo shrinks to a card so the terrain (and the view cone) shows */
   #phView.pip{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;pointer-events:none}

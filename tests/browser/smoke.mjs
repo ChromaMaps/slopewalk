@@ -1376,6 +1376,41 @@ await check('Photos add up, one without a location can be dragged onto the groun
   await page.waitForFunction(() => !window.__slopeWalk.PHOTOS.list.find(p => p.id === 1).sp);
 });
 
+await check('Mark up: marks on a photo are kept, can be undone, are in the saved picture and the package, and never in the photo', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  // Left half striped, so that blur can be told from the picture below it
+  const make = pg => pg.evaluate(async () => { const c = document.createElement('canvas'); c.width = 1200; c.height = 800; const g = c.getContext('2d'); g.fillStyle = '#6a7f5a'; g.fillRect(0, 0, 1200, 800); for (let x = 0; x < 600; x += 8) { g.fillStyle = x % 16 ? '#fff' : '#000'; g.fillRect(x, 0, 8, 800); }
+    const b = await new Promise(r => { c.toBlob(r, 'image/jpeg', .95); }); let t = ''; for (const v of new Uint8Array(await b.arrayBuffer())) t += String.fromCharCode(v); return btoa(t); }), photo = await make(page);
+  const drop = (pg, b64, name, time) => pg.evaluate(([t, n, at]) => { const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(t), c => c.charCodeAt(0))], n, { type: /jpg$/.test(n) ? 'image/jpeg' : '', lastModified: at })); dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); }, [b64, name, time]);
+  const count = (pg, n) => pg.waitForFunction(v => window.__slopeWalk.PHOTOS.list.length === v, n), marks = pg => pg.evaluate(() => window.__slopeWalk.PHOTOS.list[0].marks);
+  await drop(page, photo, 'slope.jpg', 7000); await count(page, 1);
+  const before = await page.evaluate(() => { delete window.showSaveFilePicker; return window.__slopeWalk.PHOTOS.list[0].file.size; }), start = () => page.evaluate(() => { window.__slopeWalk.PHOTOS.markUp(window.__slopeWalk.PHOTOS.list[0]); });
+  await start(); await page.waitForSelector('#markUp .muInk');
+  // Where a spot of the photo is on the screen
+  const s = await page.locator('#markUp .muStage').boundingBox(), k = Math.min(s.width / 1200, s.height / 800), at = (x, y) => [s.x + (s.width - 1200 * k) / 2 + x * k, s.y + (s.height - 800 * k) / 2 + y * k];
+  const drag = async (a, b) => { await page.mouse.move(...at(...a)); await page.mouse.down(); await page.mouse.move(...at(...b), { steps: 4 }); await page.mouse.up(); };
+  await drag([900, 500], [1000, 300]); await page.keyboard.type('Head scarp'); await page.keyboard.press('Enter');
+  await page.keyboard.press('g'); for (const p of [[700, 600], [1000, 600], [1000, 720]]) await page.mouse.click(...at(...p)); await page.keyboard.press('Enter');
+  await page.keyboard.press('b'); await drag([100, 100], [400, 300]);
+  let m = await marks(page); assert.deepEqual(m.map(x => [x.t, x.pts.length, x.text]), [['call', 2, 'Head scarp'], ['area', 3, undefined], ['blur', 2, undefined]]);
+  assert.ok(Math.hypot(m[0].pts[0][0] - .75, m[0].pts[0][1] - .625) < .004, 'The tip is where it was pressed');
+  await page.keyboard.press('Control+z'); assert.equal((await marks(page)).length, 2); await page.keyboard.press('Control+y'); assert.equal((await marks(page)).length, 3);
+  // Move the tip by its handle, then an empty label takes the callout away again
+  await page.keyboard.press('v'); await page.mouse.click(...at(1000, 300)); await drag([900, 500], [840, 520]); m = await marks(page); assert.ok(Math.abs(m[0].pts[0][0] - .7) < .004 && Math.abs(m[0].pts[1][0] - 1000 / 1200) < .004, 'Only the tip moved');
+  await page.keyboard.press('c'); await drag([700, 100], [800, 160]); await page.keyboard.press('Enter'); assert.equal((await marks(page)).length, 3);
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#markUp [data-x=file]')]); assert.equal(d.suggestedFilename(), 'slope marked.jpg');
+  const seen = await page.evaluate(async t => { const b = await createImageBitmap(new Blob([Uint8Array.from(atob(t), c => c.charCodeAt(0))])), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const g = c.getContext('2d'); g.drawImage(b, 0, 0); const row = (x, y) => { const d = g.getImageData(x, y, 64, 1).data, v = []; for (let i = 0; i < 64; i++) v.push(d[i * 4]); return Math.max(...v) - Math.min(...v); }; return [b.width, b.height, row(200, 200), row(200, 500), g.getImageData(1000, 281, 1, 1).data[0]]; }, readFileSync(await d.path()).toString('base64'));
+  assert.deepEqual(seen.slice(0, 2), [1200, 800], 'Full size'); assert.ok(seen[2] < 90 && seen[3] > 200, `The stripes are gone where it is blurred, and only there: ${seen}`); assert.ok(seen[4] > 240, 'The label box is in the picture');
+  await page.click('#markUp [data-x=done]'); assert.equal(await page.locator('#markUp').count(), 0); assert.equal(await page.evaluate(() => window.__slopeWalk.PHOTOS.list[0].file.size), before);
+  // In the package, for someone else; and after a new visit here
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  await page.locator('#layers [data-k^="n:ep_"]').first().click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Save as package' }).click();
+  const [f] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]), pack = readFileSync(await f.path()).toString('base64'), kept = await marks(page);
+  const next = await app.open(); await drop(next.page, pack, 'Made up.swp', 5); await count(next.page, 1); assert.deepEqual(await marks(next.page), kept);
+  assert.deepEqual(next.errors, []); await next.context.close();
+  await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.PHOTOS); await drop(page, photo, 'slope.jpg', 7000); await count(page, 1); assert.deepEqual(await marks(page), kept);
+});
+
 await check('Layers panel: right-click exports one folder, Delete and Undo, rename, Outside, and change once there is a second set', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   const kml = await page.evaluate(([e, n]) => { const p = (x, y, t) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `<Placemark><name>${t}</name><Point><coordinates>${lo},${la},0</coordinates></Point></Placemark>`; };

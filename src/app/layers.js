@@ -606,6 +606,7 @@ else if (id.startsWith('ep_')) {
     const r = rowOf(id), can = able(r), radio = (from, set) => [...from.options].map(o => ({ t: o.textContent, on: o.value === from.value, go: () => set(o.value) })), m = [];
     if (r.eye !== undefined) m.push({ t: r.eye ? 'Hide' : 'Show', go: () => setEye(id, !r.eye) });
     if (can.show) m.push({ t: 'Open', go: () => run(id, 'show') });
+    if (can.show && !PHONE) m.push({ t: 'Mark up', go: () => PHOTOS.markUp(photoOf(id)) });
     if (can.zoom) m.push({ t: 'Go to', go: () => run(id, 'zoom') });
     if (can.here) m.push({ t: 'Place in view', go: () => run(id, 'here') });
     if (can.off) m.push({ t: 'Take off the map', go: () => run(id, 'off') });

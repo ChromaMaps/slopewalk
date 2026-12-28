@@ -41,6 +41,7 @@ When you finish, update the command center as `HANDOFF.md` describes. Never comm
 | Draw, split, combine, crop on the 2D map | `shapes.js`, `../shape-ops.js` |
 | One-file packages (.slopewalk) | `package.js`, `../package-core.js`, `../package-worker.js` |
 | Georeferenced PDF | `mapmaker.js`, `../geopdf.js` |
+| Marks on a photo: drawing them, the window | `../marks.js`, `../mark-editor.js` (opened by `photos.js`) |
 | Pins, photos, tape, walks, instruments | `pins.js`, `photos.js`, `tape-walks.js`, `instruments.js` |
 | 2D map | `map2d.js` |
 | Field work animations | `sim.js` |

@@ -207,7 +207,15 @@ const kv = (() => {
       return req;
     }),
     get: k => run('readonly', s => s.get(k)).catch(() => undefined),
+    // Every record whose key starts with `start`, as a Map without that start
+    startsWith: start => run('readonly', s => {
+      const out = new Map(), req = s.openCursor(IDBKeyRange.bound(start, start + '\uffff'));
+      req.onsuccess = () => { const c = req.result; if (c) { out.set(c.key.slice(start.length), c.value); c.continue(); } };
+      return { get result() { return out; } };
+    }).catch(() => new Map()),
     set: (k, v) => run('readwrite', s => s.put(v, k)).catch(() => undefined),
+    // For what a person made: unlike set, a failure is reported. null removes the record.
+    keep: (k, v) => run('readwrite', s => v == null ? s.delete(k) : s.put(v, k)),
     setMany: (puts, dels) => run('readwrite', s => { for (const k of dels || []) s.delete(k); for (const [k, v] of puts || []) s.put(v, k); }).catch(() => undefined),
     del: k => run('readwrite', s => s.delete(k)).catch(() => undefined),
   };

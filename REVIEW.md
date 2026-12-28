@@ -26,4 +26,4 @@ Walk, truck, helicopter, controller, phone, weather, top bar and start-up.
 `app/core.js` `app/view.js` `app/loop.js` `app/start.js` `app/layout.js` `app/controls-ui.js` `app/gamepad-touch.js` `app/truck.js` `app/tow-crew.js` `app/heli.js` `app/sim.js` `sim-core.js` `app/sky.js` `app/water.js` `app/weather.js` `app/tape-walks.js` `patrol.js` `crew.js` `crew-vox.js` `crew-actors.js` `crew-ground.js` `crew-heli.js` `pov.js` `pov-headtrack.js` `pov-mirrors.js` `pov-sling.js` `pov-radio.js` `swim.js`
 
 ## 5. Multiplayer, photos and instruments
-`app/multiplayer.js` `app/area-package.js` `app/honk.js` `app/photos.js` `app/pins.js` `app/instruments.js`
+`app/multiplayer.js` `app/area-package.js` `app/honk.js` `app/photos.js` `marks.js` `mark-editor.js` `app/pins.js` `app/instruments.js`

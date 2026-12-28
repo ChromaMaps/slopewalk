@@ -1,8 +1,9 @@
 import 'sw/pins';   // keeps the start-up order: this file runs right after pins.js
 import * as THREE from 'three';
-import { $, PHONE, TOUCH, tick, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
+import { $, PHONE, TOUCH, tick, toast, esc, renderer, scene, camera, orbit, plc, kick, kv, T, mode, vex } from 'sw/core';
 import { heightAt, inTerrain } from 'sw/load-terrain';
 import { utm, flyToLL } from 'sw/map';
+import { SITES } from 'sw/sites-3d';
 import { truck, groundY } from 'sw/truck';
 import { heli } from 'sw/heli';
 import { PAD } from 'sw/gamepad-touch';
@@ -28,7 +29,7 @@ const PHOTOS = (() => {
     <div id="phList"></div>`);
   const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true; inp.setAttribute('webkitdirectory', ''); inp.className = 'hidden'; document.body.appendChild(inp);
   document.body.insertAdjacentHTML('beforeend', `<div id="phView" class="hidden" role="dialog" aria-label="Photo">
-      <button class="gb x" id="phX" title="Close (Esc / B)">✕</button><div class="side"><button class="gb" id="phSight" title="Show where this photo looks on the terrain (S)"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17L3 5a11 11 0 0 1 14 0z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10" cy="17" r="1.6" fill="currentColor"/></svg><span class="t">Sightline</span></button></div><button class="gb nav l" id="phPrev" title="Previous (←)">‹</button><button class="gb nav r" id="phNext" title="Next (→)">›</button>
+      <button class="gb x" id="phX" title="Close (Esc / B)">✕</button><div class="side"><button class="gb" id="phSight" title="Show where this photo looks on the terrain (S)"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17L3 5a11 11 0 0 1 14 0z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10" cy="17" r="1.6" fill="currentColor"/></svg><span class="t">Sightline</span></button>${PHONE ? '' : `<button class="gb" id="phMark" title="Draw callouts, arrows and areas on this photo (M)"><svg class="ico" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16l1-4L14 3l3 3-9 9z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="t">Mark up</span></button>`}</div><button class="gb nav l" id="phPrev" title="Previous (←)">‹</button><button class="gb nav r" id="phNext" title="Next (→)">›</button>
       <img id="phImg" alt=""><div class="cap" id="phCap"></div>
       <div id="phReel" aria-label="Photos on this terrain"><div id="phReelS"></div><div id="phReelN"><b id="phReelC"></b><span id="phReelH"></span></div></div></div>
     <div id="phRing"></div><div id="phHint" class="hidden">Click to open photo</div><div id="phTag" class="hidden"></div>`);
@@ -115,6 +116,35 @@ const PHOTOS = (() => {
   let spots = {}; try { spots = JSON.parse(localStorage.getItem('sw.phSpots')) || {}; } catch (e) {}
   const keepSpots = () => { const k = Object.keys(spots); for (const x of k.slice(0, Math.max(0, k.length - 3000))) delete spots[x]; try { localStorage.setItem('sw.phSpots', JSON.stringify(spots)); } catch (e) {} };
   let nextId = 0;
+  // Marks drawn on a photo are kept on this device under the photo's own key, never in the photo. src/mark-editor.js draws them.
+  const MARK = 'marks:', marksP = kv.startsWith(MARK), loadEditor = () => import('../mark-editor.js?v=1'); let editor = null, marking = false, markFail = false;
+  async function keepMarks(r, m) {
+    r.marks = m.length ? m : null; r.shot = null; const k = keyOf(r.file), all = await marksP; if (m.length) all.set(k, m); else all.delete(k);
+    try { await kv.keep(MARK + k, m.length ? m : null); } catch (e) { if (!markFail) toast('This browser cannot keep the marks. Save the picture before you close the page.', 6000); markFail = true; }
+  }
+  // The open photo with its marks, for the viewer. The original file stays as it is.
+  async function shotOf(r) {
+    if (!r.marks) return r.file; if (r.shot) return r.shot;
+    const u = URL.createObjectURL(r.file); try { const E = await loadEditor(); return r.shot = await E.flatten(await E.loadImage(u), r.marks, { most: 2400, quality: .9 }); } catch (e) { console.warn('Marks', e); return r.file; } finally { URL.revokeObjectURL(u); }
+  }
+  // Names within 300 m of a photo, the closest first: ready to use as labels
+  async function namesNear(r) {
+    if (!located(r)) return []; const far = 300, ky = 111320, kx = ky * Math.cos(r.lat * Math.PI / 180), box = [r.lon - far / kx, r.lat - far / ky, r.lon + far / kx, r.lat + far / ky], best = new Map();
+    const say = (name, d) => { if (name && name !== '(unnamed)' && d <= far && !(best.get(name) <= d)) best.set(name, d); }, xy = p => [(p[0] - r.lon) * kx, (p[1] - r.lat) * ky];
+    const line = P => { let d = P.length ? Math.hypot(...P[0]) : Infinity; for (let i = 1; i < P.length; i++) { const [a, b] = [P[i - 1], P[i]], dx = b[0] - a[0], dy = b[1] - a[1], q = dx * dx + dy * dy, t = q ? Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / q)) : 0; d = Math.min(d, Math.hypot(a[0] + t * dx, a[1] + t * dy)); } return d; };
+    for (const s of SITES) for (const g of s.geoms) say(s.name, g.flat && g.near ? Math.min(Infinity, ...g.near(box).map(([a, b]) => line(Array.from({ length: b - a + 1 }, (_, i) => xy(g.at(a + i)))))) : line([...g.lonlat, ...(g.type === 'poly' ? [g.lonlat[0]] : [])].map(xy)));
+    try { const { INSTR } = await import('sw/instruments'); for (const o of INSTR.stations) for (const x of o.items) say(x.n, line([xy([o.lon, o.lat])])); } catch (e) {}
+    return [...best].sort((a, b) => a[1] - b[1]).slice(0, 12).map(b => b[0]);
+  }
+  const cleanMarks = async m => { try { return (await import('../marks.js?v=1')).clean(m); } catch (e) { console.warn('Marks', e); return []; } };
+  async function markUp(r) {
+    if (PHONE || marking || !r) return; marking = true; const u = URL.createObjectURL(r.file); let changed = false;
+    try {
+      const [E, near] = await Promise.all([loadEditor(), namesNear(r)]);
+      editor = await E.open({ name: r.name, src: u, marks: r.marks, near, toast, esc, save: m => { changed = true; keepMarks(r, m); }, done: () => {
+        URL.revokeObjectURL(u); editor = null; marking = false; if (changed) { rev++; markDots(); if (list[cur] === r) open(cur); } } });
+    } catch (e) { console.warn('Mark up', e); URL.revokeObjectURL(u); editor = null; marking = false; toast(`Could not open ${r.name}: ${e.message}`, 4000); }
+  }
   // The open photo is known by its place in the list, so that follows every change
   function setList(L) { const c = cur >= 0 ? list[cur] : null; list = L.sort((a, b) => (a.date || a.name).localeCompare(b.date || b.name)); if (c) { const k = list.indexOf(c); if (k < 0) shutNow(); else cur = k; } }
   function sayCount() {
@@ -128,11 +158,15 @@ const PHOTOS = (() => {
     const run = linkGen, have = new Set(list.map(r => keyOf(r.file))), added = []; let n = 0; reading++;
     try {
       await pool(files, 6, async f => {                 // a few reads in flight at once: slow storage (phones, synced folders) costs one wait, not one per photo
-        const key = keyOf(f); if (have.has(key)) return; have.add(key);
+        const key = keyOf(f);
+        if (have.has(key)) { const old = f._marks && list.find(q => keyOf(q.file) === key); if (old && !old.marks) await keepMarks(old, await cleanMarks(f._marks)); return; }      // your own marks on it stay
+        have.add(key);
         let x = null; try { x = await exif(f); } catch (err) {}
         if (run !== linkGen) return;
         const r = { id: ++nextId, file: f, name: f.name, alt: NaN, dir: NaN, date: '', orient: 1, ...x };
         if (!located(r) || (r.lat === 0 && r.lon === 0)) { r.lat = r.lon = NaN; if (f._at) spots[key] ||= f._at; if (spots[key]) { [r.lat, r.lon] = spots[key]; r.alt = NaN; r.hand = true; } }
+        r.marks = (await marksP).get(key) || null; if (!r.marks && f._marks) { const m = await cleanMarks(f._marks); if (m.length) await keepMarks(r, m); }
+        if (run !== linkGen) return;
         added.push(Object.assign(r, where(f, r))); if (++n % 25 === 0) $('phStat').textContent = `Reading… ${n} of ${files.length}`;
       });
     } finally { reading--; }
@@ -500,9 +534,10 @@ const PHOTOS = (() => {
   function buildReel() {
     reelList = list[cur] && !list[cur].in ? list.filter(q => !q.in && q.grp === list[cur].grp) : list.filter(q => q.in);
     reelIO.disconnect();
-    $('phReelS').innerHTML = reelList.map(q => `<button type="button" data-i="${list.indexOf(q)}" aria-label="${esc(q.name)}" title="${esc(q.name)}">${q.thumbUrl ? `<img src="${q.thumbUrl}" alt="">` : ''}</button>`).join('');
+    $('phReelS').innerHTML = reelList.map(q => `<button type="button" data-i="${list.indexOf(q)}" class="${q.marks ? 'mk' : ''}" aria-label="${esc(q.name)}${q.marks ? ', marked' : ''}" title="${esc(q.name)}">${q.thumbUrl ? `<img src="${q.thumbUrl}" alt="">` : ''}</button>`).join('');
     if (!PHONE) for (const b of $('phReelS').children) if (!b.firstChild) reelIO.observe(b);
   }
+  function markDots() { for (const b of $('phReelS').children) b.classList.toggle('mk', !!list[+b.dataset.i]?.marks); }
   async function reelThumb(b) {
     const q = list[+b.dataset.i]; if (!q || b.firstChild) return;
     try { await thumbOf(q);
@@ -588,6 +623,7 @@ const PHOTOS = (() => {
     } else clearSight();
     kick();
   }
+  if ($('phMark')) $('phMark').onclick = e => { e.currentTarget.blur(); markUp(list[cur]); };
   $('phSight').onclick = e => { e.currentTarget.blur(); setPip(!pip); };
   function camStep() {
     if (!camTw) return; const u = Math.min(1, (performance.now() - camTw.t0) / 1200), e = u * u * (3 - 2 * u);
@@ -601,7 +637,8 @@ const PHOTOS = (() => {
     const my = ++openGen;
     const was = cur; cur = i; r.pop = 1; r.wob = 0.08;
     if (!r.base && T && r.in) r.base = baseY(r);
-    const u = URL.createObjectURL(r.file), img = $('phImg');
+    const shot = await shotOf(r); if (my !== openGen) return;
+    const u = URL.createObjectURL(shot), img = $('phImg');
     await new Promise(res => { img.onload = img.onerror = res; img.src = u; img.alt = r.name; });
     if (my !== openGen) { URL.revokeObjectURL(u); return; }
     if (url) URL.revokeObjectURL(url); url = u;
@@ -638,12 +675,14 @@ const PHOTOS = (() => {
   const closeClick = () => { if (relock && aimMode() && !TOUCH && !plc.isLocked) try { plc.lock(); } catch (err) {} relock = false; close(); };   // a click is a gesture: re-take the mouse
   $('phX').onclick = closeClick; $('phPrev').onclick = () => step(-1); $('phNext').onclick = () => step(1);
   $('phView').addEventListener('click', e => { if (performance.now() - swiped < 400) return; if (!pip && (e.target.id === 'phView' || e.target.id === 'phImg')) closeClick(); else if (pip && e.target.id === 'phImg') setPip(false); });
-  addEventListener('keydown', e => { if (cur < 0) return; wakeReel();
+  addEventListener('keydown', e => { if (marking) { if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } return; } if (cur < 0) return; wakeReel();
     if (e.key === 'Escape') { if (pip) setPip(false); else close(); e.stopImmediatePropagation(); }
     else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
+    else if ((e.key === 'm' || e.key === 'M') && !PHONE && !e.ctrlKey && !e.metaKey) { markUp(list[cur]); e.stopImmediatePropagation(); }
     else if (e.key === 's' || e.key === 'S') { setPip(!pip); e.stopImmediatePropagation(); } }, true);
   // controller while a photo is open: B back (sightline → photo → terrain), ◀ ▶ / LB RB step, X sightline. Nothing else moves.
   function padView(p) {
+    if (marking) { if (p.pressed(1)) editor?.close(); return true; }
     if (cur < 0) return false;
     if (p.pressed(14) || p.pressed(15) || p.pressed(4) || p.pressed(5)) wakeReel();
     if (p.pressed(1)) { if (pip) setPip(false); else close(); }
@@ -679,7 +718,7 @@ const PHOTOS = (() => {
   const setVisible = v => { shown = !!v; rev++; if (document.body.classList.contains('bigmap')) LMAP.photos(); group.visible = shown; $('phShow').textContent = shown ? 'Hide bubbles' : 'Show bubbles'; kick(); };
   const clearAll = () => { clear(); rev++; if (document.body.classList.contains('bigmap')) LMAP.photos(); buildYears(); sayCount(); kick(); toast('Photos cleared', 1200); };
   LAYOUT.dots(() => shown ? list.filter(r => r.in).map(r => [r.E, r.N, 4, r.aerial ? '#bfe3ff' : '#ffffff', '#0009']) : []);
-  return { frame, syncStream, loadFiles: loadPhotoFiles, located, moveTo, remove: removePhotos, go, thumb: thumbOf, NOWHERE,
+  return { frame, syncStream, markUp, loadFiles: loadPhotoFiles, located, moveTo, remove: removePhotos, go, thumb: thumbOf, NOWHERE,
     hidden: r => !shows(r), yearHidden: y => hideYears.has(y), groupHidden: g => hideGroups.has(g),
     hideYear: (y, v) => { hideYears[v ? 'add' : 'delete'](y); buildYears(); return refresh(); }, hideGroup: (g, v) => { hideGroups[v ? 'add' : 'delete'](g); return refresh(); }, get visible() { return shown; }, get rev() { return rev; }, setVisible, clear: clearAll, get active() { return performance.now() / 1000 < activeT || (shown && onScreen > 0 && !!T); }, get list() { return list; }, open, exif, aimOpen, padView, camStep, get viewing() { return cur >= 0; } };
 })();
