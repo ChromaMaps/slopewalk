@@ -20,10 +20,10 @@ const QUICK = ['Head scarp', 'Crest', 'Toe', 'Tension crack', 'Seepage', 'Erosio
 const svg = k => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 
 export function loadImage(src) { return new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('this picture cannot be read')); im.src = src; }); }
-// The picture with its marks, as a file. most: the longest side in pixels
+// The picture with its marks, as a file. most: the longest side in pixels. Drawn without the graphics card: reading a large picture back from it can take very long
 export async function flatten(im, marks, { most = 8000, type = 'image/jpeg', quality = .92, size = 1 } = {}) {
   const k = Math.min(1, most / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-  const g = c.getContext('2d'); if (!g) throw new Error('the picture is too large for this browser'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); const was = unit.k; unit.k = size; try { draw(g, marks, c.width, c.height, im); } finally { unit.k = was; }
+  const g = c.getContext('2d', { willReadFrequently: true }); if (!g) throw new Error('the picture is too large for this browser'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); const was = unit.k; unit.k = size; try { draw(g, marks, c.width, c.height, im); } finally { unit.k = was; }
   const b = await new Promise(ok => c.toBlob(ok, type, quality)); c.width = c.height = 0; if (!b) throw new Error('the browser ran out of memory'); return b;
 }
 
