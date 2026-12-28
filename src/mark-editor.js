@@ -12,8 +12,6 @@ const GROUP = { line: { name: 'Line', kinds: { line: 'Straight', pen: 'Freehand'
 const KEY = { v: 'select', c: 'call', a: 'arrow', l: 'line', p: 'pen', g: 'area', r: 'box', o: 'oval', t: 'text', b: 'blur' };
 const HINT = { select: 'Click a mark to change or move it. Double-click a label to edit it.', call: 'Press on the feature, drag to where the label goes.', arrow: 'Drag from the tail to the tip.', line: 'Drag a straight line, or click each corner and double-click to finish.', pen: 'Draw freehand.', area: 'Click each corner and double-click to finish, or draw around it.', box: 'Drag a box.', oval: 'Drag an oval.', text: 'Click where the text goes.', blur: 'Drag over a face, a plate or a sign.' };
 const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#2f9bff': 'Blue', '#30c48d': 'Green', '#1b2126': 'Black' };
-// Ready-made looks. The colour stays as it is, except for Report: black lines and boxed labels, as in a printed figure.
-const LOOKS = { Clean: { w: 3, d: 0, f: .15, tip: 'arrow', e: 'shadow', b: 'white', r: true }, Report: { c: '#1b2126', w: 2, d: 0, f: 0, tip: 'arrow', e: 'white', b: 'boxed', r: false }, Bold: { w: 6, d: 0, f: .25, tip: 'arrow', e: 'shadow', b: 'colour', r: true } };
 const SHAPES = ['area', 'box', 'oval'], USES = { c: k => k !== 'blur', w: k => k !== 'blur' && k !== 'text', d: k => k !== 'blur' && k !== 'text', f: k => SHAPES.includes(k), tip: k => k === 'call' || k === 'arrow', b: k => k === 'call' || k === 'text', s: k => k === 'call' || k === 'text' || k === 'blur', e: k => k !== 'blur', r: k => k === 'box' };
 const lineIcon = d => `<svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6h28" stroke-dasharray="${['', '6 5', '.1 5'][d]}"/></svg>`;
 const tipIcon = { arrow: '<path d="M3 6h18"/><path d="M31 6L20 1.500l2.500 4.500L20 10.500z" fill="currentColor"/>', open: '<path d="M3 6h27 M23 1l7 5-7 5"/>', dot: '<path d="M3 6h22"/><circle cx="27" cy="6" r="3.500" fill="currentColor"/>', none: '<path d="M3 6h28"/>' };
@@ -85,14 +83,12 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
       row('Edge', 'e', seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])),
       marks.length > 1 && has('e') ? '<button type="button" class="muAll" data-x="all" title="Everything except the colours">Use this look on all marks</button>' : ''].join('');
     const at = style.scrollTop; style.innerHTML = !k ? '' : `${g ? `<div class="muSeg muKind" role="group" aria-label="Kind">${Object.entries(GROUP[g].kinds).map(([t, n]) => `<button type="button" data-kind="${t}" class="${t === tool ? 'on' : ''}" aria-pressed="${t === tool}">${n}</button>`).join('')}</div>` : ''}
-      ${k === 'blur' ? '' : `<div class="muLook" role="group" aria-label="Look">${Object.keys(LOOKS).map(n => `<button type="button" data-look="${n}"><span class="th"><canvas width="140" height="92" data-n="${n}"></canvas><span class="aa ${LOOKS[n].b}">Aa</span></span>${n}</button>`).join('')}</div>`}
       ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
       ${row('Thickness', 'w', wide('w', m.w, 1, 12, .5, m.w, 'Thickness'))}
       ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill'))}
       ${row(k === 'blur' ? 'Strength' : 'Text size', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]))}
       ${more ? `<button type="button" class="muMore" data-x="more" aria-expanded="${P.more}">${P.more ? 'Less' : 'More'}</button>${P.more ? more : ''}` : ''}`;
     style.scrollTop = at; style.style.setProperty('--m', m.c); style.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
-    for (const c of style.querySelectorAll('canvas')) { const g = c.getContext('2d'), L = { ...look({}), c: P.c, s: 2, ...LOOKS[c.dataset.n] }, big = { ...L, w: L.w * 9 }; g.fillStyle = '#7d9169'; g.fillRect(0, 0, 140, 92); draw(g, [{ ...big, t: 'arrow', pts: [[.3, .3], [.2, .84]] }, { ...big, t: 'box', pts: [[.52, .4], [.9, .82]] }], 140, 92); }
   }
   // set(what, value): the selected mark and the marks that follow. last: false while a slider moves
   function set(k, v, last = true) { P[k] = v; if (sel) sel[k] = v; if (last) { keep(); if (sel) commit(); else bar(); } else paint(); }
@@ -191,10 +187,9 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
 
   // ---- buttons and keys ----
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, k, v, look: l, x, kind: kindTo, say: word } = b.dataset;
+    const b = e.target.closest('button'); if (!b) return; const { t, k, v, x, kind: kindTo, say: word } = b.dataset;
     if (word) { say.value = word; stopSay(); return; }
     if (t) pickTool(P[t] && GROUP[t] ? P[t] : t); else if (kindTo) pickTool(kindTo); else if (k) set(k, read(k, v));
-    else if (l) { Object.assign(P, LOOKS[l]); if (sel) Object.assign(sel, LOOKS[l]); keep(); if (sel) commit(); else bar(); }
     else if (x === 'more') { P.more = !P.more; keep(); bar(); }
     else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur') Object.assign(m, rest); commit(); toast('All marks have this look now. Undo brings the old ones back.', 2600); }
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'del') remove(); else if (x === 'done') close(); else if (x) await give(x, b);
