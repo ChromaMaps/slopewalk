@@ -4,7 +4,8 @@ import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=4';
 // ======================================================================
 //  FIGURE PAGE: a marked photo or a frozen 3D view on a letter page with a title block, saved as PDF. The preview and the PDF
 //  come from the same drawing. Loaded on first use.
-//  open({ image, marks, title, setTitle, note, facts, map, kv, toast, esc, back })
+//  open({ image, marks, title, setTitle, note, facts, map, plan, kv, toast, esc, back })
+//    plan: a frozen 2D map, { S: scale, legend: [[kind, colour, name], …], credits }
 //    map: { lat, lon, dir, span, mid: [lat, lon] of its middle, lines: [{ color, pts: [[lon, lat], …] }], points: [[lon, lat], …] } or null · facts: [[name, value], …] beside a photo
 // ======================================================================
 const W = 792, H = 612, M = 24, BLOCK = 88, STORE = 'sw.sheet';
@@ -24,6 +25,7 @@ async function locate(m, px) {
   await Promise.all(jobs); const at = ([lon, lat]) => [(X(lon) - x0) * k, (Y(lat) - y0) * k], u = px / 100; g.lineJoin = g.lineCap = 'round';
   for (const l of m.lines) { g.beginPath(); l.pts.forEach((p, i) => i ? g.lineTo(...at(p)) : g.moveTo(...at(p))); g.strokeStyle = '#ffffff'; g.lineWidth = 2.2 * u; g.stroke(); g.strokeStyle = l.color; g.lineWidth = 1.2 * u; g.stroke(); }
   for (const p of m.points) { g.beginPath(); g.arc(...at(p), 1.6 * u, 0, 7); g.fillStyle = '#1f6fb8'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = .7 * u; g.stroke(); }
+  if (m.box) { const [x, y] = at([m.lon, m.lat]), a = m.box[0] / m.span * px, b = m.box[1] / m.span * px; for (const [c, l] of [['#ffffff', 3], ['#e5484d', 1.6]]) { g.strokeStyle = c; g.lineWidth = l * u; g.strokeRect(x - a / 2, y - b / 2, a, b); } return { c, bytes: await jpeg(c, .88), web: got > 0 }; }
   g.save(); g.translate(...at([m.lon, m.lat]));
   if (Number.isFinite(m.dir)) { g.rotate(m.dir * Math.PI / 180); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 26 * u, -Math.PI / 2 - .5, -Math.PI / 2 + .5); g.closePath(); g.fillStyle = 'rgba(229,72,77,.38)'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = .8 * u; g.stroke(); }
   g.beginPath(); g.arc(0, 0, 3 * u, 0, 7); g.fillStyle = '#e5484d'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 1.1 * u; g.stroke(); g.restore();
@@ -41,24 +43,34 @@ function sheet(D, S) {
   } else {
     if (map) { const s = 104; small(F.x + F.w - s - 9, F.y + F.h - s - 21, s); }
     if (note) { const t = fit(note, 7, false, F.w - (map ? 135 : 24)), tw = textW(t, 7) + 10; D.rect(F.x + 5, F.y + F.h - 18, tw, 13, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); D.text(F.x + 10, F.y + F.h - 9, t, { size: 7, color: ink }); }
-    if (stations) { const lw = 60, lx = F.x + F.w - lw - 6, ly = F.y + 6; D.rect(lx, ly, lw, 17, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); hole(D, lx + 11, ly + 8.5, 4.6, stations); D.text(lx + 21, ly + 11.2, 'Station', { size: 7.5, color: ink }); }
+    if (S.plan) legend(D, S.plan, stations, map);
+    else if (stations) { const lw = 60, lx = F.x + F.w - lw - 6, ly = F.y + 6; D.rect(lx, ly, lw, 17, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); hole(D, lx + 11, ly + 8.5, 4.6, stations); D.text(lx + 21, ly + 11.2, 'Station', { size: 7.5, color: ink }); }
   }
   D.rect(F.x, F.y, F.w, F.h, { stroke: ink, lw: .7 });
   // the title block
   const y0 = F.y + F.h, y1 = H - M, R = W - M, q = [F.x + 200, F.x + 304, F.x + 632], mid = y0 + BLOCK / 2, row = BLOCK / 4, L = (...a) => D.poly([[[a[0], a[1]], [a[2], a[3]]]], { stroke: ink, lw: .7 }), tag = (t, a, b) => D.text(a + 4, b + 7.5, t, { size: 5.2, color: soft });
   D.rect(F.x, y0, F.w, BLOCK, { stroke: ink, lw: .7 }); for (const c of q) L(c, y0, c, y1); L(F.x, mid, q[0], mid); L(q[1], mid, R, mid); for (let i = 1; i < 4; i++) L(q[0], y0 + row * i, q[1], y0 + row * i); L(q[2], y0 + row, R, y0 + row);
   tag('CLIENT', F.x, y0); tag('CONSULTANT', F.x, mid); [y0, mid].forEach((b, i) => { const l = logos[i]; if (!l) return; const s = Math.min(130 / l.w, 31 / l.h); D.pic('logo' + i, F.x + 118 - l.w * s / 2, b + BLOCK / 4 - l.h * s / 2 + 1, l.w * s, l.h * s); });
-  [['DRAWN BY', v.drawn], ["CHK'D BY", v.check], ['SCALE', 'NTS'], ['DATE', v.date]].forEach(([t, s], i) => { tag(t, q[0], y0 + row * i); D.text(q[1] - 6, y0 + row * i + 15, fit(s, 9, false, 64), { size: 9, align: 'right', color: ink }); });
+  [['DRAWN BY', v.drawn], ["CHK'D BY", v.check], ['SCALE', S.plan ? `1:${S.plan.S.toLocaleString('en-CA')}` : 'NTS'], ['DATE', v.date]].forEach(([t, s], i) => { tag(t, q[0], y0 + row * i); D.text(q[1] - 6, y0 + row * i + 15, fit(s, 9, false, 64), { size: 9, align: 'right', color: ink }); });
   const lines = (t, size, top, bold) => { const l = wrap(t, size, bold, q[2] - q[1] - 30, 2); l.forEach((s, i) => D.text((q[1] + q[2]) / 2, top + BLOCK / 4 + 5 + (i - (l.length - 1) / 2) * size * 1.22, s, { size, bold, align: 'center', color: ink })); };
   tag('PROJECT', q[1], y0); lines(v.project, 10, y0); tag('TITLE', q[1], mid); lines(v.title, 10.5, mid, true);
   tag('JOB NO.', q[2], y0); D.text(R - 6, y0 + 15, fit(v.job, 9, false, 72), { size: 9, align: 'right', color: ink }); tag('REV.', q[2], y0 + row); D.text(R - 6, y0 + row + 15, v.rev, { size: 9, align: 'right', color: ink }); tag('FIGURE', q[2], mid); D.text(R - 9, mid + 31, v.fig, { size: 22, bold: true, align: 'right', color: ink });
+}
+// A map to scale: legend at the top right; north, scale bar and sources at the bottom left
+function legend(D, { S, legend: rows, credits }, stations, map) {
+  const F = FRAME, ink = '#14191d', all = [...(stations ? [['sta', stations, 'Station']] : []), ...rows], box = { fill: '#ffffff', stroke: '#c5cccf', lw: .4 };
+  if (all.length) { const w = Math.min(190, Math.max(...all.map(r => textW(r[2], 7.5))) + 34), x = F.x + F.w - w - 6, y = F.y + 6; D.rect(x, y, w, all.length * 13 + 5, box); all.forEach(([t, c, n], i) => { const cy = y + 9 + i * 13, cx = x + 13; if (t === 'sta') hole(D, cx, cy, 4.4, c); else if (t === 'point') D.circle(cx, cy, 2.8, { fill: c, stroke: ink, lw: .4 }); else if (t === 'line') D.poly([[[cx - 7, cy], [cx + 7, cy]]], { stroke: c, lw: 1.8 }); else D.rect(cx - 6.5, cy - 3.5, 13, 7, { stroke: c, lw: 1.4 }); D.text(x + 26, cy + 2.7, fit(n, 7.5, false, w - 31), { size: 7.5, color: ink }); }); }
+  const m = S * .0254 / 72, most = 130 * m, p = 10 ** Math.floor(Math.log10(most)), long = [5, 2, 1].map(v => v * p).find(v => v <= most), bar = long / m, lines = wrap(credits, 5.2, false, 250, 4), h = 34 + lines.length * 6.4, w = 262, x = F.x + 6, y = F.y + F.h - h - 6, bx = x + 32, by = y + 11; D.rect(x, y, w, h, box);
+  D.poly([[[x + 14, y + 6], [x + 19, y + 21], [x + 14, y + 17.5], [x + 9, y + 21]]], { fill: ink, stroke: ink, lw: .4, close: true }); D.text(x + 14, y + 29, 'N', { size: 7, bold: true, align: 'center', color: ink });
+  for (let i = 0; i < 4; i++) D.rect(bx + bar * i / 4, by, bar / 4, 4, { fill: i % 2 ? '#ffffff' : ink, stroke: ink, lw: .5 }); const km = long >= 1000; for (const [k, t] of [[0, '0'], [.5, String(km ? long / 2000 : long / 2)], [1, km ? `${long / 1000} km` : `${long} m`]]) D.text(bx + bar * k, by + 12, t, { size: 6.5, align: 'center', color: ink });
+  D.text(bx + bar + 16, by + 5, `1:${S.toLocaleString('en-CA')} on letter paper`, { size: 7, bold: true, color: ink }); lines.forEach((l, i) => D.text(x + 6, y + 38 + i * 6.4, l, { size: 5.2, color: '#555f66' }));
 }
 function hole(D, x, y, r, color) {
   D.circle(x, y, r, { fill: '#ffffff' }); for (const q of [-90, 90]) D.poly([[[x, y], ...Array.from({ length: 13 }, (_, i) => { const a = (q + i * 7.5) * Math.PI / 180; return [x + r * Math.cos(a), y + r * Math.sin(a)]; })]], { fill: color, close: true });
   D.circle(x, y, r, { stroke: '#14191d', lw: .8 }); D.poly([[[x - r, y], [x + r, y]], [[x, y - r], [x, y + r]]], { stroke: '#14191d', lw: .8 });
 }
 
-export async function open({ image, marks, title = '', setTitle, note = '', facts = null, map = null, kv, toast, esc, back }) {
+export async function open({ image, marks, title = '', setTitle, note = '', facts = null, map = null, plan = null, kv, toast, esc, back }) {
   const v = { project: '', drawn: '', check: '', date: new Date().toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }), job: '', rev: '0', fig: '1', map: true }; try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; for (const k in v) if (typeof s[k] === typeof v[k] && k !== 'date') v[k] = s[k]; } catch (e) {}
   v.title = title; const keep = () => { try { const { title: t, date, ...s } = v; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   const el = document.createElement('div'); el.id = 'figPage'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure page');
@@ -70,7 +82,7 @@ export async function open({ image, marks, title = '', setTitle, note = '', fact
   document.body.appendChild(el); const q = s => el.querySelector(s), cv = q('canvas'), say = t => { q('.muHint').textContent = t; };
   const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = 'Your title block is remembered on this device.', mapP = map && locate(map, 620).then(m => { small = m; paint(); }, e => console.warn('Location map', e));   // saving waits for it
   const station = marks.find(m => m.t === 'sta');
-  const state = () => { const on = map && v.map && small; return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, stations: !facts && station?.c, logos }; };
+  const state = () => { const on = map && v.map && small; return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && station?.c, logos }; };
   let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)); cv.width = W * k; cv.height = H * k; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), state()); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
   async function logo(i, blob) {                                               // white behind it, at most 900 px, so that it goes into the PDF as it is
     const u = URL.createObjectURL(blob); try { const im = await loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = canvas(im.naturalWidth * k, im.naturalHeight * k), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); logos[i] = { c, w: c.width, h: c.height, bytes: await jpeg(c) }; q(`[data-nologo="${i}"]`).hidden = false; paint(); } finally { URL.revokeObjectURL(u); }

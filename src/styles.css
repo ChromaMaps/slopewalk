@@ -447,7 +447,9 @@
   #markUp .muSay{position:absolute;width:230px;height:36px;box-sizing:border-box;padding:0 11px;border:2px solid #4fd1c5;border-radius:9px;background:#fff;color:#111;font:600 15px system-ui,Segoe UI,Roboto,sans-serif;outline:0} #markUp .muSay[hidden]{display:none}
   #markUp .muSug{position:absolute;display:flex;flex-wrap:wrap;gap:5px;width:270px;box-sizing:border-box;padding:8px;border-radius:12px;background:rgba(20,28,34,.96);box-shadow:0 10px 24px -8px #000} #markUp .muSug button{height:28px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 10px;border:0;border-radius:14px;background:rgba(255,255,255,.1);color:#eef2f4;font:inherit;font-size:12.5px;cursor:pointer} #markUp .muSug button:hover{background:#4fd1c5;color:#08211e}
   /* ===== figure from the 3D view (src/figure-core.js) and its page (src/figure-page.js) ===== */
-  body.figOn :is(#top,#layers,#attr,.pnl,#mini,#mapWrap,#read,#legend,#help,#phTag,#phHint,#idBtn,#barOpen){visibility:hidden!important} body.figOn #view>div{opacity:0}
+  body.figOn:not(.fig2) #mapWrap,body.figOn.fig2 :is(#mapHead,#fpanel,#mapAct,#lidScale,#swipeUI,#shapes,#profBox,#measBox,#lidChgPop,#lidSunPop,#lidLblPop,.mapBtns,.youAre,.leaflet-control-container){visibility:hidden!important}
+  body.fig2 #figBar .muSide{z-index:762} body.fig2 #figBar .fgFrame{z-index:761} #figBar .fgScale select{height:32px;padding:0 8px;border-radius:9px;border:1px solid rgba(255,255,255,.16);background:#0d1317;color:#fff;font:inherit} #figBar .fgScale{margin-top:10px} #figBar .hidden{display:none}
+  body.figOn :is(#top,#layers,#attr,.pnl,#mini,#read,#legend,#help,#phTag,#phHint,#idBtn,#barOpen){visibility:hidden!important} body.figOn #view>div{opacity:0}
   :is(#figBar,#figPage){color:#eef2f4;font:13.5px/1.4 system-ui,Segoe UI,Roboto,sans-serif} #figBar.hidden{display:none}
   :is(#figBar,#figPage) .muSide{display:flex;flex-direction:column;width:248px;box-sizing:border-box;padding:12px;border-radius:18px;background:#141c22;border:1px solid rgba(255,255,255,.12)}
   #figBar .muSide{position:fixed;z-index:62;left:12px;top:12px;max-height:calc(100vh - 24px);overflow:auto}

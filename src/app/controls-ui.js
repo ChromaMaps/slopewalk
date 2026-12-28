@@ -174,7 +174,7 @@ const AB_INFRA = (() => {
   });
   function ensure() {
     if (real) return Promise.resolve(real);
-    return loadP ||= import('../ab-infra.js?qa=19').then(({ createAlbertaInfra }) => {
+    return loadP ||= import('../ab-infra.js?qa=20').then(({ createAlbertaInfra }) => {
       real = createAlbertaInfra(cfg());
       emptyGroups.pipes.push(...real.groups.pipes);
       emptyGroups.water.push(...real.groups.water);
@@ -197,6 +197,7 @@ const AB_INFRA = (() => {
     identifyAtEN(E, N, tol, ll0, extra, hits) { if (real) return real.identifyAtEN(E, N, tol, ll0, extra, hits); ensure(); return { count: 0, html: '' }; },
     waterHeight(E, N) { return real ? real.waterHeight(E, N) : NaN; },
     patrolLines(E, N, reach) { return real ? real.patrolLines(E, N, reach) : []; },
+    drawnIn(box) { return real ? real.drawnIn(box) : []; },
     patrolPieces(lic, co, at) { return ensure().then(r => r.patrolPieces(lic, co, at)); },
     onCoverage() { real?.onCoverage(); },
     redraw() { real?.redraw(); },

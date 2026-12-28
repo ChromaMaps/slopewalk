@@ -130,7 +130,7 @@ const LAYOUT = (() => {
   top.appendChild(bSw);
   const bS = btn('tSites', 'pin', 'Sites');
   const bPh = btn('tPhotos', 'cam', 'Photos', 'Photos from a folder, placed on the terrain by their GPS');
-  if (!PHONE) btn('tFigure', 'figure', 'Figure', 'Freeze the 3D view, mark it up and put it on a page');
+  if (!PHONE) btn('tFigure', 'figure', 'Figure', 'Freeze the 3D view or the map, mark it up and put it on a page');
   const bC = btn('tCrew', 'crew', 'Crew', 'Your character, gear, camera and vehicles');
   const bP = btn('tMp', 'people', 'Multiplayer');
   bP.appendChild(h('span', { id: 'mpBadge', class: 'mpBadge hidden' }));

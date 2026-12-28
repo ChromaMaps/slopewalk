@@ -3,6 +3,7 @@
 //  Plain numbers, no page and no three.js in here: tests/figure-geom.test.mjs.
 //  A shot is a frozen view: { P: projection, W: world matrix of the camera, V: its inverse (16 numbers each, by column),
 //  o: [cx, cy, z0, vex] }. Scene x = E - cx, y = (z - z0) * vex, scene z = cy - N. Picture positions run from 0 to 1.
+//  A shot of the 2D map has F: [x0, y1, width, height] in metres instead, or to: a function from E, N to the picture.
 // ======================================================================
 const mul = (m, [x, y, z, w]) => [0, 1, 2, 3].map(i => m[i] * x + m[i + 4] * y + m[i + 8] * z + m[i + 12] * w);
 const eye = s => [s.W[12], s.W[13], s.W[14]];
@@ -12,6 +13,7 @@ export const bearing = s => (Math.atan2(-s.W[8], s.W[10]) * 180 / Math.PI + 360)
 
 // Ground point [E, N, z] to picture [x, y], or null when it is behind the camera
 export function toPicture(s, [E, N, z]) {
+  if (s.to) return s.to(E, N); if (s.F) return [(E - s.F[0]) / s.F[2], (s.F[1] - N) / s.F[3]];
   const [cx, cy, z0, vex] = s.o, v = mul(s.P, mul(s.V, [E - cx, (z - z0) * vex, cy - N, 1])); return v[3] <= 1e-6 ? null : [(v[0] / v[3] + 1) / 2, (1 - v[1] / v[3]) / 2];
 }
 function ray(s, [x, y]) {                                                      // from the camera through a spot of the picture, in scene metres
@@ -29,11 +31,13 @@ function march(s, o, d, height, most, cell) {
   return null;
 }
 export function toGround(s, p, height, cell = 1) {
+  if (s.F) return [s.F[0] + p[0] * s.F[2], s.F[1] - p[1] * s.F[3], 0];
   const { o, d } = ray(s, p), t = march(s, o, d, height, 20000, Math.max(.25, cell)); if (t === null) return null;
   const [cx, cy, z0, vex] = s.o; return [o[0] + d[0] * t + cx, cy - o[2] - d[2] * t, (o[1] + d[1] * t) / vex + z0];
 }
 // Whether the ground hides a point. It counts as hidden only when the ground in between is well in front of it.
 export function hidden(s, [E, N, z], height, cell = 1) {
+  if (s.F || s.to) return false;
   const [cx, cy, z0, vex] = s.o, o = eye(s), to = [E - cx, (z + 1.2 - z0) * vex, cy - N], v = to.map((q, i) => q - o[i]), far = Math.hypot(...v); if (far < 2) return false;
   return march(s, o, v.map(q => q / far), height, far * .99 - 2, Math.max(1, cell, far / 500)) !== null;
 }
@@ -43,7 +47,7 @@ export function hidden(s, [E, N, z], height, cell = 1) {
 export function anchor(marks, s, height, cell) {
   return marks.map(m => {
     if (m.t === 'sta' || m.t === 'blur') return m;
-    const box = m.t === 'box' || m.t === 'oval', pts = box ? [[(m.pts[0][0] + m.pts[1][0]) / 2, (m.pts[0][1] + m.pts[1][1]) / 2]] : m.pts, own = m.t === 'call' ? 1 : pts.length;
+    const box = !s.F && (m.t === 'box' || m.t === 'oval'), pts = box ? [[(m.pts[0][0] + m.pts[1][0]) / 2, (m.pts[0][1] + m.pts[1][1]) / 2]] : m.pts, own = m.t === 'call' ? 1 : pts.length;
     const at = pts.map((p, i) => i < own ? toGround(s, p, height, cell) : null), k = at.findIndex(Boolean); if (k < 0) return m;
     return { m, at, k, off: (box ? m.pts : pts).map(p => [p[0] - pts[k][0], p[1] - pts[k][1]]), box };
   });

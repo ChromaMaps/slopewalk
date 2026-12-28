@@ -1419,8 +1419,8 @@ await check('Figure: a frozen 3D view keeps its marks on the ground, shows boreh
   const stand = (x, y, z) => page.evaluate(p => { const s = window.__slopeWalk; s.cam.position.set(...p); s.orbit.target.set(0, 0, 0); s.orbit.update(); }, [x, y, z]);
   await page.evaluate(() => { delete window.showSaveFilePicker; if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); }); await stand(180, 260, 420);
   const size = await page.evaluate(() => { const c = window.__slopeWalk.renderer.domElement; return [c.width, c.height, c.style.width]; });
-  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=1'); return new Function('F', 'return ' + src)(FIG); }, [f]);
-  await page.waitForFunction(async () => (await import('/src/figure-core.js?v=1')).FIG.live?.st.marks.length === 3);
+  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=2'); return new Function('F', 'return ' + src)(FIG); }, [f]);
+  await page.waitForFunction(async () => (await import('/src/figure-core.js?v=2')).FIG.live?.st.marks.length === 3);
   await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#markUp .muInk');
   assert.deepEqual(await page.evaluate(() => { const c = window.__slopeWalk.renderer.domElement; return [c.width, c.height, c.style.width]; }), size, 'The 3D view has its own size again');
   const s = await page.locator('#markUp .muStage').boundingBox(), W = Math.min(s.width, s.height * 744 / 476), at = (x, y) => [s.x + (s.width - W) / 2 + x * W, s.y + (s.height - W * 476 / 744) / 2 + y * W * 476 / 744];
@@ -1437,6 +1437,35 @@ await check('Figure: a frozen 3D view keeps its marks on the ground, shows boreh
   await page.keyboard.press('Escape'); assert.equal(await page.locator('#figPage').count(), 0); assert.equal(await page.locator('#markUp').count(), 1, 'Esc closes the page only'); await page.click('#markUp [data-x=done]'); assert.equal(await page.locator('#tLidar').isVisible(), true);
   await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.FIGURE); await page.click('#tFigure'); await page.click('#figBar .fgList button:has-text("Example slope")'); await page.waitForSelector('#markUp .muInk'); assert.equal((await fig('F.cur.marks')).length, 3);
   await page.click('#markUp [data-x=done]'); await page.click('#tFigure'); await page.click('#figBar [data-d]'); await page.click('#figBar [data-d]'); assert.equal(await fig('F.list.length'), 0);
+});
+
+await check('Figure: the 2D map is frozen to scale, its marks stay on the ground, and it goes back to the same place', {}, async ({ page }) => {
+  await app.openFiles(page); await app.lidarMap(page);
+  const kml = await page.evaluate(([e, n]) => { const p = (x, y) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `${lo},${la},0`; }; return `<kml><Document><Placemark><name>BH26-01</name><Point><coordinates>${p(480, 500)}</coordinates></Point></Placemark><Placemark><name>Example line</name><LineString><coordinates>${p(300, 480)} ${p(700, 520)}</coordinates></LineString></Placemark></Document></kml>`; }, [AREA.x0, AREA.y0]);
+  await page.setInputFiles('#kmzIn', { name: 'holes.kml', mimeType: 'text/xml', buffer: Buffer.from(kml) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
+  await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); document.getElementById('contours').value = '1'; }, [AREA.x0, AREA.y0]);
+  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=2'); return new Function('F', 'return ' + src)(FIG); }, [f]), freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#markUp .muInk'); };
+  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); assert.equal(await fig('F.flat'), true); assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), true, 'The map stays');
+  await page.waitForFunction(async () => (await import('/src/figure-core.js?v=2')).FIG.live?.st.marks.length === 1); await page.selectOption('#fgScale', '2000'); await freeze();
+  const one = await fig('({ shot: F.cur.shot, at: F.cur.at, hole: F.cur.marks.find(m => m.t === "sta").pts[0] })'); assert.equal(one.at.S, 2000); assert.ok(Math.abs(one.shot.F[2] - 744 / 72 * .0254 * 2000) < .01, 'The page is to scale'); assert.equal(one.at.back, 'hill'); assert.match(one.at.credits.join(' '), /Contours every 1 m/);
+  const { toGround } = await import('../../src/figure-geom.js'), hole = toGround(one.shot, one.hole); assert.ok(Math.hypot(hole[0] - AREA.x0 - 480, hole[1] - AREA.y0 - 500) < .5, `The borehole is where it was drilled: ${hole}`);
+  const s = await page.locator('#markUp .muStage').boundingBox(), W = Math.min(s.width, s.height * 744 / 476), at = (x, y) => [s.x + (s.width - W) / 2 + x * W, s.y + (s.height - W * 476 / 744) / 2 + y * W * 476 / 744];
+  await page.keyboard.press('c'); await page.mouse.move(...at(.6, .6)); await page.mouse.down(); await page.mouse.move(...at(.7, .3), { steps: 4 }); await page.mouse.up(); await page.keyboard.type('Toe'); await page.keyboard.press('Enter');
+  const tip = f => fig("({ s: F.cur.shot, p: F.cur.marks.find(m => m.text === 'Toe').pts[0] })").then(r => toGround(r.s, r.p)), a = await tip();
+  await page.click('#markUp button:has-text("Move map")'); const back = await fig('F.flatShot()'); assert.equal(back.S, 2000); assert.ok(Math.hypot(back.F[0] - one.shot.F[0], back.F[1] - one.shot.F[1]) < 2, 'The map is back at the same place');
+  await page.selectOption('#fgScale', '3000'); await freeze(); assert.equal(await fig('F.cur.at.S'), 3000); const b = await tip(); assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < .01, 'The tip is on the same ground'); assert.equal(await fig('F.list.length'), 1);
+  await page.click('#markUp button:has-text("PDF page")'); await page.waitForSelector('#figPage canvas[data-n]'); await page.fill('#fpTitle', 'Example map');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#figPage [type=submit]')]); assert.equal(d.suggestedFilename(), 'Figure 1 Example map.pdf'); assert.ok(readFileSync(await d.path()).length > 60000);
+  await page.click('#figPage [data-x=back]'); await page.click('#markUp [data-x=done]'); assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap') && !document.body.classList.contains('fig2')), true, 'Done gives the map back');
+});
+
+await check('Figure: an ASCII grid that is on the 2D map is also on its page', {}, async ({ page }) => {
+  const n = 80, asc = `ncols ${n}\nnrows ${n}\nxllcorner 500000\nyllcorner 5600000\ncellsize 5\nNODATA_value -9999\n${Array.from({ length: n }, (_, j) => Array.from({ length: n }, (_, i) => (300 + 20 * Math.sin(i / 6) + j / 2).toFixed(2)).join(' ')).join('\n')}`;
+  await page.setInputFiles('#fileIn', [{ name: 'grid.asc', mimeType: 'text/plain', buffer: Buffer.from(asc) }, { name: 'grid.prj', mimeType: 'text/plain', buffer: Buffer.from('PROJCS["NAD83 / UTM zone 12N",AUTHORITY["EPSG","26912"]]') }]); await page.waitForFunction(() => window.__slopeWalk.INDEX);
+  await page.evaluate(() => { const w = window.__slopeWalk; if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); w.LMAP.setOn(true, true); w.map.setView(w.ll(500200, 5600200), 17, { animate: false }); }); await page.waitForTimeout(2500);
+  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); await page.selectOption('#fgScale', '1000'); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#markUp .muInk');
+  const shades = await page.evaluate(async () => { const { FIG } = await import('/src/figure-core.js?v=2'), { MAKER } = await import('/src/mapmaker-core.js?v=2'), { F: [x0, y1, w, h], epsg } = FIG.cur.shot, a = FIG.cur.at, { H } = await MAKER.ground({ epsg, f: proj4('EPSG:4326', 'EPSG:' + epsg), x0, y1, x1: x0 + w, y0: y1 - h, lat: a.lat, lon: a.lon }, 186, 119, 'hill', { stop: false, waits: new Set() }); return H.filter(v => v === v).length / H.length; });
+  assert.ok(shades > .6, `The page has heights on ${Math.round(shades * 100)} % of its dots`);
 });
 
 await check('Layers panel: right-click exports one folder, Delete and Undo, rename, Outside, and change once there is a second set', {}, async ({ page }) => {

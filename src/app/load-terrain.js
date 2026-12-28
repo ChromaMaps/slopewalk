@@ -94,7 +94,8 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
     if (!skipCache && TILECACHE.fits(rec.data.byteLength)) {
       TILECACHE.put(`${baseKey}|0`, { data: rec.data, bytes: rec.data.byteLength, w: rec.w, h: rec.h, x0: rec.x0, x1: rec.x1, y1: rec.y1, y0: rec.y0, rx: rec.rx, ry: rec.ry, nd: null, epsg: rec.epsg, native: rec.native });
     }
-    return { name, epsg: rec.epsg, nd: null, rx: rec.rx, ry: rec.ry, native: rec.native, w: rec.w, h: rec.h, data: rec.data, cached: false, x0: rec.x0, x1: rec.x1, y1: rec.y1, y0: rec.y0 };
+    // cached: DEM_ASCII keeps this data for the next reader, so nobody may hand its buffer to a worker
+    return { name, epsg: rec.epsg, nd: null, rx: rec.rx, ry: rec.ry, native: rec.native, w: rec.w, h: rec.h, data: rec.data, cached: true, x0: rec.x0, x1: rec.x1, y1: rec.y1, y0: rec.y0 };
   }
   let tm = file.lastModified ? TIFF_META.get(baseKey) : null;
   let img = null;

@@ -1549,6 +1549,13 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
       if (co !== undefined) state.co = co;
       paint2D(); sync3D();
     },
+    // The public lines drawn on the 2D map inside a lon/lat box, for a figure of it
+    drawnIn([x0, y0, x1, y1]) {
+      const near = l => l.some(([x, y]) => x > x0 && x < x1 && y > y0 && y < y1), out = [];
+      if (state.hydro) { for (const f of lastHydroLines) if (near(f.coords)) out.push({ kind: 'water', color: '#3a8fd6', pts: f.coords }); for (const f of lastHydroPolys) for (const ring of f.rings) if (near(ring)) out.push({ kind: 'water', color: '#3a8fd6', pts: ring }); }
+      if (state.pipes) for (const p of lastPipes) if (matchesFilter(p.props) && near(p.coords)) out.push({ kind: 'pipe', color: pipeColorHex(p.props), pts: p.coords });
+      return out;
+    },
     get identifyArmed() { return idArmed; },
     setIdentify,
     toggleIdentify(force) { setIdentify(force !== undefined ? force : !idArmed); },

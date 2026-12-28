@@ -29,6 +29,10 @@ test('Marks stay on their ground in another view; labels keep their distance; wh
   const [c, d] = r.marks[1].pts; near([d[0] - c[0], d[1] - c[1]], [.1, .1], 1e-9, 'A box keeps its size'); assert.deepEqual(r.marks[2], l[2]); assert.deepEqual(r.marks[3], l[3]);
   const back = follow(ties, shot(500000, 5599800, 380, 500000, 5599000, 310), hill); assert.equal(back.away.length, 2); assert.equal(follow([...back.marks, ...back.away], a, hill).marks.length, 4, 'And it comes back');
 });
+test('On the 2D map everything but labels grows with the ground', () => {
+  const a = { F: [500000, 5600400, 600, 400] }, b = { F: [500100, 5600300, 300, 200] }, ties = anchor([mark('oval', [[.4, .4], [.6, .6]]), mark('call', [[.5, .5], [.6, .3]], { text: 'Toe' })], a), { marks } = follow(ties, b);
+  near(marks[0].pts.flat(), [.4666667, .3, .8666667, .7], 1e-5, 'Twice as large'); near(marks[1].pts.flat(), [.6666667, .5, .7666667, .3], 1e-5, 'The label keeps its distance'); near(toGround(b, [.5, .5]), [500250, 5600200, 0], 1e-6, 'Middle');
+});
 test('Names do not cover each other or a symbol', () => {
   const l = Array.from({ length: 14 }, (_, i) => ({ x: 400 + (i % 5) * 34, y: 300 + Math.floor(i / 5) * 30, w: 60 })), r = 8, h = 18, p = spread(l, 1000, 700, r, h), B = p.map(([x, y]) => [x - 30, y - 9, 60, 18]), over = (a, b) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
   B.forEach((b, i) => { l.forEach(s => assert.ok(!over(b, [s.x - r, s.y - r, 2 * r, 2 * r]), 'Clear of the symbols')); B.slice(i + 1).forEach(c => assert.ok(!over(b, c), 'Clear of the other names')); });

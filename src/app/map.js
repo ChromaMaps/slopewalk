@@ -75,7 +75,7 @@ const covLayer = L.layerGroup().addTo(map);
 const siteLayer = L.layerGroup().addTo(map);
 const areaLayer = L.layerGroup().addTo(map);
 let goMarker = null;
-const camMarker = L.marker([0, 0], { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14],
+const camMarker = L.marker([0, 0], { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: 'youAre', iconSize: [28, 28], iconAnchor: [14, 14],
   html: '<svg class="camIcon" viewBox="0 0 28 28"><g id="camRot"><path d="M14 2 L22 22 L14 17 L6 22 Z" fill="#e0a43a" stroke="#1a1205" stroke-width="1.5"/></g></svg>' }) });
 
 const sqLatLngs = (E, N, R) => [ll(E - R, N - R), ll(E + R, N - R), ll(E + R, N + R), ll(E - R, N + R)];

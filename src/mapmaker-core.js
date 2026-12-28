@@ -190,6 +190,7 @@ const MAKER = (() => {
     sat: { name: 'Satellite', max: 19, px: 256, url: (z, x, y) => `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, credit: 'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community. Map image is the intellectual property of Esri and is used herein under license.' },
     base: { name: 'Canada base map', max: 15, px: 256, url: (z, x, y) => `https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_CBCT_GEOM_3857/MapServer/tile/${z}/${y}/${x}`, over: (z, x, y) => `https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_TXT_3857/MapServer/tile/${z}/${y}/${x}`, credit: 'Canada Base Map © Natural Resources Canada, Open Government Licence – Canada.' },
     topo: { name: 'Esri topographic map', max: 17, px: 256, url: (z, x, y) => `https://services.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`, credit: 'Overview: Esri, HERE, Garmin, NRCan and the GIS User Community.' },
+    street: { name: 'Esri street map', max: 17, px: 256, url: (z, x, y) => `https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`, credit: 'Street map: Esri, HERE, Garmin, NRCan and the GIS User Community.' },
     world: { name: 'World hillshade', max: 15, px: 256, url: (z, x, y) => `https://services.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/${z}/${y}/${x}`, credit: 'World hillshade: Esri, Airbus DS, USGS, NGA, NASA, CGIAR and others.' },
     nrcan: { name: 'Canada LiDAR hillshade', min: 8, max: 17, px: 512, url: (z, x, y) => { const s = 2 * M0 / 2 ** z, a = x * s - M0, b = M0 - y * s; return `https://datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic?service=WMS&request=GetMap&layers=dtm-hillshade&styles=&format=image%2Fpng&transparent=true&version=1.3.0&width=512&height=512&crs=EPSG%3A3857&bbox=${a},${b - s},${a + s},${b}`; }, credit: 'Hillshade outside the LiDAR © Natural Resources Canada (HRDEM), Open Government Licence – Canada.' } };
   const picture = async (url, r) => { for (let k = 0; ; k++) try { halt(r); const c = new AbortController(), t = setTimeout(() => c.abort(), 20000); r.waits.add(c); try { const a = await fetch(url, { signal: c.signal }); if (!a.ok) throw new Error(a.status); return await createImageBitmap(await a.blob()); } finally { clearTimeout(t); r.waits.delete(c); } } catch (e) { if (k || e.stopped) throw e; } };
@@ -219,13 +220,14 @@ const MAKER = (() => {
     notes.push('The overview map did not answer, so it was left out'); return null;
   }
   const yieldNow = () => new Promise(ok => setTimeout(ok, 0));
-  async function build(r) {
-    const key = facts(), F = frame(), { pg, m } = F, dpi = O.page === 'archd' ? 150 : 200, w = Math.round(pg.map.w / 72 * dpi), h = Math.round(pg.map.h / 72 * dpi), res = (F.x1 - F.x0) / w, back = $('mkBack').value, credits = [], notes = [];
+  // The background of a map: LiDAR or web tiles, w × h dots for the ground of F. Also used for figures (src/figure-core.js).
+  async function ground(F, w, h, back, r) {
+    await loadDeps(); const res = (F.x1 - F.x0) / w, credits = [], notes = [];
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d', { willReadFrequently: true }); if (!g) throw new Error('the page is too large for this browser'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high';
     const relief = back === 'hill' || back === 'slope' || back === 'chg'; let H = null;
     if (relief && INDEX) { const got = await heights(F, w, h, res, r); H = got.H; if (got.bad) notes.push(`${got.bad} LiDAR tile${got.bad === 1 ? '' : 's'} could not be read`); }
     let gaps = !H; if (H) for (let i = 0; i < H.length; i += 7) if (H[i] !== H[i]) { gaps = true; break; }
-    if (back === 'sat' || back === 'base') { const lost = await web(g, WEB[back], F, w, h, res, r); if (lost > .3) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); notes.push(`${WEB[back].name} did not answer, so the background is white`); } else { if (lost) notes.push('Some background pieces are missing'); credits.push(WEB[back].credit); } }
+    if (WEB[back]) { const lost = await web(g, WEB[back], F, w, h, res, r); if (lost > .3) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); notes.push(`${WEB[back].name} did not answer, so the background is white`); } else { if (lost) notes.push('Some background pieces are missing'); credits.push(WEB[back].credit.replace('Overview: ', '')); } }
     else if (relief && gaps) {                                 // around the LiDAR: the world hillshade, and Canada's own LiDAR over it where that exists
       const far = await web(g, WEB.world, F, w, h, res, r), near = await web(g, WEB.nrcan, F, w, h, res, r); if (far < .5) credits.push(WEB.world.credit); if (near < .5) credits.push(WEB.nrcan.credit);
       if (far >= .5 && near >= .5) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); notes.push(H ? 'White where there is no LiDAR: the hillshade services did not answer' : 'The hillshade services did not answer, so the background is white'); }
@@ -257,6 +259,10 @@ const MAKER = (() => {
       }
       credits.unshift(`LiDAR: ${INDEX.label}${back === 'chg' && CHG.name ? `, compared with ${CHG.name}` : ''}.`);
     }
+    return { cv, credits, notes, H };
+  }
+  async function build(r) {
+    const key = facts(), F = frame(), { pg, m } = F, dpi = O.page === 'archd' ? 150 : 200, w = Math.round(pg.map.w / 72 * dpi), h = Math.round(pg.map.h / 72 * dpi), back = $('mkBack').value, { cv, credits, notes } = await ground(F, w, h, back, r);
     const over = O.over ? await overview(F, r, credits, notes) : null; halt(r);
     return { key, F, cv, back, over, credits, notes, feats: features(F), date: new Date(), ...words() };
   }
@@ -270,12 +276,12 @@ const MAKER = (() => {
       if (siteHidden(s)) continue; let hit = null;
       for (const g of s.geoms) {
         const color = siteColor(s) || (g.type === 'line' ? '#e8603c' : g.type === 'point' ? '#3aa0e0' : '#1f9e92');
-        if (g.type === 'point') { const [x, y] = g.lonlat[0]; if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; const p = to(g.lonlat[0]); if (p[0] < M.x || p[0] > M.x + M.w || p[1] < M.y || p[1] > M.y + M.h) continue; out.push({ kind: 'point', at: p, color, name: s.name }); (hit ||= new Map()).set('point', color); continue; }
+        if (g.type === 'point') { const [x, y] = g.lonlat[0]; if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; const p = to(g.lonlat[0]); if (p[0] < M.x || p[0] > M.x + M.w || p[1] < M.y || p[1] > M.y + M.h) continue; out.push({ kind: 'point', at: p, color, name: s.name, set: k.id }); (hit ||= new Map()).set('point', color); continue; }
         const parts = g.flat && g.type === 'line' ? g.near(b).map(([i, j]) => Array.from({ length: j - i + 1 }, (_, q) => g.at(i + q))) : away(g.lonlat) ? [] : [g.lonlat, ...(g.holes || [])]; if (!parts.length) continue;
         const paths = parts.map(path).filter(p => p.length > 1), inn = paths.flat().filter(p => p[0] > M.x + 6 && p[0] < M.x + M.w - 6 && p[1] > M.y + 6 && p[1] < M.y + M.h - 6); if (!paths.length) continue;
         out.push({ kind: g.type === 'line' ? 'line' : 'area', paths, color, name: s.name, at: inn[Math.floor(inn.length / 2)] }); (hit ||= new Map()).set(g.type === 'line' ? 'line' : 'area', color);
       }
-      if (hit) { const c = sets.get(k.id) || sets.set(k.id, { name: k.name.replace(/\.(kmz|kml|csv|xlsx?|tsv|txt|shp|dxf)$/i, ''), kinds: new Map() }).get(k.id); for (const [t, color] of hit) if (!c.kinds.has(t)) c.kinds.set(t, color); }
+      if (hit) { const c = sets.get(k.id) || sets.set(k.id, { id: k.id, name: k.name.replace(/\.(kmz|kml|csv|xlsx?|tsv|txt|shp|dxf)$/i, ''), kinds: new Map() }).get(k.id); for (const [t, color] of hit) if (!c.kinds.has(t)) c.kinds.set(t, color); }
     }
     const photos = PHOTOS.list.filter(p => PHOTOS.located(p) && !PHOTOS.hidden(p) && p.lon > b[0] && p.lon < b[2] && p.lat > b[1] && p.lat < b[3]).map(p => to([p.lon, p.lat])).filter(p => p[0] > M.x && p[0] < M.x + M.w && p[1] > M.y && p[1] < M.y + M.h);
     return { out, sets: [...sets.values()].reverse(), photos };
@@ -371,7 +377,7 @@ const MAKER = (() => {
     } catch (e) { console.error(e); PACK.unmade(handle); toast('Could not save the PDF: ' + (e.name === 'QuotaExceededError' ? 'the disk is full' : e.message), 6000); }
     finally { busy(null); }
   }
-  return { get on() { return on; }, close: () => { if (on) toggle(false); }, open: () => toggle(true) };
+  return { get on() { return on; }, close: () => { if (on) toggle(false); }, open: () => toggle(true), ground, features };
 })();
 
 export { MAKER };
