@@ -243,6 +243,7 @@ const ID3D = (() => {
       if (hit) d = camera.position.distanceTo(hit);
     } finally { if (shifted) MYCREW.tpAfter(); }
     if (pin) return site(pin, cx, cy);
+    (window.__dbg ||= []).push(['at', sx, sy, !!pin, hit && [hit.x | 0, hit.z | 0]]);
     if (!hit) { toast('Click on the terrain', 1400); return; }
     const E = hit.x + T.cx, N = T.cy - hit.z, z = heightAt(E, N);
     const [gx, gy] = gradAt(E, N), slope = Math.atan(Math.hypot(gx, gy)) * 57.29578;
@@ -274,6 +275,7 @@ const ID3D = (() => {
     show(AB_INFRA.identifyAtEN(s.E, s.N, 4, { lat, lng }, { z: heightAt(s.E, s.N) }, [{ s, g, d: 0 }]), cx, cy);
   }
   function show(r, cx, cy) {
+    window.__dbg.push(['show', r.count, SITES.length, map.hasLayer(siteLayer)]);
     if (!r.count) { card.classList.add('hidden'); return; }   // nothing here: stay quiet
     body.innerHTML = r.html;
     card.classList.remove('hidden');
@@ -285,7 +287,8 @@ const ID3D = (() => {
   // In walk and vehicle modes the touch layer owns pointer capture.
   // Accept a tap on either surface, never a stick drag, pinch or action button.
   const touchLayer = $('touch');
-  const cancelPick = () => { down = null; };
+  const cancelPick = () => { (window.__dbg ||= []).push(['cancel', !!down, event?.type]); down = null; };
+  for (const t of ['pointerdown', 'pointerup', 'click', 'blur']) addEventListener(t, e => (window.__dbg ||= []).push([t, performance.now() | 0, e.target?.id || e.target?.tagName, e.button, e.isPrimary, inMap()]), true);
   for (const surface of [cv,touchLayer]) {
     surface.addEventListener('pointerdown', e => {
       down = armed && !inMap() && e.button === 0 && e.isPrimary && e.target === surface

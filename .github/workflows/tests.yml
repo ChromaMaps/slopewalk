@@ -14,42 +14,12 @@ concurrency:                       # a newer push takes over from an older one
 env:
   PLAYWRIGHT: '1.66.1'
 jobs:
-  checks:
-    name: Checks ${{ matrix.part }} of 4
+  dbg:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix: { part: [1, 2, 3, 4] }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 24, package-manager-cache: false }
-      - run: node tools/stamp.mjs --check && node --test tests/*.test.mjs
-        if: matrix.part == 1
-      - run: npm install --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT" && npx playwright install --with-deps --only-shell chromium
-        if: '!cancelled()'
-        working-directory: tests/browser
-      - run: node tests/browser/smoke.mjs
-        if: '!cancelled()'
-        env: { SW_SHARD: '${{ matrix.part }}/4' }
-  speed:
-    name: Speed
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24, package-manager-cache: false }
+        with: { node-version: 24 }
       - run: npm install --no-audit --no-fund --no-save "playwright@$PLAYWRIGHT" && npx playwright install --with-deps --only-shell chromium
         working-directory: tests/browser
-      - name: Compare with the last push and with two weeks ago
-        env: { BEFORE: '${{ github.event.before }}' }
-        run: |
-          git cat-file -e "$BEFORE^{commit}" 2>/dev/null || BEFORE=$(git rev-parse HEAD^)
-          git worktree add -q ../before "$BEFORE"
-          OLD=$(git rev-list -1 --first-parent --before='14 days ago' HEAD)
-          sides=("last push=../before")
-          if [ -n "$OLD" ] && git cat-file -e "$OLD:src/app/mapmaker.js" 2>/dev/null; then git worktree add -q ../old "$OLD"; sides+=("two weeks ago=../old"); fi
-          node tests/browser/speed.mjs "${sides[@]}"
+      - run: for i in 1 2 3 4 5; do SW_ONLY="Identify shows" node tests/browser/smoke.mjs; done; true

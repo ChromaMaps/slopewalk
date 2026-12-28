@@ -12,7 +12,7 @@ async function check(name, options, body) {
   for (let round = 1, last = CI ? 2 : 1; round <= last; round++) {
     const T0 = Date.now(), session = await app.open(options); let why = '';
     try { await body(session); assert.deepEqual(session.errors, [], 'Uncaught page errors'); }
-    catch (e) { why = String(e.message).replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 6).join('\n     '); }
+    catch (e) { why = (session.errors.join(' ## ') + String(e.message)).replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 6).join('\n     '); }
     if (E.SW_SHOTS) await session.page.screenshot({ path: `${E.SW_SHOTS}/${results.length + 1}.png` }).catch(() => {});
     await session.context.close(); const secs = ((Date.now() - T0) / 1000).toFixed(0) + ' s';
     if (!why) { results.push(true); console.log(`ok   ${name} (${secs}${round > 1 ? ', second try' : ''})`); if (round > 1) { console.log(`::warning title=Passed only on the second try::${name}`); note(`- Unsteady, passed on the second try: ${name}`); } return; }
@@ -956,7 +956,7 @@ await check('Identify shows the details of KMZ lines, polygons and points on the
       return [innerWidth * (v.x + 1) / 2, innerHeight * (1 - v.y) / 2];
     }, [AREA.x0 + dx, AREA.y0 + dy]);
     await page.waitForTimeout(400); await page.mouse.click(x, y); await page.waitForTimeout(300);
-    return page.evaluate(([x, y, e, n]) => { const w = window.__slopeWalk, c = document.getElementById('id3d'); if (!c.classList.contains('hidden')) return c.innerText; const p = w.cam.position, g = w.pick(x, y), el = document.elementFromPoint(x, y); window.__miss = JSON.stringify({ on: document.body.className, el: (el?.id || el?.className || el?.tagName) + '', cam: [p.x, p.y, p.z].map(v => v | 0), hit: g && [g.x + w.T.cx - e, w.T.cy - g.z - n].map(v => v | 0), mode: w.mode, toast: document.getElementById('toast').textContent, armed: document.getElementById('tIdentify3').getAttribute('aria-pressed') }); return ''; }, [x, y, AREA.x0 + dx, AREA.y0 + dy]);
+    return page.evaluate(([x, y, e, n]) => { const w = window.__slopeWalk, c = document.getElementById('id3d'); if (!c.classList.contains('hidden')) return c.innerText; const p = w.cam.position, g = w.pick(x, y), el = document.elementFromPoint(x, y); window.__miss = JSON.stringify({ dbg: (window.__dbg || []).slice(-14),  on: document.body.className, el: (el?.id || el?.className || el?.tagName) + '', cam: [p.x, p.y, p.z].map(v => v | 0), hit: g && [g.x + w.T.cx - e, w.T.cy - g.z - n].map(v => v | 0), mode: w.mode, toast: document.getElementById('toast').textContent, armed: document.getElementById('tIdentify3').getAttribute('aria-pressed') }); return ''; }, [x, y, AREA.x0 + dx, AREA.y0 + dy]);
   };
   const first = await in3D(400, 500); assert.match(first, /Test main[\s\S]*Diameter: NPS 20/, first || 'Nothing under the click: ' + await page.evaluate(() => window.__miss));
   assert.match(await in3D(420, 560), /Dense line/);
