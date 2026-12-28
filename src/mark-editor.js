@@ -3,10 +3,12 @@ import { KINDS, LOOK, pale, look, clean, draw, hit, handles, labelBox } from './
 // ======================================================================
 //  MARK UP: a window over the whole page to put callouts, arrows, lines, areas and blur on a picture. Loaded on first use.
 //  open({ name, src, marks, near, save, done, toast, esc }) → { key, close }
-//    src: address of the picture · near: names close to it, for quick labels · save(marks): called after every change
+//    src: address of the picture · near: names close to it, offered as labels · save(marks): called after every change
 // ======================================================================
 const ICON = { select: 'M5 3l10 6-4.500 1.200L8 15z', call: 'M3 4h9v5H3z M12 9l5 7 M17 12v4h-4', arrow: 'M4 16L16 4 M9 4h7v7', line: 'M4 15l5-8 4 5 4-8', pen: 'M4 16l1-4L14 3l3 3-9 9z', area: 'M4 6l7-3 6 5-2 8-9 1z', box: 'M4 5h12v10H4z', oval: 'M10 5c4 0 7 2 7 5s-3 5-7 5-7-2-7-5 3-5 7-5z', text: 'M5 5h10 M10 5v11', blur: 'M4 4h4v4H4z M12 4h4v4h-4z M8 8h4v4H8z M4 12h4v4H4z M12 12h4v4h-4z', undo: 'M7 5L3 9l4 4 M3 9h8a5 5 0 0 1 5 5v1', redo: 'M13 5l4 4-4 4 M17 9H9a5 5 0 0 0-5 5v1', del: 'M4 6h12 M8 6V4h4v2 M6 6l1 11h6l1-11' };
 const NAME = { select: 'Select', call: 'Callout', arrow: 'Arrow', line: 'Line', pen: 'Pen', area: 'Area', box: 'Box', oval: 'Oval', text: 'Text', blur: 'Blur' };
+// Kinds of one tool: the bar shows the tool, the panel its kinds
+const GROUP = { line: { name: 'Line', kinds: { line: 'Straight', pen: 'Freehand' } }, shape: { name: 'Shape', kinds: { area: 'Area', box: 'Box', oval: 'Oval' } } }, BAR = ['select', 'call', 'arrow', 'line', 'shape', 'text', 'blur'], groupOf = t => Object.keys(GROUP).find(g => GROUP[g].kinds[t]);
 const KEY = { v: 'select', c: 'call', a: 'arrow', l: 'line', p: 'pen', g: 'area', r: 'box', o: 'oval', t: 'text', b: 'blur' };
 const HINT = { select: 'Click a mark to change it. Drag it, or its round handles. Double-click a label to edit it.', call: 'Press on the feature, drag to where the label goes.', arrow: 'Drag from the tail to the tip.', line: 'Drag a straight line, or click each corner and double-click to finish.', pen: 'Draw freehand.', area: 'Click each corner and double-click to finish, or draw around it.', box: 'Drag a box.', oval: 'Drag an oval.', text: 'Click where the text goes.', blur: 'Drag over a face, a plate or a sign.' };
 const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#2f9bff': 'Blue', '#30c48d': 'Green', '#1b2126': 'Black' };
@@ -27,18 +29,17 @@ export async function flatten(im, marks, { most = 8000, type = 'image/jpeg', qua
 }
 
 export async function open({ name, src, marks: given, near = [], save, done, toast, esc }) {
-  const im = await loadImage(src), P = { c: '#ffc53d', ...LOOK, words: [], panel: innerWidth > 900 };
-  try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; if (/^#[0-9a-f]{6}$/i.test(s.c)) P.c = s.c; Object.assign(P, look(s)); if (typeof s.panel === 'boolean') P.panel = s.panel; if (Array.isArray(s.words)) P.words = s.words.filter(w => typeof w === 'string').slice(0, 8); } catch (e) {}
+  const im = await loadImage(src), P = { c: '#ffc53d', ...LOOK, words: [], line: 'line', shape: 'area', more: false };
+  try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; if (/^#[0-9a-f]{6}$/i.test(s.c)) P.c = s.c; Object.assign(P, look(s)); for (const g in GROUP) if (GROUP[g].kinds[s[g]]) P[g] = s[g]; P.more = s.more === true; if (Array.isArray(s.words)) P.words = s.words.filter(w => typeof w === 'string').slice(0, 8); } catch (e) {}
   const keep = () => { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} };
-  let marks = clean(given), last = JSON.stringify(marks), undo = [], redo = [], tool = marks.length ? 'select' : 'call', quick = '', sel = null, draft = null, drag = null, saying = null, over = false, raf = 0;
+  let marks = clean(given), last = JSON.stringify(marks), undo = [], redo = [], tool = marks.length ? 'select' : 'call', sel = null, draft = null, drag = null, saying = null, over = false, raf = 0;
   const el = document.createElement('div'); el.id = 'markUp'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Mark up ' + name);
-  el.innerHTML = `<div class="muTop"><div class="muBar" role="toolbar" aria-label="Marking tools">${Object.keys(NAME).map(k => `<button type="button" data-t="${k}" title="${NAME[k]} (${Object.keys(KEY).find(q => KEY[q] === k).toUpperCase()})" aria-label="${NAME[k]}">${svg(k)}</button>`).join('')}<hr>
-      <select class="muQ" aria-label="Quick label"></select><hr>
-      <button type="button" data-x="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('undo')}</button><button type="button" data-x="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${svg('redo')}</button><button type="button" data-x="del" title="Delete (Del)" aria-label="Delete">${svg('del')}</button><hr><button type="button" class="tx" data-x="panel" title="Show or hide the style panel"><i class="dot"></i>Style</button></div>
+  el.innerHTML = `<div class="muTop"><div class="muBar" role="toolbar" aria-label="Marking tools">${BAR.map(k => { const n = GROUP[k]?.name || NAME[k], keys = GROUP[k] ? Object.keys(GROUP[k].kinds) : [k]; return `<button type="button" data-t="${k}" title="${n} (${keys.map(x => Object.keys(KEY).find(q => KEY[q] === x).toUpperCase()).join(', ')})" aria-label="${n}">${svg(k === 'shape' ? 'area' : k)}</button>`; }).join('')}<hr>
+      <button type="button" data-x="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('undo')}</button><button type="button" data-x="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${svg('redo')}</button><button type="button" data-x="del" title="Delete (Del)" aria-label="Delete">${svg('del')}</button></div>
     <div class="muAct"><button type="button" class="gb" data-x="copy">Copy</button><button type="button" class="gb" data-x="file">Save picture</button><button type="button" class="gb muDone" data-x="done">Done</button></div></div>
-    <div class="muMid"><div class="muStage"><canvas class="muPic"></canvas><canvas class="muInk"></canvas><input type="text" class="muSay" maxlength="80" aria-label="Label text" hidden></div><aside class="muStyle" aria-label="Style"></aside></div><p class="muHint" role="status"></p>`;
+    <div class="muMid"><div class="muStage"><canvas class="muPic"></canvas><canvas class="muInk"></canvas><input type="text" class="muSay" maxlength="80" aria-label="Label text" hidden><div class="muSug" role="group" aria-label="Labels to pick" hidden></div></div><aside class="muStyle" aria-label="Style"></aside></div><p class="muHint" role="status"></p>`;
   document.body.appendChild(el);
-  const q = s => el.querySelector(s), stage = q('.muStage'), style = q('.muStyle'), pic = q('.muPic'), ink = q('.muInk'), say = q('.muSay'), back = document.activeElement;
+  const q = s => el.querySelector(s), stage = q('.muStage'), style = q('.muStyle'), pic = q('.muPic'), ink = q('.muInk'), say = q('.muSay'), sug = q('.muSug'), back = document.activeElement;
 
   // ---- the picture on the screen: V holds its place and size in CSS pixels ----
   const V = { x: 0, y: 0, w: 1, h: 1, z: 1 }; let sw = 1, sh = 1, dpr = 1, picAt = '';
@@ -64,32 +65,31 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
 
   // ---- the bar ----
   function bar() {
-    for (const b of el.querySelectorAll('[data-t]')) { b.classList.toggle('on', b.dataset.t === tool); b.setAttribute('aria-pressed', b.dataset.t === tool); }
+    for (const b of el.querySelectorAll('[data-t]')) { const on = b.dataset.t === (groupOf(tool) || tool); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     panel();
-    q('[data-x=undo]').disabled = !undo.length; q('[data-x=redo]').disabled = !redo.length; q('[data-x=del]').disabled = !sel;
-    const g = (t, l) => l.length ? `<optgroup label="${t}">${l.map(w => `<option value="${esc(w)}"${w === quick ? ' selected' : ''}>${esc(w)}</option>`).join('')}</optgroup>` : '', mine = P.words.filter(w => !QUICK.includes(w) && !near.includes(w));
-    q('.muQ').innerHTML = '<option value="">Quick label</option>' + g('Common', QUICK) + g('Close to this photo', near) + g('Used before', mine);
-    q('.muHint').textContent = quick ? `“${quick}”: ${HINT[tool][0].toLowerCase()}${HINT[tool].slice(1)}` : HINT[tool]; stage.dataset.t = tool; paint();
+    q('[data-x=undo]').disabled = !undo.length; q('[data-x=redo]').disabled = !redo.length; q('[data-x=del]').hidden = !sel;
+    q('.muHint').textContent = HINT[tool]; stage.dataset.t = tool; paint();
   }
   // ---- the style panel: what the selected mark, or else the next one, looks like. Only what matters for that kind is shown. ----
   const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || P;
   const swatches = (k, v, first = '') => `<div class="muSw" role="group">${first}${Object.entries(COLOURS).map(([c, n]) => `<button type="button" data-k="${k}" data-v="${c}" class="${v === c ? 'on' : ''}" aria-pressed="${v === c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join('')}<label class="own${v && !COLOURS[v] ? ' on' : ''}" style="--c:${v && !COLOURS[v] ? v : 'conic-gradient(#e5484d,#ffc53d,#30c48d,#2f9bff,#a56bff,#e5484d)'}" title="Any colour"><input type="color" data-k="${k}" value="${v || '#ffc53d'}" aria-label="Any colour"></label></div>`;
   const seg = (k, v, list) => `<div class="muSeg" role="group">${list.map(([x, inner, title]) => `<button type="button" data-k="${k}" data-v="${x}" class="${String(v) === String(x) ? 'on' : ''}" aria-pressed="${String(v) === String(x)}" title="${title || inner}" aria-label="${title || inner}">${inner}</button>`).join('')}</div>`;
   function panel() {
-    const k = kind(), m = now(), has = x => k ? USES[x](k) : x !== 'r'; q('.dot').style.background = m.c; el.classList.toggle('withStyle', P.panel); q('[data-x=panel]').classList.toggle('on', P.panel); q('[data-x=panel]').setAttribute('aria-pressed', P.panel); if (!P.panel) return;
-    const row = (t, x, h) => has(x) ? `<section><h4>${t}</h4>${h}</section>` : '', aa = (b, t) => [b, `<span class="aa ${b}">Aa</span>`, t], wide = (x, v, a, b, s, t, name) => `<label class="muR"><input type="range" data-k="${x}" min="${a}" max="${b}" step="${s}" value="${v}" aria-label="${name}"><output>${t}</output></label>`;
-    const at = style.scrollTop; style.innerHTML = `<p class="muFor">${sel ? `This ${NAME[sel.t].toLowerCase()}` : k ? `Next ${NAME[k].toLowerCase()}` : 'Next mark'}</p>
-      ${k === 'blur' ? '' : `<section><h4>Look</h4><div class="muLook">${Object.keys(LOOKS).map(n => `<button type="button" data-look="${n}"><span class="th"><canvas width="140" height="92" data-n="${n}"></canvas><span class="aa ${LOOKS[n].b}">Aa</span></span>${n}</button>`).join('')}</div></section>`}
-      ${row('Colour', 'c', swatches('c', m.c))}
-      ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill') + (m.f ? swatches('fc', m.fc, `<button type="button" class="same${m.fc ? '' : ' on'}" data-k="fc" data-v="" aria-pressed="${!m.fc}" title="Same as the line" aria-label="Same as the line">=</button>`) : ''))}
+    const k = kind(), m = now(), has = x => k && USES[x](k), g = !sel && groupOf(tool), row = (t, x, h) => has(x) ? `<section><h4>${t}</h4>${h}</section>` : '', aa = (b, t) => [b, `<span class="aa ${b}">Aa</span>`, t], wide = (x, v, a, b, s, t, name) => `<label class="muR"><input type="range" data-k="${x}" min="${a}" max="${b}" step="${s}" value="${v}" aria-label="${name}"><output>${t}</output></label>`;
+    const more = [row('Fill colour', 'f', swatches('fc', m.fc, `<button type="button" class="same${m.fc ? '' : ' on'}" data-k="fc" data-v="" aria-pressed="${!m.fc}" title="Same as the line" aria-label="Same as the line">=</button>`)),
+      row('Line', 'd', seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']])),
+      row('Arrow end', 'tip', seg('tip', m.tip, Object.entries(tipIcon).map(([x, h]) => [x, `<svg viewBox="0 0 34 12" aria-hidden="true">${h}</svg>`, { arrow: 'Arrow', open: 'Open arrow', dot: 'Dot', none: 'Nothing' }[x]]))),
+      row('Label', 'b', seg('b', m.b, [aa('white', 'White'), aa('boxed', 'White with a border'), aa('dark', 'Dark'), aa('colour', 'In the colour of the mark'), aa('plain', 'Text only')])),
+      row('Corners', 'r', seg('r', m.r, [[true, 'Round'], [false, 'Square']])),
+      row('Edge', 'e', seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])),
+      marks.length > 1 && has('e') ? '<button type="button" class="muAll" data-x="all" title="Everything except the colours">Use this look on all marks</button>' : ''].join('');
+    const at = style.scrollTop; el.classList.toggle('withStyle', !!k); style.innerHTML = !k ? '' : `${g ? `<div class="muSeg muKind" role="group" aria-label="Kind">${Object.entries(GROUP[g].kinds).map(([t, n]) => `<button type="button" data-kind="${t}" class="${t === tool ? 'on' : ''}" aria-pressed="${t === tool}">${n}</button>`).join('')}</div>` : ''}
+      ${k === 'blur' ? '' : `<div class="muLook" role="group" aria-label="Look">${Object.keys(LOOKS).map(n => `<button type="button" data-look="${n}"><span class="th"><canvas width="140" height="92" data-n="${n}"></canvas><span class="aa ${LOOKS[n].b}">Aa</span></span>${n}</button>`).join('')}</div>`}
+      ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
       ${row('Thickness', 'w', wide('w', m.w, 1, 12, .5, m.w, 'Thickness'))}
-      ${row('Line', 'd', seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']]))}
-      ${row('Arrow end', 'tip', seg('tip', m.tip, Object.entries(tipIcon).map(([x, h]) => [x, `<svg viewBox="0 0 34 12" aria-hidden="true">${h}</svg>`, { arrow: 'Arrow', open: 'Open arrow', dot: 'Dot', none: 'Nothing' }[x]])))}
-      ${row('Label', 'b', seg('b', m.b, [aa('white', 'White'), aa('boxed', 'White with a border'), aa('dark', 'Dark'), aa('colour', 'In the colour of the mark'), aa('plain', 'Text only')]))}
-      ${row(k === 'blur' ? 'Strength' : 'Text size', 's', seg('s', m.s, [[0, 'Small'], [1, 'Medium'], [2, 'Large']]))}
-      ${row('Corners', 'r', seg('r', m.r, [[true, 'Round'], [false, 'Square']]))}
-      ${row('Stand out', 'e', seg('e', m.e, [['none', 'Off'], ['shadow', 'Shadow'], ['white', 'Outline']]))}
-      ${marks.length > 1 && k !== 'blur' ? '<button type="button" class="muAll" data-x="all" title="Everything except the colours and what a mark does not have">Use this look on all marks</button>' : ''}`;
+      ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill'))}
+      ${row(k === 'blur' ? 'Strength' : 'Text size', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]))}
+      ${more ? `<button type="button" class="muMore" data-x="more" aria-expanded="${P.more}">${P.more ? 'Less' : 'More'}</button>${P.more ? more : ''}` : ''}`;
     style.scrollTop = at; style.style.setProperty('--m', m.c); style.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
     for (const c of style.querySelectorAll('canvas')) { const g = c.getContext('2d'), L = { ...look({}), c: P.c, s: 2, ...LOOKS[c.dataset.n] }, big = { ...L, w: L.w * 9 }; g.fillStyle = '#7d9169'; g.fillRect(0, 0, 140, 92); draw(g, [{ ...big, t: 'arrow', pts: [[.3, .3], [.2, .84]] }, { ...big, t: 'box', pts: [[.52, .4], [.9, .82]] }], 140, 92); }
   }
@@ -101,14 +101,20 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
   // Every change comes through here, so Undo and saving cannot miss one
   function commit() { const all = JSON.stringify(clean(marks)); if (all !== last) { undo.push(last); if (undo.length > 200) undo.shift(); redo = []; last = all; save(JSON.parse(all)); } bar(); }
   function turn(from, to) { if (!from.length) return; stopSay(); draft = null; to.push(last); last = from.pop(); marks = JSON.parse(last); sel = null; save(JSON.parse(last)); bar(); }
-  function pickTool(t) { stopSay(); finish(); tool = t; if (t !== 'call' && t !== 'text') quick = ''; if (t !== 'select') sel = null; bar(); }
+  function pickTool(t) { stopSay(); finish(); tool = t; const g = groupOf(t); if (g) { P[g] = t; keep(); } if (t !== 'select') sel = null; bar(); }
   function remove() { if (!sel) return; marks = marks.filter(m => m !== sel); sel = null; commit(); }
 
   // ---- text ----
-  function sit() { const b = labelBox(saying) || [saying.pts.at(-1)[0] * V.w, saying.pts.at(-1)[1] * V.h, 0, 0], w = 230; say.style.left = Math.max(4, Math.min(sw - w - 4, V.x + b[0] + b[2] / 2 - w / 2)) + 'px'; say.style.top = Math.max(4, Math.min(sh - 40, V.y + b[1] + b[3] / 2 - 18)) + 'px'; }
+  function sit() { const b = labelBox(saying) || [saying.pts.at(-1)[0] * V.w, saying.pts.at(-1)[1] * V.h, 0, 0], w = 230; say.style.left = Math.max(4, Math.min(sw - w - 4, V.x + b[0] + b[2] / 2 - w / 2)) + 'px'; say.style.top = Math.max(4, Math.min(sh - 40, V.y + b[1] + b[3] / 2 - 18)) + 'px'; suggest(); }
+  // Labels to pick instead of typing: names close to the photo, then used before, then common ones
+  function suggest() {
+    const t = say.value.trim().toLowerCase(), all = [...new Set([...near.slice(0, 5), ...P.words.slice(0, 4), ...QUICK])].filter(w => w.toLowerCase() !== t && (!t || saying.text === say.value || w.toLowerCase().includes(t))).slice(0, 12);
+    sug.hidden = !all.length; sug.innerHTML = all.map(w => `<button type="button" data-say="${esc(w)}">${esc(w)}</button>`).join(''); const top = say.offsetTop + 42; sug.style.left = Math.min(say.offsetLeft, Math.max(4, sw - 274)) + 'px'; sug.style.top = (top + sug.offsetHeight > sh ? Math.max(4, say.offsetTop - sug.offsetHeight - 6) : top) + 'px';
+  }
+  sug.addEventListener('pointerdown', e => e.preventDefault()); say.addEventListener('input', suggest);                 // the text box keeps the focus
   function ask(m) { saying = m; sel = m; say.value = m.text || ''; say.hidden = false; show(); sit(); say.focus(); say.select(); }
   function stopSay() {
-    if (!saying) return; const m = saying; saying = null; say.hidden = true; m.text = say.value.replace(/\s+/g, ' ').trim();
+    if (!saying) return; const m = saying; saying = null; say.hidden = sug.hidden = true; m.text = say.value.replace(/\s+/g, ' ').trim();
     if (!m.text) { marks = marks.filter(x => x !== m); sel = null; } else if (!QUICK.includes(m.text) && !near.includes(m.text)) { P.words = [m.text, ...P.words.filter(w => w !== m.text)].slice(0, 8); keep(); }
     commit(); el.focus({ preventScroll: true });
   }
@@ -117,7 +123,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
 
   // ---- drawing ----
   const at = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left - V.x) / V.w, (e.clientY - r.top - V.y) / V.h]; }, inside = p => p.map(v => Math.max(0, Math.min(1, v))), far = (a, b) => Math.hypot((a[0] - b[0]) * V.w, (a[1] - b[1]) * V.h);
-  function add(m) { marks.push(m); sel = m; quick = ''; if (m.t === 'call' || m.t === 'text') { if (m.text) commit(); else ask(m); } else commit(); }
+  function add(m) { marks.push(m); sel = m; if (m.t === 'call' || m.t === 'text') { if (m.text) commit(); else ask(m); } else commit(); }
   function finish() {                                                          // a line or an area drawn corner by corner
     if (!draft?.corners) { draft = null; return; }
     const { corners, ...m } = draft; draft = null; m.pts = corners.filter((p, i) => !i || far(p, corners[i - 1]) > 4); if (m.pts.length >= KINDS[m.t]) add(m); else paint();
@@ -134,9 +140,9 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2); sel = marks[i] || null; if (sel) drag = { from: p, was: sel.pts, label: sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
     if (p.some(v => v < 0 || v > 1) && !draft) return;
     const a = inside(p), base = { t: tool, c: P.c, ...look(P) }; sel = null;
-    if (tool === 'text') { add({ ...base, text: quick, pts: [a] }); return; }
+    if (tool === 'text') { add({ ...base, text: '', pts: [a] }); return; }
     if (draft?.corners) { const c = draft.corners; if (draft.t === 'area' && c.length > 2 && far(a, c[0]) < grip) { finish(); return; } tap = { a, next: true }; c.push(a); draft.pts = [...c, a]; paint(); return; }
-    tap = { a }; draft = tool === 'pen' || tool === 'area' ? { ...base, pts: [a, a] } : tool === 'call' ? { ...base, text: quick || 'Label', pts: [a, a] } : { ...base, pts: [a, a] }; paint();
+    tap = { a }; draft = tool === 'pen' || tool === 'area' ? { ...base, pts: [a, a] } : tool === 'call' ? { ...base, text: 'Label', pts: [a, a] } : { ...base, pts: [a, a] }; paint();
   });
   const onLabel = (m, x, y) => { const b = labelBox(m); return !!b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3; };
   const spread = () => { const [a, b] = [...fingers.values()], r = stage.getBoundingClientRect(); return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2 - r.left, y: (a[1] + b[1]) / 2 - r.top, z: V.z }; };
@@ -168,7 +174,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     if (!draft || !tap) return; const t = tap; tap = null; if (e.type === 'pointercancel') { if (!t.next) draft = null; paint(); return; } if (t.next) return;
     const m = draft, b = inside(at(e)), moved = m.t === 'pen' || m.t === 'area' ? m.pts.length > 3 : far(t.a, b) > 5;
     if ((m.t === 'line' || m.t === 'area') && !moved) { m.corners = [t.a]; m.pts = [t.a, t.a]; paint(); return; }          // a click: more corners follow
-    draft = null; if (m.t === 'area') m.pts = thin(m.pts); if (m.t === 'call') { m.text = quick; if (!moved) m.pts[1] = inside([t.a[0] + (t.a[0] > .75 ? -.12 : .12), t.a[1] + (t.a[1] < .2 ? .12 : -.12)]); } else if (!moved) { paint(); return; }
+    draft = null; if (m.t === 'area') m.pts = thin(m.pts); if (m.t === 'call') { m.text = ''; if (!moved) m.pts[1] = inside([t.a[0] + (t.a[0] > .75 ? -.12 : .12), t.a[1] + (t.a[1] < .2 ? .12 : -.12)]); } else if (!moved) { paint(); return; }
     add(m);
   }
   ink.addEventListener('pointerup', release); ink.addEventListener('pointercancel', release);
@@ -184,18 +190,15 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
 
   // ---- buttons and keys ----
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, k, v, look: l, x } = b.dataset;
-    if (t) pickTool(t); else if (k) set(k, read(k, v));
+    const b = e.target.closest('button'); if (!b) return; const { t, k, v, look: l, x, kind: kindTo, say: word } = b.dataset;
+    if (word) { say.value = word; stopSay(); return; }
+    if (t) pickTool(P[t] && GROUP[t] ? P[t] : t); else if (kindTo) pickTool(kindTo); else if (k) set(k, read(k, v));
     else if (l) { Object.assign(P, LOOKS[l]); if (sel) Object.assign(sel, LOOKS[l]); keep(); if (sel) commit(); else bar(); }
-    else if (x === 'panel') { P.panel = !P.panel; keep(); bar(); }
+    else if (x === 'more') { P.more = !P.more; keep(); bar(); }
     else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur') Object.assign(m, rest); commit(); toast('All marks have this look now. Undo brings the old ones back.', 2600); }
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'del') remove(); else if (x === 'done') close(); else if (x) await give(x, b);
     if (el.isConnected && !saying) el.focus({ preventScroll: true });
   });
-  q('.muQ').onchange = e => {
-    const w = e.target.value; if (w && sel && (sel.t === 'call' || sel.t === 'text') && tool === 'select') { sel.text = w; commit(); q('.muQ').value = ''; }
-    else { quick = w; if (w && tool !== 'text') tool = 'call'; sel = null; bar(); } el.focus({ preventScroll: true });
-  };
   async function give(x, b) {
     stopSay(); finish(); b.disabled = true;
     try {
@@ -213,7 +216,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     const k = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) { if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) turn(redo, undo); else turn(undo, redo); } return; }
     if (e.altKey) return;
-    if (k === 'escape') { e.preventDefault(); if (draft) { draft = null; tap = null; paint(); } else if (quick) { quick = ''; bar(); } else if (sel) { sel = null; bar(); } else close(); }
+    if (k === 'escape') { e.preventDefault(); if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
     else if (k === 'enter') { if (draft?.corners) finish(); else if (sel && (sel.t === 'call' || sel.t === 'text')) { e.preventDefault(); ask(sel); } }
     else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (draft?.corners) { draft.corners.pop(); if (draft.corners.length) draft.pts = [...draft.corners, draft.pts.at(-1)]; else draft = null; paint(); } else remove(); }
     else if (k === '0') view(1); else if (k === '+' || k === '=') view(V.z * 1.4); else if (k === '-') view(V.z / 1.4);
