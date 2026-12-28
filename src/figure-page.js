@@ -33,7 +33,7 @@ async function locate(m, px) {
 // ---- the drawing; D: a pen with pic(what, x, y, w, h) ----
 function sheet(D, S) {
   const { v, pic, pw, ph, side, map, note, facts, stations, logos } = S, ink = '#14191d', soft = '#555f66', F = FRAME;
-  const pane = side ? { x: F.x, y: F.y, w: F.w - side, h: F.h } : F, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x + (pane.w - w) / 2 : F.x + (F.w - w) / 2, y = pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h);
+  const pane = side ? { x: F.x + 5, y: F.y + 5, w: F.w - side - 5, h: F.h - 10 } : F, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x : F.x + (F.w - w) / 2, y = side ? pane.y : pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h); if (side) D.rect(x, y, w, h, { stroke: ink, lw: .5 });
   const small = (mx, my, s) => { D.rect(mx - 2.5, my - 2.5, s + 5, s + 16, { fill: '#ffffff', stroke: '#c5cccf', lw: .5 }); D.pic('map', mx, my, s, s); D.rect(mx, my, s, s, { stroke: ink, lw: .5 }); const nx = mx + s - 11, ny = my + 16; D.poly([[[nx, ny - 11], [nx + 4.5, ny + 3], [nx, ny], [nx - 4.5, ny + 3]]], { fill: '#ffffff', stroke: ink, lw: .5, close: true }); D.text(nx, ny + 10, 'N', { size: 6.5, bold: true, align: 'center', halo: '#ffffff' }); D.text(mx + 1, my + s + 8.5, `${S.span >= 1000 ? `${S.span / 1000} km` : `${S.span} m`} across${S.web ? '. Imagery: Esri, Maxar' : ''}`, { size: 6 }); };
   if (side) {
     const sx = F.x + F.w - side + 14, sw = side - 14; let ty = F.y + 2; if (map) { small(sx + 2.5, ty + 2.5, sw - 5); ty += sw + 28; } else ty += 8;
@@ -68,7 +68,7 @@ export async function open({ image, marks, title = '', setTitle, note = '', fact
         ${map ? `<label class="wide fpCheck"><input type="checkbox" data-c="map"${v.map ? ' checked' : ''}>Location map</label>` : ''}</div>
       <p class="muHint" role="status">Your title block is remembered on this device.</p></form><div class="fpStage"><canvas aria-label="Preview of the page"></canvas></div>`;
   document.body.appendChild(el); const q = s => el.querySelector(s), cv = q('canvas'), say = t => { q('.muHint').textContent = t; };
-  const logos = [null, null]; let small = null, flat = null, gone = false;
+  const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = 'Your title block is remembered on this device.', mapP = map && locate(map, 620).then(m => { small = m; paint(); }, e => console.warn('Location map', e));   // saving waits for it
   const station = marks.find(m => m.t === 'sta');
   const state = () => { const on = map && v.map && small; return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, stations: !facts && station?.c, logos }; };
   let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)); cv.width = W * k; cv.height = H * k; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), state()); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
@@ -83,15 +83,15 @@ export async function open({ image, marks, title = '', setTitle, note = '', fact
   q('form').onsubmit = async e => {
     e.preventDefault(); const b = q('[type=submit]'); b.disabled = true; say('Making the PDF…');
     try {
-      const S = state(), d = new Pdf(v.title || 'Figure ' + v.fig), from = { flat: [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight], map: small && [small.bytes, small.c.width, small.c.height] }; logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
+      if (v.map) await mapP; const S = state(), d = new Pdf(v.title || 'Figure ' + v.fig), from = { flat: [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight], map: small && [small.bytes, small.c.width, small.c.height] }; logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
       sheet(Object.assign(pdfPen(d.ops, H), { pic: (n, x, y, w, h) => from[n] && d.image(...from[n], x, y, w, h, H) }), S);
       const { saveBlob } = await import('./export-run.js?v=2'), name = `Figure ${v.fig}${v.title ? ' ' + v.title : ''}`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf', blob = await d.build(W, H); saveBlob(blob, name); toast(`Saved ${name}`, 3000);
     } catch (err) { console.error(err); toast('Could not save the PDF: ' + err.message, 6000); }
-    say('Your title block is remembered on this device.'); b.disabled = false; el.focus({ preventScroll: true });
+    say(HOME); b.disabled = false; el.focus({ preventScroll: true });
   };
   q('#fpTitle').focus(); say('Making the page…');
   try { const b = await flatten(image, marks, { most: 3100, quality: .93 }), u = URL.createObjectURL(b); flat = Object.assign(await loadImage(u), { blob: b }); if (gone) { URL.revokeObjectURL(u); return; } paint(); } catch (err) { toast('Could not make the page: ' + err.message, 5000); shut(); return; }
-  say('Your title block is remembered on this device.');
+  say(HOME);
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
-  if (map) try { small = await locate(map, 620); paint(); } catch (e) { console.warn('Location map', e); }
+  if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
