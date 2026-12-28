@@ -39,13 +39,13 @@ await check('3D terrain loads from the folder index with streaming off', {}, asy
   assert.ok(Math.abs(s.z - 1000) < 90, 'Unexpected height ' + s.z);
 });
 
-await check('3D terrain streams, with public HRDEM outside the folder', { stream: true }, async ({ page, hits }) => {
+await check('3D terrain streams inside the LiDAR folder, without public ground around it', { stream: true }, async ({ page, hits }) => {
   await app.openFiles(page);
   await app.loadArea(page);
   await app.streamed(page);
   const s = await page.evaluate(() => ({ active: window.__slopeWalk.STREAM.active, ready: window.__slopeWalk.STREAM.stats.ready, fixed: window.__slopeWalk.mesh.visible }));
-  assert.equal(s.active, true); assert.equal(s.ready, 49); assert.equal(s.fixed, false);
-  assert.ok(hits.mapterhorn > 0, 'No public terrain was requested');
+  assert.equal(s.active, true); assert.equal(s.ready, 16); assert.equal(s.fixed, false);
+  assert.equal(hits.mapterhorn, 0, 'Public terrain was requested although a folder is open');
 });
 
 await check('Imagery (Esri) covers fixed 3D terrain', {}, async ({ page, hits }) => {
@@ -773,7 +773,7 @@ await check('When NRCan does not answer, only the first load waits for it', {}, 
   assert.equal(first.down, true); assert.equal(second.source, first.source);
 });
 
-await check('Ground continues past the edge of the LiDAR folder, and local heights stay as they are', { stream: true }, async ({ page }) => {
+await check('Ground ends at the edge of the LiDAR folder, and local heights are exact up to it', { stream: true }, async ({ page }) => {
   // The folder ends in the middle of the 250 m chunks
   const shift = 100, files = syntheticFiles().map(f => f.name.endsWith('.asc') ? { ...f, buffer: Buffer.from(f.buffer.toString().replace(/xllcorner (\d+)/, (_, x) => 'xllcorner ' + (+x + shift))) } : f);
   await page.setInputFiles('#fileIn', files);
@@ -783,14 +783,15 @@ await check('Ground continues past the edge of the LiDAR folder, and local heigh
   await page.waitForFunction(() => !window.__slopeWalk.STREAM.stats.filling, null, { timeout: 30000 });
   const r = await page.evaluate(([x0, y0, d]) => {
     const h = window.__slopeWalk.STREAM.heightAt, truth = (e, n) => 1000 + 30 * Math.sin((e - d - x0) / 90) + 25 * Math.cos((n - y0) / 70) + 0.05 * (e - d - x0);
-    let holes = 0, worst = 0;
+    let outside = 0, holes = 0, worst = 0;
     for (let n = y0 + 20; n < y0 + 980; n += 12) {
-      for (let e = x0 - 200; e < x0 + d - 2; e += 12) if (!Number.isFinite(h(e, n))) holes++;
-      for (let e = x0 + d + 3; e < x0 + 500; e += 12) worst = Math.max(worst, Math.abs(h(e, n) - truth(e, n)));
+      for (let e = x0 - 200; e < x0 + d - 2; e += 12) if (Number.isFinite(h(e, n))) outside++;
+      for (let e = x0 + d + 3; e < x0 + 500; e += 12) { const z = h(e, n); if (Number.isFinite(z)) worst = Math.max(worst, Math.abs(z - truth(e, n))); else holes++; }
     }
-    return { holes, worst };
+    return { outside, holes, worst };
   }, [AREA.x0, AREA.y0, shift]);
-  assert.equal(r.holes, 0, r.holes + ' points past the edge have no ground');
+  assert.equal(r.outside, 0, r.outside + ' points past the edge have ground that is not from the folder');
+  assert.equal(r.holes, 0, r.holes + ' points inside the folder have no ground');
   assert.ok(r.worst < 0.05, `Local heights moved by ${r.worst.toFixed(3)} m`);
 });
 
@@ -861,34 +862,34 @@ await check('A big lake is split into triangles once, in a worker, however often
 const patrolOn = page => page.waitForFunction(() => document.getElementById('apGo').classList.contains('on'), null, { timeout: 20000 });
 const heliAt = page => page.evaluate(() => { const { heli, T } = window.__slopeWalk; return { E: heli.pos.x + T.cx, N: T.cy - heli.pos.z, agl: heli.agl, v: Math.hypot(heli.vel.x, heli.vel.z) }; });
 
-await check('A patrol flies a long KMZ line past the ground that was loaded at the start, with the line drawn all the way', { stream: true }, async ({ page }) => {
+await check('A patrol flies a long KMZ line past the ground that was loaded at the start, and hovers where the LiDAR ends', { stream: true }, async ({ page }) => {
   await app.openFiles(page);
   await app.loadArea(page);
   await app.streamed(page);
-  const [x, y] = [AREA.x0 + 500, AREA.y0 + 500];
+  const [x, y] = [AREA.x0 + 500, AREA.y0 + 500], edge = AREA.x0 + AREA.size;      // 200 m around x, y was loaded; the line leaves the folder and goes on
   await page.evaluate(async ([x, y]) => {
     const p = [[x - 100, y], [x + 40000, y]].map(([e, n]) => window.__slopeWalk.ll(e, n).reverse().join(',')).join(' ');
     await window.__slopeWalk.loadKmz(new File([`<kml><Document><Placemark><name>Long line</name><LineString><coordinates>${p}</coordinates></LineString></Placemark></Document></kml>`], 'long.kml'));
     window.__slopeWalk.setMode('heli');
   }, [x, y]);
   await page.waitForFunction(() => /Long line \(40\.1 km\)/.test(document.getElementById('apLine').textContent), null, { timeout: 15000 });
-  // Continue 9 km down the line, where nothing was loaded when the line list was made
-  await page.evaluate(e => { const { heli, T } = window.__slopeWalk; heli.pos.x = e - T.cx; heli.pos.y += 60; heli.landed = false; heli.agl = 60; heli.yaw = Math.PI / 2; }, x + 9000);
-  await page.waitForFunction(() => { const s = window.__slopeWalk.STREAM.stats; return s.ready > 20 && s.ready === s.total; }, null, { timeout: 60000 });
-  await page.evaluate(() => { document.getElementById('apSpd').value = '200'; document.getElementById('apGo').click(); });
+  await page.evaluate(() => { const { heli } = window.__slopeWalk; heli.pos.y += 60; heli.landed = false; heli.agl = 60; heli.yaw = Math.PI / 2; document.getElementById('apSpd').value = '200'; document.getElementById('apGo').click(); });
   await patrolOn(page);
-  const a = await heliAt(page);
-  await page.waitForFunction(e => { const { heli, T } = window.__slopeWalk; return heli.pos.x + T.cx > e; }, a.E + 150, { timeout: 60000 });
+  await page.waitForFunction(e => { const { heli, T } = window.__slopeWalk; return heli.pos.x + T.cx > e; }, x + 260, { timeout: 60000 });
   const b = await heliAt(page);
   assert.ok(Math.abs(b.N - y) < 30, `${Math.round(b.N - y)} m off the line`);
-  assert.ok(b.agl > 40 && b.agl < 90, `${Math.round(b.agl)} m up`);
-  await patrolOn(page);
+  assert.ok(b.agl > 40 && b.agl < 110, `${Math.round(b.agl)} m up`);
   // The KMZ line is drawn on the ground around the helicopter
   await page.waitForFunction(() => {
     const { heli, scene } = window.__slopeWalk; let hit = false;
     scene.traverse(o => { const b = o.isLineSegments && o.geometry.attributes.color && o.geometry.boundingSphere; if (b && b.radius > 300 && Math.hypot(b.center.x - heli.pos.x, b.center.z - heli.pos.z) < 1000) hit = true; });
     return hit;
   }, null, { timeout: 15000 });
+  // No ground from elsewhere past the folder: it slows down before the edge, stays in the air and keeps the patrol on
+  await page.waitForFunction(e => { const { heli, T } = window.__slopeWalk; return heli.pos.x + T.cx > e && Math.hypot(heli.vel.x, heli.vel.z) < 1; }, edge - 30, { timeout: 90000 });
+  const c = await heliAt(page);
+  assert.ok(c.E < edge + 5, `${Math.round(c.E - edge)} m past the edge`); assert.ok(c.agl > 40 && c.agl < 110, `${Math.round(c.agl)} m up at the edge`);
+  await patrolOn(page);
   await page.keyboard.press('KeyA', { delay: 200 });
   assert.equal(await page.evaluate(() => document.getElementById('apGo').classList.contains('on')), false, 'A flight key must take over');
 });
@@ -955,9 +956,9 @@ await check('Identify shows the details of KMZ lines, polygons and points on the
       return [innerWidth * (v.x + 1) / 2, innerHeight * (1 - v.y) / 2];
     }, [AREA.x0 + dx, AREA.y0 + dy]);
     await page.waitForTimeout(400); await page.mouse.click(x, y); await page.waitForTimeout(300);
-    return page.evaluate(() => { const c = document.getElementById('id3d'); return c.classList.contains('hidden') ? '' : c.innerText; });
+    return page.evaluate(([x, y, e, n]) => { const w = window.__slopeWalk, c = document.getElementById('id3d'); if (!c.classList.contains('hidden')) return c.innerText; const p = w.cam.position, g = w.pick(x, y), el = document.elementFromPoint(x, y); window.__miss = JSON.stringify({ on: document.body.className, el: (el?.id || el?.className || el?.tagName) + '', cam: [p.x, p.y, p.z].map(v => v | 0), hit: g && [g.x + w.T.cx - e, w.T.cy - g.z - n].map(v => v | 0), mode: w.mode, toast: document.getElementById('toast').textContent, armed: document.getElementById('tIdentify3').getAttribute('aria-pressed') }); return ''; }, [x, y, AREA.x0 + dx, AREA.y0 + dy]);
   };
-  assert.match(await in3D(400, 500), /Test main[\s\S]*Diameter: NPS 20/);
+  const first = await in3D(400, 500); assert.match(first, /Test main[\s\S]*Diameter: NPS 20/, first || 'Nothing under the click: ' + await page.evaluate(() => window.__miss));
   assert.match(await in3D(420, 560), /Dense line/);
   assert.match(await in3D(350, 430), /Work area/);
   assert.match(await in3D(450, 620), /Valve 7/);
@@ -1302,7 +1303,7 @@ await check('Two-way sync: edits in the table go into the CSV and Excel file, an
     const { xlsx } = await import('/src/export-core.js?v=1'), b = await xlsx([['Site ID', 'Name', 'Score', 'Double', 'Latitude', 'Longitude'], ['X1', 'One', '1', '', la, lo], ['X2', 'Two', '2', '', la + .001, lo]], JSZip), z = await JSZip.loadAsync(b), p = 'xl/worksheets/sheet1.xml';
     z.file(p, (await z.file(p).async('string')).replace(/<c r="C3">/, '<c r="C3" s="1">').replace(/(<c r="E2")/, '<c r="D2"><f>C2*2</f><v>2</v></c>$1')); const u = new Uint8Array(await z.generateAsync({ type: 'arraybuffer' })); let s = ''; for (const c of u) s += String.fromCharCode(c); return btoa(s);
   }, [la, lo]);
-  await page.click('#attr .atX'); await disk(page, 'made-up.xlsx', Buffer.from(xl, 'base64')); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 6); await page.locator('#layers .lyRow', { hasText: 'xlsx' }).locator('.lyName').click(); await page.click('#lySel [data-a=table]'); await page.click('.atS'); await says('^Synced');
+  assert.equal(await page.locator('#attr').isVisible(), false, 'The table of a removed layer closes'); await disk(page, 'made-up.xlsx', Buffer.from(xl, 'base64')); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 6); await page.locator('#layers .lyRow', { hasText: 'xlsx' }).locator('.lyName').click(); await page.click('#lySel [data-a=table]'); await page.click('.atS'); await says('^Synced');
   await editCell(page, 1, 'Score', '7.5'); await editCell(page, 0, 'Double', '9'); await page.waitForFunction(() => /formula/.test(document.getElementById('toast').textContent), null, { timeout: 15000 }); await says('^Synced');
   const sheet = await page.evaluate(async () => (await (await JSZip.loadAsync(await window.disk['made-up.xlsx'].getFile())).file('xl/worksheets/sheet1.xml').async('string'))); assert.match(sheet, /<c r="C3" s="1"><v>7\.5<\/v><\/c>/); assert.match(sheet, /<f>C2\*2<\/f>/);
   // After a reload the link is still there
