@@ -1,19 +1,19 @@
 // Marks on a picture: what comes in from a file, and which mark is under the pointer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clean, draw, hit, handles, labelBox } from '../src/marks.js';
+import { LOOK, clean, draw, hit, handles, labelBox } from '../src/marks.js';
 
 // A canvas that only remembers the calls
 function pen() { const calls = []; return { calls, g: new Proxy({}, { get: (o, k) => k in o ? o[k] : (...a) => { calls.push([k, ...a]); return k === 'measureText' ? { width: a[0].length * 10 } : undefined; }, set: (o, k, v) => { o[k] = v; return true; } }) }; }
-const mark = (t, pts, more) => ({ t, c: '#ffd400', s: 1, bg: true, pts, ...more });
+const mark = (t, pts, more) => ({ t, c: '#ffd400', ...LOOK, pts, ...more });
 
 test('Only marks that are understood come in from a file', () => {
   const good = mark('call', [[.5, .5], [.7, .3]], { text: 'Toe' });
   assert.deepEqual(clean([good]), [good]);
   assert.deepEqual(clean('no'), []); assert.deepEqual(clean(null), []);
   assert.deepEqual(clean([null, 5, { t: 'constructor', pts: [[0, 0]] }, mark('line', [[0, 0]]), mark('arrow', [[0, 0], [NaN, 1]]), mark('arrow', [[0, 0], ['1', 1]]), mark('area', [[0, 0], [1, 1]]), mark('text', [[0, 0]]), mark('box', 'x'), mark('box', [5, 6])]), []);
-  const odd = clean([{ t: 'arrow', c: 'url(x)', s: 9, pts: [[0, 0], [1e9, .123456789], [.5, .5]], other: 1 }])[0];
-  assert.deepEqual(odd, { t: 'arrow', c: '#ffd400', s: 1, bg: true, pts: [[0, 0], [2, .12346]] });
+  const odd = clean([{ t: 'arrow', c: 'url(x)', s: 9, w: 1e9, f: NaN, fc: 'red', tip: 'x', d: '1', pts: [[0, 0], [1e9, .123456789], [.5, .5]], other: 1 }])[0];
+  assert.deepEqual(odd, { t: 'arrow', c: '#ffc53d', ...LOOK, pts: [[0, 0], [2, .12346]] });
   assert.equal(clean([mark('text', [[0, 0]], { text: 'a\n b' + 'x'.repeat(200) })])[0].text.length, 80);
   assert.equal(clean(Array(900).fill(good)).length, 500);
 });

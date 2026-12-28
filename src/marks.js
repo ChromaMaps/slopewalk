@@ -1,15 +1,24 @@
 // ======================================================================
 //  Marks on a picture (src/marks.js): what they are, how they are drawn, and which one is under the pointer. No page and no
 //  app in here: tests/marks.test.mjs. Marks are kept as data beside the picture; the picture itself never changes.
-//  A mark: { t: kind, c: colour, s: size 0 to 2, bg: white box behind the text, text, pts: [[x, y], …] } with positions from 0 to 1.
+//  A mark: { t: kind, c: colour, pts: [[x, y], …], text, and its look (LOOK below) } with positions from 0 to 1.
+//  w: thickness. d: 0 solid, 1 dashed, 2 dotted. f: how solid the fill is, 0 to 1; fc: its colour, '' for the colour of the line.
+//  tip: end of an arrow. e: what sets a line off from the picture. b: label. s: size of the text, and of the cells of a blur. r: round corners.
 //  call: tip, then the middle of the label. arrow: tail, tip. box, oval, blur: two opposite corners. line, area, pen: every corner.
 // ======================================================================
 export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, area: 3, box: 2, oval: 2, text: 1, blur: 2 };
-const LINE = [2.6, 4.4, 7.5], TEXT = [20, 27, 37], CELL = [11, 17, 27];          // thousandths of the longer side
-const CORNERS = new Set(['box', 'oval', 'blur']), OPEN = new Set(['line', 'area', 'pen']),   // OPEN: any number of points
-  MOST = 500, MOST_POINTS = 3000;
+export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true };
+const TEXT = [18, 24, 34], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
+const TIPS = ['arrow', 'open', 'dot', 'none'], EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
+const CORNERS = new Set(['box', 'oval', 'blur']), OPEN = new Set(['line', 'area', 'pen']);   // OPEN: any number of points
+const MOST = 500, MOST_POINTS = 3000, isColour = c => /^#[0-9a-f]{6}$/i.test(c);
 const num = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(2, v)) * 1e5) / 1e5 : NaN;
 
+// The look of a mark, with what is missing or odd filled in
+export function look(m) {
+  const one = (v, list, or) => list.includes(v) ? v : or, within = (v, a, b, or) => typeof v === 'number' && v >= a && v <= b ? Math.round(v * 100) / 100 : or;
+  return { w: within(m.w, 1, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, LOOK.tip), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), r: m.r !== false };
+}
 // Marks from a file or from storage: only what is understood comes through
 export function clean(list) {
   const out = [];
@@ -19,15 +28,18 @@ export function clean(list) {
     if (pts.length < KINDS[m.t] || pts.some(p => p.length < 2 || p.some(Number.isNaN))) continue;
     const text = String(m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
     if ((m.t === 'call' || m.t === 'text') && !text) continue;
-    out.push({ t: m.t, c: /^#[0-9a-f]{6}$/i.test(m.c) ? m.c : '#ffd400', s: [0, 1, 2].includes(m.s) ? m.s : 1, bg: m.bg !== false, ...(text && { text }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
+    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(text && { text }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
   }
   return out;
 }
 
-const pale = h => { const n = parseInt(h.slice(1), 16); return (.3 * (n >> 16) + .59 * (n >> 8 & 255) + .11 * (n & 255)) / 255 > .5; };
+export const pale = h => { const n = parseInt(h.slice(1), 16); return (.3 * (n >> 16) + .59 * (n >> 8 & 255) + .11 * (n & 255)) / 255 > .6; };
 const labels = new WeakMap();                                                  // where the label of a mark was drawn last, in pixels
 export const labelBox = m => labels.get(m);
 const ends = ([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+// A soft shadow. Canvas shadows ignore the scale of the drawing, so it is taken into account here.
+function shade(g, u, k = 1) { const z = Math.abs(g.getTransform?.()?.a || 1); g.shadowColor = 'rgba(8,14,18,.5)'; g.shadowBlur = 5 * u * k * z; g.shadowOffsetY = 1.2 * u * k * z; }
+function flat(g) { g.shadowColor = 'rgba(0,0,0,0)'; g.shadowBlur = g.shadowOffsetY = 0; }
 
 // Draws marks on a picture of W × H pixels whose top left is at 0, 0. pic: the picture, for blur.
 export function draw(g, list, W, H, pic) {
@@ -35,42 +47,49 @@ export function draw(g, list, W, H, pic) {
   for (const m of list) if (m.t === 'blur') blur(g, m, W, H, u, pic);           // below all other marks
   for (const m of list) {
     if (m.t === 'blur') continue;
-    const X = m.pts.map(p => [p[0] * W, p[1] * H]), lw = LINE[m.s] * u, edge = Math.max(1.6 * u, lw * .32), light = pale(m.c);
+    const X = m.pts.map(p => [p[0] * W, p[1] * H]), w = m.w * u, p = m.t === 'call' || m.t === 'text' ? place(g, m, X.at(-1), W, H, u) : null;
     g.save(); g.lineCap = g.lineJoin = 'round';
-    const stroke = dash => {                                                   // a thin contrasting rim keeps a line readable on snow and on shade
-      g.setLineDash(dash ? [lw * 3.4, lw * 2.6] : []); g.strokeStyle = light ? 'rgba(0,0,0,.6)' : 'rgba(255,255,255,.75)'; g.lineWidth = lw + edge * 2; g.stroke();
-      g.strokeStyle = m.c; g.lineWidth = lw; g.stroke(); g.setLineDash([]);
-    };
-    const pointer = (a, b) => {                                                // a line from a that ends in an arrow head exactly at b
-      const d = Math.hypot(b[0] - a[0], b[1] - a[1]), w = Math.atan2(b[1] - a[1], b[0] - a[0]), L = Math.min(lw * 3.4 + 7 * u, Math.max(d, 1)), at = (r, e) => [b[0] - r * Math.cos(w + e), b[1] - r * Math.sin(w + e)];
-      g.beginPath(); g.moveTo(...a); g.lineTo(...at(L * .7, 0)); stroke();
-      g.beginPath(); g.moveTo(...b); g.lineTo(...at(L, .42)); g.lineTo(...at(L, -.42)); g.closePath(); g.strokeStyle = light ? 'rgba(0,0,0,.65)' : 'rgba(255,255,255,.8)'; g.lineWidth = edge; g.stroke(); g.fillStyle = m.c; g.fill();
-    };
-    if (m.t === 'call') { const p = place(g, m, X[1], W, H, u); pointer([p.x, p.y], X[0]); write(g, m, p, u); }
-    else if (m.t === 'text') write(g, m, place(g, m, X[0], W, H, u), u);
-    else if (m.t === 'arrow') pointer(...X);
-    else if (m.t === 'box' || m.t === 'oval') {
-      const [a, b, c, d] = ends(X); g.beginPath(); if (m.t === 'box') g.rect(a, b, c - a, d - b); else g.ellipse((a + c) / 2, (b + d) / 2, (c - a) / 2, (d - b) / 2, 0, 0, Math.PI * 2); stroke();
-    } else {
-      g.beginPath(); g.moveTo(...X[0]);
-      if (m.t === 'pen') { for (let i = 1; i < X.length - 1; i++) g.quadraticCurveTo(...X[i], (X[i][0] + X[i + 1][0]) / 2, (X[i][1] + X[i + 1][1]) / 2); g.lineTo(...X.at(-1)); } else for (const p of X.slice(1)) g.lineTo(...p);
-      if (m.t === 'area') { g.closePath(); g.save(); g.globalAlpha = .16; g.fillStyle = m.c; g.fill(); g.restore(); } stroke(m.t === 'area');
-    }
+    if (m.t === 'area' || m.t === 'box' || m.t === 'oval') { if (m.f > 0) { outline(g, m, X, u); g.save(); g.globalAlpha = m.f; g.fillStyle = m.fc || m.c; g.fill(); g.restore(); } }
+    // Once wider or with a shadow, to set it off from the picture, and once as it is: so no part throws a shadow on another part
+    if (m.t !== 'text') { if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); }
+    if (p) write(g, m, p, u);
     g.restore();
   }
 }
+function outline(g, m, X, u) {
+  g.beginPath();
+  if (m.t === 'box') { const [a, b, c, d] = ends(X); if (m.r && g.roundRect) g.roundRect(a, b, c - a, d - b, Math.min(9 * u, (c - a) / 2, (d - b) / 2)); else g.rect(a, b, c - a, d - b); }
+  else if (m.t === 'oval') { const [a, b, c, d] = ends(X); g.ellipse((a + c) / 2, (b + d) / 2, (c - a) / 2, (d - b) / 2, 0, 0, Math.PI * 2); }
+  else if (m.t === 'pen') { g.moveTo(...X[0]); for (let i = 1; i < X.length - 1; i++) g.quadraticCurveTo(...X[i], (X[i][0] + X[i + 1][0]) / 2, (X[i][1] + X[i + 1][1]) / 2); g.lineTo(...X.at(-1)); }
+  else { g.moveTo(...X[0]); for (const p of X.slice(1)) g.lineTo(...p); if (m.t === 'area') g.closePath(); }
+}
+// The lines of a mark in one colour. more: how much wider on each side
+function strokes(g, m, X, p, w, u, colour, more) {
+  g.strokeStyle = g.fillStyle = colour; g.lineWidth = w + 2 * more; const dash = () => g.setLineDash(m.d === 1 ? [w * 2.6 + 3 * u, w * 2 + 3 * u] : m.d === 2 ? [.01, w * 2.1 + 1 * u] : []);
+  if (m.t !== 'call' && m.t !== 'arrow') { dash(); outline(g, m, X, u); g.stroke(); g.setLineDash([]); return; }
+  const a = p ? [p.x, p.y] : X[0], b = m.t === 'call' ? X[0] : X[1], long = Math.hypot(b[0] - a[0], b[1] - a[1]), at = Math.atan2(b[1] - a[1], b[0] - a[0]), L = Math.min(w * 2.6 + 8 * u, Math.max(1, long * .6)), spot = (r, e) => [b[0] - r * Math.cos(at + e), b[1] - r * Math.sin(at + e)];
+  const cut = m.tip === 'arrow' ? L * .72 : m.tip === 'open' ? w * .5 : 0; dash(); g.beginPath(); g.moveTo(...a); g.lineTo(...spot(cut, 0)); g.stroke(); g.setLineDash([]);
+  if (m.tip === 'arrow') {                                                     // a slim head with a notch at the back and slightly rounded corners, its point exactly at b
+    const soft = Math.min(1.6 * u, L * .1), tip = soft; g.lineWidth = 2 * (soft + more); g.beginPath(); g.moveTo(...spot(tip * 1.6, 0)); g.lineTo(...spot(L, .36)); g.lineTo(...spot(L * .74, 0)); g.lineTo(...spot(L, -.36)); g.closePath(); g.fill(); g.stroke();
+  } else if (m.tip === 'open') { g.beginPath(); g.moveTo(...spot(L, .55)); g.lineTo(...spot(w * .5, 0)); g.lineTo(...spot(L, -.55)); g.stroke(); }
+  else if (m.tip === 'dot') { g.beginPath(); g.arc(...b, w * .9 + 3 * u + more, 0, Math.PI * 2); g.fill(); }
+}
 // The label stays inside the picture, however close to its edge it was put
 function place(g, m, [x, y], W, H, u) {
-  const size = TEXT[m.s] * u; g.font = `bold ${size}px Arial, Helvetica, sans-serif`;
-  const t = m.text || ' ', w = g.measureText(t).width, pad = size * .36, hw = w / 2 + pad, hh = size * .74, e = 3 * u;
+  const size = TEXT[m.s] * u; g.font = `600 ${size}px "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif`;
+  const t = m.text || ' ', w = g.measureText(t).width, pad = size * (m.b === 'boxed' ? .4 : .58), hw = w / 2 + pad, hh = size * (m.b === 'boxed' ? .74 : .84), e = 4 * u;
   x = W < 2 * (hw + e) ? W / 2 : Math.max(hw + e, Math.min(W - hw - e, x)); y = Math.max(hh + e, Math.min(H - hh - e, y));
-  labels.set(m, [x - hw, y - hh, 2 * hw, 2 * hh]); return { x, y, w, size, t };
+  labels.set(m, [x - hw, y - hh, 2 * hw, 2 * hh]); return { x, y, w, size, t, font: g.font };
 }
-function write(g, m, { x, y, w, size, t }, u) {
-  const b = labels.get(m); g.textBaseline = 'middle'; g.textAlign = 'left'; g.lineJoin = 'round';
-  if (m.bg) { g.fillStyle = '#ffffff'; g.fillRect(...b); g.strokeStyle = '#111111'; g.lineWidth = Math.max(1, 1.5 * u); g.strokeRect(...b); g.fillStyle = '#111111'; }
-  else { g.strokeStyle = pale(m.c) ? 'rgba(0,0,0,.85)' : 'rgba(255,255,255,.9)'; g.lineWidth = size * .24; g.strokeText(t, x - w / 2, y + size * .04); g.fillStyle = m.c; }
-  g.fillText(t, x - w / 2, y + size * .04);
+function write(g, m, { x, y, w, size, t, font }, u) {
+  const [a, b, c, d] = labels.get(m); g.font = font; g.textBaseline = 'middle'; g.textAlign = 'left'; let ink = '#14191d';
+  if (m.b === 'plain') { ink = m.c; if (m.e === 'white') { g.strokeStyle = pale(m.c) ? '#1b2126' : '#ffffff'; g.lineWidth = size * .2; g.strokeText(t, x - w / 2, y + size * .04); } else if (m.e === 'shadow') { g.fillStyle = ink; shade(g, u, .8); g.fillText(t, x - w / 2, y + size * .04); } }
+  else {
+    const back = m.b === 'dark' ? '#1b2126' : m.b === 'colour' ? m.c : '#ffffff'; ink = pale(back) ? '#14191d' : '#ffffff';
+    if (m.e === 'shadow' && m.b !== 'boxed') shade(g, u); g.fillStyle = back; g.beginPath(); if (m.b === 'boxed' || !g.roundRect) g.rect(a, b, c, d); else g.roundRect(a, b, c, d, size * .36); g.fill(); flat(g);
+    if (m.b === 'boxed') { g.strokeStyle = '#14191d'; g.lineWidth = Math.max(1, 1.2 * u); g.stroke(); }
+  }
+  flat(g); g.fillStyle = ink; g.fillText(t, x - w / 2, y + size * .04);
 }
 // Blur keeps one colour per cell, so the letters of a sign or a plate are gone from the saved picture, not only hidden
 function blur(g, m, W, H, u, pic) {
@@ -88,7 +107,7 @@ function blur(g, m, W, H, u, pic) {
 const toLine = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], q = dx * dx + dy * dy, t = q ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / q)) : 0; return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy); };
 const within = (x, y, P) => { let on = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > y !== P[j][1] > y && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) on = !on; return on; };
 export function hit(list, x, y, W, H, near = 8) {                             // the top mark there: labels and lines first, then the inside of a shape
-  const u = Math.max(W, H) / 1000, all = list.map((m, i) => ({ m, i, X: m.pts.map(p => [p[0] * W, p[1] * H]), r: near + LINE[m.s] * u / 2 })).sort((a, b) => (a.m.t === 'blur') - (b.m.t === 'blur') || b.i - a.i);
+  const u = Math.max(W, H) / 1000, all = list.map((m, i) => ({ m, i, X: m.pts.map(p => [p[0] * W, p[1] * H]), r: near + m.w * u / 2 })).sort((a, b) => (a.m.t === 'blur') - (b.m.t === 'blur') || b.i - a.i);
   const line = (X, r, closed) => X.some((p, i) => (i || closed) && toLine(x, y, X.at(i - 1), p) <= r);
   for (const { m, i, X, r } of all) {
     const b = labels.get(m); if ((m.t === 'call' || m.t === 'text') && b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3) return i;

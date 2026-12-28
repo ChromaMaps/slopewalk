@@ -1,4 +1,4 @@
-import { KINDS, clean, draw, hit, handles, labelBox } from './marks.js?v=1';
+import { KINDS, LOOK, pale, look, clean, draw, hit, handles, labelBox } from './marks.js?v=1';
 
 // ======================================================================
 //  MARK UP: a window over the whole page to put callouts, arrows, lines, areas and blur on a picture. Loaded on first use.
@@ -9,7 +9,12 @@ const ICON = { select: 'M5 3l10 6-4.500 1.200L8 15z', call: 'M3 4h9v5H3z M12 9l5
 const NAME = { select: 'Select', call: 'Callout', arrow: 'Arrow', line: 'Line', pen: 'Pen', area: 'Area', box: 'Box', oval: 'Oval', text: 'Text', blur: 'Blur' };
 const KEY = { v: 'select', c: 'call', a: 'arrow', l: 'line', p: 'pen', g: 'area', r: 'box', o: 'oval', t: 'text', b: 'blur' };
 const HINT = { select: 'Click a mark to change it. Drag it, or its round handles. Double-click a label to edit it.', call: 'Press on the feature, drag to where the label goes.', arrow: 'Drag from the tail to the tip.', line: 'Drag a straight line, or click each corner and double-click to finish.', pen: 'Draw freehand.', area: 'Click each corner and double-click to finish, or draw around it.', box: 'Drag a box.', oval: 'Drag an oval.', text: 'Click where the text goes.', blur: 'Drag over a face, a plate or a sign.' };
-const COLOURS = { '#ffd400': 'Yellow', '#ffffff': 'White', '#e5352b': 'Red', '#ff8c1a': 'Orange', '#29b6f6': 'Blue', '#111111': 'Black' };
+const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#2f9bff': 'Blue', '#30c48d': 'Green', '#1b2126': 'Black' };
+// Ready-made looks. The colour stays as it is, except for Report: black lines and boxed labels, as in a printed figure.
+const LOOKS = { Clean: { w: 3, d: 0, f: .15, tip: 'arrow', e: 'shadow', b: 'white', r: true }, Report: { c: '#1b2126', w: 2, d: 0, f: 0, tip: 'arrow', e: 'white', b: 'boxed', r: false }, Bold: { w: 6, d: 0, f: .25, tip: 'arrow', e: 'shadow', b: 'colour', r: true } };
+const SHAPES = ['area', 'box', 'oval'], USES = { c: k => k !== 'blur', w: k => k !== 'blur' && k !== 'text', d: k => k !== 'blur' && k !== 'text', f: k => SHAPES.includes(k), tip: k => k === 'call' || k === 'arrow', b: k => k === 'call' || k === 'text', s: k => k === 'call' || k === 'text' || k === 'blur', e: k => k !== 'blur', r: k => k === 'box' };
+const lineIcon = d => `<svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6h28" stroke-dasharray="${['', '6 5', '.1 5'][d]}"/></svg>`;
+const tipIcon = { arrow: '<path d="M3 6h18"/><path d="M31 6L20 1.500l2.500 4.500L20 10.500z" fill="currentColor"/>', open: '<path d="M3 6h27 M23 1l7 5-7 5"/>', dot: '<path d="M3 6h22"/><circle cx="27" cy="6" r="3.500" fill="currentColor"/>', none: '<path d="M3 6h28"/>' };
 const QUICK = ['Head scarp', 'Crest', 'Toe', 'Tension crack', 'Seepage', 'Erosion', 'Movement'], STORE = 'sw.marks';
 const svg = k => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 
@@ -22,19 +27,18 @@ export async function flatten(im, marks, { most = 8000, type = 'image/jpeg', qua
 }
 
 export async function open({ name, src, marks: given, near = [], save, done, toast, esc }) {
-  const im = await loadImage(src), P = { color: '#ffd400', size: 1, bg: true, words: [] };
-  try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; if (COLOURS[s.color]) P.color = s.color; if ([0, 1, 2].includes(s.size)) P.size = s.size; if (typeof s.bg === 'boolean') P.bg = s.bg; if (Array.isArray(s.words)) P.words = s.words.filter(w => typeof w === 'string').slice(0, 8); } catch (e) {}
+  const im = await loadImage(src), P = { c: '#ffc53d', ...LOOK, words: [], panel: innerWidth > 900 };
+  try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; if (/^#[0-9a-f]{6}$/i.test(s.c)) P.c = s.c; Object.assign(P, look(s)); if (typeof s.panel === 'boolean') P.panel = s.panel; if (Array.isArray(s.words)) P.words = s.words.filter(w => typeof w === 'string').slice(0, 8); } catch (e) {}
   const keep = () => { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} };
   let marks = clean(given), last = JSON.stringify(marks), undo = [], redo = [], tool = marks.length ? 'select' : 'call', quick = '', sel = null, draft = null, drag = null, saying = null, over = false, raf = 0;
   const el = document.createElement('div'); el.id = 'markUp'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Mark up ' + name);
   el.innerHTML = `<div class="muTop"><div class="muBar" role="toolbar" aria-label="Marking tools">${Object.keys(NAME).map(k => `<button type="button" data-t="${k}" title="${NAME[k]} (${Object.keys(KEY).find(q => KEY[q] === k).toUpperCase()})" aria-label="${NAME[k]}">${svg(k)}</button>`).join('')}<hr>
       <select class="muQ" aria-label="Quick label"></select><hr>
-      ${Object.entries(COLOURS).map(([c, n]) => `<button type="button" class="sw" data-c="${c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join('')}<select class="muS" aria-label="Size">${['Small', 'Medium', 'Large'].map((t, i) => `<option value="${i}">${t}</option>`).join('')}</select><button type="button" class="tx" data-x="bg" title="White box behind the text">Label box</button><hr>
-      <button type="button" data-x="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('undo')}</button><button type="button" data-x="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${svg('redo')}</button><button type="button" data-x="del" title="Delete (Del)" aria-label="Delete">${svg('del')}</button></div>
+      <button type="button" data-x="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('undo')}</button><button type="button" data-x="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${svg('redo')}</button><button type="button" data-x="del" title="Delete (Del)" aria-label="Delete">${svg('del')}</button><hr><button type="button" class="tx" data-x="panel" title="Show or hide the style panel"><i class="dot"></i>Style</button></div>
     <div class="muAct"><button type="button" class="gb" data-x="copy">Copy</button><button type="button" class="gb" data-x="file">Save picture</button><button type="button" class="gb muDone" data-x="done">Done</button></div></div>
-    <div class="muStage"><canvas class="muPic"></canvas><canvas class="muInk"></canvas><input type="text" class="muSay" maxlength="80" aria-label="Label text" hidden></div><p class="muHint" role="status"></p>`;
+    <div class="muMid"><div class="muStage"><canvas class="muPic"></canvas><canvas class="muInk"></canvas><input type="text" class="muSay" maxlength="80" aria-label="Label text" hidden></div><aside class="muStyle" aria-label="Style"></aside></div><p class="muHint" role="status"></p>`;
   document.body.appendChild(el);
-  const q = s => el.querySelector(s), stage = q('.muStage'), pic = q('.muPic'), ink = q('.muInk'), say = q('.muSay'), back = document.activeElement;
+  const q = s => el.querySelector(s), stage = q('.muStage'), style = q('.muStyle'), pic = q('.muPic'), ink = q('.muInk'), say = q('.muSay'), back = document.activeElement;
 
   // ---- the picture on the screen: V holds its place and size in CSS pixels ----
   const V = { x: 0, y: 0, w: 1, h: 1, z: 1 }; let sw = 1, sh = 1, dpr = 1, picAt = '';
@@ -61,16 +65,41 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
   // ---- the bar ----
   function bar() {
     for (const b of el.querySelectorAll('[data-t]')) { b.classList.toggle('on', b.dataset.t === tool); b.setAttribute('aria-pressed', b.dataset.t === tool); }
-    const c = sel ? sel.c : P.color, text = sel ? sel.t === 'call' || sel.t === 'text' : tool === 'call' || tool === 'text';
-    for (const b of el.querySelectorAll('[data-c]')) { b.classList.toggle('on', b.dataset.c === c); b.setAttribute('aria-pressed', b.dataset.c === c); }
-    q('.muS').value = sel ? sel.s : P.size; const bg = q('[data-x=bg]'); bg.classList.toggle('on', sel ? sel.bg : P.bg); bg.setAttribute('aria-pressed', sel ? sel.bg : P.bg); bg.disabled = !text;
+    panel();
     q('[data-x=undo]').disabled = !undo.length; q('[data-x=redo]').disabled = !redo.length; q('[data-x=del]').disabled = !sel;
     const g = (t, l) => l.length ? `<optgroup label="${t}">${l.map(w => `<option value="${esc(w)}"${w === quick ? ' selected' : ''}>${esc(w)}</option>`).join('')}</optgroup>` : '', mine = P.words.filter(w => !QUICK.includes(w) && !near.includes(w));
     q('.muQ').innerHTML = '<option value="">Quick label</option>' + g('Common', QUICK) + g('Close to this photo', near) + g('Used before', mine);
     q('.muHint').textContent = quick ? `“${quick}”: ${HINT[tool][0].toLowerCase()}${HINT[tool].slice(1)}` : HINT[tool]; stage.dataset.t = tool; paint();
   }
+  // ---- the style panel: what the selected mark, or else the next one, looks like. Only what matters for that kind is shown. ----
+  const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || P;
+  const swatches = (k, v, first = '') => `<div class="muSw" role="group">${first}${Object.entries(COLOURS).map(([c, n]) => `<button type="button" data-k="${k}" data-v="${c}" class="${v === c ? 'on' : ''}" aria-pressed="${v === c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join('')}<label class="own${v && !COLOURS[v] ? ' on' : ''}" style="--c:${v && !COLOURS[v] ? v : 'conic-gradient(#e5484d,#ffc53d,#30c48d,#2f9bff,#a56bff,#e5484d)'}" title="Any colour"><input type="color" data-k="${k}" value="${v || '#ffc53d'}" aria-label="Any colour"></label></div>`;
+  const seg = (k, v, list) => `<div class="muSeg" role="group">${list.map(([x, inner, title]) => `<button type="button" data-k="${k}" data-v="${x}" class="${String(v) === String(x) ? 'on' : ''}" aria-pressed="${String(v) === String(x)}" title="${title || inner}" aria-label="${title || inner}">${inner}</button>`).join('')}</div>`;
+  function panel() {
+    const k = kind(), m = now(), has = x => k ? USES[x](k) : x !== 'r'; q('.dot').style.background = m.c; el.classList.toggle('withStyle', P.panel); q('[data-x=panel]').classList.toggle('on', P.panel); q('[data-x=panel]').setAttribute('aria-pressed', P.panel); if (!P.panel) return;
+    const row = (t, x, h) => has(x) ? `<section><h4>${t}</h4>${h}</section>` : '', aa = (b, t) => [b, `<span class="aa ${b}">Aa</span>`, t], wide = (x, v, a, b, s, t, name) => `<label class="muR"><input type="range" data-k="${x}" min="${a}" max="${b}" step="${s}" value="${v}" aria-label="${name}"><output>${t}</output></label>`;
+    const at = style.scrollTop; style.innerHTML = `<p class="muFor">${sel ? `This ${NAME[sel.t].toLowerCase()}` : k ? `Next ${NAME[k].toLowerCase()}` : 'Next mark'}</p>
+      ${k === 'blur' ? '' : `<section><h4>Look</h4><div class="muLook">${Object.keys(LOOKS).map(n => `<button type="button" data-look="${n}"><span class="th"><canvas width="140" height="92" data-n="${n}"></canvas><span class="aa ${LOOKS[n].b}">Aa</span></span>${n}</button>`).join('')}</div></section>`}
+      ${row('Colour', 'c', swatches('c', m.c))}
+      ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill') + (m.f ? swatches('fc', m.fc, `<button type="button" class="same${m.fc ? '' : ' on'}" data-k="fc" data-v="" aria-pressed="${!m.fc}" title="Same as the line" aria-label="Same as the line">=</button>`) : ''))}
+      ${row('Thickness', 'w', wide('w', m.w, 1, 12, .5, m.w, 'Thickness'))}
+      ${row('Line', 'd', seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']]))}
+      ${row('Arrow end', 'tip', seg('tip', m.tip, Object.entries(tipIcon).map(([x, h]) => [x, `<svg viewBox="0 0 34 12" aria-hidden="true">${h}</svg>`, { arrow: 'Arrow', open: 'Open arrow', dot: 'Dot', none: 'Nothing' }[x]])))}
+      ${row('Label', 'b', seg('b', m.b, [aa('white', 'White'), aa('boxed', 'White with a border'), aa('dark', 'Dark'), aa('colour', 'In the colour of the mark'), aa('plain', 'Text only')]))}
+      ${row(k === 'blur' ? 'Strength' : 'Text size', 's', seg('s', m.s, [[0, 'Small'], [1, 'Medium'], [2, 'Large']]))}
+      ${row('Corners', 'r', seg('r', m.r, [[true, 'Round'], [false, 'Square']]))}
+      ${row('Stand out', 'e', seg('e', m.e, [['none', 'Off'], ['shadow', 'Shadow'], ['white', 'Outline']]))}
+      ${marks.length > 1 && k !== 'blur' ? '<button type="button" class="muAll" data-x="all" title="Everything except the colours and what a mark does not have">Use this look on all marks</button>' : ''}`;
+    style.scrollTop = at; style.style.setProperty('--m', m.c); style.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
+    for (const c of style.querySelectorAll('canvas')) { const g = c.getContext('2d'), L = { ...look({}), c: P.c, s: 2, ...LOOKS[c.dataset.n] }, big = { ...L, w: L.w * 9 }; g.fillStyle = '#7d9169'; g.fillRect(0, 0, 140, 92); draw(g, [{ ...big, t: 'arrow', pts: [[.3, .3], [.2, .84]] }, { ...big, t: 'box', pts: [[.52, .4], [.9, .82]] }], 140, 92); }
+  }
+  // set(what, value): the selected mark and the marks that follow. last: false while a slider moves
+  function set(k, v, last = true) { P[k] = v; if (sel) sel[k] = v; if (last) { keep(); if (sel) commit(); else bar(); } else paint(); }
+  const read = (k, v) => ['w', 'f', 'd', 's'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
+  style.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : e.target.value; });
+  style.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); el.focus({ preventScroll: true }); } });
   // Every change comes through here, so Undo and saving cannot miss one
-  function commit() { const now = JSON.stringify(clean(marks)); if (now !== last) { undo.push(last); if (undo.length > 200) undo.shift(); redo = []; last = now; save(JSON.parse(now)); } bar(); }
+  function commit() { const all = JSON.stringify(clean(marks)); if (all !== last) { undo.push(last); if (undo.length > 200) undo.shift(); redo = []; last = all; save(JSON.parse(all)); } bar(); }
   function turn(from, to) { if (!from.length) return; stopSay(); draft = null; to.push(last); last = from.pop(); marks = JSON.parse(last); sel = null; save(JSON.parse(last)); bar(); }
   function pickTool(t) { stopSay(); finish(); tool = t; if (t !== 'call' && t !== 'text') quick = ''; if (t !== 'select') sel = null; bar(); }
   function remove() { if (!sel) return; marks = marks.filter(m => m !== sel); sel = null; commit(); }
@@ -104,7 +133,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     if (sel && !draft) { const h = handles(sel).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= grip); if (h) { drag = { move: h[2], was: sel.pts }; return; } }
     if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2); sel = marks[i] || null; if (sel) drag = { from: p, was: sel.pts, label: sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
     if (p.some(v => v < 0 || v > 1) && !draft) return;
-    const a = inside(p), base = { t: tool, c: P.color, s: P.size, bg: P.bg }; sel = null;
+    const a = inside(p), base = { t: tool, c: P.c, ...look(P) }; sel = null;
     if (tool === 'text') { add({ ...base, text: quick, pts: [a] }); return; }
     if (draft?.corners) { const c = draft.corners; if (draft.t === 'area' && c.length > 2 && far(a, c[0]) < grip) { finish(); return; } tap = { a, next: true }; c.push(a); draft.pts = [...c, a]; paint(); return; }
     tap = { a }; draft = tool === 'pen' || tool === 'area' ? { ...base, pts: [a, a] } : tool === 'call' ? { ...base, text: quick || 'Label', pts: [a, a] } : { ...base, pts: [a, a] }; paint();
@@ -155,13 +184,14 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
 
   // ---- buttons and keys ----
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, c, x } = b.dataset;
-    if (t) pickTool(t); else if (c) { P.color = c; keep(); if (sel) { sel.c = c; commit(); } else bar(); }
-    else if (x === 'bg') { P.bg = !(sel ? sel.bg : P.bg); keep(); if (sel) { sel.bg = P.bg; commit(); } else bar(); }
+    const b = e.target.closest('button'); if (!b) return; const { t, k, v, look: l, x } = b.dataset;
+    if (t) pickTool(t); else if (k) set(k, read(k, v));
+    else if (l) { Object.assign(P, LOOKS[l]); if (sel) Object.assign(sel, LOOKS[l]); keep(); if (sel) commit(); else bar(); }
+    else if (x === 'panel') { P.panel = !P.panel; keep(); bar(); }
+    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur') Object.assign(m, rest); commit(); toast('All marks have this look now. Undo brings the old ones back.', 2600); }
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'del') remove(); else if (x === 'done') close(); else if (x) await give(x, b);
     if (el.isConnected && !saying) el.focus({ preventScroll: true });
   });
-  q('.muS').onchange = e => { P.size = +e.target.value; keep(); if (sel) { sel.s = P.size; commit(); } el.focus({ preventScroll: true }); };
   q('.muQ').onchange = e => {
     const w = e.target.value; if (w && sel && (sel.t === 'call' || sel.t === 'text') && tool === 'select') { sel.text = w; commit(); q('.muQ').value = ''; }
     else { quick = w; if (w && tool !== 'text') tool = 'call'; sel = null; bar(); } el.focus({ preventScroll: true });
@@ -178,7 +208,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     b.disabled = false;
   }
   function key(e) {
-    if (e.target.closest?.('#markUp select') && !['Escape'].includes(e.key) && !(e.ctrlKey || e.metaKey)) return;
+    if (e.target.closest?.('#markUp select, #markUp input') && !['Escape'].includes(e.key) && !(e.ctrlKey || e.metaKey)) return;
     if (e.target.closest?.('#markUp button') && (e.key === 'Enter' && !draft?.corners || e.key === ' ')) return;
     const k = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) { if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) turn(redo, undo); else turn(undo, redo); } return; }
