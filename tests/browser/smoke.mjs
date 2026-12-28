@@ -943,7 +943,8 @@ await check('Identify shows the details of KMZ lines, polygons and points on the
   assert.match(await click(at.poly), /Work area[\s\S]*Polygon/);
   assert.match(await click(at.point), /Valve 7[\s\S]*Closed/);
   assert.ok(await page.evaluate(() => document.body.classList.contains('bigmap') && window.__slopeWalk.AB_INFRA.identifyArmed), 'An identify click must not leave the map');
-  await page.locator('#tMap').click();     // the Map button closes the map
+  // The Map button closes the map. While it fades out, a click already belongs to the 3D view
+  assert.equal(await page.evaluate(() => { document.getElementById('tMap').click(); return !!document.elementFromPoint(500, 350).closest('#mapOv'); }), false, 'The closing map still takes clicks');
   await page.waitForFunction(() => !document.body.classList.contains('bigmap'));
   // 3D: look straight down at each feature and click it
   await page.evaluate(() => window.__slopeWalk.setMode('orbit'));

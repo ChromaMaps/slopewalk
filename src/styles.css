@@ -319,6 +319,7 @@
   /* full-screen map */
   #mapOv{position:fixed;z-index:22;inset:0;border-radius:0;overflow:hidden;border:0;
          background:#0f1418;visibility:hidden;opacity:0;transform:none;transition:opacity .2s,visibility 0s .2s}
+  body:not(.bigmap) #mapOv,body:not(.bigmap) #mapOv *{pointer-events:none!important}   /* a closing map takes no clicks while it fades */
   body.bigmap #mapOv{visibility:visible;opacity:1;transform:none;transition:opacity .2s}
   #mapOv #mapWrap,body.bigmap #mapWrap{position:absolute!important;inset:0!important;height:auto!important;border:0!important;border-radius:0!important;z-index:auto!important}
   #mapHead{position:absolute;z-index:600;left:14px;top:calc(74px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
