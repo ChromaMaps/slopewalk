@@ -1,0 +1,71 @@
+// ======================================================================
+//  Where a mark on a frozen 3D view sits on the ground, and where that ground is in another view (src/figure-geom.js).
+//  Plain numbers, no page and no three.js in here: tests/figure-geom.test.mjs.
+//  A shot is a frozen view: { P: projection, W: world matrix of the camera, V: its inverse (16 numbers each, by column),
+//  o: [cx, cy, z0, vex] }. Scene x = E - cx, y = (z - z0) * vex, scene z = cy - N. Picture positions run from 0 to 1.
+// ======================================================================
+const mul = (m, [x, y, z, w]) => [0, 1, 2, 3].map(i => m[i] * x + m[i + 4] * y + m[i + 8] * z + m[i + 12] * w);
+const eye = s => [s.W[12], s.W[13], s.W[14]];
+export const lookFrom = s => { const [cx, cy, z0, vex] = s.o, [x, y, z] = eye(s); return [x + cx, cy - z, y / vex + z0]; };
+// The bearing the camera looks at, in degrees from grid north
+export const bearing = s => (Math.atan2(-s.W[8], s.W[10]) * 180 / Math.PI + 360) % 360;
+
+// Ground point [E, N, z] to picture [x, y], or null when it is behind the camera
+export function toPicture(s, [E, N, z]) {
+  const [cx, cy, z0, vex] = s.o, v = mul(s.P, mul(s.V, [E - cx, (z - z0) * vex, cy - N, 1])); return v[3] <= 1e-6 ? null : [(v[0] / v[3] + 1) / 2, (1 - v[1] / v[3]) / 2];
+}
+function ray(s, [x, y]) {                                                      // from the camera through a spot of the picture, in scene metres
+  const p = s.P, a = [(2 * x - 1 + p[8]) / p[0], (1 - 2 * y + p[9]) / p[5], -1, 0], d = mul(s.W, a), l = Math.hypot(d[0], d[1], d[2]); return { o: eye(s), d: [d[0] / l, d[1] / l, d[2] / l] };
+}
+// Walks along a ray until it meets the ground. height(E, N) gives metres or NaN. Returns the distance, or null.
+function march(s, o, d, height, most, cell) {
+  const [cx, cy, z0, vex] = s.o, above = t => { const h = height(o[0] + d[0] * t + cx, cy - o[2] - d[2] * t); return h === h ? o[1] + d[1] * t > (h - z0) * vex : null; };
+  let was = null, last = 0;
+  for (let t = .2, n = 0; t < most && n < 9000; n++) {
+    const a = above(t);
+    if (a === false && was) { let lo = last, hi = t; for (let k = 0; k < 22; k++) { const m = (lo + hi) / 2; if (above(m) === false) hi = m; else lo = m; } return hi; }
+    if (a !== null) was = a; last = t; t += cell * (1 + t / 300);
+  }
+  return null;
+}
+export function toGround(s, p, height, cell = 1) {
+  const { o, d } = ray(s, p), t = march(s, o, d, height, 20000, Math.max(.25, cell)); if (t === null) return null;
+  const [cx, cy, z0, vex] = s.o; return [o[0] + d[0] * t + cx, cy - o[2] - d[2] * t, (o[1] + d[1] * t) / vex + z0];
+}
+// Whether the ground hides a point. It counts as hidden only when the ground in between is well in front of it.
+export function hidden(s, [E, N, z], height, cell = 1) {
+  const [cx, cy, z0, vex] = s.o, o = eye(s), to = [E - cx, (z + 1.2 - z0) * vex, cy - N], v = to.map((q, i) => q - o[i]), far = Math.hypot(...v); if (far < 2) return false;
+  return march(s, o, v.map(q => q / far), height, far * .99 - 2, Math.max(1, cell, far / 500)) !== null;
+}
+
+// Ties marks to the ground: each spot gets its ground point, or keeps its distance on the picture from the mark's first one that has.
+// Labels always keep their distance. A mark that is only on the sky stays where it is on the picture.
+export function anchor(marks, s, height, cell) {
+  return marks.map(m => {
+    if (m.t === 'sta' || m.t === 'blur') return m;
+    const box = m.t === 'box' || m.t === 'oval', pts = box ? [[(m.pts[0][0] + m.pts[1][0]) / 2, (m.pts[0][1] + m.pts[1][1]) / 2]] : m.pts, own = m.t === 'call' ? 1 : pts.length;
+    const at = pts.map((p, i) => i < own ? toGround(s, p, height, cell) : null), k = at.findIndex(Boolean); if (k < 0) return m;
+    return { m, at, k, off: (box ? m.pts : pts).map(p => [p[0] - pts[k][0], p[1] - pts[k][1]]), box };
+  });
+}
+// The marks in another view. away: marks whose ground is out of the picture or behind a ridge; they are kept, not drawn.
+export function follow(ties, s, height, cell) {
+  const marks = [], away = [];
+  for (const a of ties) {
+    if (!a.at) { marks.push(a); continue; }
+    const g = a.at.map(p => p && toPicture(s, p)), first = g[a.k], bad = !first || a.at.some((p, i) => p && !g[i]);
+    if (bad || !a.at.some((p, i) => p && g[i][0] > 0 && g[i][0] < 1 && g[i][1] > 0 && g[i][1] < 1 && !hidden(s, p, height, cell))) { away.push(a); continue; }
+    marks.push({ ...a.m, pts: a.off.map((o, i) => !a.box && g[i] || [first[0] + o[0], first[1] + o[1]]) });
+  }
+  return { marks, away };
+}
+
+// Places for station names that stay clear of each other and of the symbols. l: [{ x, y, w }] in pixels, h: height of a name
+export function spread(l, W, H, r, h, taken = []) {
+  const took = [...taken, ...l.map(s => [s.x - r, s.y - r, 2 * r, 2 * r])], over = b => took.some(t => b[0] < t[0] + t[2] && b[0] + b[2] > t[0] && b[1] < t[1] + t[3] && b[1] + b[3] > t[1]);
+  return l.map(s => {
+    let best = null;
+    for (const d of [2, 3.2, 5, 7.5, 11, 15]) { for (const a of [-.4, .4, Math.PI + .4, Math.PI - .4, -1.2, 1.2, -1.9, 1.9]) { const x = s.x + Math.cos(a) * d * r, y = s.y + Math.sin(a) * d * r - h / 2, b = [Math.cos(a) > 0 ? x : x - s.w, y, s.w, h]; if (b[0] > 3 && b[1] > 3 && b[0] + b[2] < W - 3 && b[1] + b[3] < H - 3 && !over(b)) { best = b; break; } } if (best) break; }
+    best ||= [Math.max(3, Math.min(W - s.w - 3, s.x + r * 1.6)), Math.max(3, Math.min(H - h - 3, s.y - h / 2)), s.w, h]; took.push(best); return [best[0] + s.w / 2, best[1] + h / 2];
+  });
+}

@@ -243,6 +243,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 0.7);
 sun.position.set(-1, 1.2, -1);
 scene.add(sun);
 const overlay = new THREE.Group();   // KMZ geometry, scaled with vertical exaggeration
+overlay.userData.land = true;        // land: stays in a figure of the 3D view, unlike vehicles, people and pins
 scene.add(overlay);
 
 const orbit = new OrbitControls(camera, renderer.domElement);

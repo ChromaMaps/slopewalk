@@ -93,6 +93,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
   let idArmed = false;
 
   const pipes3D = new THREE.Group(), water3D = new THREE.Group(), channels3D = new THREE.Group();
+  for (const g of [pipes3D, water3D, channels3D]) g.userData.land = true;
   scene.add(pipes3D);
   scene.add(water3D);
   scene.add(channels3D);

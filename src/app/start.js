@@ -1,4 +1,4 @@
-import 'sw/mapmaker';   // keeps the start-up order: this file runs right after mapmaker.js
+import 'sw/figure';   // keeps the start-up order: this file runs right after figure.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { createPOV } from '../pov.js?v=2';
@@ -25,6 +25,7 @@ import { LAYOUT } from 'sw/layout';
 import { TOW, MYCREW } from 'sw/tow-crew';
 import { PINS } from 'sw/pins';
 import { PHOTOS } from 'sw/photos';
+import { FIGURE } from 'sw/figure';
 import { TAPE, WALKS } from 'sw/tape-walks';
 import { INSTR } from 'sw/instruments';
 import { MAP2D } from 'sw/map2d';
@@ -108,6 +109,6 @@ const CONVERT = {
   get isOpen() { return !!_conv?.isOpen; },
 };
 $('convSites').onclick = e => { e.currentTarget.blur(); LAYOUT.close?.(); CONVERT.open('sites'); };
-window.__slopeWalk = { CONVERT, map, MAP_TOOL, siteLabelsActive, setSiteLabelsOn, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
+window.__slopeWalk = { FIGURE, CONVERT, map, MAP_TOOL, siteLabelsActive, setSiteLabelsOn, get SITES() { return SITES; }, get SITES_UI() { return SITES_UI; }, ll, EPOCHS, AB_INFRA, PUB_LIDAR, DCAM, TAPE, CHG, SIM, LMAP, STREAM, PROF2D, BOX2D, MEAS2D, HEADTRACK, MIRRORS, SLING, RADIO, RENDER_BUDGET, HONK, tilesIn: (...a) => tilesIn(...a), SNOW, WALKS, INSTR, MAP2D, applyColour: k => applyColour(k), busy: m => busy(m), CREW, TOW, MYCREW, PINS, ME, get truckModel() { return truckModel; }, get heliModel() { return heliModel; }, get driveKind() { return driveKind; }, orbit, PHOTOS, MP, AREA, JUMP, TP, get mode() { return mode; }, get truck() { return truck; }, get heli() { return heli; }, HELI, stepHeli, TRK, stepTruck, spawnTruck, groundY: (x, z) => groundY(x, z), setMode, renderer, pick, scene, cam: camera, parseGo, contourGroup, heightAt, get mesh() { return mesh; }, get T() { return T; }, get INDEX() { return INDEX; }, indexEntries, goSite, loadArea, loadKmz };
 
 export { HEADTRACK, MIRRORS, SLING, RADIO, CONVERT };

@@ -82,6 +82,7 @@ const LAYOUT = (() => {
     pin: '<svg viewBox="0 0 20 20"><path d="M10 18s6-5.5 6-10a6 6 0 0 0-12 0c0 4.5 6 10 6 10z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="10" cy="8" r="2" fill="currentColor"/></svg>',
     people: '<svg viewBox="0 0 20 20"><circle cx="7" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="14" cy="8" r="2.1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 17c.5-3 2.5-4.5 5-4.5s4.5 1.5 5 4.5 M12 12.6c2.6-.3 4.6 1 5.2 4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
     cam: '<svg viewBox="0 0 20 20"><path d="M3 6h3l1.5-2h5L14 6h3v10H3z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="10" cy="11" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+    figure: '<svg viewBox="0 0 20 20"><path d="M3 6V3.500h2.500M14.500 3.500H17V6M17 14v2.500h-2.500M5.500 16.500H3V14 M5.500 13l3-4.500 2 2.500 1.500-2 2.500 4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>',
     crew: '<svg viewBox="0 0 20 20"><path d="M3.5 12.5a6.5 6.5 0 0 1 13 0 M2 12.5h16v2H2z M10 6v-1.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/></svg>',
     ctrl: '<svg viewBox="0 0 20 20"><path d="M5.5 6.5h9a3.8 3.8 0 0 1 3.7 3l.6 3a2.2 2.2 0 0 1-3.7 2l-1.8-1.8H6.7L4.9 14.5a2.2 2.2 0 0 1-3.7-2l.6-3a3.8 3.8 0 0 1 3.7-3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M6.5 8.8v2.8M5.1 10.2h2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="13.2" cy="9.4" r=".9" fill="currentColor"/><circle cx="14.7" cy="10.9" r=".9" fill="currentColor"/></svg>',
     gear: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 1v3M10 16v3M1 10h3M16 10h3M3.6 3.6l2.1 2.1M14.3 14.3l2.1 2.1M3.6 16.4l2.1-2.1M14.3 5.7l2.1-2.1" stroke="currentColor" stroke-width="1.7"/></svg>',
@@ -129,6 +130,7 @@ const LAYOUT = (() => {
   top.appendChild(bSw);
   const bS = btn('tSites', 'pin', 'Sites');
   const bPh = btn('tPhotos', 'cam', 'Photos', 'Photos from a folder, placed on the terrain by their GPS');
+  if (!PHONE) btn('tFigure', 'figure', 'Figure', 'Freeze the 3D view, mark it up and put it on a page');
   const bC = btn('tCrew', 'crew', 'Crew', 'Your character, gear, camera and vehicles');
   const bP = btn('tMp', 'people', 'Multiplayer');
   bP.appendChild(h('span', { id: 'mpBadge', class: 'mpBadge hidden' }));

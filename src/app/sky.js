@@ -31,7 +31,7 @@ const TOD = (() => {
               hDay: new THREE.Color(0xffffff), hNight: new THREE.Color(0x5a6f99), gDay: new THREE.Color(0x8a9488), gNight: new THREE.Color(0x10141c),
               sDay: new THREE.Color(0xffffff), sLow: new THREE.Color(0xffb070) };
   const DOME = 3000;                                    // sky objects ride on a sphere around the camera (inside camera.far)
-  const sky = new THREE.Group(); scene.add(sky);
+  const sky = new THREE.Group(); sky.userData.land = true; scene.add(sky);
   const starGeo = new THREE.BufferGeometry(), N = 1800, pos = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) {
     const u = Math.random(), th = Math.random() * Math.PI * 2, y = 0.02 + 0.98 * u, r = Math.sqrt(1 - y * y);

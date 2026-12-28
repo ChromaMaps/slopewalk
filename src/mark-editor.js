@@ -1,18 +1,19 @@
-import { KINDS, LOOK, pale, look, clean, draw, hit, handles, labelBox } from './marks.js?v=1';
+import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox } from './marks.js?v=1';
 
 // ======================================================================
 //  MARK UP: a window over the whole page to put callouts, arrows, lines, areas and blur on a picture. Loaded on first use.
-//  open({ name, src, marks, near, save, done, toast, esc }) → { key, close }
+//  open({ name, src, marks, near, save, done, toast, esc, more }) → { key, close, marks }
 //    src: address of the picture · near: names close to it, offered as labels · save(marks): called after every change
+//    more: more buttons, [{ text, title, go(picture, marks) }]
 // ======================================================================
 const ICON = { select: 'M5 3l10 6-4.500 1.200L8 15z', call: 'M3 4h9v5H3z M12 9l5 7 M17 12v4h-4', arrow: 'M4 16L16 4 M9 4h7v7', line: 'M4 15l5-8 4 5 4-8', pen: 'M4 16l1-4L14 3l3 3-9 9z', area: 'M4 6l7-3 6 5-2 8-9 1z', box: 'M4 5h12v10H4z', oval: 'M10 5c4 0 7 2 7 5s-3 5-7 5-7-2-7-5 3-5 7-5z', text: 'M5 5h10 M10 5v11', blur: 'M4 4h4v4H4z M12 4h4v4h-4z M8 8h4v4H8z M4 12h4v4H4z M12 12h4v4h-4z', undo: 'M7 5L3 9l4 4 M3 9h8a5 5 0 0 1 5 5v1', redo: 'M13 5l4 4-4 4 M17 9H9a5 5 0 0 0-5 5v1', del: 'M4 6h12 M8 6V4h4v2 M6 6l1 11h6l1-11' };
-const NAME = { select: 'Select', call: 'Callout', arrow: 'Arrow', line: 'Line', pen: 'Pen', area: 'Area', box: 'Box', oval: 'Oval', text: 'Text', blur: 'Blur' };
+const NAME = { select: 'Select', call: 'Callout', arrow: 'Arrow', line: 'Line', pen: 'Pen', area: 'Area', box: 'Box', oval: 'Oval', text: 'Text', blur: 'Blur', sta: 'Station' };
 // Kinds of one tool: the bar shows the tool, the panel its kinds
 const GROUP = { line: { name: 'Line', kinds: { line: 'Straight', pen: 'Freehand' } }, shape: { name: 'Shape', kinds: { area: 'Area', box: 'Box', oval: 'Oval' } } }, BAR = ['select', 'call', 'arrow', 'line', 'shape', 'text', 'blur'], groupOf = t => Object.keys(GROUP).find(g => GROUP[g].kinds[t]);
 const KEY = { v: 'select', c: 'call', a: 'arrow', l: 'line', p: 'pen', g: 'area', r: 'box', o: 'oval', t: 'text', b: 'blur' };
 const HINT = { select: 'Click a mark to change or move it. Double-click a label to edit it.', call: 'Press on the feature, drag to where the label goes.', arrow: 'Drag from the tail to the tip.', line: 'Drag a straight line, or click each corner and double-click to finish.', pen: 'Draw freehand.', area: 'Click each corner and double-click to finish, or draw around it.', box: 'Drag a box.', oval: 'Drag an oval.', text: 'Click where the text goes.', blur: 'Drag over a face, a plate or a sign.' };
 const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#2f9bff': 'Blue', '#30c48d': 'Green', '#1b2126': 'Black' };
-const SHAPES = ['area', 'box', 'oval'], USES = { c: k => k !== 'blur', w: k => k !== 'blur' && k !== 'text', d: k => k !== 'blur' && k !== 'text', f: k => SHAPES.includes(k), tip: k => k === 'call' || k === 'arrow', b: k => k === 'call' || k === 'text', s: k => k === 'call' || k === 'text' || k === 'blur', e: k => k !== 'blur', r: k => k === 'box' };
+const SHAPES = ['area', 'box', 'oval'], USES = { c: k => k !== 'blur', w: k => !['blur', 'text', 'sta'].includes(k), d: k => !['blur', 'text', 'sta'].includes(k), f: k => SHAPES.includes(k), tip: k => k === 'call' || k === 'arrow', b: k => NAMED.has(k), s: k => NAMED.has(k) || k === 'blur', e: k => k !== 'blur', r: k => k === 'box' };
 const lineIcon = d => `<svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6h28" stroke-dasharray="${['', '6 5', '.1 5'][d]}"/></svg>`;
 const tipIcon = { arrow: '<path d="M3 6h18"/><path d="M31 6L20 1.500l2.500 4.500L20 10.500z" fill="currentColor"/>', open: '<path d="M3 6h27 M23 1l7 5-7 5"/>', dot: '<path d="M3 6h22"/><circle cx="27" cy="6" r="3.500" fill="currentColor"/>', none: '<path d="M3 6h28"/>' };
 const QUICK = ['Head scarp', 'Crest', 'Toe', 'Tension crack', 'Seepage', 'Erosion', 'Movement'], STORE = 'sw.marks';
@@ -26,7 +27,7 @@ export async function flatten(im, marks, { most = 8000, type = 'image/jpeg', qua
   const b = await new Promise(ok => c.toBlob(ok, type, quality)); c.width = c.height = 0; if (!b) throw new Error('the browser ran out of memory'); return b;
 }
 
-export async function open({ name, src, marks: given, near = [], save, done, toast, esc }) {
+export async function open({ name, src, marks: given, near = [], save, done, toast, esc, more: extra = [] }) {
   const im = await loadImage(src), P = { c: '#ffc53d', ...LOOK, words: [], line: 'line', shape: 'area', more: false };
   try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; if (/^#[0-9a-f]{6}$/i.test(s.c)) P.c = s.c; Object.assign(P, look(s)); for (const g in GROUP) if (GROUP[g].kinds[s[g]]) P[g] = s[g]; P.more = s.more === true; if (Array.isArray(s.words)) P.words = s.words.filter(w => typeof w === 'string').slice(0, 8); } catch (e) {}
   const keep = () => { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} };
@@ -35,6 +36,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
   el.innerHTML = `<div class="muSide"><div class="muTop"><button type="button" data-x="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('undo')}</button><button type="button" data-x="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${svg('redo')}</button><button type="button" data-x="del" title="Delete (Del)" aria-label="Delete">${svg('del')}</button><button type="button" class="gb muDone" data-x="done">Done</button></div>
       <div class="muTools" role="toolbar" aria-label="Marking tools">${BAR.map(k => { const n = GROUP[k]?.name || NAME[k], keys = GROUP[k] ? Object.keys(GROUP[k].kinds) : [k]; return `<button type="button" data-t="${k}" title="${n} (${keys.map(x => Object.keys(KEY).find(q => KEY[q] === x).toUpperCase()).join(', ')})">${svg(k === 'shape' ? 'area' : k)}<span>${n}</span></button>`; }).join('')}</div>
       <p class="muHint" role="status"></p><div class="muStyle" role="group" aria-label="Style"></div>
+      ${extra.length ? `<div class="muAct">${extra.map((b, i) => `<button type="button" class="gb" data-go="${i}" title="${esc(b.title || '')}">${esc(b.text)}</button>`).join('')}</div>` : ''}
       <div class="muAct"><button type="button" class="gb" data-x="copy">Copy</button><button type="button" class="gb" data-x="file">Save picture</button></div></div>
     <div class="muStage"><canvas class="muPic"></canvas><canvas class="muInk"></canvas><input type="text" class="muSay" maxlength="80" aria-label="Label text" hidden><div class="muSug" role="group" aria-label="Labels to pick" hidden></div></div>`;
   document.body.appendChild(el);
@@ -53,10 +55,10 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     const at = [V.x, V.y, V.w, V.h].map(v => v.toFixed(2)).join();
     if (at !== picAt) { picAt = at; const g = pic.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pic.width, pic.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, V.x * dpr, V.y * dpr, V.w * dpr, V.h * dpr); }
     const g = ink.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ink.width, ink.height); g.setTransform(dpr, 0, 0, dpr, V.x * dpr, V.y * dpr);
-    g.save(); g.beginPath(); g.rect(0, 0, V.w, V.h); g.clip(); draw(g, [...marks, ...(draft ? [draft] : [])].filter(m => m !== saying || m.t === 'call'), V.w, V.h, im); g.restore();
+    g.save(); g.beginPath(); g.rect(0, 0, V.w, V.h); g.clip(); draw(g, [...marks, ...(draft ? [draft] : [])].filter(m => m !== saying || m.t !== 'text'), V.w, V.h, im); g.restore();
     if (sel && !draft) {
       const X = sel.pts.map(p => [p[0] * V.w, p[1] * V.h]), b = labelBox(sel); g.lineWidth = 1.5; g.setLineDash([5, 4]);
-      const r = (sel.t === 'call' || sel.t === 'text') && b ? b : [Math.min(...X.map(p => p[0])), Math.min(...X.map(p => p[1])), 0, 0]; if (!r[2]) { r[2] = Math.max(...X.map(p => p[0])) - r[0]; r[3] = Math.max(...X.map(p => p[1])) - r[1]; }
+      const r = NAMED.has(sel.t) && b ? b : [Math.min(...X.map(p => p[0])), Math.min(...X.map(p => p[1])), 0, 0]; if (!r[2]) { r[2] = Math.max(...X.map(p => p[0])) - r[0]; r[3] = Math.max(...X.map(p => p[1])) - r[1]; }
       const o = [r[0] - 5, r[1] - 5, r[2] + 10, r[3] + 10]; g.strokeStyle = '#000'; g.strokeRect(...o); g.lineDashOffset = 4.5; g.strokeStyle = '#fff'; g.strokeRect(...o); g.setLineDash([]); g.lineDashOffset = 0;
       for (const [x, y] of handles(sel)) { g.beginPath(); g.arc(x * V.w, y * V.h, 6, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#17786f'; g.stroke(); }
     }
@@ -81,7 +83,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
       row('Label', 'b', seg('b', m.b, [aa('white', 'White'), aa('boxed', 'White with a border'), aa('dark', 'Dark'), aa('colour', 'In the colour of the mark'), aa('plain', 'Text only')])),
       row('Corners', 'r', seg('r', m.r, [[true, 'Round'], [false, 'Square']])),
       row('Edge', 'e', seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])),
-      marks.length > 1 && has('e') ? '<button type="button" class="muAll" data-x="all" title="Everything except the colours">Use this look on all marks</button>' : ''].join('');
+      marks.length > 1 && has('e') ? `<button type="button" class="muAll" data-x="all" title="Everything except the colours">Use this look on all ${k === 'sta' ? 'stations' : 'marks'}</button>` : ''].join('');
     const at = style.scrollTop; style.innerHTML = !k ? '' : `${g ? `<div class="muSeg muKind" role="group" aria-label="Kind">${Object.entries(GROUP[g].kinds).map(([t, n]) => `<button type="button" data-kind="${t}" class="${t === tool ? 'on' : ''}" aria-pressed="${t === tool}">${n}</button>`).join('')}</div>` : ''}
       ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
       ${row('Thickness', 'w', wide('w', m.w, 1, 12, .5, m.w, 'Thickness'))}
@@ -91,7 +93,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     style.scrollTop = at; style.style.setProperty('--m', m.c); style.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
   }
   // set(what, value): the selected mark and the marks that follow. last: false while a slider moves
-  function set(k, v, last = true) { P[k] = v; if (sel) sel[k] = v; if (last) { keep(); if (sel) commit(); else bar(); } else paint(); }
+  function set(k, v, last = true) { if (sel?.t !== 'sta') P[k] = v; if (sel) sel[k] = v; if (last) { keep(); if (sel) commit(); else bar(); } else paint(); }
   const read = (k, v) => ['w', 'f', 'd', 's'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
   style.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : e.target.value; });
   style.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); el.focus({ preventScroll: true }); } });
@@ -134,7 +136,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     if (e.button === 1 || e.button === 2) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); return; } if (e.button) return;
     const p = at(e), X = p[0] * V.w, Y = p[1] * V.h, grip = e.pointerType === 'touch' ? 18 : 10;
     if (sel && !draft) { const h = handles(sel).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= grip); if (h) { drag = { move: h[2], was: sel.pts }; return; } }
-    if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2); sel = marks[i] || null; if (sel) drag = { from: p, was: sel.pts, label: sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
+    if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2); sel = marks[i] || null; if (sel) drag = { from: p, was: sel.pts, label: sel.t === 'sta' || sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
     if (p.some(v => v < 0 || v > 1) && !draft) return;
     const a = inside(p), base = { t: tool, c: P.c, ...look(P) }; sel = null;
     if (tool === 'text') { add({ ...base, text: '', pts: [a] }); return; }
@@ -180,18 +182,19 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     go(0, P.length - 1); const out = [...keepAt].sort((a, b) => a - b).map(i => P[i]); return out.length > 2 ? out : P;
   }
   ink.addEventListener('dblclick', e => {
-    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && (m.t === 'call' || m.t === 'text')) ask(m);
+    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && NAMED.has(m.t)) ask(m);
   });
   ink.addEventListener('contextmenu', e => e.preventDefault());
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); view(V.z * Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * .002), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
 
   // ---- buttons and keys ----
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, k, v, x, kind: kindTo, say: word } = b.dataset;
+    const b = e.target.closest('button'); if (!b) return; const { t, k, v, x, kind: kindTo, say: word, go } = b.dataset;
+    if (go) { stopSay(); finish(); extra[+go].go(im, JSON.parse(last)); return; }
     if (word) { say.value = word; stopSay(); return; }
     if (t) pickTool(P[t] && GROUP[t] ? P[t] : t); else if (kindTo) pickTool(kindTo); else if (k) set(k, read(k, v));
     else if (x === 'more') { P.more = !P.more; keep(); bar(); }
-    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur') Object.assign(m, rest); commit(); toast('All marks have this look now. Undo brings the old ones back.', 2600); }
+    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur' && (m.t === 'sta') === (sel?.t === 'sta')) Object.assign(m, rest); commit(); toast('They all have this look now. Undo brings the old ones back.', 2600); }
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'del') remove(); else if (x === 'done') close(); else if (x) await give(x, b);
     if (el.isConnected && !saying) el.focus({ preventScroll: true });
   });
@@ -213,15 +216,15 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     if (e.ctrlKey || e.metaKey) { if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) turn(redo, undo); else turn(undo, redo); } return; }
     if (e.altKey) return;
     if (k === 'escape') { e.preventDefault(); if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
-    else if (k === 'enter') { if (draft?.corners) finish(); else if (sel && (sel.t === 'call' || sel.t === 'text')) { e.preventDefault(); ask(sel); } }
+    else if (k === 'enter') { if (draft?.corners) finish(); else if (sel && NAMED.has(sel.t)) { e.preventDefault(); ask(sel); } }
     else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (draft?.corners) { draft.corners.pop(); if (draft.corners.length) draft.pts = [...draft.corners, draft.pts.at(-1)]; else draft = null; paint(); } else remove(); }
     else if (k === '0') view(1); else if (k === '+' || k === '=') view(V.z * 1.4); else if (k === '-') view(V.z / 1.4);
-    else if (k.startsWith('arrow') && sel) { e.preventDefault(); const d = (e.shiftKey ? 10 : 1), dx = (k === 'arrowright') - (k === 'arrowleft'), dy = (k === 'arrowdown') - (k === 'arrowup'); sel.pts = sel.pts.map((p, i) => sel.t === 'call' && !i ? p : inside([p[0] + dx * d / V.w, p[1] + dy * d / V.h])); commit(); }
+    else if (k.startsWith('arrow') && sel) { e.preventDefault(); const d = (e.shiftKey ? 10 : 1), dx = (k === 'arrowright') - (k === 'arrowleft'), dy = (k === 'arrowdown') - (k === 'arrowup'); sel.pts = sel.pts.map((p, i) => (sel.t === 'call' || sel.t === 'sta') && !i ? p : inside([p[0] + dx * d / V.w, p[1] + dy * d / V.h])); commit(); }
     else if (KEY[k] && !e.repeat) pickTool(KEY[k]);
   }
   el.addEventListener('keydown', e => { e.stopPropagation(); key(e); }); el.addEventListener('keyup', e => e.stopPropagation());
   const size = new ResizeObserver(measure); size.observe(stage); measure(); bar(); el.focus({ preventScroll: true });
   let shut = false;
   function close() { if (shut) return; stopSay(); finish(); shut = true; size.disconnect(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
-  return { key, close };
+  return { key, close, get marks() { return JSON.parse(last); } };
 }

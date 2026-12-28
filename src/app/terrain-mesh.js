@@ -86,7 +86,7 @@ function getCurvature(scaleM) {
 
 // Contours: marching squares on a lightly smoothed grid, decimated to ≤ ~1400 cells a side (runs off-thread in MESH_W)
 const contourGroup = new THREE.Group();
-scene.add(contourGroup);
+contourGroup.userData.land = true; scene.add(contourGroup);
 let contourReq = 0;
 function clearContours() {
   for (const o of [...contourGroup.children]) { contourGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }

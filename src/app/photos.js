@@ -136,12 +136,19 @@ const PHOTOS = (() => {
     try { const { INSTR } = await import('sw/instruments'); for (const o of INSTR.stations) for (const x of o.items) say(x.n, line([xy([o.lon, o.lat])])); } catch (e) {}
     return [...best].sort((a, b) => a[1] - b[1]).slice(0, 12).map(b => b[0]);
   }
+  // The page of a photo: the location map where it has a place, and what is known about it
+  async function pageOf(r, im, marks) {
+    const [{ open }, { FIG }, title] = await Promise.all([import('../figure-page.js?v=1'), import('../figure-core.js?v=1'), kv.get('title:' + keyOf(r.file))]), facts = [];
+    if (isFinite(r.dir)) facts.push(['Looking', `${compass(r.dir)}, ${Math.round(r.dir) % 360}°`]); if (r.date) facts.push(['Taken', r.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3')]);
+    if (located(r)) { const [E, N] = utm(r.lat, r.lon); facts.push(['Position' + (r.hand ? ', placed by hand' : ', from the phone or drone'), `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`]); const z = heightAt(E, N); if (isFinite(z)) facts.push(['Ground elevation', `${z.toFixed(1)} m, from LiDAR`]); }
+    open({ image: im, marks, title: title || '', setTitle: t => kv.set('title:' + keyOf(r.file), t), facts, map: located(r) ? FIG.around(r.lat, r.lon, r.dir, 300) : null, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
+  }
   const cleanMarks = async m => { try { return (await import('../marks.js?v=1')).clean(m); } catch (e) { console.warn('Marks', e); return []; } };
   async function markUp(r) {
     if (PHONE || marking || !r) return; marking = true; const u = URL.createObjectURL(r.file); let changed = false;
     try {
       const [E, near] = await Promise.all([loadEditor(), namesNear(r)]);
-      editor = await E.open({ name: r.name, src: u, marks: r.marks, near, toast, esc, save: m => { changed = true; keepMarks(r, m); }, done: () => {
+      editor = await E.open({ name: r.name, src: u, marks: r.marks, near, toast, esc, more: [{ text: 'PDF page', title: 'Put it on a page with your title block', go: (im, m) => pageOf(r, im, m) }], save: m => { changed = true; keepMarks(r, m); }, done: () => {
         URL.revokeObjectURL(u); editor = null; marking = false; if (changed) { rev++; markDots(); if (list[cur] === r) open(cur); } } });
     } catch (e) { console.warn('Mark up', e); URL.revokeObjectURL(u); editor = null; marking = false; toast(`Could not open ${r.name}: ${e.message}`, 4000); }
   }
@@ -675,7 +682,7 @@ const PHOTOS = (() => {
   const closeClick = () => { if (relock && aimMode() && !TOUCH && !plc.isLocked) try { plc.lock(); } catch (err) {} relock = false; close(); };   // a click is a gesture: re-take the mouse
   $('phX').onclick = closeClick; $('phPrev').onclick = () => step(-1); $('phNext').onclick = () => step(1);
   $('phView').addEventListener('click', e => { if (performance.now() - swiped < 400) return; if (!pip && (e.target.id === 'phView' || e.target.id === 'phImg')) closeClick(); else if (pip && e.target.id === 'phImg') setPip(false); });
-  addEventListener('keydown', e => { if (marking) { if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } return; } if (cur < 0) return; wakeReel();
+  addEventListener('keydown', e => { if (marking) { if (document.getElementById('figPage')) return; if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } return; } if (cur < 0) return; wakeReel();
     if (e.key === 'Escape') { if (pip) setPip(false); else close(); e.stopImmediatePropagation(); }
     else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
     else if ((e.key === 'm' || e.key === 'M') && !PHONE && !e.ctrlKey && !e.metaKey) { markUp(list[cur]); e.stopImmediatePropagation(); }
@@ -718,7 +725,7 @@ const PHOTOS = (() => {
   const setVisible = v => { shown = !!v; rev++; if (document.body.classList.contains('bigmap')) LMAP.photos(); group.visible = shown; $('phShow').textContent = shown ? 'Hide bubbles' : 'Show bubbles'; kick(); };
   const clearAll = () => { clear(); rev++; if (document.body.classList.contains('bigmap')) LMAP.photos(); buildYears(); sayCount(); kick(); toast('Photos cleared', 1200); };
   LAYOUT.dots(() => shown ? list.filter(r => r.in).map(r => [r.E, r.N, 4, r.aerial ? '#bfe3ff' : '#ffffff', '#0009']) : []);
-  return { frame, syncStream, markUp, loadFiles: loadPhotoFiles, located, moveTo, remove: removePhotos, go, thumb: thumbOf, NOWHERE,
+  return { frame, syncStream, markUp, namesNear, loadFiles: loadPhotoFiles, located, moveTo, remove: removePhotos, go, thumb: thumbOf, NOWHERE,
     hidden: r => !shows(r), yearHidden: y => hideYears.has(y), groupHidden: g => hideGroups.has(g),
     hideYear: (y, v) => { hideYears[v ? 'add' : 'delete'](y); buildYears(); return refresh(); }, hideGroup: (g, v) => { hideGroups[v ? 'add' : 'delete'](g); return refresh(); }, get visible() { return shown; }, get rev() { return rev; }, setVisible, clear: clearAll, get active() { return performance.now() / 1000 < activeT || (shown && onScreen > 0 && !!T); }, get list() { return list; }, open, exif, aimOpen, padView, camStep, get viewing() { return cur >= 0; } };
 })();

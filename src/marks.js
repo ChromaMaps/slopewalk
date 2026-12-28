@@ -5,12 +5,14 @@
 //  w: thickness. d: 0 solid, 1 dashed, 2 dotted. f: how solid the fill is, 0 to 1; fc: its colour, '' for the colour of the line.
 //  tip: end of an arrow. e: what sets a line off from the picture. b: label. s: size of the text, and of the cells of a blur. r: round corners.
 //  call: tip, then the middle of the label. arrow: tail, tip. box, oval, blur: two opposite corners. line, area, pen: every corner.
+//  sta: a station with the borehole symbol: where it is, then the middle of its name. id: which station it is.
 // ======================================================================
-export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, area: 3, box: 2, oval: 2, text: 1, blur: 2 };
+export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, area: 3, box: 2, oval: 2, text: 1, blur: 2, sta: 2 };
 export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true };
 const TEXT = [18, 24, 34], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
 const TIPS = ['arrow', 'open', 'dot', 'none'], EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
 const CORNERS = new Set(['box', 'oval', 'blur']), OPEN = new Set(['line', 'area', 'pen']);   // OPEN: any number of points
+export const NAMED = new Set(['call', 'text', 'sta']);                          // marks with a label
 const MOST = 500, MOST_POINTS = 3000, isColour = c => /^#[0-9a-f]{6}$/i.test(c);
 const num = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(2, v)) * 1e5) / 1e5 : NaN;
 
@@ -27,8 +29,8 @@ export function clean(list) {
     const pts = m.pts.slice(0, MOST_POINTS).map(p => Array.isArray(p) ? [num(p[0]), num(p[1])] : [NaN]);
     if (pts.length < KINDS[m.t] || pts.some(p => p.length < 2 || p.some(Number.isNaN))) continue;
     const text = String(m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
-    if ((m.t === 'call' || m.t === 'text') && !text) continue;
-    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(text && { text }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
+    if (NAMED.has(m.t) && !text) continue;
+    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(text && { text }), ...(m.t === 'sta' && m.id && { id: String(m.id).slice(0, 160) }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
   }
   return out;
 }
@@ -47,15 +49,27 @@ export function draw(g, list, W, H, pic) {
   for (const m of list) if (m.t === 'blur') blur(g, m, W, H, u, pic);           // below all other marks
   for (const m of list) {
     if (m.t === 'blur') continue;
-    const X = m.pts.map(p => [p[0] * W, p[1] * H]), w = m.w * u, p = m.t === 'call' || m.t === 'text' ? place(g, m, X.at(-1), W, H, u) : null;
+    const X = m.pts.map(p => [p[0] * W, p[1] * H]), w = m.w * u, p = NAMED.has(m.t) ? place(g, m, X.at(-1), W, H, u) : null;
     g.save(); g.lineCap = g.lineJoin = 'round';
     if (m.t === 'area' || m.t === 'box' || m.t === 'oval') { if (m.f > 0) { outline(g, m, X, u); g.save(); g.globalAlpha = m.f; g.fillStyle = m.fc || m.c; g.fill(); g.restore(); } }
     // Once wider or with a shadow, to set it off from the picture, and once as it is: so no part throws a shadow on another part
+    if (m.t === 'sta') { station(g, m, X[0], p, u); write(g, m, p, u); g.restore(); continue; }
     if (m.t !== 'text') { if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); }
     if (p) write(g, m, p, u);
     g.restore();
   }
 }
+// The classic borehole symbol: a circle in quarters. Its centre is the station; a thin line leads to a name that was moved away.
+export const stationSize = (s, u) => TEXT[s] * u * .62;
+function station(g, m, [x, y], p, u) {
+  const r = stationSize(m.s, u), [a, b, c, d] = labels.get(m), ex = Math.max(a, Math.min(a + c, x)), ey = Math.max(b, Math.min(b + d, y));
+  if (Math.hypot(ex - x, ey - y) > r * 1.25) for (const [q, w] of [['rgba(255,255,255,.85)', 3.4], ['#14191d', 1.2]]) { g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.strokeStyle = q; g.lineWidth = w * u; g.stroke(); }
+  g.beginPath(); g.arc(x, y, r + 1.4 * u, 0, 7); g.fillStyle = 'rgba(255,255,255,.9)'; g.fill(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+  g.fillStyle = m.c; for (const q of [-Math.PI / 2, Math.PI / 2]) { g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, q, q + Math.PI / 2); g.closePath(); g.fill(); }
+  g.strokeStyle = '#14191d'; g.lineWidth = 1.7 * u; g.beginPath(); g.arc(x, y, r, 0, 7); g.moveTo(x - r, y); g.lineTo(x + r, y); g.moveTo(x, y - r); g.lineTo(x, y + r); g.stroke();
+}
+// Size of a name on a picture whose longer side is 1000 u: { w, h }
+export function nameSize(g, m, u) { const b = place(g, m, [0, 0], 1e9, 1e9, u), l = labels.get(m); return { w: l[2], h: l[3], b }; }
 function outline(g, m, X, u) {
   g.beginPath();
   if (m.t === 'box') { const [a, b, c, d] = ends(X); if (m.r && g.roundRect) g.roundRect(a, b, c - a, d - b, Math.min(9 * u, (c - a) / 2, (d - b) / 2)); else g.rect(a, b, c - a, d - b); }
@@ -110,7 +124,8 @@ export function hit(list, x, y, W, H, near = 8) {                             //
   const u = Math.max(W, H) / 1000, all = list.map((m, i) => ({ m, i, X: m.pts.map(p => [p[0] * W, p[1] * H]), r: near + m.w * u / 2 })).sort((a, b) => (a.m.t === 'blur') - (b.m.t === 'blur') || b.i - a.i);
   const line = (X, r, closed) => X.some((p, i) => (i || closed) && toLine(x, y, X.at(i - 1), p) <= r);
   for (const { m, i, X, r } of all) {
-    const b = labels.get(m); if ((m.t === 'call' || m.t === 'text') && b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3) return i;
+    const b = labels.get(m); if (NAMED.has(m.t) && b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3) return i;
+    if (m.t === 'sta') { if (Math.hypot(x - X[0][0], y - X[0][1]) <= stationSize(m.s, u) + near / 2) return i; continue; }
     if (m.t === 'text' || m.t === 'blur') continue;
     if (m.t === 'box') { const [a, c, d, e] = ends(X); if (line([[a, c], [d, c], [d, e], [a, e]], r, true)) return i; }
     else if (m.t === 'oval') { const [a, c, d, e] = ends(X); if (line(Array.from({ length: 40 }, (_, k) => [(a + d) / 2 + (d - a) / 2 * Math.cos(k * Math.PI / 20), (c + e) / 2 + (e - c) / 2 * Math.sin(k * Math.PI / 20)]), r, true)) return i; }
@@ -121,7 +136,7 @@ export function hit(list, x, y, W, H, near = 8) {                             //
 }
 // The points that can be dragged: [x, y, move], where move(x, y) gives the mark's new points
 export function handles(m) {
-  if (m.t === 'pen' || m.t === 'text') return [];
+  if (m.t === 'pen' || m.t === 'text' || m.t === 'sta') return [];
   const swap = (i, p) => m.pts.map((q, j) => j === i ? p : q);
   if (CORNERS.has(m.t)) { const [a, b, c, d] = ends(m.pts); return [[a, b, c, d], [c, b, a, d], [c, d, a, b], [a, d, c, b]].map(([x, y, ox, oy]) => [x, y, (px, py) => [[ox, oy], [px, py]]]); }
   return m.pts.slice(0, m.t === 'call' ? 1 : undefined).map((p, i) => [...p, (x, y) => swap(i, [x, y])]);

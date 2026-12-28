@@ -11,7 +11,7 @@ import { renderInfo } from 'sw/change';
 // Both layers are pulled slightly toward the camera in the shader so the coarser terrain mesh never hides them.
 const FLOW_MIN_M2 = 500;
 const WATER = (() => {
-  const group = new THREE.Group(); scene.add(group);
+  const group = new THREE.Group(); group.userData.land = true; scene.add(group);
   let LOG_CH = Math.log10(CHANNEL_M2);
   const U = { uTime: { value: 0 }, uLight: { value: 1 }, uPhase: { value: 0 }, uPeriod: { value: 30 }, uSky: { value: new THREE.Color() },
               uMinLog: { value: LOG_CH }, uFill: { value: 1 } };
