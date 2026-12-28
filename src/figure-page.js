@@ -1,4 +1,4 @@
-import { flatten, loadImage } from './mark-editor.js?v=1';
+import { flatten, loadImage } from './mark-editor.js?v=2';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=4';
 
 // ======================================================================

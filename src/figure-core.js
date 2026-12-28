@@ -11,8 +11,8 @@ import { RENDER_BUDGET } from 'sw/loop';
 import { LAYOUT } from 'sw/layout';
 import { PHOTOS } from 'sw/photos';
 import { INSTR } from 'sw/instruments';
-import { LOOK, clean, draw, nameSize, stationSize } from './marks.js?v=1';
-import { anchor, follow, toPicture, hidden, spread, bearing, lookFrom } from './figure-geom.js';
+import { LOOK, clean, draw, nameSize, stationSize } from './marks.js?v=2';
+import { anchor, follow, toPicture, hidden, spread, bearing, lookFrom } from './figure-geom.js?v=1';
 
 // ======================================================================
 //  FIGURES from the 3D view. Move the scene inside a frame, freeze it, mark it up, put it on a page.
@@ -121,7 +121,7 @@ const FIG = (() => {
   }
   async function edit() {
     const f = cur; setStage('edit'); const blob = f.blob || await kv.get(PIC + f.id); if (!(blob instanceof Blob)) { toast('The picture of this figure is gone from this browser. Move the view and freeze it again.', 5000); setStage('move'); return; }
-    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=1'), near = f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
+    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=2'), near = f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
     f.marks = clean(f.marks); editor = await E.open({ name: titled(f), src: u, marks: f.marks, near, toast, esc, save: took,
       more: [{ text: 'Move view', title: 'Back to the 3D scene. The marks stay on their ground.', go: () => { next = 'back'; editor.close(); } }, { text: 'PDF page', title: 'Put it on a page with your title block', go: (im, m) => page(im, m) }],
       done: () => { URL.revokeObjectURL(u); editor = null; delete f.blob; if (next === 'back') moveOn(); else close(); } });

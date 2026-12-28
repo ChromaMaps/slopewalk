@@ -9,7 +9,7 @@
 // ======================================================================
 export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, area: 3, box: 2, oval: 2, text: 1, blur: 2, sta: 2 };
 export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true };
-const TEXT = [18, 24, 34], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
+const TEXT = [18, 24, 34], HOLE = [13, 17, 23], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
 const TIPS = ['arrow', 'open', 'dot', 'none'], EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
 const CORNERS = new Set(['box', 'oval', 'blur']), OPEN = new Set(['line', 'area', 'pen']);   // OPEN: any number of points
 export const NAMED = new Set(['call', 'text', 'sta']);                          // marks with a label
@@ -60,13 +60,13 @@ export function draw(g, list, W, H, pic) {
   }
 }
 // The classic borehole symbol: a circle in quarters. Its centre is the station; a thin line leads to a name that was moved away.
-export const stationSize = (s, u) => TEXT[s] * u * .62;
+export const stationSize = (s, u) => HOLE[s] * u * .58;
 function station(g, m, [x, y], p, u) {
   const r = stationSize(m.s, u), [a, b, c, d] = labels.get(m), ex = Math.max(a, Math.min(a + c, x)), ey = Math.max(b, Math.min(b + d, y));
-  if (Math.hypot(ex - x, ey - y) > r * 1.25) for (const [q, w] of [['rgba(255,255,255,.85)', 3.4], ['#14191d', 1.2]]) { g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.strokeStyle = q; g.lineWidth = w * u; g.stroke(); }
-  g.beginPath(); g.arc(x, y, r + 1.4 * u, 0, 7); g.fillStyle = 'rgba(255,255,255,.9)'; g.fill(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = '#ffffff'; g.fill();
+  if (Math.hypot(ex - x, ey - y) > r * 1.25) for (const [q, w] of [['rgba(255,255,255,.85)', 2.6], ['#14191d', .9]]) { g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.strokeStyle = q; g.lineWidth = w * u; g.stroke(); }
+  g.beginPath(); g.arc(x, y, r + u, 0, 7); g.fillStyle = 'rgba(255,255,255,.9)'; g.fill(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = '#ffffff'; g.fill();
   g.fillStyle = m.c; for (const q of [-Math.PI / 2, Math.PI / 2]) { g.beginPath(); g.moveTo(x, y); g.arc(x, y, r, q, q + Math.PI / 2); g.closePath(); g.fill(); }
-  g.strokeStyle = '#14191d'; g.lineWidth = 1.7 * u; g.beginPath(); g.arc(x, y, r, 0, 7); g.moveTo(x - r, y); g.lineTo(x + r, y); g.moveTo(x, y - r); g.lineTo(x, y + r); g.stroke();
+  g.strokeStyle = '#14191d'; g.lineWidth = r * .15; g.beginPath(); g.arc(x, y, r, 0, 7); g.moveTo(x - r, y); g.lineTo(x + r, y); g.moveTo(x, y - r); g.lineTo(x, y + r); g.stroke();
 }
 // Size of a name on a picture whose longer side is 1000 u: { w, h }
 export function nameSize(g, m, u) { const b = place(g, m, [0, 0], 1e9, 1e9, u), l = labels.get(m); return { w: l[2], h: l[3], b }; }
@@ -90,7 +90,7 @@ function strokes(g, m, X, p, w, u, colour, more) {
 }
 // The label stays inside the picture, however close to its edge it was put
 function place(g, m, [x, y], W, H, u) {
-  const size = TEXT[m.s] * u; g.font = `600 ${size}px "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif`;
+  const size = (m.t === 'sta' ? HOLE : TEXT)[m.s] * u; g.font = `600 ${size}px "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif`;
   const t = m.text || ' ', w = g.measureText(t).width, pad = size * (m.b === 'boxed' ? .4 : .58), hw = w / 2 + pad, hh = size * (m.b === 'boxed' ? .74 : .84), e = 4 * u;
   x = W < 2 * (hw + e) ? W / 2 : Math.max(hw + e, Math.min(W - hw - e, x)); y = Math.max(hh + e, Math.min(H - hh - e, y));
   labels.set(m, [x - hw, y - hh, 2 * hw, 2 * hh]); return { x, y, w, size, t, font: g.font };

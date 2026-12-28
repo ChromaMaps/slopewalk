@@ -117,7 +117,7 @@ const PHOTOS = (() => {
   const keepSpots = () => { const k = Object.keys(spots); for (const x of k.slice(0, Math.max(0, k.length - 3000))) delete spots[x]; try { localStorage.setItem('sw.phSpots', JSON.stringify(spots)); } catch (e) {} };
   let nextId = 0;
   // Marks drawn on a photo are kept on this device under the photo's own key, never in the photo. src/mark-editor.js draws them.
-  const MARK = 'marks:', marksP = kv.startsWith(MARK), loadEditor = () => import('../mark-editor.js?v=1'); let editor = null, marking = false, markFail = false;
+  const MARK = 'marks:', marksP = kv.startsWith(MARK), loadEditor = () => import('../mark-editor.js?v=2'); let editor = null, marking = false, markFail = false;
   async function keepMarks(r, m) {
     r.marks = m.length ? m : null; r.shot = null; const k = keyOf(r.file), all = await marksP; if (m.length) all.set(k, m); else all.delete(k);
     try { await kv.keep(MARK + k, m.length ? m : null); } catch (e) { if (!markFail) toast('This browser cannot keep the marks. Save the picture before you close the page.', 6000); markFail = true; }
@@ -143,7 +143,7 @@ const PHOTOS = (() => {
     if (located(r)) { const [E, N] = utm(r.lat, r.lon); facts.push(['Position' + (r.hand ? ', placed by hand' : ', from the phone or drone'), `${r.lat.toFixed(5)}, ${r.lon.toFixed(5)}`]); const z = heightAt(E, N); if (isFinite(z)) facts.push(['Ground elevation', `${z.toFixed(1)} m, from LiDAR`]); }
     open({ image: im, marks, title: title || '', setTitle: t => kv.set('title:' + keyOf(r.file), t), facts, map: located(r) ? FIG.around(r.lat, r.lon, r.dir, 300) : null, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
-  const cleanMarks = async m => { try { return (await import('../marks.js?v=1')).clean(m); } catch (e) { console.warn('Marks', e); return []; } };
+  const cleanMarks = async m => { try { return (await import('../marks.js?v=2')).clean(m); } catch (e) { console.warn('Marks', e); return []; } };
   async function markUp(r) {
     if (PHONE || marking || !r) return; marking = true; const u = URL.createObjectURL(r.file); let changed = false;
     try {

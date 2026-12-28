@@ -1,4 +1,4 @@
-import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox } from './marks.js?v=1';
+import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox } from './marks.js?v=2';
 
 // ======================================================================
 //  MARK UP: a window over the whole page to put callouts, arrows, lines, areas and blur on a picture. Loaded on first use.
