@@ -36,6 +36,7 @@ const PACK = (() => {
       const n = await lidar(m, z, file, key); if (n) did.push(plural(n, 'LiDAR layer'));
       if (Array.isArray(m.sites) && m.sites.length) { const k = SITES_UI.unpack(m.sites); if (k) did.push(plural(k, 'sites layer')); }
       if (Array.isArray(m.photos) && m.photos.length) { const k = await photos(m.photos, z); if (k) did.push(plural(k, 'photo')); }
+      if (Array.isArray(m.figures) && m.figures.length) { const k = await figures(m.figures, z); if (k) did.push(plural(k, 'figure')); }
       if (!INDEX) miniFit();
       if (handle) { kv.set('dir', handle).catch(() => {}); $('reopen').classList.add('hidden'); }
       toast(did.length ? `Opened ${file.name}: ${did.join(', ')}` : `Everything in ${file.name} is already open`, 3600);
@@ -67,6 +68,16 @@ const PACK = (() => {
     await PHOTOS.loadFiles(files); return PHOTOS.list.length - had;
   }
 
+  // Figures come after the ones that are here. The same figure is kept once; one that was changed since comes in beside it.
+  async function figures(list, z) {
+    const { tidy } = await import('../figure-geom.js?v=3'), had = await kv.startsWith('fig:'); let n = 0, last = Math.max(0, had.size, ...[...had.values()].map(f => f.n || 0));
+    for (const g of list) {
+      const f = tidy(g); if (!f || !/^[\w-]{4,60}$/.test(g.id) || !z.files.has(g.file)) continue; let id = g.id; if (had.has(id)) { if (had.get(id).t === f.t) continue; id = `${id.slice(0, 40)}-${f.t.toString(36)}`; if (had.has(id)) continue; }
+      const pic = new Blob([await (await z.get(g.file)).arrayBuffer()], { type: 'image/jpeg' }); await kv.keep('figpic:' + id, pic); f.n = ++last; await kv.keep('fig:' + id, f); had.set(id, f); n++;
+    }
+    if (n) dispatchEvent(new Event('sw:figures')); return n;
+  }
+
   // ---- save ----
   // Tiles are made by a few workers; where a worker cannot run, on the page.
   let pool = null;
@@ -86,7 +97,7 @@ const PACK = (() => {
   async function write(o, sink, step, stopped) {
     const { FORMAT, VERSION, MANIFEST, Writer, safe, place } = await loadCore();
     let dead = false;                                          // after an error the other tiles stop too
-    const w = new Writer(sink), man = { format: FORMAT, version: VERSION, name: o.name, saved: new Date().toISOString(), heights: o.small ? 'rounded to 1 cm' : 'exact', lidar: [], sites: [], photos: [] }, halt = () => { if (dead || stopped()) throw Object.assign(new Error('stopped'), { stopped: true }); };
+    const w = new Writer(sink), man = { format: FORMAT, version: VERSION, name: o.name, saved: new Date().toISOString(), heights: o.small ? 'rounded to 1 cm' : 'exact', lidar: [], sites: [], photos: [], figures: [] }, halt = () => { if (dead || stopped()) throw Object.assign(new Error('stopped'), { stopped: true }); };
     const area = o.area && rings(o.area), jobs = [];
     for (const ep of o.sets) {
       step(`Checking ${ep.label}…`); const { headers, epsg } = await verifiedHeaders(ep.entries, ep.src ?? ep.label), dir = safe(ep.label), set = { name: ep.label, dir, main: ep.id === EPOCHS.primaryId, tiles: [] }, cache = new Map();
@@ -128,7 +139,14 @@ const PACK = (() => {
         man.photos.push({ file: await w.add('Photos/' + path.split('/').map(x => safe(x, 'photo')).join('/'), p.file), path, time: p.file.lastModified, ...(p.hand && { at: [p.lat, p.lon] }), ...(p.marks && { marks: p.marks }) });
       }
     }
-    step('Finishing…', .99); await w.add('How to open.txt', `Drop this file onto SlopeWalk to open it.\r\nIn other programs: change the end of its name to .zip and unpack it. Inside are GeoTIFFs${man.sites.length ? ', a KMZ' : ''}${man.photos.length ? ' and photos' : ''}.\r\n`);
+    if (o.figs) {
+      const ops = area ? await loadOps() : null; let i = 0;
+      for (const [id, f] of [...o.figs].sort((a, b) => (a[1].n ?? 1e9) - (b[1].n ?? 1e9) || a[1].t - b[1].t)) {
+        halt(); if (area && !(Number.isFinite(f.at?.lat) && ops.inside([f.at.lon, f.at.lat], area))) continue; const pic = await kv.get('figpic:' + id); if (!(pic instanceof Blob)) continue;
+        step(`Figure ${++i}`, .985); man.figures.push({ ...f, id, file: await w.add(`Figures/${String(i).padStart(2, '0')} ${safe(f.title || 'Figure', 'Figure')}.jpg`, pic) });
+      }
+    }
+    step('Finishing…', .99); await w.add('How to open.txt', `Drop this file onto SlopeWalk to open it.\r\nIn other programs: change the end of its name to .zip and unpack it. Inside are GeoTIFFs${man.sites.length ? ', a KMZ' : ''}${man.photos.length ? ' and photos' : ''}${man.figures.length ? ', and the pictures of the figures without their marks' : ''}.\r\n`);
     await w.add(MANIFEST, JSON.stringify(man), { squeeze: true }); await w.end(); return { size: w.at, tiles: man.lidar.reduce((n, s) => n + s.tiles.length, 0) };
   }
 
@@ -179,14 +197,15 @@ const PACK = (() => {
         ${EPOCHS.list.length ? '<label for="pkZ">Heights</label><select id="pkZ"><option value="exact">Exact</option><option value="small">Rounded to 1 cm, smaller file</option></select>' : ''}</div>
       <div class="pkBar hidden"><i></i></div><div class="ft"><span class="stat" role="status">Made on your device. Nothing is uploaded.</span><button type="submit" class="pri">Save</button></div></form>`;
     document.body.appendChild(dlg);
-    const q = s => dlg.querySelector(s), say = q('.stat'), go = q('.pri'), me = dlg; let run = false, stop = false;
+    const q = s => dlg.querySelector(s), say = q('.stat'), go = q('.pri'), me = dlg; let run = false, stop = false, figs = null;
+    if (!siteSetId) kv.startsWith('fig:').then(m => { if (m.size && dlg === me && !run) { figs = m; q('.pkList').insertAdjacentHTML('beforeend', row('figs', 'Figures', m.size.toLocaleString())); sync(); } }).catch(() => {});
     const shut = () => { if (run) { stop = true; say.textContent = 'Stopping…'; } else { me.remove(); dlg = null; } };
-    const want = k => !!q(`[data-w="${k}"]`)?.checked, sync = () => { const any = EPOCHS.list.some(e => want(e.id)) || want('sites') || want('photos'); go.disabled = !run && !any; if (!run) say.textContent = go.disabled ? 'Tick at least one item.' : 'Made on your device. Nothing is uploaded.'; };
+    const want = k => !!q(`[data-w="${k}"]`)?.checked, sync = () => { const any = EPOCHS.list.some(e => want(e.id)) || want('sites') || want('photos') || want('figs'); go.disabled = !run && !any; if (!run) say.textContent = go.disabled ? 'Tick at least one item.' : 'Made on your device. Nothing is uploaded.'; };
     dlg.addEventListener('change', sync); q('[data-a=x]').onclick = shut; dlg.addEventListener('pointerdown', e => { if (e.target === dlg && !run) shut(); });
     dlg.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') shut(); }); dlg.addEventListener('keyup', e => e.stopPropagation());
     q('form').onsubmit = async e => {
       e.preventDefault(); if (run) return shut(); if (go.disabled) return;
-      const name = safeName($('pkName').value.replace(RE, ''), 'SlopeWalk'), a = $('pkArea').value, o = { name, sets: EPOCHS.list.filter(x => want(x.id)), sites: want('sites'), siteSetId, photos: want('photos'), small: $('pkZ')?.value === 'small',
+      const name = safeName($('pkName').value.replace(RE, ''), 'SlopeWalk'), a = $('pkArea').value, o = { name, sets: EPOCHS.list.filter(x => want(x.id)), sites: want('sites'), siteSetId, photos: want('photos'), figs: want('figs') ? figs : null, small: $('pkZ')?.value === 'small',
         area: a === 'all' ? null : a === 'view' || a === 'box' ? { type: 'poly', lonlat: box(a) } : list[+a].geoms[0] };
       let handle = null, out = null; const parts = [];
       if (window.showSaveFilePicker) try { handle = await showSaveFilePicker({ id: 'slopewalk-pack', suggestedName: name + '.swp', types: [{ description: 'SlopeWalk package (.swp)', accept: { 'application/octet-stream': ['.swp', '.slopewalk'] } }] }); }

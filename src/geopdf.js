@@ -45,7 +45,7 @@ export function wrap(t, size, bold, w, most) {
 }
 
 export class Pdf {
-  constructor(title) { this.title = title; this.objs = []; this.ops = []; this.images = []; }
+  constructor(title) { this.title = title; this.objs = []; this.ops = []; this.images = []; this.done = []; }
   hold() { this.objs.push(null); return this.objs.length; }
   put(id, ...parts) { this.objs[id - 1] = parts; }
   // A JPEG at x, y with its size on the page
@@ -59,13 +59,19 @@ export class Pdf {
     const other = typeof zone === 'object' && zone, code = other ? other.epsg : 26900 + zone, wkt = other ? other.wkt : `PROJCS["NAD83 / UTM zone ${zone}N",GEOGCS["NAD83",DATUM["North_American_Datum_1983",SPHEROID["GRS 1980",6378137,298.257222101]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",${zone * 6 - 183}],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1],AUTHORITY["EPSG","${26900 + zone}"]]`;
     this.geo = `/VP [<< /Type /Viewport /BBox [${[x, H - y - h, x + w, H - y].map(v => v.toFixed(3)).join(' ')}] /Name (Map) /Measure << /Type /Measure /Subtype /GEO /Bounds [0 0 0 1 1 1 1 0] /GPTS [${corners.flat().map(v => v.toFixed(9)).join(' ')}] /LPTS [0 0 0 1 1 1 1 0] /GCS << /Type /PROJCS /EPSG ${code} /WKT (${wkt}) >> /PDU [/M /SQM /DEG] >> >>]`;
   }
+  // Ends the page that was drawn, so that the next one can start with new ops
+  next(W, H) { this.done.push({ W, H, ops: this.ops, images: this.images, geo: this.geo }); this.ops = []; this.images = []; this.geo = ''; }
   async build(W, H) {
-    const enc = new TextEncoder(), [cat, pages, plain, bold, info, content, page] = Array.from({ length: 7 }, () => this.hold()), z = n => String(n).padStart(2, '0'), d = new Date();
+    if (this.ops.length || !this.done.length) this.next(W, H);
+    const enc = new TextEncoder(), [cat, pages, plain, bold, info] = Array.from({ length: 5 }, () => this.hold()), kids = [], z = n => String(n).padStart(2, '0'), d = new Date();
     this.put(plain, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'); this.put(bold, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
-    const data = new Uint8Array(await new Response(new Blob([this.ops.join('\n')]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+    for (const P of this.done) {
+    const content = this.hold(), page = this.hold(); kids.push(`${page} 0 R`);
+    const data = new Uint8Array(await new Response(new Blob([P.ops.join('\n')]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
     this.put(content, `<< /Length ${data.length} /Filter /FlateDecode >>\nstream\n`, data, '\nendstream');
-    this.put(page, `<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${W} ${H}] /Contents ${content} 0 R ${this.geo || ''} /Resources << /Font << /F1 ${plain} 0 R /F2 ${bold} 0 R >> /XObject << ${this.images.map(i => `/Im${i} ${i} 0 R`).join(' ')} >> >> >>`);
-    this.put(pages, `<< /Type /Pages /Kids [${page} 0 R] /Count 1 >>`); this.put(cat, `<< /Type /Catalog /Pages ${pages} 0 R >>`);
+    this.put(page, `<< /Type /Page /Parent ${pages} 0 R /MediaBox [0 0 ${P.W} ${P.H}] /Contents ${content} 0 R ${P.geo || ''} /Resources << /Font << /F1 ${plain} 0 R /F2 ${bold} 0 R >> /XObject << ${P.images.map(i => `/Im${i} ${i} 0 R`).join(' ')} >> >> >>`);
+    }
+    this.put(pages, `<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${kids.length} >>`); this.put(cat, `<< /Type /Catalog /Pages ${pages} 0 R >>`);
     this.put(info, `<< /Title <${hex(this.title)}> /Producer (SlopeWalk) /Creator (SlopeWalk) /CreationDate (D:${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}) >>`);
     const parts = [new Uint8Array([37, 80, 68, 70, 45, 49, 46, 55, 10, 37, 226, 227, 207, 211, 10])], at = []; let off = parts[0].length;
     const push = x => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); off += b.length; };

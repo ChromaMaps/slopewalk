@@ -1,4 +1,4 @@
-import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox } from './marks.js?v=2';
+import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, unit } from './marks.js?v=3';
 
 // ======================================================================
 //  MARK UP: a window over the whole page to put callouts, arrows, lines, areas and blur on a picture. Loaded on first use.
@@ -21,14 +21,14 @@ const svg = k => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICON[k]
 
 export function loadImage(src) { return new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('this picture cannot be read')); im.src = src; }); }
 // The picture with its marks, as a file. most: the longest side in pixels
-export async function flatten(im, marks, { most = 8000, type = 'image/jpeg', quality = .92 } = {}) {
+export async function flatten(im, marks, { most = 8000, type = 'image/jpeg', quality = .92, size = 1 } = {}) {
   const k = Math.min(1, most / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-  const g = c.getContext('2d'); if (!g) throw new Error('the picture is too large for this browser'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); draw(g, marks, c.width, c.height, im);
+  const g = c.getContext('2d'); if (!g) throw new Error('the picture is too large for this browser'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); const was = unit.k; unit.k = size; try { draw(g, marks, c.width, c.height, im); } finally { unit.k = was; }
   const b = await new Promise(ok => c.toBlob(ok, type, quality)); c.width = c.height = 0; if (!b) throw new Error('the browser ran out of memory'); return b;
 }
 
-export async function open({ name, src, marks: given, near = [], save, done, toast, esc, more: extra = [] }) {
-  const im = await loadImage(src), P = { c: '#ffc53d', ...LOOK, words: [], line: 'line', shape: 'area', more: false };
+export async function open({ name, src, marks: given, near = [], save, done, toast, esc, more: extra = [], size: k = 1 }) {
+  const im = await loadImage(src); unit.k = k; const P = { c: '#ffc53d', ...LOOK, words: [], line: 'line', shape: 'area', more: false };
   try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; if (/^#[0-9a-f]{6}$/i.test(s.c)) P.c = s.c; Object.assign(P, look(s)); for (const g in GROUP) if (GROUP[g].kinds[s[g]]) P[g] = s[g]; P.more = s.more === true; if (Array.isArray(s.words)) P.words = s.words.filter(w => typeof w === 'string').slice(0, 8); } catch (e) {}
   const keep = () => { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} };
   let marks = clean(given), last = JSON.stringify(marks), undo = [], redo = [], tool = marks.length ? 'select' : 'call', sel = null, draft = null, drag = null, saying = null, over = false, raf = 0;
@@ -204,8 +204,8 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
       const file = name.replace(/\.[^.]+$/, '') + ' marked.jpg';
       if (x === 'copy') {
         if (!window.ClipboardItem || !navigator.clipboard?.write) throw new Error('this browser cannot copy pictures. Use Save picture.');
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': flatten(im, marks, { most: 2600, type: 'image/png' }) })]); toast('Copied. Paste it into Word or PowerPoint.', 2600);
-      } else { const { saveBlob } = await import('./export-run.js?v=2'); saveBlob(await flatten(im, marks), file); toast(`Saved ${file}`, 2600); }
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': flatten(im, marks, { most: 2600, type: 'image/png', size: k }) })]); toast('Copied. Paste it into Word or PowerPoint.', 2600);
+      } else { const { saveBlob } = await import('./export-run.js?v=2'); saveBlob(await flatten(im, marks, { size: k }), file); toast(`Saved ${file}`, 2600); }
     } catch (err) { console.warn('Mark up', err); toast(`Could not ${x === 'copy' ? 'copy' : 'save'} the picture: ${err.message}`, 5000); }
     b.disabled = false;
   }
@@ -225,6 +225,6 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
   el.addEventListener('keydown', e => { e.stopPropagation(); key(e); }); el.addEventListener('keyup', e => e.stopPropagation());
   const size = new ResizeObserver(measure); size.observe(stage); measure(); bar(); el.focus({ preventScroll: true });
   let shut = false;
-  function close() { if (shut) return; stopSay(); finish(); shut = true; size.disconnect(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
+  function close() { if (shut) return; stopSay(); finish(); shut = true; unit.k = 1; size.disconnect(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
   return { key, close, get marks() { return JSON.parse(last); } };
 }

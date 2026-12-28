@@ -3,6 +3,7 @@
 //  Plain numbers, no page and no three.js in here: tests/figure-geom.test.mjs.
 //  A shot is a frozen view: { P: projection, W: world matrix of the camera, V: its inverse (16 numbers each, by column),
 //  o: [cx, cy, z0, vex] }. Scene x = E - cx, y = (z - z0) * vex, scene z = cy - N. Picture positions run from 0 to 1.
+//  Also the paper sizes, and the check of figures that come out of a package.
 //  A shot of the 2D map has F: [x0, y1, width, height] in metres instead, or to: a function from E, N to the picture.
 // ======================================================================
 const mul = (m, [x, y, z, w]) => [0, 1, 2, 3].map(i => m[i] * x + m[i + 4] * y + m[i + 8] * z + m[i + 12] * w);
@@ -72,4 +73,24 @@ export function spread(l, W, H, r, h, taken = []) {
     for (const d of [2, 3.2, 5, 7.5, 11, 15]) { for (const a of [-.4, .4, Math.PI + .4, Math.PI - .4, -1.2, 1.2, -1.9, 1.9]) { const x = s.x + Math.cos(a) * d * r, y = s.y + Math.sin(a) * d * r - h / 2, b = [Math.cos(a) > 0 ? x : x - s.w, y, s.w, h]; if (b[0] > 3 && b[1] > 3 && b[0] + b[2] < W - 3 && b[1] + b[3] < H - 3 && !over(b)) { best = b; break; } } if (best) break; }
     best ||= [Math.max(3, Math.min(W - s.w - 3, s.x + r * 1.6)), Math.max(3, Math.min(H - h - 3, s.y - h / 2)), s.w, h]; took.push(best); return [best[0] + s.w / 2, best[1] + h / 2];
   });
+}
+
+// ---- the paper of a figure, in points: the frame for the picture above a title block ----
+export const PAPERS = { 'letter-l': ['Letter, wide', 792, 612, 'letter'], 'letter-p': ['Letter, tall', 612, 792, 'letter'], 'tabloid-l': ['11 × 17, wide', 1224, 792, '11 × 17'], 'tabloid-p': ['11 × 17, tall', 792, 1224, '11 × 17'] };
+export const MARGINS = [18, 24, 36, 54, 72], BLOCK = 88, SMALLEST = [230, 150];
+export function sheetOf({ paper, m } = {}) { const [label, W, H, name] = PAPERS[paper] || PAPERS['letter-l'], M = m >= 9 && m <= 90 ? m : 24; return { W, H, M, label, name, F: { x: M, y: M, w: W - 2 * M, h: H - 2 * M - BLOCK } }; }
+// The size of the picture on it. Without a size of its own the picture fills the frame.
+export function pictureOf(page = {}) { const { F } = sheetOf(page), fit = (v, i, most) => v > 0 ? Math.max(SMALLEST[i], Math.min(most, v)) : most; return [fit(page.w, 0, F.w), fit(page.h, 1, F.h)]; }
+
+// ---- a figure out of a package: only what a figure can hold, or null ----
+export function tidy(f) {
+  const num = v => typeof v === 'number' && Number.isFinite(v), nums = (l, n) => Array.isArray(l) && l.length === n && l.every(num), str = (v, n = 200) => typeof v === 'string' ? v.slice(0, n) : '', obj = v => v && typeof v === 'object' && !Array.isArray(v);
+  if (!obj(f) || !Array.isArray(f.marks) || !obj(f.at)) return null; const a = f.at, photo = f.kind === 'photo', s = f.shot, at = { lat: a.lat, lon: a.lon }; let shot = null;
+  if (photo) { if (num(a.lat) !== num(a.lon)) return null; if (!num(a.lat)) at.lat = at.lon = null; at.dir = num(a.dir) ? a.dir : null; }
+  else if (!num(a.lat) || !num(a.lon) || !num(a.epsg) || !obj(s)) return null;
+  else if (a.flat) { if (!nums(s.F, 4) || !num(s.epsg) || !(a.S > 0) || !(s.F[2] > 0) || !(s.F[3] > 0)) return null; shot = { F: s.F, epsg: s.epsg, S: a.S, lat: a.lat, lon: a.lon }; Object.assign(at, { flat: true, epsg: a.epsg, S: a.S, back: str(a.back), land: str(a.land), legend: (Array.isArray(a.legend) ? a.legend : []).filter(r => Array.isArray(r) && r.length === 3 && r.every(x => typeof x === 'string')).slice(0, 12), credits: (Array.isArray(a.credits) ? a.credits : []).filter(c => typeof c === 'string').slice(0, 12) }); }
+  else { if (![s.P, s.W, s.V].every(m => nums(m, 16)) || !nums(s.o, 4) || ![a.E, a.N, a.z, a.dir].every(num)) return null; shot = { P: s.P, W: s.W, V: s.V, o: s.o }; Object.assign(at, { E: a.E, N: a.N, z: a.z, dir: a.dir, up: num(a.up) ? a.up : null, vex: num(a.vex) ? a.vex : 1, epsg: a.epsg, target: nums(a.target, 3) ? a.target : null, land: str(a.land), colour: str(a.colour), img: !!a.img }); }
+  const pg = obj(f.page) ? f.page : {}, names = {}; for (const [k, v] of Object.entries(obj(f.names) ? f.names : {}).slice(0, 500)) if (obj(v) && nums(v.off, 2)) names[k] = { text: str(v.text, 80), off: v.off, look: obj(v.look) ? v.look : {} };
+  return { ...(photo && { kind: 'photo', key: str(f.key, 400), facts: (Array.isArray(f.facts) ? f.facts : []).filter(r => Array.isArray(r) && r.length === 2 && r.every(x => typeof x === 'string')).slice(0, 12) }), title: str(f.title, 160), no: str(f.no, 8), marks: f.marks, shot, at, t: num(f.t) ? f.t : 0, gone: (Array.isArray(f.gone) ? f.gone : []).filter(x => typeof x === 'string'), names, away: [],
+    page: { paper: PAPERS[pg.paper] ? pg.paper : 'letter-l', m: MARGINS.includes(pg.m) ? pg.m : 24, w: pg.w > 0 ? +pg.w : null, h: pg.h > 0 ? +pg.h : null }, pic: nums(f.pic, 2) && f.pic.every(v => v > 0) ? f.pic : [744, 476] };
 }

@@ -44,8 +44,10 @@ function shade(g, u, k = 1) { const z = Math.abs(g.getTransform?.()?.a || 1); g.
 function flat(g) { g.shadowColor = 'rgba(0,0,0,0)'; g.shadowBlur = g.shadowOffsetY = 0; }
 
 // Draws marks on a picture of W × H pixels whose top left is at 0, 0. pic: the picture, for blur.
+// Marks have one size on paper: a figure of another size than a letter page sets k while its marks are drawn
+export const unit = { k: 1 };
 export function draw(g, list, W, H, pic) {
-  const u = Math.max(W, H) / 1000;
+  const u = Math.max(W, H) / 1000 * unit.k;
   for (const m of list) if (m.t === 'blur') blur(g, m, W, H, u, pic);           // below all other marks
   for (const m of list) {
     if (m.t === 'blur') continue;
@@ -121,7 +123,7 @@ function blur(g, m, W, H, u, pic) {
 const toLine = (x, y, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], q = dx * dx + dy * dy, t = q ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / q)) : 0; return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy); };
 const within = (x, y, P) => { let on = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > y !== P[j][1] > y && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) on = !on; return on; };
 export function hit(list, x, y, W, H, near = 8) {                             // the top mark there: labels and lines first, then the inside of a shape
-  const u = Math.max(W, H) / 1000, all = list.map((m, i) => ({ m, i, X: m.pts.map(p => [p[0] * W, p[1] * H]), r: near + m.w * u / 2 })).sort((a, b) => (a.m.t === 'blur') - (b.m.t === 'blur') || b.i - a.i);
+  const u = Math.max(W, H) / 1000 * unit.k, all = list.map((m, i) => ({ m, i, X: m.pts.map(p => [p[0] * W, p[1] * H]), r: near + m.w * u / 2 })).sort((a, b) => (a.m.t === 'blur') - (b.m.t === 'blur') || b.i - a.i);
   const line = (X, r, closed) => X.some((p, i) => (i || closed) && toLine(x, y, X.at(i - 1), p) <= r);
   for (const { m, i, X, r } of all) {
     const b = labels.get(m); if (NAMED.has(m.t) && b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3) return i;

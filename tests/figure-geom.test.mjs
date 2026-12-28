@@ -1,7 +1,7 @@
 // A frozen 3D view: from the picture to the ground, and back in another view.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { toPicture, toGround, hidden, anchor, follow, spread, bearing, lookFrom } from '../src/figure-geom.js';
+import { toPicture, toGround, hidden, anchor, follow, spread, bearing, lookFrom, sheetOf, pictureOf, tidy, PAPERS, MARGINS } from '../src/figure-geom.js';
 import { LOOK } from '../src/marks.js';
 
 // A camera at E, N, z that looks at a point, 50 degrees high, on a 3:2 picture
@@ -36,4 +36,15 @@ test('On the 2D map everything but labels grows with the ground', () => {
 test('Names do not cover each other or a symbol', () => {
   const l = Array.from({ length: 14 }, (_, i) => ({ x: 400 + (i % 5) * 34, y: 300 + Math.floor(i / 5) * 30, w: 60 })), r = 8, h = 18, p = spread(l, 1000, 700, r, h), B = p.map(([x, y]) => [x - 30, y - 9, 60, 18]), over = (a, b) => a[0] < b[0] + b[2] && a[0] + a[2] > b[0] && a[1] < b[1] + b[3] && a[1] + a[3] > b[1];
   B.forEach((b, i) => { l.forEach(s => assert.ok(!over(b, [s.x - r, s.y - r, 2 * r, 2 * r]), 'Clear of the symbols')); B.slice(i + 1).forEach(c => assert.ok(!over(b, c), 'Clear of the other names')); });
+});
+
+test('A figure fits its paper, and a frame of its own stays inside it', () => {
+  assert.deepEqual(pictureOf(), [744, 476]); assert.equal(sheetOf({ paper: 'x' }).W, 792); assert.deepEqual(pictureOf({ paper: 'letter-l', m: 24, w: 5000, h: 10 }), [744, 150]);
+  for (const paper in PAPERS) for (const m of MARGINS) { const s = sheetOf({ paper, m }), [w, h] = pictureOf({ paper, m }); assert.ok(w > 400 && h > 300 && s.F.y + h + 88 + m === s.H); }
+});
+test('Only whole figures come out of a package', () => {
+  const at = { flat: true, lat: 50, lon: -111, epsg: 26912, S: 2000, credits: ['a', 5], legend: [['line', '#fff', 'x'], 'no'] }, f = { title: 'Map', marks: [], at, shot: { F: [1, 2, 3, 4], epsg: 26912 }, t: 5, page: { paper: 'evil', m: 1 }, extra: 1 }, g = tidy(f);
+  assert.deepEqual([g.title, g.t, g.page.paper, g.page.m, g.at.credits, g.at.legend.length, g.extra], ['Map', 5, 'letter-l', 24, ['a'], 1, undefined]);
+  for (const bad of [null, 5, {}, { ...f, marks: 1 }, { ...f, shot: null }, { ...f, shot: { F: [1, 2, 'x', 4], epsg: 1 } }, { ...f, at: { ...at, S: 0 } }, { ...f, at: { ...at, flat: false } }]) assert.equal(tidy(bad), null);
+  assert.equal(tidy({ kind: 'photo', marks: [], at: { lat: null, lon: null }, facts: [['Taken', 'x'], 1] }).facts.length, 1);
 });

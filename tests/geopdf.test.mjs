@@ -9,7 +9,11 @@ test('The parts of the file are where its index says, and the map has its place 
   const raw = Buffer.from(await (await d.build(p.W, p.H)).arrayBuffer()).toString('latin1'), xref = +/startxref\n(\d+)/.exec(raw)[1]; assert.equal(raw.slice(xref, xref + 4), 'xref');
   [...raw.slice(xref).matchAll(/^(\d{10}) 00000 n/gm)].forEach((m, i) => assert.ok(raw.startsWith(`${i + 1} 0 obj`, +m[1]), `Object ${i + 1}`));
   assert.match(raw, /\/GPTS \[56\.000000000 -111\.000000000 56\.010000000/); assert.match(raw, /\/EPSG 26912/); assert.match(raw, /central_meridian",-111\]/); assert.match(raw, /\/MediaBox \[0 0 792 612\]/);
-  assert.ok(d.ops.at(-1).includes(Buffer.from('?ódz -> 5 m', 'latin1').toString('hex')));
+  assert.ok(d.done[0].ops.at(-1).includes(Buffer.from('?ódz -> 5 m', 'latin1').toString('hex')));
+});
+test('A file can have more pages, each with its own size', async () => {
+  const d = new Pdf('Two'); pdfPen(d.ops, 612).text(50, 50, 'One'); d.next(792, 612); pdfPen(d.ops, 1224).text(50, 50, 'Two'); d.next(792, 1224);
+  const raw = Buffer.from(await (await d.build()).arrayBuffer()).toString('latin1'); assert.match(raw, /\/Count 2 /); assert.equal(raw.match(/\/Type \/Page /g).length, 2); assert.match(raw, /MediaBox \[0 0 792 612\]/); assert.match(raw, /MediaBox \[0 0 792 1224\]/);
 });
 test('Text is measured, shortened and wrapped', () => {
   assert.equal(textW('AA', 10, false), 13.34); assert.ok(textW(fit('A long name for a map', 10, true, 60), 10, true) <= 60);

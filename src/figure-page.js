@@ -1,15 +1,17 @@
-import { flatten, loadImage } from './mark-editor.js?v=2';
-import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=4';
+import { flatten, loadImage } from './mark-editor.js?v=3';
+import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=3';
+import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 
 // ======================================================================
-//  FIGURE PAGE: a marked photo or a frozen 3D view on a letter page with a title block, saved as PDF. The preview and the PDF
+//  FIGURE PAGE: a marked photo, a frozen 3D view or a map on a page with a title block, saved as PDF. The preview and the PDF
 //  come from the same drawing. Loaded on first use.
-//  open({ image, marks, title, setTitle, note, facts, map, plan, kv, toast, esc, back })
+//  open({ image, marks, title, setTitle, no, setNo, page, setPage, pic, note, facts, map, plan, add, kv, toast, esc, back })
+//  saveAll([async () => the same without the callbacks, …], { kv, step }): one PDF with a page for each
+//    page: { paper, m, w, h } of src/figure-geom.js · pic: the size it was frozen in, in points · no: its number, else the last one that was typed · add: puts a photo in the list of figures
 //    plan: a frozen 2D map, { S: scale, legend: [[kind, colour, name], …], credits }
 //    map: { lat, lon, dir, span, mid: [lat, lon] of its middle, lines: [{ color, pts: [[lon, lat], …] }], points: [[lon, lat], …] } or null · facts: [[name, value], …] beside a photo
 // ======================================================================
-const W = 792, H = 612, M = 24, BLOCK = 88, STORE = 'sw.sheet';
-export const FRAME = { x: M, y: M, w: W - 2 * M, h: H - 2 * M - BLOCK };        // where the picture goes; a 3D view is frozen in this shape
+const STORE = 'sw.sheet';
 const FIELDS = [['project', 'Project', 90], ['drawn', 'Drawn by', 12], ['check', 'Checked by', 12], ['date', 'Date', 20], ['job', 'Job no.', 24], ['rev', 'Rev.', 8], ['fig', 'Figure', 8]];
 const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
 const jpeg = async (c, q = .92) => new Uint8Array(await (await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', q))).arrayBuffer());
@@ -34,8 +36,8 @@ async function locate(m, px) {
 
 // ---- the drawing; D: a pen with pic(what, x, y, w, h) ----
 function sheet(D, S) {
-  const { v, pic, pw, ph, side, map, note, facts, stations, logos } = S, ink = '#14191d', soft = '#555f66', F = FRAME;
-  const pane = side ? { x: F.x + 5, y: F.y + 5, w: F.w - side - 5, h: F.h - 10 } : F, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x : F.x + (F.w - w) / 2, y = side ? pane.y : pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h); if (side) D.rect(x, y, w, h, { stroke: ink, lw: .5 });
+  const { v, pic, pw, ph, side, map, note, facts, stations, logos, sheet: { F, W, H, M }, box } = S, ink = '#14191d', soft = '#555f66';
+  const pane = side ? { x: F.x + 5, y: F.y + 5, w: F.w - side - 5, h: F.h - 10 } : { x: F.x, y: F.y + (F.h - box[1]) / 2, w: box[0], h: box[1] }, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x : F.x + (F.w - w) / 2, y = side ? pane.y : pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h); if (side || w < F.w - 1 || h < F.h - 1) D.rect(x, y, w, h, { stroke: ink, lw: .5 });
   const small = (mx, my, s) => { D.rect(mx - 2.5, my - 2.5, s + 5, s + 16, { fill: '#ffffff', stroke: '#c5cccf', lw: .5 }); D.pic('map', mx, my, s, s); D.rect(mx, my, s, s, { stroke: ink, lw: .5 }); const nx = mx + s - 11, ny = my + 16; D.poly([[[nx, ny - 11], [nx + 4.5, ny + 3], [nx, ny], [nx - 4.5, ny + 3]]], { fill: '#ffffff', stroke: ink, lw: .5, close: true }); D.text(nx, ny + 10, 'N', { size: 6.5, bold: true, align: 'center', halo: '#ffffff' }); D.text(mx + 1, my + s + 8.5, `${S.span >= 1000 ? `${S.span / 1000} km` : `${S.span} m`} across${S.web ? '. Imagery: Esri, Maxar' : ''}`, { size: 6 }); };
   if (side) {
     const sx = F.x + F.w - side + 14, sw = side - 14; let ty = F.y + 2; if (map) { small(sx + 2.5, ty + 2.5, sw - 5); ty += sw + 28; } else ty += 8;
@@ -43,67 +45,94 @@ function sheet(D, S) {
   } else {
     if (map) { const s = 104; small(F.x + F.w - s - 9, F.y + F.h - s - 21, s); }
     if (note) { const t = fit(note, 7, false, F.w - (map ? 135 : 24)), tw = textW(t, 7) + 10; D.rect(F.x + 5, F.y + F.h - 18, tw, 13, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); D.text(F.x + 10, F.y + F.h - 9, t, { size: 7, color: ink }); }
-    if (S.plan) legend(D, S.plan, stations, map);
+    if (S.plan) legend(D, S.plan, stations, S.sheet);
     else if (stations) { const lw = 60, lx = F.x + F.w - lw - 6, ly = F.y + 6; D.rect(lx, ly, lw, 17, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); hole(D, lx + 11, ly + 8.5, 4.6, stations); D.text(lx + 21, ly + 11.2, 'Station', { size: 7.5, color: ink }); }
   }
   D.rect(F.x, F.y, F.w, F.h, { stroke: ink, lw: .7 });
   // the title block
-  const y0 = F.y + F.h, y1 = H - M, R = W - M, q = [F.x + 200, F.x + 304, F.x + 632], mid = y0 + BLOCK / 2, row = BLOCK / 4, L = (...a) => D.poly([[[a[0], a[1]], [a[2], a[3]]]], { stroke: ink, lw: .7 }), tag = (t, a, b) => D.text(a + 4, b + 7.5, t, { size: 5.2, color: soft });
+  const y0 = F.y + F.h, y1 = H - M, R = W - M, tight = F.w < 650, q = tight ? [F.x + 134, F.x + 228, R - 90] : [F.x + 200, F.x + 304, R - 112], mid = y0 + BLOCK / 2, row = BLOCK / 4, L = (...a) => D.poly([[[a[0], a[1]], [a[2], a[3]]]], { stroke: ink, lw: .7 }), tag = (t, a, b) => D.text(a + 4, b + 7.5, t, { size: 5.2, color: soft });
   D.rect(F.x, y0, F.w, BLOCK, { stroke: ink, lw: .7 }); for (const c of q) L(c, y0, c, y1); L(F.x, mid, q[0], mid); L(q[1], mid, R, mid); for (let i = 1; i < 4; i++) L(q[0], y0 + row * i, q[1], y0 + row * i); L(q[2], y0 + row, R, y0 + row);
-  tag('CLIENT', F.x, y0); tag('CONSULTANT', F.x, mid); [y0, mid].forEach((b, i) => { const l = logos[i]; if (!l) return; const s = Math.min(130 / l.w, 31 / l.h); D.pic('logo' + i, F.x + 118 - l.w * s / 2, b + BLOCK / 4 - l.h * s / 2 + 1, l.w * s, l.h * s); });
+  tag('CLIENT', F.x, y0); tag('CONSULTANT', F.x, mid); [y0, mid].forEach((b, i) => { const l = logos[i]; if (!l) return; const s = Math.min((tight ? 76 : 130) / l.w, 31 / l.h); D.pic('logo' + i, F.x + (tight ? 88 : 118) - l.w * s / 2, b + BLOCK / 4 - l.h * s / 2 + 1, l.w * s, l.h * s); });
   [['DRAWN BY', v.drawn], ["CHK'D BY", v.check], ['SCALE', S.plan ? `1:${S.plan.S.toLocaleString('en-CA')}` : 'NTS'], ['DATE', v.date]].forEach(([t, s], i) => { tag(t, q[0], y0 + row * i); D.text(q[1] - 6, y0 + row * i + 15, fit(s, 9, false, 64), { size: 9, align: 'right', color: ink }); });
   const lines = (t, size, top, bold) => { const l = wrap(t, size, bold, q[2] - q[1] - 30, 2); l.forEach((s, i) => D.text((q[1] + q[2]) / 2, top + BLOCK / 4 + 5 + (i - (l.length - 1) / 2) * size * 1.22, s, { size, bold, align: 'center', color: ink })); };
   tag('PROJECT', q[1], y0); lines(v.project, 10, y0); tag('TITLE', q[1], mid); lines(v.title, 10.5, mid, true);
-  tag('JOB NO.', q[2], y0); D.text(R - 6, y0 + 15, fit(v.job, 9, false, 72), { size: 9, align: 'right', color: ink }); tag('REV.', q[2], y0 + row); D.text(R - 6, y0 + row + 15, v.rev, { size: 9, align: 'right', color: ink }); tag('FIGURE', q[2], mid); D.text(R - 9, mid + 31, v.fig, { size: 22, bold: true, align: 'right', color: ink });
+  tag('JOB NO.', q[2], y0); D.text(R - 6, y0 + 15, fit(v.job, 9, false, tight ? 50 : 72), { size: 9, align: 'right', color: ink }); tag('REV.', q[2], y0 + row); D.text(R - 6, y0 + row + 15, v.rev, { size: 9, align: 'right', color: ink }); tag('FIGURE', q[2], mid); D.text(R - 9, mid + 31, v.fig, { size: 22, bold: true, align: 'right', color: ink });
 }
 // A map to scale: legend at the top right; north, scale bar and sources at the bottom left
-function legend(D, { S, legend: rows, credits }, stations, map) {
-  const F = FRAME, ink = '#14191d', all = [...(stations ? [['sta', stations, 'Station']] : []), ...rows], box = { fill: '#ffffff', stroke: '#c5cccf', lw: .4 };
+function legend(D, { S, legend: rows, credits }, stations, { F, name }) {
+  const ink = '#14191d', all = [...(stations ? [['sta', stations, 'Station']] : []), ...rows], box = { fill: '#ffffff', stroke: '#c5cccf', lw: .4 };
   if (all.length) { const w = Math.min(190, Math.max(...all.map(r => textW(r[2], 7.5))) + 34), x = F.x + F.w - w - 6, y = F.y + 6; D.rect(x, y, w, all.length * 13 + 5, box); all.forEach(([t, c, n], i) => { const cy = y + 9 + i * 13, cx = x + 13; if (t === 'sta') hole(D, cx, cy, 4.4, c); else if (t === 'point') D.circle(cx, cy, 2.8, { fill: c, stroke: ink, lw: .4 }); else if (t === 'line') D.poly([[[cx - 7, cy], [cx + 7, cy]]], { stroke: c, lw: 1.8 }); else D.rect(cx - 6.5, cy - 3.5, 13, 7, { stroke: c, lw: 1.4 }); D.text(x + 26, cy + 2.7, fit(n, 7.5, false, w - 31), { size: 7.5, color: ink }); }); }
   const m = S * .0254 / 72, most = 130 * m, p = 10 ** Math.floor(Math.log10(most)), long = [5, 2, 1].map(v => v * p).find(v => v <= most), bar = long / m, lines = wrap(credits, 5.2, false, 250, 4), h = 34 + lines.length * 6.4, w = 262, x = F.x + 6, y = F.y + F.h - h - 6, bx = x + 32, by = y + 11; D.rect(x, y, w, h, box);
   D.poly([[[x + 14, y + 6], [x + 19, y + 21], [x + 14, y + 17.5], [x + 9, y + 21]]], { fill: ink, stroke: ink, lw: .4, close: true }); D.text(x + 14, y + 29, 'N', { size: 7, bold: true, align: 'center', color: ink });
   for (let i = 0; i < 4; i++) D.rect(bx + bar * i / 4, by, bar / 4, 4, { fill: i % 2 ? '#ffffff' : ink, stroke: ink, lw: .5 }); const km = long >= 1000; for (const [k, t] of [[0, '0'], [.5, String(km ? long / 2000 : long / 2)], [1, km ? `${long / 1000} km` : `${long} m`]]) D.text(bx + bar * k, by + 12, t, { size: 6.5, align: 'center', color: ink });
-  D.text(bx + bar + 16, by + 5, `1:${S.toLocaleString('en-CA')} on letter paper`, { size: 7, bold: true, color: ink }); lines.forEach((l, i) => D.text(x + 6, y + 38 + i * 6.4, l, { size: 5.2, color: '#555f66' }));
+  D.text(bx + bar + 16, by + 5, `1:${S.toLocaleString('en-CA')} on ${name} paper`, { size: 7, bold: true, color: ink }); lines.forEach((l, i) => D.text(x + 6, y + 38 + i * 6.4, l, { size: 5.2, color: '#555f66' }));
 }
 function hole(D, x, y, r, color) {
   D.circle(x, y, r, { fill: '#ffffff' }); for (const q of [-90, 90]) D.poly([[[x, y], ...Array.from({ length: 13 }, (_, i) => { const a = (q + i * 7.5) * Math.PI / 180; return [x + r * Math.cos(a), y + r * Math.sin(a)]; })]], { fill: color, close: true });
   D.circle(x, y, r, { stroke: '#14191d', lw: .8 }); D.poly([[[x - r, y], [x + r, y]], [[x, y - r], [x, y + r]]], { stroke: '#14191d', lw: .8 });
 }
 
-export async function open({ image, marks, title = '', setTitle, note = '', facts = null, map = null, plan = null, kv, toast, esc, back }) {
+
+// ---- what a page is made of ----
+const text = o => {                                                            // the title block: what is remembered on this device, and what belongs to this figure
   const v = { project: '', drawn: '', check: '', date: new Date().toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }), job: '', rev: '0', fig: '1', map: true }; try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; for (const k in v) if (typeof s[k] === typeof v[k] && k !== 'date') v[k] = s[k]; } catch (e) {}
-  v.title = title; const keep = () => { try { const { title: t, date, ...s } = v; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
+  v.title = o.title || ''; if (o.no !== undefined) v.fig = o.no; return v;
+};
+const flatOf = async o => { const b = await flatten(o.image, o.marks, { most: 4400, quality: .93, size: o.pic ? 744 / Math.max(...o.pic) : 1 }), u = URL.createObjectURL(b); return Object.assign(await loadImage(u), { blob: b }); };
+async function logoOf(blob) {                                                  // white behind it, at most 900 px, so that it goes into the PDF as it is
+  const u = URL.createObjectURL(blob); try { const im = await loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = canvas(im.naturalWidth * k, im.naturalHeight * k), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); return { c, w: c.width, h: c.height, bytes: await jpeg(c) }; } finally { URL.revokeObjectURL(u); }
+}
+function parts(o, v, small, logos) {
+  const { image, marks, facts, map, note = '', plan = null, page } = o, on = map && v.map && small;
+  return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && marks.find(m => m.t === 'sta')?.c, logos, sheet: sheetOf(page), box: pictureOf(page) };
+}
+async function toPdf(d, S, flat, small, logos) {
+  const { W, H } = S.sheet, from = { flat: [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight], map: small && [small.bytes, small.c.width, small.c.height] }; logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
+  sheet(Object.assign(pdfPen(d.ops, H), { pic: (n, x, y, w, h) => from[n] && d.image(...from[n], x, y, w, h, H) }), S); d.next(W, H);
+}
+const fileName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf';
+
+export async function saveAll(list, { kv, step }) {
+  const logos = await Promise.all([0, 1].map(i => kv.get('sheetLogo' + i).then(b => b instanceof Blob ? logoOf(b) : null).catch(() => null))), { project } = text({}), name = fileName(project ? `${project} figures` : 'Figures'), d = new Pdf(name.slice(0, -4)); let n = 0;
+  for (const make of list) {
+    step(++n, list.length); const o = await make(), v = text(o), [flat, small] = await Promise.all([flatOf(o), o.map && v.map ? locate(o.map, 620).catch(() => null) : null]);
+    await toPdf(d, parts(o, v, small, logos), flat, small, logos); URL.revokeObjectURL(flat.src); o.free?.();
+  }
+  (await import('./export-run.js?v=2')).saveBlob(await d.build(), name); return name;
+}
+
+export async function open(o) {
+  const { map = null, kv, toast, esc, back } = o, v = text(o), page = o.page = { paper: 'letter-l', m: 24, ...o.page }, keep = () => { try { const { title: t, date, ...s } = v; if (o.no !== undefined) s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   const el = document.createElement('div'); el.id = 'figPage'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure page');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
       <div class="fpForm"><label for="fpTitle">Title</label><textarea id="fpTitle" data-f="title" rows="2" maxlength="160">${esc(v.title)}</textarea>${FIELDS.map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fp_${k}">${t}</label><input type="text" id="fp_${k}" data-f="${k}" maxlength="${n}" value="${esc(v[k])}" autocomplete="off"></div>`).join('')}
+        ${o.plan ? '' : paperForm(page, 'fp')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
         ${map ? `<label class="wide fpCheck"><input type="checkbox" data-c="map"${v.map ? ' checked' : ''}>Location map</label>` : ''}</div>
-      <p class="muHint" role="status">Your title block is remembered on this device.</p></form><div class="fpStage"><canvas aria-label="Preview of the page"></canvas></div>`;
+      ${o.add ? '<button type="button" class="gb fpAdd" data-x="add">Keep in figures</button>' : ''}<p class="muHint" role="status"></p></form><div class="fpStage"><canvas aria-label="Preview of the page"></canvas></div>`;
   document.body.appendChild(el); const q = s => el.querySelector(s), cv = q('canvas'), say = t => { q('.muHint').textContent = t; };
-  const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = 'Your title block is remembered on this device.', mapP = map && locate(map, 620).then(m => { small = m; paint(); }, e => console.warn('Location map', e));   // saving waits for it
-  const station = marks.find(m => m.t === 'sta');
-  const state = () => { const on = map && v.map && small; return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && station?.c, logos }; };
-  let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)); cv.width = W * k; cv.height = H * k; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), state()); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
-  async function logo(i, blob) {                                               // white behind it, at most 900 px, so that it goes into the PDF as it is
-    const u = URL.createObjectURL(blob); try { const im = await loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = canvas(im.naturalWidth * k, im.naturalHeight * k), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); logos[i] = { c, w: c.width, h: c.height, bytes: await jpeg(c) }; q(`[data-nologo="${i}"]`).hidden = false; paint(); } finally { URL.revokeObjectURL(u); }
-  }
+  const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = `Your title block is remembered on this device.${o.plan ? ' To change the paper or the scale, go back and press Move map.' : ''}`, mapP = map && locate(map, 620).then(m => { small = m; paint(); }, e => console.warn('Location map', e));   // saving waits for it
+  let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const S = parts(o, v, small, logos), { W, H } = S.sheet, k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)) * 792 / Math.max(W, H); cv.width = W * k; cv.height = H * k; cv.style.aspectRatio = `${W}/${H}`; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), S); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
+  const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paint(); };
   const shut = () => { if (gone) return; gone = true; removeEventListener('keydown', esc_, true); if (flat) URL.revokeObjectURL(flat.src); el.remove(); back?.(); };
-  el.addEventListener('input', e => { const { f, c } = e.target.dataset; if (f) { v[f] = e.target.value; if (f === 'title') setTitle?.(v.title.trim()); else keep(); paint(); } if (c) { v[c] = e.target.checked; keep(); paint(); } });
-  el.addEventListener('change', async e => { const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = ''; try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); } });
-  el.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.x === 'back') shut(); const i = b.dataset.nologo; if (i) { logos[+i] = null; b.hidden = true; kv.del('sheetLogo' + i); paint(); } });
+  el.addEventListener('input', e => { const { f, c } = e.target.dataset; if (f) { v[f] = e.target.value; if (f === 'title') o.setTitle?.(v.title.trim()); else if (f === 'fig' && o.setNo) o.setNo(v.fig.trim()); else keep(); paint(); } if (c) { v[c] = e.target.checked; keep(); paint(); } });
+  el.addEventListener('change', async e => {
+    const p = e.target.dataset.p; if (p) { page[p] = p === 'm' ? +e.target.value : e.target.value; o.setPage?.({ ...page }); paint(); return; }
+    const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = ''; try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); } });
+  el.addEventListener('click', async e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.x === 'back') shut(); if (b.dataset.x === 'add') { b.disabled = true; try { const n = await o.add({ title: v.title.trim(), page: { ...page } }); b.textContent = `Kept as figure ${n}`; } catch (err) { console.error(err); b.disabled = false; toast('Could not keep the photo: ' + err.message, 5000); } } const i = b.dataset.nologo; if (i) { logos[+i] = null; b.hidden = true; kv.del('sheetLogo' + i); paint(); } });
   function esc_(e) { if (e.key === 'Escape') { e.preventDefault(); shut(); } e.stopImmediatePropagation(); } addEventListener('keydown', esc_, true); el.addEventListener('keyup', e => e.stopPropagation());
   q('form').onsubmit = async e => {
     e.preventDefault(); const b = q('[type=submit]'); b.disabled = true; say('Making the PDF…');
     try {
-      if (v.map) await mapP; const S = state(), d = new Pdf(v.title || 'Figure ' + v.fig), from = { flat: [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight], map: small && [small.bytes, small.c.width, small.c.height] }; logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
-      sheet(Object.assign(pdfPen(d.ops, H), { pic: (n, x, y, w, h) => from[n] && d.image(...from[n], x, y, w, h, H) }), S);
-      const { saveBlob } = await import('./export-run.js?v=2'), name = `Figure ${v.fig}${v.title ? ' ' + v.title : ''}`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf', blob = await d.build(W, H); saveBlob(blob, name); toast(`Saved ${name}`, 3000);
+      if (v.map) await mapP; const d = new Pdf(v.title || 'Figure ' + v.fig); await toPdf(d, parts(o, v, small, logos), flat, small, logos);
+      const { saveBlob } = await import('./export-run.js?v=2'), name = fileName(`Figure ${v.fig}${v.title ? ' ' + v.title : ''}`); saveBlob(await d.build(), name); toast(`Saved ${name}`, 3000);
     } catch (err) { console.error(err); toast('Could not save the PDF: ' + err.message, 6000); }
     say(HOME); b.disabled = false; el.focus({ preventScroll: true });
   };
   q('#fpTitle').focus(); say('Making the page…');
-  try { const b = await flatten(image, marks, { most: 3100, quality: .93 }), u = URL.createObjectURL(b); flat = Object.assign(await loadImage(u), { blob: b }); if (gone) { URL.revokeObjectURL(u); return; } paint(); } catch (err) { toast('Could not make the page: ' + err.message, 5000); shut(); return; }
+  try { flat = await flatOf(o); if (gone) { URL.revokeObjectURL(flat.src); return; } paint(); } catch (err) { toast('Could not make the page: ' + err.message, 5000); shut(); return; }
   say(HOME);
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
+export const paperForm = (page, id) => `<div class="wide"><label for="${id}Paper">Paper</label><select id="${id}Paper" data-p="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${k === page.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></div><div class="wide"><label for="${id}Margin">Margins</label><select id="${id}Margin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === page.m ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>`;
