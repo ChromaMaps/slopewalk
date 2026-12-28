@@ -12,7 +12,7 @@ async function check(name, options, body) {
   for (let round = 1, last = CI ? 2 : 1; round <= last; round++) {
     const T0 = Date.now(), session = await app.open(options); let why = '';
     try { await body(session); assert.deepEqual(session.errors, [], 'Uncaught page errors'); }
-    catch (e) { why = String(e.message).replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 14).join('\n     '); }
+    catch (e) { why = String(e.message).replace(/\x1b\[\d+m/g, '').split('\n').slice(0, 14).join('\n     '); const seen = await session.page.evaluate(() => ['toast', 'figPage', 'markUp'].map(i => document.getElementById(i)).map(e => e && `${e.id}: ${(e.querySelector?.('[role=status]') || e).textContent.slice(0, 160)}`).filter(Boolean).join(' | ')).catch(() => ''); if (seen) why += `\n     On the page: ${seen}`; }
     if (E.SW_SHOTS) await session.page.screenshot({ path: `${E.SW_SHOTS}/${results.length + 1}.png` }).catch(() => {});
     await session.context.close(); const secs = ((Date.now() - T0) / 1000).toFixed(0) + ' s';
     if (!why) { results.push(true); console.log(`ok   ${name} (${secs}${round > 1 ? ', second try' : ''})`); if (round > 1) { console.log(`::warning title=Passed only on the second try::${name}`); note(`- Unsteady, passed on the second try: ${name}`); } return; }
