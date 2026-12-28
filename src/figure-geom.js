@@ -77,8 +77,10 @@ export function spread(l, W, H, r, h, taken = []) {
 
 // ---- the paper of a figure, in points: the frame for the picture above a title block ----
 export const PAPERS = { 'letter-l': ['Letter, wide', 792, 612, 'letter'], 'letter-p': ['Letter, tall', 612, 792, 'letter'], 'tabloid-l': ['11 × 17, wide', 1224, 792, '11 × 17'], 'tabloid-p': ['11 × 17, tall', 792, 1224, '11 × 17'] };
+// The room for the picture on the slides of the person's template, or nothing. It is only a size to freeze in: on a PDF page such a figure keeps its scale
+export const setSlide = frame => { if (frame) PAPERS.slide = ['PowerPoint', ...frame, 'slide']; else delete PAPERS.slide; };
 export const MARGINS = [18, 24, 36, 54, 72], BLOCK = 88, SMALLEST = [230, 150];
-export function sheetOf({ paper, m } = {}) { const [label, W, H, name] = PAPERS[paper] || PAPERS['letter-l'], M = m >= 9 && m <= 90 ? m : 24; return { W, H, M, label, name, F: { x: M, y: M, w: W - 2 * M, h: H - 2 * M - BLOCK } }; }
+export function sheetOf({ paper, m } = {}) { const [label, W, H, name] = PAPERS[paper] || PAPERS['letter-l'], M = paper === 'slide' && PAPERS.slide ? 0 : m >= 9 && m <= 90 ? m : 24; return { W, H, M, label, name, F: { x: M, y: M, w: W - 2 * M, h: H - 2 * M - (M ? BLOCK : 0) } }; }
 // The size of the picture on it. Without a size of its own the picture fills the frame.
 export function pictureOf(page = {}) { const { F } = sheetOf(page), fit = (v, i, most) => v > 0 ? Math.max(SMALLEST[i], Math.min(most, v)) : most; return [fit(page.w, 0, F.w), fit(page.h, 1, F.h)]; }
 

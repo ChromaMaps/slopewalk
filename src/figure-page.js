@@ -1,5 +1,5 @@
 import { flatten, loadImage } from './mark-editor.js?v=3';
-import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=3';
+import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=4';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 
 // ======================================================================
@@ -7,6 +7,7 @@ import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 //  come from the same drawing. Loaded on first use.
 //  open({ image, marks, title, setTitle, no, setNo, page, setPage, pic, note, facts, map, plan, add, kv, toast, esc, back })
 //  saveAll([async () => the same without the callbacks, …], { kv, step }): one PDF with a page for each
+//  forSlide(the same): the picture, the location map and the legend of one, for src/figure-pptx.js
 //    page: { paper, m, w, h } of src/figure-geom.js · pic: the size it was frozen in, in points · no: its number, else the last one that was typed · add: puts a photo in the list of figures
 //    plan: a frozen 2D map, { S: scale, legend: [[kind, colour, name], …], credits }
 //    map: { lat, lon, dir, span, mid: [lat, lon] of its middle, lines: [{ color, pts: [[lon, lat], …] }], points: [[lon, lat], …] } or null · facts: [[name, value], …] beside a photo
@@ -38,34 +39,45 @@ async function locate(m, px) {
 function sheet(D, S) {
   const { v, pic, pw, ph, side, map, note, facts, stations, logos, sheet: { F, W, H, M }, box } = S, ink = '#14191d', soft = '#555f66';
   const pane = side ? { x: F.x + 5, y: F.y + 5, w: F.w - side - 5, h: F.h - 10 } : { x: F.x, y: F.y + (F.h - box[1]) / 2, w: box[0], h: box[1] }, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x : F.x + (F.w - w) / 2, y = side ? pane.y : pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h); if (side || w < F.w - 1 || h < F.h - 1) D.rect(x, y, w, h, { stroke: ink, lw: .5 });
-  const small = (mx, my, s) => { D.rect(mx - 2.5, my - 2.5, s + 5, s + 16, { fill: '#ffffff', stroke: '#c5cccf', lw: .5 }); D.pic('map', mx, my, s, s); D.rect(mx, my, s, s, { stroke: ink, lw: .5 }); const nx = mx + s - 11, ny = my + 16; D.poly([[[nx, ny - 11], [nx + 4.5, ny + 3], [nx, ny], [nx - 4.5, ny + 3]]], { fill: '#ffffff', stroke: ink, lw: .5, close: true }); D.text(nx, ny + 10, 'N', { size: 6.5, bold: true, align: 'center', halo: '#ffffff' }); D.text(mx + 1, my + s + 8.5, `${S.span >= 1000 ? `${S.span / 1000} km` : `${S.span} m`} across${S.web ? '. Imagery: Esri, Maxar' : ''}`, { size: 6 }); };
+  const plan = toScale(S, w);
+  if (!side) extras(D, S, F, plan);
+  const small = (...a) => inset(D, S, ...a);
   if (side) {
     const sx = F.x + F.w - side + 14, sw = side - 14; let ty = F.y + 2; if (map) { small(sx + 2.5, ty + 2.5, sw - 5); ty += sw + 28; } else ty += 8;
     for (const [n, t] of facts) { D.text(sx, ty, n, { size: 7, color: soft }); ty += 10.5; for (const l of wrap(t, 9, false, sw, 3)) { D.text(sx, ty, l, { size: 9, color: ink }); ty += 11.5; } ty += 6; }
-  } else {
-    if (map) { const s = 104; small(F.x + F.w - s - 9, F.y + F.h - s - 21, s); }
-    if (note) { const t = fit(note, 7, false, F.w - (map ? 135 : 24)), tw = textW(t, 7) + 10; D.rect(F.x + 5, F.y + F.h - 18, tw, 13, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); D.text(F.x + 10, F.y + F.h - 9, t, { size: 7, color: ink }); }
-    if (S.plan) legend(D, S.plan, stations, S.sheet);
-    else if (stations) { const lw = 60, lx = F.x + F.w - lw - 6, ly = F.y + 6; D.rect(lx, ly, lw, 17, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); hole(D, lx + 11, ly + 8.5, 4.6, stations); D.text(lx + 21, ly + 11.2, 'Station', { size: 7.5, color: ink }); }
   }
   D.rect(F.x, F.y, F.w, F.h, { stroke: ink, lw: .7 });
   // the title block
   const y0 = F.y + F.h, y1 = H - M, R = W - M, tight = F.w < 650, q = tight ? [F.x + 134, F.x + 228, R - 90] : [F.x + 200, F.x + 304, R - 112], mid = y0 + BLOCK / 2, row = BLOCK / 4, L = (...a) => D.poly([[[a[0], a[1]], [a[2], a[3]]]], { stroke: ink, lw: .7 }), tag = (t, a, b) => D.text(a + 4, b + 7.5, t, { size: 5.2, color: soft });
   D.rect(F.x, y0, F.w, BLOCK, { stroke: ink, lw: .7 }); for (const c of q) L(c, y0, c, y1); L(F.x, mid, q[0], mid); L(q[1], mid, R, mid); for (let i = 1; i < 4; i++) L(q[0], y0 + row * i, q[1], y0 + row * i); L(q[2], y0 + row, R, y0 + row);
   tag('CLIENT', F.x, y0); tag('CONSULTANT', F.x, mid); [y0, mid].forEach((b, i) => { const l = logos[i]; if (!l) return; const s = Math.min((tight ? 76 : 130) / l.w, 31 / l.h); D.pic('logo' + i, F.x + (tight ? 88 : 118) - l.w * s / 2, b + BLOCK / 4 - l.h * s / 2 + 1, l.w * s, l.h * s); });
-  [['DRAWN BY', v.drawn], ["CHK'D BY", v.check], ['SCALE', S.plan ? `1:${S.plan.S.toLocaleString('en-CA')}` : 'NTS'], ['DATE', v.date]].forEach(([t, s], i) => { tag(t, q[0], y0 + row * i); D.text(q[1] - 6, y0 + row * i + 15, fit(s, 9, false, 64), { size: 9, align: 'right', color: ink }); });
+  [['DRAWN BY', v.drawn], ["CHK'D BY", v.check], ['SCALE', plan ? `1:${plan.S.toLocaleString('en-CA')}` : 'NTS'], ['DATE', v.date]].forEach(([t, s], i) => { tag(t, q[0], y0 + row * i); D.text(q[1] - 6, y0 + row * i + 15, fit(s, 9, false, 64), { size: 9, align: 'right', color: ink }); });
   const lines = (t, size, top, bold) => { const l = wrap(t, size, bold, q[2] - q[1] - 30, 2); l.forEach((s, i) => D.text((q[1] + q[2]) / 2, top + BLOCK / 4 + 5 + (i - (l.length - 1) / 2) * size * 1.22, s, { size, bold, align: 'center', color: ink })); };
   tag('PROJECT', q[1], y0); lines(v.project, 10, y0); tag('TITLE', q[1], mid); lines(v.title, 10.5, mid, true);
   tag('JOB NO.', q[2], y0); D.text(R - 6, y0 + 15, fit(v.job, 9, false, tight ? 50 : 72), { size: 9, align: 'right', color: ink }); tag('REV.', q[2], y0 + row); D.text(R - 6, y0 + row + 15, v.rev, { size: 9, align: 'right', color: ink }); tag('FIGURE', q[2], mid); D.text(R - 9, mid + 31, v.fig, { size: 22, bold: true, align: 'right', color: ink });
 }
+// The scale of a map on this page: the one it was frozen in, unless the picture had to be fitted. wide: its width here in points
+const toScale = (S, wide) => { if (!S.plan) return null; const r = wide / (S.frozen?.[0] || wide), s = S.plan.S / r; return { ...S.plan, S: Math.abs(r - 1) < .003 ? S.plan.S : Math.round(s) }; };
+// The small location map
+function inset(D, S, mx, my, s) {
+  const ink = '#14191d'; D.rect(mx - 2.5, my - 2.5, s + 5, s + 16, { fill: '#ffffff', stroke: '#c5cccf', lw: .5 }); D.pic('map', mx, my, s, s); D.rect(mx, my, s, s, { stroke: ink, lw: .5 }); const nx = mx + s - 11, ny = my + 16; D.poly([[[nx, ny - 11], [nx + 4.5, ny + 3], [nx, ny], [nx - 4.5, ny + 3]]], { fill: '#ffffff', stroke: ink, lw: .5, close: true }); D.text(nx, ny + 10, 'N', { size: 6.5, bold: true, align: 'center', halo: '#ffffff' }); D.text(mx + 1, my + s + 8.5, `${S.span >= 1000 ? `${S.span / 1000} km` : `${S.span} m`} across${S.web ? '. Imagery: Esri, Maxar' : ''}`, { size: 6 });
+}
+// What stands on a map or a 3D view: location map, note, legend and scale
+function extras(D, S, F, plan, name = S.sheet.name) {
+  const { map, note, stations } = S, ink = '#14191d';
+  if (map) { const s = 104; inset(D, S, F.x + F.w - s - 9, F.y + F.h - s - 21, s); }
+  if (note) { const t = fit(note, 7, false, F.w - (map ? 135 : 24)), tw = textW(t, 7) + 10; D.rect(F.x + 5, F.y + F.h - 18, tw, 13, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); D.text(F.x + 10, F.y + F.h - 9, t, { size: 7, color: ink }); }
+  if (plan) legend(D, plan, stations, F, name);
+  else if (stations) { const lw = 60, lx = F.x + F.w - lw - 6, ly = F.y + 6; D.rect(lx, ly, lw, 17, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); hole(D, lx + 11, ly + 8.5, 4.6, stations); D.text(lx + 21, ly + 11.2, 'Station', { size: 7.5, color: ink }); }
+}
 // A map to scale: legend at the top right; north, scale bar and sources at the bottom left
-function legend(D, { S, legend: rows, credits }, stations, { F, name }) {
+function legend(D, { S, legend: rows, credits }, stations, F, name) {
   const ink = '#14191d', all = [...(stations ? [['sta', stations, 'Station']] : []), ...rows], box = { fill: '#ffffff', stroke: '#c5cccf', lw: .4 };
   if (all.length) { const w = Math.min(190, Math.max(...all.map(r => textW(r[2], 7.5))) + 34), x = F.x + F.w - w - 6, y = F.y + 6; D.rect(x, y, w, all.length * 13 + 5, box); all.forEach(([t, c, n], i) => { const cy = y + 9 + i * 13, cx = x + 13; if (t === 'sta') hole(D, cx, cy, 4.4, c); else if (t === 'point') D.circle(cx, cy, 2.8, { fill: c, stroke: ink, lw: .4 }); else if (t === 'line') D.poly([[[cx - 7, cy], [cx + 7, cy]]], { stroke: c, lw: 1.8 }); else D.rect(cx - 6.5, cy - 3.5, 13, 7, { stroke: c, lw: 1.4 }); D.text(x + 26, cy + 2.7, fit(n, 7.5, false, w - 31), { size: 7.5, color: ink }); }); }
   const m = S * .0254 / 72, most = 130 * m, p = 10 ** Math.floor(Math.log10(most)), long = [5, 2, 1].map(v => v * p).find(v => v <= most), bar = long / m, lines = wrap(credits, 5.2, false, 250, 4), h = 34 + lines.length * 6.4, w = 262, x = F.x + 6, y = F.y + F.h - h - 6, bx = x + 32, by = y + 11; D.rect(x, y, w, h, box);
   D.poly([[[x + 14, y + 6], [x + 19, y + 21], [x + 14, y + 17.5], [x + 9, y + 21]]], { fill: ink, stroke: ink, lw: .4, close: true }); D.text(x + 14, y + 29, 'N', { size: 7, bold: true, align: 'center', color: ink });
   for (let i = 0; i < 4; i++) D.rect(bx + bar * i / 4, by, bar / 4, 4, { fill: i % 2 ? '#ffffff' : ink, stroke: ink, lw: .5 }); const km = long >= 1000; for (const [k, t] of [[0, '0'], [.5, String(km ? long / 2000 : long / 2)], [1, km ? `${long / 1000} km` : `${long} m`]]) D.text(bx + bar * k, by + 12, t, { size: 6.5, align: 'center', color: ink });
-  D.text(bx + bar + 16, by + 5, `1:${S.toLocaleString('en-CA')} on ${name} paper`, { size: 7, bold: true, color: ink }); lines.forEach((l, i) => D.text(x + 6, y + 38 + i * 6.4, l, { size: 5.2, color: '#555f66' }));
+  D.text(bx + bar + 16, by + 5, `1:${S.toLocaleString('en-CA')} on ${name === 'slide' ? 'this slide' : `${name} paper`}`, { size: 7, bold: true, color: ink }); lines.forEach((l, i) => D.text(x + 6, y + 38 + i * 6.4, l, { size: 5.2, color: '#555f66' }));
 }
 function hole(D, x, y, r, color) {
   D.circle(x, y, r, { fill: '#ffffff' }); for (const q of [-90, 90]) D.poly([[[x, y], ...Array.from({ length: 13 }, (_, i) => { const a = (q + i * 7.5) * Math.PI / 180; return [x + r * Math.cos(a), y + r * Math.sin(a)]; })]], { fill: color, close: true });
@@ -84,11 +96,15 @@ async function logoOf(blob) {                                                  /
 }
 function parts(o, v, small, logos) {
   const { image, marks, facts, map, note = '', plan = null, page } = o, on = map && v.map && small;
-  return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && marks.find(m => m.t === 'sta')?.c, logos, sheet: sheetOf(page), box: pictureOf(page) };
+  return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && marks.find(m => m.t === 'sta')?.c, logos, frozen: o.pic, sheet: sheetOf(page), box: pictureOf(page) };
 }
 async function toPdf(d, S, flat, small, logos) {
   const { W, H } = S.sheet, from = { flat: [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight], map: small && [small.bytes, small.c.width, small.c.height] }; logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
   sheet(Object.assign(pdfPen(d.ops, H), { pic: (n, x, y, w, h) => from[n] && d.image(...from[n], x, y, w, h, H) }), S); d.next(W, H);
+}
+export async function forSlide(o) {
+  const v = text(o), [flat, small] = await Promise.all([flatOf(o), o.map && !o.facts && v.map ? locate(o.map, 620).catch(() => null) : null]), S = parts(o, v, small, []), bytes = new Uint8Array(await flat.blob.arrayBuffer()), w = flat.naturalWidth, h = flat.naturalHeight; URL.revokeObjectURL(flat.src);
+  return { bytes, w, h, map: small?.bytes, draw: o.facts ? null : (D, F, wide) => extras(D, S, F, toScale(S, wide), 'slide') };
 }
 const fileName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf';
 
@@ -135,4 +151,4 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
-export const paperForm = (page, id) => `<div class="wide"><label for="${id}Paper">Paper</label><select id="${id}Paper" data-p="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${k === page.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></div><div class="wide"><label for="${id}Margin">Margins</label><select id="${id}Margin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === page.m ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>`;
+export const paperForm = (page, id) => `<div class="wide"><label for="${id}Paper">Paper</label><select id="${id}Paper" data-p="paper">${Object.entries(PAPERS).filter(([k]) => k !== 'slide').map(([k, p]) => `<option value="${k}"${k === page.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></div><div class="wide"><label for="${id}Margin">Margins</label><select id="${id}Margin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === page.m ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>`;
