@@ -423,7 +423,7 @@ const MAP2D = (() => {
       }
     }
     if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(t.name || file.name)) {
-      const rec = await DEM_ASCII.readRaster(file, t.name || file.name, keyPref + (t.path || t.name));
+      const rec = await DEM_ASCII.readRaster(file, t.name || file.name, t.path || t.name);
       const S = 112;
       const sw = Math.max(8, Math.min(rec.w, Math.round(S * Math.min(1, w / h))));
       const sh = Math.max(8, Math.min(rec.h, Math.round(S * Math.min(1, h / w))));
@@ -440,7 +440,7 @@ const MAP2D = (() => {
       return { d, sw, sh, cx, cy, nd: null, ok };
     }
     // Fast off-thread single-open GeoTIFF overview path (zero main-thread GeoTIFF.fromBlob IFD opens + fast LZW/uncompressed block sampling)
-    const fastOv = await readOverviewFast(file, w, h, keyPref + (t.path || t.name));
+    const fastOv = await readOverviewFast(file, w, h, t.path || t.name);
     if (fastOv && fastOv.d && fastOv.sw && fastOv.sh) {
       const { d, sw, sh, cx, cy, nd } = fastOv;
       const ok = v => v !== nd && v > -1000 && v === v;
@@ -471,7 +471,7 @@ const MAP2D = (() => {
         const rows = Array.from({ length: sh }, (_, r) => r);
         await runPool(rows, 2, async r => {
           const srcRow = Math.min(ih - 1, Math.floor((r + 0.5) * ih / sh));
-          const [row] = await readRastersFast(file, n - 1, img, { window: [0, srcRow, iw, srcRow + 1], width: sw, height: 1, resampleMethod: 'nearest', interleave: false }, keyPref + (t.path || t.name));
+          const [row] = await readRastersFast(file, n - 1, img, { window: [0, srcRow, iw, srcRow + 1], width: sw, height: 1, resampleMethod: 'nearest', interleave: false }, t.path || t.name);
           if (!row || row.length !== sw) throw new Error('row width mismatch');
           out.set(row, r * sw);
         });
@@ -493,7 +493,7 @@ const MAP2D = (() => {
         for (let j = 0; j < ys.length; j++) for (let i = 0; i < xs.length; i++) jobs.push([i, j, xs[i], ys[j]]);
         await runPool(jobs, 2, async ([i, j, ti, tj]) => {
           const wx0 = ti * tw, wy0 = tj * th, wx1 = Math.min(iw, wx0 + tw), wy1 = Math.min(ih, wy0 + th);
-          const [blk] = await readRastersFast(file, n - 1, img, { window: [wx0, wy0, wx1, wy1], width: 2, height: 2, resampleMethod: 'nearest', interleave: false }, keyPref + (t.path || t.name));
+          const [blk] = await readRastersFast(file, n - 1, img, { window: [wx0, wy0, wx1, wy1], width: 2, height: 2, resampleMethod: 'nearest', interleave: false }, t.path || t.name);
           if (!blk || blk.length < 4) throw new Error('tile blk mismatch');
           out[(j * 2) * gw + i * 2] = blk[0]; out[(j * 2) * gw + i * 2 + 1] = blk[1];
           out[(j * 2 + 1) * gw + i * 2] = blk[2]; out[(j * 2 + 1) * gw + i * 2 + 1] = blk[3];
@@ -502,7 +502,7 @@ const MAP2D = (() => {
       } catch (e) { d = null; }
     }
     if (!d) {
-      const [raw] = await readRastersFast(file, n - 1, img, { width: sw, height: sh, resampleMethod: 'nearest', interleave: false }, keyPref + (t.path || t.name));
+      const [raw] = await readRastersFast(file, n - 1, img, { width: sw, height: sh, resampleMethod: 'nearest', interleave: false }, t.path || t.name);
       d = raw instanceof Float32Array ? raw : Float32Array.from(raw);
     }
     const ok = v => v !== nd && v > -1000 && v === v, cx = w / sw, cy = h / sh;
