@@ -3,6 +3,7 @@ import { $, PHONE, T, esc, toast, busy, tick } from 'sw/core';
 import { ll, map, toggleBig, PIN, MAP_TOOL, refreshSiteLabelsOnMap } from 'sw/map';
 import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
 import { AB_INFRA, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
+import { CHG } from 'sw/change';
 import { LAYERS } from 'sw/layers';
 import { ATTR } from 'sw/attr';
 import { EPOCHS } from 'sw/tiles';
@@ -79,6 +80,7 @@ const SHAPES = (() => {
   function quiet() {                                           // one tool at a time
     MAP_TOOL.set('pan', true);
     if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false);
+    if (CHG.armed) CHG.arm(false);
     for (const t of [MEAS2D, PROF2D, ZBOX, BOX2D]) if (t.armed || t.open || t.hasBox) t.cancel();
     SITES_UI.cancelModes(); PIN.hide();
   }

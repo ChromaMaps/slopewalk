@@ -7,7 +7,7 @@ import {
   SUN, texture, set_texture, texKey, DRAIN, MESH_W, makeDataTexture, makeTexture, renderLegend, colourReq, set_colourReq,
   setMap, CHG_GAIN, CHG_LOSS, CHG_CLS, CHG_B0
 } from 'sw/terrain-mesh';
-import { ll, map } from 'sw/map';
+import { ll, map, MAP_TOOL } from 'sw/map';
 import { imgTex, imgFor, ensureImagery } from 'sw/imagery';
 import { pick, set_readoutStale } from 'sw/view';
 import { STREAM } from 'sw/autoload';
@@ -802,6 +802,7 @@ const CHG = (() => {
   }
   function arm(force) {
     armed = force !== undefined ? !!force : !armed;
+    if (armed) { MAP_TOOL.set('pan', true); MAP_TOOL.alone('chg'); }
     setCursor(armed ? 'crosshair' : '');
     syncPrBtn();
     if (armed) toast('Click any point on the 3D terrain or 2D LiDAR map to inspect both years', 2200);

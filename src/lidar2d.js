@@ -1,4 +1,4 @@
-import { createLidar2DTools } from './lidar2d-tools.js?v=4';
+import { createLidar2DTools } from './lidar2d-tools.js?v=5';
 // ======================================================================
 //  2D LiDAR Map Suite (src/lidar2d.js)
 //  Exports createLidar2D(ctx) -> { LMAP, PROF2D, BOX2D, MEAS2D }
@@ -886,7 +886,7 @@ export function createLidar2D(ctx) {
         if (PHOTOS.hidden(r)) return;
         L.circleMarker([r.lat, r.lon], { radius: 4.5, weight: 2, color: '#fff', fillColor: '#ff9f6b', fillOpacity: 1, pane: 'markerPane' })
           .bindTooltip(esc(r.name), { direction: 'top', offset: [0, -6] })
-          .on('click', () => { if (r.in) { toggleBig(false); setTimeout(() => PHOTOS.open(i), 120); } else { toggleBig(false); flyToLL(r.lat, r.lon, r.name); } })
+          .on('click', e => { if (ctx.toolTook?.(e)) return L.DomEvent.stop(e); if (r.in) { toggleBig(false); setTimeout(() => PHOTOS.open(i), 120); } else { toggleBig(false); flyToLL(r.lat, r.lon, r.name); } })
           .addTo(phL);
       });
       phL.addTo(map);
@@ -932,6 +932,7 @@ export function createLidar2D(ctx) {
         freeLoaded();
         if (!on) return;
         const pub = !getINDEX();
+        if (pub && idxFor) { srcs.clear(); contourCache.clear(); if (CHG2D) CHG2D.clear(); if (HI2D) HI2D.clear(); idxFor = null; dataRev++; }      // the folder is closed: nothing of it stays on the map
         if (pub && PUB_LIDAR && PUB_LIDAR.setElevRange) PUB_LIDAR.setElevRange(null);
         syncBackground();
         if (PUB_LIDAR) { PUB_LIDAR.setLidarActive(on); PUB_LIDAR.setOn(wantPublic()); PUB_LIDAR.refresh(); PUB_LIDAR.recheck(); }

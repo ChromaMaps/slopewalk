@@ -400,6 +400,47 @@ await check('A 2D profile loads elevation that is not in memory and fills holes 
   assert.deepEqual(s, { inside: true, outside: true, dashes: 1 }, 'Missing at first: ' + ends);
 });
 
+// A made-up polygon, line and point on the 2D LiDAR map. at: metres from the corner of the test area → the place on the screen
+async function mapWithSites(page) {
+  await app.openFiles(page); await app.loadArea(page);
+  await page.evaluate(async ([x, y]) => { const w = window.__slopeWalk, c = (...p) => p.map(([e, n]) => w.ll(x + e, y + n).reverse().join(',')).join(' ');
+    await w.loadKmz(new File([`<kml><Document><Placemark><name>Work area</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${c([400, 400], [600, 400], [600, 600], [400, 600], [400, 400])}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark><Placemark><name>Valve</name><Point><coordinates>${c([500, 650])}</coordinates></Point></Placemark></Document></kml>`], 'f.kml')); }, [AREA.x0, AREA.y0]);
+  await app.lidarMap(page); await page.evaluate(([e, n]) => { const s = window.__slopeWalk; s.map.setView(s.ll(e, n), 16, { animate: false }); }, [AREA.x0 + 500, AREA.y0 + 500]); await page.waitForTimeout(500);
+  const at = (x, y) => page.evaluate(([e, n]) => { const m = window.__slopeWalk.map, p = m.latLngToContainerPoint(window.__slopeWalk.ll(e, n)), r = m.getContainer().getBoundingClientRect(); return [p.x + r.x, p.y + r.y]; }, [AREA.x0 + x, AREA.y0 + y]);
+  return { at, click: async (x, y) => { await page.mouse.click(...await at(x, y)); await page.waitForTimeout(400); }, bar: () => page.evaluate(() => document.querySelector('#mapAct:not(.hidden) .maMeta')?.textContent || ''),
+    on: () => page.evaluate(() => { const s = window.__slopeWalk; return [['Identify', s.AB_INFRA.identifyArmed], ['Info', s.CHG.armed], ['Profile', s.PROF2D.armed], ['Measure', s.MEAS2D.armed]].filter(t => t[1]).map(t => t[0]).join(); }) };
+}
+await check('Map tools: a click on a site belongs to the tool that is on, and only one tool is on', {}, async ({ page }) => {
+  const m = await mapWithSites(page);
+  await page.click('#lidMeas'); await m.click(450, 500); await m.click(550, 500); assert.deepEqual([await page.evaluate(() => window.__slopeWalk.MEAS2D.count), await m.bar()], [2, '']);
+  await page.click('#lidProf'); await m.click(450, 500); await m.click(550, 500); assert.equal(await page.evaluate(() => !!window.__slopeWalk.PROF2D.ends), true); assert.equal(await m.bar(), '');
+  await page.click('#mapId'); await page.waitForFunction(() => window.__slopeWalk.AB_INFRA.identifyArmed); await page.click('#lidMeas'); assert.equal(await m.on(), 'Measure');
+  await page.evaluate(() => window.__slopeWalk.CHG.arm(true)); assert.equal(await m.on(), 'Info'); await page.click('#mapId'); assert.equal(await m.on(), 'Identify'); await page.click('#mapPan'); assert.equal(await m.on(), '');
+  await m.click(500, 500); assert.match(await m.bar(), /Work area/, 'With no tool on, a click selects the site');
+  await page.evaluate(() => { const s = window.__slopeWalk; s.SITES_UI.replaceAll(s.SITES.filter(x => x.name !== 'Work area')); }); assert.equal(await m.bar(), '', 'The bar must not name a site that is gone');
+});
+
+await check('Map tools: Escape does one thing at a time', {}, async ({ page }) => {
+  const m = await mapWithSites(page), big = () => page.evaluate(() => document.body.classList.contains('bigmap'));
+  await page.click('#lidMeas'); await m.click(350, 700); await m.click(450, 700); await page.click('#measBox [data-m=add]'); await m.click(550, 720); await page.keyboard.press('Escape');
+  assert.deepEqual([await page.evaluate(() => window.__slopeWalk.MEAS2D.count), await m.on()], [3, ''], 'Escape finishes a path and keeps it');
+  await m.click(500, 500); await page.keyboard.press('Escape'); assert.equal(await page.locator('#measBox').count(), 0); assert.match(await m.bar(), /Work area/);
+  await page.keyboard.press('Escape'); assert.deepEqual([await m.bar(), await big()], ['', true], 'Letting go of a site keeps the map open'); await page.keyboard.press('Escape'); assert.equal(await big(), false);
+});
+
+await check('Map tools: Shift with the zoom box draws no 3D box, and a drag that ends on a greyed-out button ends', {}, async ({ page }) => {
+  const m = await mapWithSites(page), a = await m.at(420, 420), b = await m.at(580, 580), free = () => page.evaluate(() => window.__slopeWalk.map.dragging.enabled());
+  await page.click('#mapZBox'); await page.keyboard.down('Shift'); await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(...b, { steps: 4 }); await page.mouse.up(); await page.keyboard.up('Shift'); await page.waitForTimeout(500);
+  assert.deepEqual([await m.bar(), await page.evaluate(() => window.__slopeWalk.BOX2D.hasBox)], ['', false]); await page.keyboard.press('Escape');
+  await openTool(page, 'shOpen'); await page.keyboard.press('z'); const off = await page.locator('#shapes [data-t=combine]').boundingBox();
+  await page.mouse.move(...a); await page.mouse.down(); assert.equal(await free(), false); await page.mouse.move(off.x + off.width / 2, off.y + off.height / 2, { steps: 4 }); await page.mouse.up(); await page.mouse.move(...b); assert.equal(await free(), true, 'The map can be dragged again');
+});
+
+await check('Map tools: closing the LiDAR leaves nothing of it on the 2D map', {}, async ({ page }) => {
+  await mapWithSites(page); assert.ok(await page.evaluate(() => window.__slopeWalk.LMAP.n) > 0);
+  await page.evaluate(() => { const E = window.__slopeWalk.EPOCHS; return E.remove(E.primaryId); }); await page.waitForFunction(() => !window.__slopeWalk.INDEX && window.__slopeWalk.LMAP.n === 0, null, { timeout: 10000 });
+});
+
 await check('Two clicks finish a measurement, a double-click does not load an area, and Add points continues', {}, async ({ page }) => {
   await app.openFiles(page);
   await page.locator('.mswitch button[data-k="lidar"]').first().click();
@@ -639,6 +680,11 @@ await check('Pipeline tiles read in a worker and drawn in batches keep their hov
   await page.evaluate(() => window.__slopeWalk.AB_INFRA.setFilter('', 'Crude Oil'));
   await count(800);
   assert.match(await tip(lat(2), lon(1.985)), /Crude Oil/);
+  // A click on a line shows its details, but not while a tool is measuring
+  const click = async (la, lo) => { await page.mouse.click(...await at(la, lo)); await page.waitForTimeout(450); }, popup = () => page.evaluate(() => document.querySelector('.leaflet-popup-content')?.innerText || '');
+  await click(lat(1), lon(1.985)); assert.match(await popup(), /AER Licence[\s\S]*Crude Oil/); await page.locator('.leaflet-popup-close-button').click(); await page.waitForTimeout(400);
+  await page.locator('.mswitch button[data-k="lidar"]').first().click(); await page.waitForFunction(() => window.__slopeWalk.LMAP.on); await page.click('#lidMeas');
+  await click(lat(1), lon(1.985)); await click(lat(1), lon(2.205)); assert.deepEqual([await page.evaluate(() => window.__slopeWalk.MEAS2D.count), await popup()], [2, '']);
   await page.evaluate(() => window.__slopeWalk.AB_INFRA.setPipes(false));
   await count(0);
 });

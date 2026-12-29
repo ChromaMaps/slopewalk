@@ -5,7 +5,7 @@ import { ensure3DMesh } from 'sw/load-terrain';
 import { SUN, renderLegend } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
 import { SITES, siteHidden, siteColor } from 'sw/sites-3d';
-import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, MAP_TOOL, siteLabelsActive, setSiteLabelsOn, toggleBig, set_toggleBig, updateCamMarker, flushSitesOnMap, mapPad, mapPadEnd } from 'sw/map';
+import { ll, map, siteLayer, drawCoverage, drawMini, miniFit, PIN, MAP_TOOL, unpickOnMap, siteLabelsActive, setSiteLabelsOn, toggleBig, set_toggleBig, updateCamMarker, flushSitesOnMap, mapPad, mapPadEnd } from 'sw/map';
 import { set_placeSun, set_toggleMore, sunChanged, setMode, set_setMode, set_readoutStale } from 'sw/view';
 import { driveKind, truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -663,6 +663,7 @@ const LAYOUT = (() => {
           if (typeof ZBOX !== 'undefined') ZBOX.cancel();
           if (typeof PROF2D !== 'undefined') PROF2D.cancel();
           if (typeof MEAS2D !== 'undefined') MEAS2D.cancel();
+          MAP_TOOL.alone('id');
           if (typeof PIN !== 'undefined') PIN.hide();
           toast('Click any pipeline, watercourse or KMZ feature to identify (Esc to exit)', 2400);
         }
@@ -915,9 +916,9 @@ const LAYOUT = (() => {
       try { if (AB_INFRA.identifyArmed) { AB_INFRA.setIdentify(false); sw(); return; } } catch (er) {}
       if (typeof CHG !== 'undefined' && CHG.armed) { CHG.arm(false); return; }
       if (typeof PROF2D !== 'undefined' && (PROF2D.armed || PROF2D.open)) { PROF2D.cancel(); sw(); return; }
-      if (typeof MEAS2D !== 'undefined' && (MEAS2D.armed || MEAS2D.open)) { MEAS2D.cancel(); sw(); return; }
+      if (typeof MEAS2D !== 'undefined' && (MEAS2D.armed || MEAS2D.open)) { if (MEAS2D.armed && MEAS2D.count > 1) MEAS2D.finish(); else MEAS2D.cancel(); sw(); return; }
       if (typeof BOX2D !== 'undefined' && (BOX2D.armed || BOX2D.hasBox)) { BOX2D.cancel(); sw(); return; }
-      if (typeof PIN !== 'undefined' && PIN.active) { PIN.hide(); return; }
+      if (unpickOnMap(true)) return;
       if (MAP_TOOL.isOpen3D) { MAP_TOOL.set('pan', true); sw(); return; }
       if (T) toggleBig(false);
     }

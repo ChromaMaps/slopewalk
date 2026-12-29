@@ -75,7 +75,7 @@ class TileLine {
   get coords() { return this.geom.lonlat; }
 }
 
-export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getINDEX = () => null, hasLocalLidarAt = null, getLidarRev = () => 0, getVex, ll, getSites = () => [], siteParts, siteShape }) {
+export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHeight = heightAt, esc, kick, getT, getINDEX = () => null, hasLocalLidarAt = null, getLidarRev = () => 0, getVex, ll, getSites = () => [], toolOn = () => false, siteParts, siteShape }) {
   const ensurePane = (name, z) => {
     let p = map.getPane(name);
     if (!p) { p = map.createPane(name); p.style.zIndex = String(z); }
@@ -614,7 +614,7 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     for (const key of looks.keys()) if (!pipeBatches.has(key)) {
       const live = !key.endsWith(' off');
       const b = batch({ renderer: pipeRenderer, pane: 'abPipePane', color: key.slice(0, 7), weight: live ? 2.6 : 1.7, opacity: live ? 0.92 : 0.52, dashArray: live ? null : '5 4' }, pipeTip);
-      b.bindPopup(() => b.hit ? formatPipePopup(b.hit.f.props || {}) : '');
+      b.on('click', e => { if (!b.hit || toolOn()) return; L.DomEvent.stop(e); L.popup().setLatLng(e.latlng).setContent(formatPipePopup(b.hit.f.props || {})).openOn(map); });      // with a map tool on, the click goes on to the map
       pipeBatches.set(key, b); pipeGroup.addLayer(b);
     }
     for (const [key, b] of pipeBatches) b.setItems(looks.get(key) || []);

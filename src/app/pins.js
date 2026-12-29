@@ -5,7 +5,7 @@ import { Zip } from '../zip.js';
 import { saveBlob } from '../export-run.js?v=2';
 import { $, WORK_EPSG, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
 import { heightAt, inTerrain } from 'sw/load-terrain';
-import { ll, map, flyToLL } from 'sw/map';
+import { ll, map, flyToLL, toolTook } from 'sw/map';
 import { mouse } from 'sw/view';
 import { truck, tf } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -40,7 +40,7 @@ const PINS = (() => {
     [p.lat, p.lon] = ll(p.E, p.N);
     const g = new THREE.Group(); g.add(new THREE.Mesh(stakeG, CREW.bodyMat), new THREE.Mesh(flagG, new THREE.MeshLambertMaterial({ color: colorOf(p) }))); group.add(g); p.obj = g;
     p.mk = L.circleMarker([p.lat, p.lon], { radius: 5.5, color: '#0f1418', weight: 1.5, fillColor: colorOf(p), fillOpacity: 1 }).bindTooltip(() => esc(label(p) + ' · ' + p.by)).addTo(map);
-    p.mk.on('click', () => openCard(p));
+    p.mk.on('click', e => { if (!toolTook(e)) openCard(p); });
     list.push(p); if (!shown) setVisible(true); render(); kick(); return p;
   }
   let shown = true;

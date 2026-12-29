@@ -11,7 +11,7 @@ export function createLidar2DTools(ctx, LMAP) {
 
   // ---- PROF2D: 2D LiDAR cross-section profile (draggable A/B ends + Global Mapper slope angle tool) ----
   PROF2D = (() => {
-    let armed = false, ptA = null, ptB = null, prevLine = null, profLine = null, mkA = null, mkB = null, tracker = null, box = null, pts = [], stopDrag = null, savedPos = null, slopeSeg = null, rebuildT = 0, lineId = 0;
+    let armed = false, ptA = null, ptB = null, prevLine = null, profLine = null, mkA = null, mkB = null, tracker = null, box = null, pts = [], stopDrag = null, savedPos = null, slopeSeg = null, rebuildT = 0, lineId = 0, drew = false;
     const grp = L.layerGroup();
     const endIcon = (cls, lbl) => L.divIcon({ className: `profEnd ${cls}`, iconSize: [18, 18], iconAnchor: [9, 9], html: `<i>${lbl}</i>` });
 
@@ -41,7 +41,7 @@ export function createLidar2DTools(ctx, LMAP) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
         if (!getINDEX() && !getT() && !(PUB_LIDAR && PUB_LIDAR.on)) { toast('Open a LiDAR folder or switch to Public LiDAR first', 2200); return; }
-        MAP_TOOL?.set?.('pan', true);
+        MAP_TOOL?.set?.('pan', true); MAP_TOOL?.alone?.('prof');
         BOX2D.cancel();
         if (MEAS2D) MEAS2D.cancel();
         if (ZBOX) ZBOX.cancel();
@@ -116,7 +116,7 @@ export function createLidar2DTools(ctx, LMAP) {
         if (id !== lineId || !LMAP.on) return;
         buildProfile(a.E, a.N, b.E, b.N, len, true);
       }
-      if (!box) { toast('No elevation along this line', 2400); clearMap(); }
+      if (!box || !drew) { toast('No elevation along this line', 2400); clearMap(); closeBox(); }      // never the chart of the line before
     }
 
     function buildProfile(E0, N0, E1, N1, len, keepOnEmpty) {
@@ -177,7 +177,8 @@ export function createLidar2DTools(ctx, LMAP) {
         }
         samples.push({ f, d, E, N, zNew, zOld, dz, slope, pub });
       }
-      if (validN < 2) {
+      drew = validN > 1;
+      if (!drew) {
         if (!keepOnEmpty) { toast('No elevation along this line', 2400); clearMap(); }
         return missing;
       }
@@ -244,7 +245,7 @@ export function createLidar2DTools(ctx, LMAP) {
         fillArea += `${s}L${sx(pts[i - 1].d).toFixed(1)},${(pt + eH).toFixed(1)}L${sx(pts[from].d).toFixed(1)},${(pt + eH).toFixed(1)}Z`;
       }
 
-      const yr = CHG.years ? [Math.max(...CHG.years), Math.min(...CHG.years)] : null;
+      const yr = CHG.years ? (CHG.sign > 0 ? CHG.years : [CHG.years[1], CHG.years[0]]) : null;      // CHG.years: the loaded set and the one it is compared with
       const lblNew = yr ? String(yr[0]) : 'Newer', lblOld = yr ? String(yr[1]) : 'Older';
       const endDz = firstValid && lastValid ? (lastValid.zNew - firstValid.zNew) : NaN;
       const avgGrade = isFinite(endDz) && len > 0.5 ? (endDz / len) * 100 : NaN;
@@ -430,7 +431,7 @@ export function createLidar2DTools(ctx, LMAP) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
         if (!getINDEX()) { toast('Open your LiDAR folder first.', 1600); return; }
-        MAP_TOOL?.set?.('pan', true);
+        MAP_TOOL?.set?.('pan', true); MAP_TOOL?.alone?.('box');
         PROF2D.cancel();
         if (MEAS2D) MEAS2D.cancel();
         if (ZBOX) ZBOX.cancel();
@@ -461,7 +462,7 @@ export function createLidar2DTools(ctx, LMAP) {
     const mc = map.getContainer();
     mc.addEventListener('mousedown', e => {
       if (!LMAP.on || !getINDEX() || e.button !== 0) return;
-      if (!armed && !e.shiftKey) return;
+      if (!armed && (!e.shiftKey || ZBOX?.armed || document.body.classList.contains('shOpen'))) return;      // Shift means something else to the zoom box and to Draw
       if (e.target.closest('.leaflet-tooltip,button,input,select,#mapHead,#profBox,#mapAct,#measBox')) return;
       e.preventDefault(); e.stopPropagation();
       if (PROF2D.armed) PROF2D.toggle(false);
@@ -477,6 +478,7 @@ export function createLidar2DTools(ctx, LMAP) {
 
     addEventListener('mousemove', e => {
       if (!drawing || !startLL || !rect) return;
+      if (!(e.buttons & 1)) return release(e);                  // let go where no mouseup arrives: over a greyed-out button, or outside the window
       const r = mc.getBoundingClientRect();
       const curLL = map.containerPointToLatLng(L.point(e.clientX - r.left, e.clientY - r.top));
       rect.setBounds(L.latLngBounds(startLL, curLL));
@@ -486,7 +488,8 @@ export function createLidar2DTools(ctx, LMAP) {
       tip.setLatLng(curLL).setContent(`${w.toFixed(0)} × ${h.toFixed(0)} m`);
     });
 
-    addEventListener('mouseup', e => {
+    addEventListener('mouseup', release);
+    function release(e) {
       if (!drawing) return;
       drawing = false;
       map.dragging.enable();
@@ -509,7 +512,7 @@ export function createLidar2DTools(ctx, LMAP) {
           () => loadCustom(curWin, true, true),
           () => clearBox());
       }
-    });
+    }
 
     return {
       toggle, cancel,
@@ -555,7 +558,7 @@ export function createLidar2DTools(ctx, LMAP) {
     function toggle(force) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
-        MAP_TOOL?.set?.('pan', true);
+        MAP_TOOL?.set?.('pan', true); MAP_TOOL?.alone?.('meas');
         PROF2D.cancel(); BOX2D.cancel();
         if (ZBOX) ZBOX.cancel();
         if (CHG && CHG.armed) CHG.arm(false);
@@ -601,6 +604,7 @@ export function createLidar2DTools(ctx, LMAP) {
           if (b.dataset.m === 'new') toggle(true);
           else if (b.dataset.m === 'add') {
             if (armed) { finish(); return; }
+            MAP_TOOL?.set?.('pan', true); MAP_TOOL?.alone?.('meas');
             armed = path = true; setCursor('crosshair'); updateBox();
             toast('Click to add points. Double-click or Esc to finish.', 2400);
           }
@@ -721,7 +725,7 @@ export function createLidar2DTools(ctx, LMAP) {
     function toggle(force) {
       const next = force !== undefined ? !!force : !armed;
       if (next) {
-        MAP_TOOL?.set?.('pan', true);
+        MAP_TOOL?.set?.('pan', true); MAP_TOOL?.alone?.('zoom');
         if (PROF2D && PROF2D.armed) PROF2D.cancel();
         if (BOX2D && BOX2D.armed) BOX2D.cancel();
         if (MEAS2D && MEAS2D.armed) MEAS2D.cancel();
@@ -749,6 +753,7 @@ export function createLidar2DTools(ctx, LMAP) {
     }, true);
     addEventListener('mousemove', e => {
       if (!drawing || !startLL || !rect) return;
+      if (!(e.buttons & 1)) return release(e);                  // let go where no mouseup arrives: over a greyed-out button, or outside the window
       const r = mc.getBoundingClientRect();
       const curLL = map.containerPointToLatLng(L.point(e.clientX - r.left, e.clientY - r.top));
       rect.setBounds(L.latLngBounds(startLL, curLL));
@@ -757,7 +762,8 @@ export function createLidar2DTools(ctx, LMAP) {
       if (!tip) tip = L.tooltip({ permanent: true, direction: 'top', className: 'swSel', offset: [0, -6] }).setLatLng(curLL).addTo(map);
       tip.setLatLng(curLL).setContent(`${fmtDim(w)} × ${fmtDim(h)}`);
     });
-    addEventListener('mouseup', e => {
+    addEventListener('mouseup', release);
+    function release(e) {
       if (!drawing) return;
       drawing = false;
       map.dragging.enable();
@@ -775,7 +781,7 @@ export function createLidar2DTools(ctx, LMAP) {
       } else {
         map.fitBounds(L.latLngBounds(sLL, endLL), { paddingTopLeft: [18, 62], paddingBottomRight: [18, 18], maxZoom: 19, animate: true });
       }
-    });
+    }
     return {
       toggle, cancel, back, pushView,
       consumeClick() { return performance.now() < ignoreClickUntil; },

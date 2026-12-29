@@ -1,6 +1,6 @@
 import 'sw/sim';   // keeps the start-up order: this file runs right after sim.js
 import * as THREE from 'three';
-import { createLidar2D } from '../lidar2d.js?public=22';
+import { createLidar2D } from '../lidar2d.js?public=23';
 import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createChg2D } from '../chg2d.js?v=7';
@@ -22,7 +22,7 @@ import {
 } from 'sw/sites-3d';
 import { LAYERS } from 'sw/layers';
 import { SYNC } from 'sw/sync';
-import { ll, utm, map, LIDAR_BG, covLayer, siteLayer, siteShape, drawMini, miniFit, PIN, MAP_TOOL, toggleBig, flyToLL } from 'sw/map';
+import { ll, utm, map, LIDAR_BG, covLayer, siteLayer, siteShape, drawMini, miniFit, PIN, MAP_TOOL, toolTook, toggleBig, flyToLL } from 'sw/map';
 import { pick } from 'sw/view';
 import { truck } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -170,11 +170,12 @@ const AB_INFRA = (() => {
       const y = WATER.surfY(T, (E - T.x0) / T.cell - .5, (T.y1 - N) / T.cell - .5) + T.z0;
       return Number.isFinite(y) ? Math.max(z, y) : z;
     },
-    getT: infraTerrain, getINDEX: () => INDEX, hasLocalLidarAt: (E, N) => LMAP?.hasLocalDataAt ? LMAP.hasLocalDataAt(E, N) : null, getLidarRev: () => LMAP?.dataRev || 0, getVex: () => vex, ll: (E, N) => ll(E, N),
+    getT: infraTerrain, getINDEX: () => INDEX, hasLocalLidarAt: (E, N) => LMAP?.hasLocalDataAt ? LMAP.hasLocalDataAt(E, N) : null, getLidarRev: () => LMAP?.dataRev || 0, getVex: () => vex, ll: (E, N) => ll(E, N), toolOn: () => MAP_TOOL.busy || MAP_TOOL.isOpen3D,
   });
+  let idWant = false;
   function ensure() {
     if (real) return Promise.resolve(real);
-    return loadP ||= import('../ab-infra.js?qa=20').then(({ createAlbertaInfra }) => {
+    return loadP ||= import('../ab-infra.js?qa=21').then(({ createAlbertaInfra }) => {
       real = createAlbertaInfra(cfg());
       emptyGroups.pipes.push(...real.groups.pipes);
       emptyGroups.water.push(...real.groups.water);
@@ -191,7 +192,7 @@ const AB_INFRA = (() => {
     setFillWater(v) { if (real) return real.setFillWater(v); idleState.fillWater = !!v; },
     setMbSource(v) { if (real) return real.setMbSource(v); if (['both', 'ref', 'osm'].includes(v)) idleState.mbSource = v; },
     setFilter(st, sub, co) { if (real) return real.setFilter(st, sub, co); ensure().then(r => r.setFilter(st, sub, co)); },
-    setIdentify(v) { if (real) return real.setIdentify(v); if (v) ensure().then(r => r.setIdentify(true)); },
+    setIdentify(v) { idWant = !!v; if (real) return real.setIdentify(v); if (v) ensure().then(r => { if (idWant) r.setIdentify(true); }); },      // not when another tool was chosen while it loaded
     toggleIdentify(force) { if (real) return real.toggleIdentify(force); if (force !== false) ensure().then(r => r.toggleIdentify(force)); },
     identifyAt(at, extra) { if (real) return real.identifyAt(at, extra); ensure().then(r => r.identifyAt(at, extra)); return 0; },
     identifyAtEN(E, N, tol, ll0, extra, hits) { if (real) return real.identifyAtEN(E, N, tol, ll0, extra, hits); ensure(); return { count: 0, html: '' }; },
@@ -340,7 +341,7 @@ const { LMAP, PROF2D: _PROF2D, BOX2D: _BOX2D, MEAS2D: _MEAS2D, ZBOX: _ZBOX } = c
   flyToLL: (...a) => flyToLL(...a),
   covLayer, drawMini, heightAt, cellVal,
   loadArea: (...a) => loadArea(...a),
-  applyColour, toast, PIN, MAP_TOOL, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR,
+  applyColour, toast, PIN, MAP_TOOL, toolTook, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR,
   getT: () => T, getINDEX: () => INDEX, getLoading: () => loading,
   getBackground: () => LIDAR_BG.value, syncBackground: () => LIDAR_BG.sync(),
   onTileData: () => { if (AB_INFRA.state.hydro) AB_INFRA.redraw(); },

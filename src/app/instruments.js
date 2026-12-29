@@ -7,7 +7,7 @@ import { readText, readDelimited } from '../read-text.js?v=3';
 import { $, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
 import { INDEX } from 'sw/tiles';
 import { loadArea, heightAt, inTerrain } from 'sw/load-terrain';
-import { ll, utm, map, toggleBig, flyToLL } from 'sw/map';
+import { ll, utm, map, toggleBig, flyToLL, toolTook } from 'sw/map';
 import { setMode } from 'sw/view';
 import { LAYOUT } from 'sw/layout';
 import { MYCREW } from 'sw/tow-crew';
@@ -66,7 +66,7 @@ const INSTR = (() => {
       [o.E, o.N] = utm(o.lat, o.lon);
       o.mk = L.circleMarker([o.lat, o.lon], { radius: 4.5, color: '#0f1418', weight: 1, fillColor: COL[o.main], fillOpacity: 1 }).bindTooltip(() => esc(o.items.map(x => `${x.n} · ${x.raw}`).join('\n')).replace(/\n/g, '<br>'));
       if (shown) o.mk.addTo(map);
-      o.mk.on('click', e => { L.DomEvent.stopPropagation(e); go(o); });
+      o.mk.on('click', e => { L.DomEvent.stopPropagation(e); if (!toolTook(e)) go(o); });
     }
     try { localStorage.setItem(KEY, JSON.stringify({ name: nm, text })); } catch (e) { }
     place(); render(); if (!quiet) toast(`${st.reduce((a, o) => a + o.items.length, 0)} instruments at ${st.length} stations`, 2200);

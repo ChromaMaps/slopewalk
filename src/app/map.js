@@ -27,6 +27,7 @@ const map = L.map('map', { preferCanvas: true, zoomControl: false, attributionCo
   .setView([56.5, -112.5], 6);
 smoothMap(map, L, { zoomSpeed: () => CTRL.get().zoom });
 L.control.zoom({ position: 'bottomright' }).addTo(map);
+map.attributionControl?.getContainer().addEventListener('click', e => { const a = e.target.closest('a'); if (a) { a.target = '_blank'; a.rel = 'noopener'; } });      // the credits open beside the tool, not instead of it
 const BASE_OPT = { maxZoom: 19, maxNativeZoom: 19, keepBuffer: 4, updateWhenZooming: false, updateInterval: 100 };
 // A basemap hidden behind the LiDAR map keeps the tiles it has but downloads nothing until it shows again.
 const BaseLayer = L.TileLayer.extend({
@@ -184,8 +185,17 @@ const MAP_TOOL = (() => {
     sync();
     if (!quiet && cur === 'open3d') toast('Open 3D tool: click anywhere to place a 3D area pin, or double-click to open 3D', 2400);
   }
+  // One map tool at a time: switches the others off
+  function alone(keep) {
+    if (keep !== 'id' && AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false);
+    if (keep !== 'chg' && CHG.armed) CHG.arm(false);
+    for (const [k, t] of [['prof', PROF2D], ['meas', MEAS2D], ['box', BOX2D], ['zoom', ZBOX]]) if (keep !== k && t?.armed) t.cancel();
+    if (SHAPES.tool) SHAPES.disarm();
+  }
   return {
-    set,
+    set, alone,
+    // True while a click on the map belongs to a tool, so that features and markers must not take it
+    get busy() { return !!(AB_INFRA.identifyArmed || CHG.armed || PROF2D?.armed || MEAS2D?.armed || BOX2D?.busy || ZBOX?.busy || SITES_UI?.busy || SHAPES.tool || MAKER.on); },
     onChange(fn) { listeners.push(fn); },
     get mode() { return cur; },
     get isOpen3D() { return cur === 'open3d'; },
@@ -220,8 +230,7 @@ function setSiteLabelsOn(v) {
 // A click on a feature on the map selects it in Pan mode (with an Open in 3D button), opens 3D in Open 3D mode, or shows details while Identify is on
 function siteClick(ev, s) {
   L.DomEvent.stop(ev);
-  if (MAKER.on || SHAPES.siteClick(ev, s)) return;
-  if (AB_INFRA.identifyArmed) { identifyOnMap(ev.latlng); return; }
+  if (claimed(ev) || MAKER.on || SHAPES.siteClick(ev, s) || toolClick(ev)) return;
   if (ATTR.take(s, ev.originalEvent)) return;
   if (MAP_TOOL.isOpen3D) { goSite(s); return; }
   const prev = selected;
@@ -238,7 +247,8 @@ function identifyOnMap(at) {
 }
 // The map redraws at once when it is open, otherwise when it opens next: a large KMZ takes a while.
 let sitesStale = false;
-function sitesChangedOnMap() { sitesStale = true; if (document.body.classList.contains('bigmap')) flushSitesOnMap(); }
+let checkPicked = null;                                       // set by PIN: the bar at the bottom names a site that may be gone or renamed
+function sitesChangedOnMap() { sitesStale = true; checkPicked?.(); if (document.body.classList.contains('bigmap')) flushSitesOnMap(); }
 function flushSitesOnMap() { if (sitesStale) drawSitesOnMap(); }
 // Room to leave at the top left when fitting something in view: the bars, and the Layers panel when it is open
 function mapPad() { if (PHONE) return [24, 68]; const p = $('layers'); return [p && p.offsetWidth ? p.offsetLeft + p.offsetWidth + 14 : 24, 68]; }
@@ -611,46 +621,53 @@ const PIN = (() => {
     if ((typeof CHG !== 'undefined' && CHG.armed) || (typeof PROF2D !== 'undefined' && PROF2D.armed) || (typeof BOX2D !== 'undefined' && BOX2D.busy) || (typeof ZBOX !== 'undefined' && ZBOX.busy)) return;
     if (MAP_TOOL.isOpen3D) openAt(e.latlng);
   });
+  checkPicked = () => {
+    if (!pickedSite) return;
+    if (SITES[pickedSite.i] === pickedSite && !siteHidden(pickedSite)) { renderBar(); return; }
+    pickedSite = null; if (mk || boxHooks) renderBar(); else bar.classList.add('hidden');
+  };
   return { place, openAt, showSite, hide, refresh, showBox, clearBox, here: () => { hide(); }, get active() { return !!(mk || boxHooks || pickedSite); } };
 })();
 let toolTail = false;   // a click just finished a measurement or profile: the rest of a double-click must not reach the map
-map.on('click', e => {
-  if (toolTail && e.originalEvent?.detail > 1) return;
+// A click goes to the tool that is on, wherever it lands: bare map, a site or a marker. Both say whether they took it.
+function claimed(e) {
+  if (toolTail && e.originalEvent?.detail > 1) return true;
   toolTail = false;
-  if (typeof ZBOX !== 'undefined' && (ZBOX.consumeClick() || ZBOX.busy)) return;
-  if (typeof SITES_UI !== 'undefined' && (SITES_UI.onMapClick(e.latlng) || SITES_UI.consumeClick())) return;
-  if (typeof BOX2D !== 'undefined' && BOX2D.consumeClick()) return;
-  if (MAKER.on || SHAPES.mapClick(e)) return;
+  return ZBOX.consumeClick() || ZBOX.busy || SITES_UI.onMapClick(e.latlng) || SITES_UI.consumeClick();
+}
+function toolClick(e) {
   if (INDEX && typeof CHG !== 'undefined' && CHG.armed) {
     const [E, N] = utm(e.latlng.lat, e.latlng.lng);
     CHG.probeAt(E, N);
-    return;
+    return true;
   }
   if (typeof PROF2D !== 'undefined' && PROF2D.armed) {
     PROF2D.onMapClick(e.latlng); toolTail = !PROF2D.armed;
-    return;
+    return true;
   }
-  if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) { identifyOnMap(e.latlng); return; }
+  if (typeof AB_INFRA !== 'undefined' && AB_INFRA.identifyArmed) { identifyOnMap(e.latlng); return true; }
   if (typeof MEAS2D !== 'undefined' && MEAS2D.armed) {
     MEAS2D.onMapClick(e.latlng); toolTail = !MEAS2D.armed;
-    return;
+    return true;
   }
+  return false;
+}
+// For markers with a click of their own: true when a tool took the click
+function toolTook(e) { return MAP_TOOL.busy && (claimed(e) || MAKER.on || SHAPES.mapClick(e) || toolClick(e)); }
+map.on('click', e => {
+  if (claimed(e) || BOX2D.consumeClick() || MAKER.on || SHAPES.mapClick(e) || toolClick(e)) return;
   if (MAP_TOOL.isOpen3D) PIN.place(e.latlng);
-  else if (PIN.active || selected || PICKED.size) {
-    PIN.hide();
-    if (selected) { const prev = selected; set_selected(null); updateLabelSel(); lightOnMap([prev]); }
-    if (PICKED.size) pickSites([]);
-  }
+  else unpickOnMap();
 });
-addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || !document.body.classList.contains('bigmap')) return;
-  if (SHAPES?.on || MAKER?.on || e.target.closest?.('input,textarea,select,[contenteditable],dialog,[role=dialog]')) return;
-  if (PIN.active || selected || PICKED.size) {
-    PIN.hide();
-    if (selected) { const prev = selected; set_selected(null); updateLabelSel(); lightOnMap([prev]); }
-    if (PICKED.size) pickSites([]);
-  }
-});
+// Lets go of the pin and of every selected site. False when there was nothing. Escape does this too, in layout.js.
+function unpickOnMap(esc) {
+  if (esc && (SHAPES.on || MAKER.on)) return false;            // they use Escape themselves
+  if (!PIN.active && !selected && !PICKED.size) return false;
+  PIN.hide();
+  if (selected) { const prev = selected; set_selected(null); updateLabelSel(); lightOnMap([prev]); }
+  if (PICKED.size) pickSites([]);
+  return true;
+}
 map.on('contextmenu', e => {
   if (SHAPES.menu() || MAKER.on || !document.body.classList.contains('bigmap')) return;
   const ev = e.originalEvent;
@@ -817,6 +834,6 @@ $('loadHere').onclick = () => {
 export function set_toggleBig(v) { return toggleBig = v; }
 
 export {
-  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, lightOnMap, styleSetOnMap, refreshSiteLabelsOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, MAP_TOOL, siteLabelsActive, setSiteLabelsOn, toggleBig,
+  ll, utm, map, LIDAR_BG, covLayer, siteLayer, drawCoverage, siteShape, drawMini, sitesChangedOnMap, lightOnMap, styleSetOnMap, refreshSiteLabelsOnMap, flushSitesOnMap, mapPad, mapPadEnd, miniFit, showLoadedOnMap, PIN, MAP_TOOL, toolTook, unpickOnMap, siteLabelsActive, setSiteLabelsOn, toggleBig,
   updateCamMarker, parseGo, flyToLL
 };
