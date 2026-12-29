@@ -9,7 +9,7 @@
 //  sta: a station with the borehole symbol: where it is, then the middle of its name. id: which station it is.
 // ======================================================================
 export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, hl: 2, area: 3, box: 2, oval: 2, tri: 2, table: 2, text: 1, blur: 2, sta: 2, pho: 2 };
-export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true };
+export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true, op: 1 };
 const TEXT = [18, 24, 34], HOLE = [13, 17, 23], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
 const TIPS = ['arrow', 'open', 'dot', 'none'], EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
 const CORNERS = new Set(['box', 'oval', 'tri', 'table', 'blur']), OPEN = new Set(['line', 'area', 'pen', 'hl']);   // OPEN: any number of points
@@ -22,7 +22,7 @@ const SHAPES = new Set(['area', 'box', 'oval', 'tri']);
 export function look(m) {
   const one = (v, list, or) => list.includes(v) ? v : or, within = (v, a, b, or) => typeof v === 'number' && v >= a && v <= b ? Math.round(v * 100) / 100 : or;
   const minW = !m.t || SHAPES.has(m.t) ? 0 : 1;
-  return { w: within(m.w, minW, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, LOOK.tip), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), r: m.r !== false };
+  return { w: within(m.w, minW, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, LOOK.tip), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), r: m.r !== false, op: within(m.op, .05, 1, m.t === 'hl' ? .38 : 1) };
 }
 // Marks from a file or from storage: only what is understood comes through
 export function clean(list) {
@@ -62,8 +62,8 @@ export function draw(g, list, W, H, pic) {
     if (m.t === 'pho') { photo(g, m, X, u); g.restore(); continue; }
     if (m.t === 'sta') { station(g, m, X[0], p, u); write(g, m, p, u); g.restore(); continue; }
     if (m.t === 'table') { drawTable(g, m, X, u); g.restore(); continue; }
-    if (m.t === 'hl') { g.save(); g.globalAlpha = .38; strokes(g, m, X, p, Math.max(w * 2.6, 10 * u), u, m.c, 0); g.restore(); g.restore(); continue; }
-    if (m.t !== 'text' && m.w > 0) { if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); }
+    if (m.t === 'hl') { g.save(); g.globalAlpha = m.op ?? .38; strokes(g, m, X, p, Math.max(w * 2.2, 8 * u), u, m.c, 0); g.restore(); g.restore(); continue; }
+    if (m.t !== 'text' && m.w > 0) { const a0 = g.globalAlpha; if (m.op < 1) g.globalAlpha = m.op; if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); g.globalAlpha = a0; }
     if (p) write(g, m, p, u);
     g.restore();
   }

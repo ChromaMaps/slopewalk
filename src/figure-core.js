@@ -29,6 +29,7 @@ const FIG = (() => {
   const KEY = 'fig:', PIC = 'figpic:', BLUE = '#1f6fb8', MOST = 150, PT = .0254 / 72;
   const el = document.createElement('div'); el.id = 'figBar'; el.className = 'hidden'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Figure from the 3D view');
   el.innerHTML = `<div class="muSide"><div class="fgHd"><b>Figure</b><button type="button" data-x="close" aria-label="Close">✕</button></div><p class="muHint">Move the scene until it looks right in the frame. Then freeze it to add marks.</p>
+      <div class="fgViewSeg" role="group" aria-label="View mode"></div>
       <button type="button" class="gb fgGo" data-x="freeze">Freeze</button><label class="fgScale hidden" for="fgScale"><span>Page scale</span><select id="fgScale"></select></label><div class="fgMore"></div><div class="fgPaper"></div><div class="fgSta"></div><p class="fgNote" role="status"></p><div class="fgList"></div></div><div class="fgBack"></div><div class="fgSheet"></div><div class="fgFrame"><canvas></canvas>${['l', 'r', 't', 'b', 'lt', 'rt', 'lb', 'rb'].map(e => `<i data-e="${e}"></i>`).join('')}</div>`;
   document.body.appendChild(el); const q = s => el.querySelector(s), frame = q('.fgFrame'), ink = frame.firstChild;
   let on = false, flat = false, sec = null, stage = '', cur = null, ties = [], list = [], editor = null, busy = false, hook = null;
@@ -292,9 +293,48 @@ const FIG = (() => {
       more: [...(f.kind === 'photo' ? [] : [{ text: f.kind === 'sec' ? f.sec.pipe ? 'Change profile' : 'Change section' : f.at?.flat ? 'Move map' : 'Move view', title: f.kind === 'sec' ? 'Change its scale, stations and paper. The marks stay on their ground.' : `Back to the ${f.at?.flat ? '2D map' : '3D scene'}. The marks stay on their ground.`, go: () => { next = 'back'; editor.close(); } }]), { text: 'PDF page', title: 'Put it on a page with your title block', go: (im, m) => page(im, m) }],
       done: () => { URL.revokeObjectURL(u); editor = null; delete f.blob; if (next === 'back') moveOn(); else close(); } });
   }
-  function moveOn() {                                                          // back into the scene, where this view was taken
-    const f = cur; P = { ...paper(), ...f.page }; if (P.paper === 'slide' && PAPERS.slide) P.w = P.h = null; if (f.kind === 'sec') { import('./geopdf.js?v=5').then(m => { PEN = m; ties = [...anchor(f.marks.filter(m => !auto(m)), f.shot), ...(f.away || [])]; sec = { ...f.sec }; turn(true); setStage('move'); }); return; } if (f.at.flat) { turn(true); if (!document.body.classList.contains('bigmap')) toggleBig(true); setStage('move'); const p = flatShot(); if (Math.abs(p.lat - f.at.lat) + Math.abs(p.lon - f.at.lon) > 1e-6 || p.S !== f.at.S) { const c = map.latLngToContainerPoint([f.at.lat, f.at.lon]); map.panBy([c.x - F.x - F.w / 2, c.y - F.y - F.h / 2], { animate: false }); scaleTo(f.at.S); } ties = [...anchor(f.marks.filter(m => !auto(m)), f.shot), ...(f.away || [])]; return; }
+  function moveOn() {                                                          // back into the scene, where this view was taken (restores Sat vs LiDAR vs 3D)
+    const f = cur; P = { ...paper(), ...f.page }; if (P.paper === 'slide' && PAPERS.slide) P.w = P.h = null; if (f.kind === 'sec') { import('./geopdf.js?v=5').then(m => { PEN = m; ties = [...anchor(f.marks.filter(m => !auto(m)), f.shot), ...(f.away || [])]; sec = { ...f.sec }; turn(true); setStage('move'); }); return; }
+    if (f.at.flat) {
+      const isLidar = ['hill', 'slope', 'chg'].includes(f.at.back);
+      turn(true); if (!document.body.classList.contains('bigmap')) toggleBig(true);
+      LMAP.setOn(isLidar, true);
+      if (!isLidar && f.at.back && $('basemap')) { $('basemap').value = f.at.back === 'topo' || f.at.back === 'street' ? f.at.back : 'sat'; $('basemap').dispatchEvent(new Event('change')); }
+      setStage('move'); const p = flatShot(); if (Math.abs(p.lat - f.at.lat) + Math.abs(p.lon - f.at.lon) > 1e-6 || p.S !== f.at.S) { const c = map.latLngToContainerPoint([f.at.lat, f.at.lon]); map.panBy([c.x - F.x - F.w / 2, c.y - F.y - F.h / 2], { animate: false }); scaleTo(f.at.S); } ties = [...anchor(f.marks.filter(m => !auto(m)), f.shot), ...(f.away || [])]; return;
+    }
     turn(false); if (document.body.classList.contains('bigmap') && T) toggleBig(false); if (!T || !f.shot || !sameGround(f)) { reach(f); return; } ties = [...anchor(f.marks.filter(m => !auto(m)), f.shot, height, cell()), ...(f.away || [])]; setStage('move');
+  }
+  async function switchView(modeTo) {
+    if (busy || sec) return;
+    if (modeTo === 'sat' || modeTo === 'lidar') {
+      const from3d = !flat;
+      if (from3d && T) {
+        const tgt = orbit?.target || camera.position;
+        const [lat, lon] = ll(T.cx + tgt.x, T.cy - tgt.z);
+        if (!document.body.classList.contains('bigmap')) toggleBig(true);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) map.setView([lat, lon], Math.max(15, map.getZoom()), { animate: false });
+      } else if (!document.body.classList.contains('bigmap')) {
+        toggleBig(true);
+      }
+      turn(true);
+      LMAP.setOn(modeTo === 'lidar', true);
+      if (modeTo === 'sat' && $('basemap')) { $('basemap').value = 'sat'; $('basemap').dispatchEvent(new Event('change')); }
+      want = null; show(); fit();
+      return;
+    }
+    if (modeTo === '3d') {
+      const c = flat ? map.containerPointToLatLng([F.x + F.w / 2, F.y + F.h / 2]) : null;
+      if (!T || (c && !inTerrain(...utm(c.lat, c.lng)))) {
+        if (!c) return toast('Load LiDAR to switch to 3D', 3000);
+        const [E, N] = utm(c.lat, c.lng);
+        const ok = await loadArea(E, N, Math.max(+$('radius').value || 300, 200));
+        if (!ok || !T) return toast('Could not load 3D terrain here', 3000);
+      }
+      turn(false);
+      if (document.body.classList.contains('bigmap')) toggleBig(false);
+      setMode('orbit');
+      show(); fit();
+    }
   }
   function turn(v) { flat = v; document.body.classList.toggle('fig2', v); }
   const sameGround = f => +(T.epsg || WORK_EPSG) === f.at.epsg && inTerrain(...(f.at.target || [f.at.E, f.at.N]));
@@ -433,6 +473,15 @@ const FIG = (() => {
   // ---- the panel ----
   const titled = f => f.title || (f.kind === 'grid4' ? `${f.slots?.length || 0} photos (2×2)` : f.kind === 'sec' ? `${f.sec.pipe ? 'Pipe profile' : 'Section'} ${f.sec.letter}-${f.sec.letter}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${f.at.S.toLocaleString('en-CA')}` : '') || `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round((f.at?.dir || 0) / 45) % 8]}`;
   function show() {
+    const vSeg = q('.fgViewSeg');
+    if (vSeg) {
+      if (sec) { vSeg.innerHTML = ''; vSeg.classList.add('hidden'); }
+      else {
+        vSeg.classList.remove('hidden');
+        const curV = !flat ? '3d' : LMAP.on ? 'lidar' : 'sat';
+        vSeg.innerHTML = [['sat', '2D Sat'], ['lidar', '2D LiDAR'], ['3d', '3D']].map(([k, lbl]) => `<button type="button" data-vm="${k}" class="${curV === k ? 'on' : ''}" aria-pressed="${curV === k}">${lbl}</button>`).join('');
+      }
+    }
     q('.fgSta').innerHTML = ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale').classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
     q('.muHint').textContent = sec ? `${sec.pipe ? 'Pipe profile' : 'Section'} ${sec.letter}-${sec.letter}', ${Math.round(sec.len).toLocaleString('en-CA')} m long. Set it up, then make the figure.` : flat ? 'Pan and zoom the map inside the frame, or drag its edges to resize. Then freeze it.' : T ? 'Move the scene until it looks right in the frame, or drag its edges to resize. Then freeze it.' : 'Load LiDAR to make a figure of it.';
     const s = sheetOf(P); q('.fgPaper').innerHTML = `<label for="fgSize"><span>Paper</span><select id="fgSize" data-p="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${k === P.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></label><label for="fgMargin"${P.paper === 'slide' ? ' class="hidden"' : ''}><span>Margins</span><select id="fgMargin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === s.M ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></label><button type="button" class="fgFull hidden" data-x="full">Fill the page again</button>`;
@@ -447,7 +496,7 @@ const FIG = (() => {
   }
   function close() { if (!on || busy) return; on = false; shutMenu(); unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
   el.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'pickpho') pickPhotos(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') shape({ ...P, w: null, h: null });
+    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m, vm } = b.dataset; if (vm) { b.blur(); return switchView(vm); } if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'pickpho') pickPhotos(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') shape({ ...P, w: null, h: null });
     else if (f) { close(); previewAll(f, { initialView: 'swipe' }); }
   });
   // A change of the paper or the frame keeps the scale of a map

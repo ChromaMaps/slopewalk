@@ -279,7 +279,8 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       if (n === 'flat' && st.o.marks?.length) {
         g.save(); g.translate(x * k, y * k); g.beginPath(); g.rect(0, 0, w * k, h * k); g.clip();
         const wasK = markUnit.k; markUnit.k = st.o.pic ? 744 / Math.max(...st.o.pic) : 1;
-        try { drawMarks(g, st.o.marks, w * k, h * k, st.o.image); } finally { markUnit.k = wasK; }
+        const hideM = canva?.editing;
+        try { drawMarks(g, hideM ? st.o.marks.filter(m => m !== hideM) : st.o.marks, w * k, h * k, st.o.image); } finally { markUnit.k = wasK; }
         g.restore();
       }
     } }), S);

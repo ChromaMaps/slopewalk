@@ -440,6 +440,20 @@
   :is(#markUp,#figPreview) .muFly button{display:flex;align-items:center;gap:9px;height:36px;padding:0 10px;border:0;border-radius:10px;background:none;color:#e6ecef;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
   :is(#markUp,#figPreview) .muFly button:hover{background:rgba(255,255,255,.1)}
   :is(#markUp,#figPreview) .muFly button.on{background:#4fd1c5;color:#08211e;font-weight:600}
+  :is(#markUp,#figPreview) .muPenTray{min-width:0;width:54px;padding:8px 4px;align-items:center;gap:6px}
+  :is(#markUp,#figPreview) .muPenTray .penBtn{width:46px;height:36px;padding:0;justify-content:center;overflow:visible;border-radius:10px}
+  :is(#markUp,#figPreview) .muPenTray .penBtn .penArt{width:44px;height:22px;transition:transform .14s}
+  :is(#markUp,#figPreview) .muPenTray .penBtn.on{background:rgba(79,209,197,.2)!important}
+  :is(#markUp,#figPreview) .muPenTray .penBtn.on .penArt{transform:translateX(5px)}
+  :is(#markUp,#figPreview) .muPenTray .penDiv{width:32px;height:1px;border:0;margin:2px 0;background:rgba(255,255,255,.12)}
+  :is(#markUp,#figPreview) .muPenTray .penCol{position:relative;display:block;width:26px;height:26px;border-radius:50%;background:var(--c)!important;box-shadow:0 0 0 2px #141c22,0 0 0 3.5px rgba(255,255,255,.35);cursor:pointer}
+  :is(#markUp,#figPreview) .muPenTray .penCol input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  :is(#markUp,#figPreview) .muPenTray .penWtBtn{width:34px;height:34px;padding:0;justify-content:center;border-radius:10px}
+  :is(#markUp,#figPreview) .muPenCard{position:absolute;left:calc(100% + 10px);bottom:0;display:flex;flex-direction:column;gap:12px;width:228px;padding:14px;border-radius:16px;background:rgba(20,28,34,.98);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 34px -8px rgba(0,0,0,.78)}
+  :is(#markUp,#figPreview) .pcRow{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:#cfd8dd}
+  :is(#markUp,#figPreview) .pcCtrl{display:flex;align-items:center;gap:10px}
+  :is(#markUp,#figPreview) .pcCtrl input{flex:1;min-width:0;accent-color:#4fd1c5}
+  :is(#markUp,#figPreview) .pcCtrl output{min-width:36px;height:28px;display:grid;place-items:center;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:#0d1317;color:#fff;font-size:12.5px;font-variant-numeric:tabular-nums}
   #markUp .muHint,#figPreview .fpDrawHint{position:fixed;z-index:4;left:50%;bottom:14px;transform:translateX(-50%);margin:0;padding:5px 14px;border-radius:99px;background:rgba(20,28,34,.88);border:1px solid rgba(255,255,255,.1);font-size:12px;line-height:1.4;color:#c3cfd6;pointer-events:none;white-space:nowrap;max-width:calc(100vw - 140px);overflow:hidden;text-overflow:ellipsis}
   #figPreview .fpDrawHint{position:absolute;bottom:10px} #figPreview .fpDrawHint:empty{display:none}
   :is(#markUp,#figPreview) .muStyle{position:relative;flex:1;min-width:0;display:flex;align-items:center}
@@ -476,7 +490,7 @@
   #figBar .muSide{position:fixed;z-index:62;left:12px;top:12px;max-height:calc(100vh - 24px);overflow:auto}
   #figBar .fgHd{display:flex;justify-content:space-between;align-items:center;font-size:16px;padding-left:4px} :is(#figBar,#figPage) button:not(.gb){border:0;border-radius:9px;background:none;color:#cfd8dd;font:inherit;cursor:pointer} :is(#figBar,#figPage) button:not(.gb):hover{background:rgba(255,255,255,.09)} #figBar .fgHd button{width:34px;height:34px}
   :is(#figBar,#figPage) :is(button,input,textarea):focus-visible,#figPage .fpPick:focus-within{outline:2px solid #fff;outline-offset:1px}
-  :is(#figBar,#figPage) .muHint{margin:6px 4px 12px;font-size:12.5px;line-height:1.45;color:#aebbc3} #figBar .fgGo,#figPage .muDone{--gl:#17786f} #figBar .fgNote{margin:8px 4px 0;font-size:12.5px;color:#ffc98f} #figBar .fgNote:empty{display:none}
+  :is(#figBar,#figPage) .muHint{margin:6px 4px 10px;font-size:12.5px;line-height:1.45;color:#aebbc3} #figBar .fgViewSeg{display:flex;gap:3px;padding:3px;margin:0 0 10px;border-radius:11px;background:rgba(255,255,255,.07)} #figBar .fgViewSeg.hidden{display:none} #figBar .fgViewSeg button{flex:1;height:30px;padding:0 6px;border-radius:8px;font-size:12.5px;font-weight:500} #figBar .fgViewSeg button.on{background:#4fd1c5;color:#08211e;font-weight:600} #figBar .fgGo,#figPage .muDone{--gl:#17786f} #figBar .fgNote{margin:8px 4px 0;font-size:12.5px;color:#ffc98f} #figBar .fgNote:empty{display:none}
   #figBar h4{margin:16px 4px 6px;font-size:12.5px;font-weight:500;color:#aebbc3} #figBar label{display:flex;align-items:center;gap:9px;min-height:32px;padding:0 4px;cursor:pointer} #figBar :is(label,.fgList) span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} #figBar small{color:#aebbc3;font-size:12px} :is(#figBar,#figPage) input[type=checkbox]{accent-color:#4fd1c5;width:16px;height:16px}
   #figBar .fgList div{position:relative;display:flex;border-radius:10px} #figBar .fgList div.on{background:rgba(79,209,197,.16)} #figBar .fgList div button:first-child{flex:1;min-width:0;display:flex;gap:9px;align-items:baseline;min-height:34px;padding:7px 6px;text-align:left} #figBar .fgList b{flex:none;min-width:16px;font-weight:600;color:#7fe3d9} #figBar .fgList div button+button,#figBar .fgList div input+button{flex:none;min-width:32px;opacity:.65} #figBar .fgList div button+button:is(:hover,:focus-visible){opacity:1}
   #figBar .fgList :is(.above,.below)::after{content:'';position:absolute;left:4px;right:4px;height:2px;border-radius:2px;background:#4fd1c5} #figBar .fgList .above::after{top:-1px} #figBar .fgList .below::after{bottom:-1px} #figBar .fgName{flex:1;min-width:0;height:34px;box-sizing:border-box;padding:0 8px;border-radius:9px;border:1px solid #4fd1c5;background:#0d1317;color:#fff;font:inherit} #figBar .fgAll{width:100%;margin-top:10px} #figBar .fgAll+.fgAll{margin-top:6px}
