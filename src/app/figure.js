@@ -9,7 +9,7 @@ const FIGURE = (() => {
   const KEY = 'fig:', PIC = 'figpic:';
   let impl = null, loadP = null, items = [], rev = 0, readP = null;
   const titled = f => f.title || (f.kind === 'grid4' ? `${f.slots?.length || 0} photos (2×2)` : f.kind === 'sec' ? `${f.sec?.pipe ? 'Pipe profile' : 'Section'} ${f.sec?.letter || 'A'}-${f.sec?.letter || 'A'}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${(f.at.S || 0).toLocaleString('en-CA')}` : '') || (Number.isFinite(f.at?.dir) ? `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(f.at.dir / 45) % 8]}` : 'Figure');
-  const summarize = list => list.map((f, i) => ({ id: f.id, num: f.no || String(i + 1), title: f.title || '', label: `Figure ${f.no || String(i + 1)}`, sub: titled(f), kind: f.kind || (f.at?.flat ? 'map' : '3d') }));
+  const summarize = list => list.map((f, i) => ({ id: f.id, num: f.no || String(i + 1), title: f.title || '', label: `Figure ${f.no || String(i + 1)}`, sub: f.title || 'Untitled', kind: f.kind || (f.at?.flat ? 'map' : '3d') }));
   const syncFromImpl = () => { if (!impl) return; items = summarize(impl.list); rev++; dispatchEvent(new Event('sw:figui')); };
   const readList = () => {
     if (impl) { syncFromImpl(); return Promise.resolve(items); }

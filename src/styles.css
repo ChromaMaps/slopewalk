@@ -427,24 +427,36 @@
   #markUp :is(.muTop,.muTools) button:not(.gb){border:0;border-radius:10px;background:none;color:#e6ecef;font:inherit;cursor:pointer} #markUp :is(.muTop,.muTools) button:not(.gb):hover{background:rgba(255,255,255,.1)} #markUp .muTop button:disabled{opacity:.35;cursor:default}
   #markUp :is(.muTop,.muTools) svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round} #markUp button:focus-visible{outline:2px solid #fff;outline-offset:1px}
   #markUp .muTop{display:flex;align-items:center;gap:2px;flex:none} #markUp .muTop button:not(.gb){display:grid;place-items:center;width:36px;height:36px;padding:0}
-  #markUp .muRail{position:fixed;z-index:5;left:14px;top:50%;transform:translateY(-50%);padding:6px;border-radius:18px;background:rgba(20,28,34,.96);border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 30px -8px rgba(0,0,0,.65);backdrop-filter:blur(10px)}
-  #markUp .muTools{display:flex;flex-direction:column;gap:4px} #markUp .muTools button:not(.gb){display:grid;place-items:center;width:42px;height:42px;padding:0;border-radius:12px} #markUp .muTools button.on:not(.gb){background:#4fd1c5;color:#08211e}
-  #markUp .muHint{position:fixed;z-index:4;left:50%;bottom:14px;transform:translateX(-50%);margin:0;padding:5px 14px;border-radius:99px;background:rgba(20,28,34,.88);border:1px solid rgba(255,255,255,.1);font-size:12px;line-height:1.4;color:#c3cfd6;pointer-events:none;white-space:nowrap;max-width:calc(100vw - 140px);overflow:hidden;text-overflow:ellipsis}
-  #markUp .muStyle{position:relative;flex:1;min-width:0;display:flex;align-items:center}
-  #markUp .muBar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-  #markUp .muStyle section{display:flex;align-items:center;gap:6px;margin:0} #markUp .muStyle h4{margin:0;font-size:12px;font-weight:500;color:#9fb0ba;white-space:nowrap}
-  #markUp .muStyle button{border:0;background:none;color:#e6ecef;font:inherit;font-size:12.5px;cursor:pointer} #markUp .muStyle :is(button,input):focus-visible,#markUp .own:focus-within{outline:2px solid #fff;outline-offset:2px}
-  #markUp .muSw{display:flex;gap:5px;align-items:center} #markUp .muSw>:is(button,label){position:relative;flex:none;width:19px;height:19px;padding:0;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px rgba(255,255,255,.35);cursor:pointer} #markUp .muSw>.on{box-shadow:0 0 0 2px #141c22,0 0 0 4px #4fd1c5} #markUp .own input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-  #markUp .muSw .same{background:var(--m);color:var(--mi);font-weight:700;line-height:1}
-  #markUp .muR{display:flex;align-items:center;gap:6px} #markUp .muR input{width:76px;height:20px;accent-color:#4fd1c5} #markUp .muR output{min-width:34px;text-align:right;font-variant-numeric:tabular-nums;font-size:12px;color:#cfd8dd}
-  #markUp .muNoW{height:26px;padding:0 8px;border-radius:8px;background:rgba(255,255,255,.08)!important;font-size:12px} #markUp .muNoW:hover{background:rgba(255,255,255,.15)!important} #markUp .muNoW.on{background:#4fd1c5!important;color:#08211e!important}
-  #markUp .muSeg{display:flex;gap:2px;padding:2px;border-radius:10px;background:rgba(255,255,255,.08)} #markUp .muSeg button{display:grid;place-items:center;min-width:28px;height:26px;padding:0 8px;border-radius:8px;white-space:nowrap} #markUp .muSeg button:hover{background:rgba(255,255,255,.08)} #markUp .muSeg button.on{background:#4fd1c5;color:#08211e}
-  #markUp .muSeg svg{width:30px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-  #markUp .muMore{height:28px;padding:0 10px;border-radius:9px;background:rgba(255,255,255,.08)!important;color:#cfd8dd!important} #markUp .muMore:hover,#markUp .muMore.on{background:rgba(79,209,197,.22)!important;color:#7fe3d9!important}
-  #markUp .muPop{position:absolute;top:calc(100% + 10px);left:0;z-index:8;display:flex;flex-direction:column;gap:12px;width:270px;padding:12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 36px -8px rgba(0,0,0,.75)}
-  #markUp .muPop section{flex-direction:column;align-items:stretch;gap:6px}
-  #markUp .aa{padding:1px 5px;border-radius:5px;font-size:12px;font-weight:600} #markUp .aa.white{background:#fff;color:#14191d} #markUp .aa.boxed{background:#fff;color:#14191d;border-radius:0;box-shadow:inset 0 0 0 1.5px #14191d} #markUp .aa.dark{background:#05080a;color:#fff} #markUp .aa.colour{background:var(--m);color:var(--mi);box-shadow:0 0 0 1px rgba(255,255,255,.25)}
-  #markUp .muAll{width:100%;min-height:32px;border-radius:9px;background:rgba(255,255,255,.08)!important} #markUp .muAll:hover{background:rgba(255,255,255,.14)!important}
+  #markUp .muRail,#figPreview .fpRail{position:fixed;z-index:5;left:14px;top:50%;transform:translateY(-50%);padding:6px;border-radius:18px;background:rgba(20,28,34,.96);border:1px solid rgba(255,255,255,.14);box-shadow:0 12px 30px -8px rgba(0,0,0,.65);backdrop-filter:blur(10px)}
+  #figPreview .fpRail{position:absolute;left:12px;top:50%;z-index:6}
+  #figPreview .fpRail.hidden{display:none}
+  :is(#markUp,#figPreview) .muTools{display:flex;flex-direction:column;gap:4px}
+  :is(#markUp,#figPreview) .muTools button:not(.gb){display:grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:12px;background:none;color:#e6ecef;cursor:pointer}
+  :is(#markUp,#figPreview) .muTools button:not(.gb):hover{background:rgba(255,255,255,.1)}
+  :is(#markUp,#figPreview) .muTools button.on:not(.gb){background:#4fd1c5;color:#08211e}
+  :is(#markUp,#figPreview) .muTools svg,:is(#markUp,#figPreview) .muFly svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  :is(#markUp,#figPreview) .muFly{position:absolute;left:calc(100% + 10px);top:0;display:flex;flex-direction:column;gap:3px;min-width:136px;padding:6px;border-radius:16px;background:rgba(20,28,34,.98);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 34px -8px rgba(0,0,0,.75)}
+  :is(#markUp,#figPreview) .muFly[hidden]{display:none}
+  :is(#markUp,#figPreview) .muFly button{display:flex;align-items:center;gap:9px;height:36px;padding:0 10px;border:0;border-radius:10px;background:none;color:#e6ecef;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+  :is(#markUp,#figPreview) .muFly button:hover{background:rgba(255,255,255,.1)}
+  :is(#markUp,#figPreview) .muFly button.on{background:#4fd1c5;color:#08211e;font-weight:600}
+  #markUp .muHint,#figPreview .fpDrawHint{position:fixed;z-index:4;left:50%;bottom:14px;transform:translateX(-50%);margin:0;padding:5px 14px;border-radius:99px;background:rgba(20,28,34,.88);border:1px solid rgba(255,255,255,.1);font-size:12px;line-height:1.4;color:#c3cfd6;pointer-events:none;white-space:nowrap;max-width:calc(100vw - 140px);overflow:hidden;text-overflow:ellipsis}
+  #figPreview .fpDrawHint{position:absolute;bottom:10px} #figPreview .fpDrawHint:empty{display:none}
+  :is(#markUp,#figPreview) .muStyle{position:relative;flex:1;min-width:0;display:flex;align-items:center}
+  :is(#markUp,#figPreview) .muBar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  :is(#markUp,#figPreview) .muStyle section{display:flex;align-items:center;gap:6px;margin:0} :is(#markUp,#figPreview) .muStyle h4{margin:0;font-size:12px;font-weight:500;color:#9fb0ba;white-space:nowrap}
+  :is(#markUp,#figPreview) .muStyle button{border:0;background:none;color:#e6ecef;font:inherit;font-size:12.5px;cursor:pointer}
+  :is(#markUp,#figPreview) .muSw{display:flex;gap:5px;align-items:center} :is(#markUp,#figPreview) .muSw>:is(button,label){position:relative;flex:none;width:18px;height:18px;padding:0;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px rgba(255,255,255,.35);cursor:pointer} :is(#markUp,#figPreview) .muSw>.on{box-shadow:0 0 0 2px #141c22,0 0 0 4px #4fd1c5} :is(#markUp,#figPreview) .own input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  :is(#markUp,#figPreview) .muSw .same{background:var(--m);color:var(--mi);font-weight:700;line-height:1}
+  :is(#markUp,#figPreview) .muR{display:flex;align-items:center;gap:6px} :is(#markUp,#figPreview) .muR input{width:70px;height:20px;accent-color:#4fd1c5} :is(#markUp,#figPreview) .muR output{min-width:34px;text-align:right;font-variant-numeric:tabular-nums;font-size:12px;color:#cfd8dd}
+  :is(#markUp,#figPreview) .muNoW{height:26px;padding:0 8px;border-radius:8px;background:rgba(255,255,255,.08)!important;font-size:12px} :is(#markUp,#figPreview) .muNoW:hover{background:rgba(255,255,255,.15)!important} :is(#markUp,#figPreview) .muNoW.on{background:#4fd1c5!important;color:#08211e!important}
+  :is(#markUp,#figPreview) .muSeg{display:flex;gap:2px;padding:2px;border-radius:10px;background:rgba(255,255,255,.08)} :is(#markUp,#figPreview) .muSeg button{display:grid;place-items:center;min-width:26px;height:26px;padding:0 8px;border-radius:8px;white-space:nowrap} :is(#markUp,#figPreview) .muSeg button:hover{background:rgba(255,255,255,.08)} :is(#markUp,#figPreview) .muSeg button.on{background:#4fd1c5;color:#08211e}
+  :is(#markUp,#figPreview) .muSeg svg{width:30px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  :is(#markUp,#figPreview) .muMore{height:28px;padding:0 10px;border-radius:9px;background:rgba(255,255,255,.08)!important;color:#cfd8dd!important} :is(#markUp,#figPreview) .muMore:hover,:is(#markUp,#figPreview) .muMore.on{background:rgba(79,209,197,.22)!important;color:#7fe3d9!important}
+  :is(#markUp,#figPreview) .muPop{position:absolute;top:calc(100% + 10px);left:0;z-index:12;display:flex;flex-direction:column;gap:12px;width:270px;padding:12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.14);box-shadow:0 16px 36px -8px rgba(0,0,0,.75)}
+  :is(#markUp,#figPreview) .muPop section{flex-direction:column;align-items:stretch;gap:6px}
+  :is(#markUp,#figPreview) .aa{padding:1px 5px;border-radius:5px;font-size:12px;font-weight:600} :is(#markUp,#figPreview) .aa.white{background:#fff;color:#14191d} :is(#markUp,#figPreview) .aa.boxed{background:#fff;color:#14191d;border-radius:0;box-shadow:inset 0 0 0 1.5px #14191d} :is(#markUp,#figPreview) .aa.dark{background:#05080a;color:#fff} :is(#markUp,#figPreview) .aa.colour{background:var(--m);color:var(--mi);box-shadow:0 0 0 1px rgba(255,255,255,.25)}
+  :is(#markUp,#figPreview) .muAll{width:100%;min-height:32px;border-radius:9px;background:rgba(255,255,255,.08)!important} :is(#markUp,#figPreview) .muAll:hover{background:rgba(255,255,255,.14)!important}
   #markUp .muAct{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto} #markUp .muAct .gb{height:34px;padding:0 12px;white-space:nowrap}
   #markUp .muStage{position:relative;flex:1;min-width:0;min-height:0;overflow:hidden;margin:10px 14px 14px 72px;border-radius:12px} #markUp canvas{position:absolute;inset:0;width:100%;height:100%} #markUp .muInk{touch-action:none;cursor:crosshair}
   @media(max-width:700px){#markUp .muRail{top:auto;bottom:10px;left:50%;transform:translateX(-50%)} #markUp .muTools{flex-direction:row} #markUp .muStage{margin:6px 8px 70px} #markUp .muHint{display:none}}
@@ -481,22 +493,30 @@
   :is(#figPage,#figPreview) .fpLogo{display:flex;align-items:center;gap:6px} :is(#figPage,#figPreview) .fpLogo span{flex:1} :is(#figPage,#figPreview) .fpPick{position:relative;padding:6px 12px;border-radius:9px;background:rgba(255,255,255,.09);color:#eef2f4!important;cursor:pointer} :is(#figPage,#figPreview) .fpPick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer} :is(#figPage,#figPreview) .fpLogo button{padding:6px} :is(#figPage,#figPreview) .fpLogo button[hidden]{display:none} :is(#figPage,#figPreview) .fpCheck{display:flex;align-items:center;gap:9px}
   #figPreview .fpEditWrap{display:flex;align-items:flex-end} #figPreview .fpEditBtn{width:100%;height:36px;padding:0 8px} #figPreview .fpPptx{width:100%;height:36px;margin-top:10px} #figPreview .fpCurTag{color:#7fe3d9;font-weight:500}
   #figPreview .fpDeck{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
-  #figPreview .fpDeckBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.1)}
+  #figPreview .fpDeckBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.1);flex-wrap:wrap}
+  #figPreview .fpCx{display:flex;align-items:center;gap:2px;flex:none} #figPreview .fpCx button{display:grid;place-items:center;width:32px;height:32px;padding:0} #figPreview .fpCx button:disabled{opacity:.3;cursor:default} #figPreview .fpCx button[hidden]{display:none}
+  #figPreview .fpDeckRight{display:flex;align-items:center;gap:10px;margin-left:auto;flex:none}
   #figPreview .fpSeg{display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(255,255,255,.07)} #figPreview .fpSeg button{height:28px;padding:0 14px;border-radius:8px;font-size:13px} #figPreview .fpSeg button.on{background:#4fd1c5;color:#08211e;font-weight:600}
   #figPreview .fpNav{display:flex;align-items:center;gap:6px} #figPreview .fpNav button{width:32px;height:32px;font-size:18px;line-height:1} #figPreview .fpNav button:disabled{opacity:.3;cursor:default} #figPreview .fpCount{min-width:46px;text-align:center;font-variant-numeric:tabular-nums;font-size:13px;color:#cfd8dd}
   #figPreview .fpDeckBody{position:relative;flex:1;min-width:0;min-height:0;display:flex;align-items:stretch}
-  #figPreview .fpPages{flex:1;min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:18px;padding:8px 16px 24px;box-sizing:border-box}
+  #figPreview .fpPages{flex:1;min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:18px;padding:8px 16px 36px 70px;box-sizing:border-box}
   #figPreview .fpCard{margin:0;display:flex;flex-direction:column;gap:6px;width:min(100%,860px);cursor:pointer}
   #figPreview .fpCard figcaption{display:flex;align-items:baseline;gap:8px;font-size:12.5px;color:#9fb0ba;padding:0 4px} #figPreview .fpCard figcaption b{color:#7fe3d9;font-weight:600} #figPreview .fpCard figcaption span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #figPreview .fpCard canvas{width:100%;height:auto;background:#fff;border-radius:4px;box-shadow:0 10px 32px -10px #000;outline:2px solid transparent;transition:outline-color .15s}
-  #figPreview .fpCard.active canvas{outline-color:#4fd1c5}
-  #figPreview .fpArrow{display:none;position:absolute;top:50%;transform:translateY(-50%);z-index:3;width:44px;height:44px;border-radius:50%;background:rgba(20,28,34,.9)!important;border:1px solid rgba(255,255,255,.16)!important;color:#fff;font-size:24px;line-height:1;box-shadow:0 8px 22px -6px #000}
-  #figPreview .fpArrow.prev{left:12px} #figPreview .fpArrow.next{right:12px} #figPreview .fpArrow:disabled{opacity:.25;cursor:default}
+  #figPreview .fpPageWrap{position:relative;width:100%}
+  #figPreview .fpCard .fpPageCv{display:block;width:100%;height:auto;background:#fff;border-radius:4px;box-shadow:0 10px 32px -10px #000;outline:2px solid transparent;transition:outline-color .15s}
+  #figPreview .fpCard.active .fpPageCv{outline-color:#4fd1c5}
+  #figPreview .fpInk{position:absolute;z-index:2;touch-action:none;cursor:crosshair}
+  #figPreview .fpSay{position:fixed;z-index:20;width:230px;height:36px;box-sizing:border-box;padding:0 11px;border:2px solid #4fd1c5;border-radius:9px;background:#fff;color:#111;font:600 15px system-ui,Segoe UI,Roboto,sans-serif;outline:0} #figPreview .fpSay[hidden]{display:none}
+  #figPreview .fpArrow{display:none;position:absolute;top:50%;transform:translateY(-50%);z-index:5;width:44px;height:44px;border-radius:50%;background:rgba(20,28,34,.9)!important;border:1px solid rgba(255,255,255,.16)!important;color:#fff;font-size:24px;line-height:1;box-shadow:0 8px 22px -6px #000}
+  #figPreview .fpArrow.prev{left:68px} #figPreview .fpArrow.next{right:12px} #figPreview .fpArrow:disabled{opacity:.25;cursor:default}
   #figPreview .fpDeck[data-view=swipe] .fpArrow{display:grid;place-items:center}
-  #figPreview .fpDeck[data-view=swipe] .fpPages{overflow:hidden;justify-content:center;padding:8px 64px}
+  #figPreview .fpDeck[data-view=swipe] .fpPages{overflow:hidden;justify-content:center;padding:8px 64px 28px 118px}
   #figPreview .fpDeck[data-view=swipe] .fpCard{display:none;width:auto;max-width:100%;max-height:100%;align-items:center}
   #figPreview .fpDeck[data-view=swipe] .fpCard.active{display:flex}
-  #figPreview .fpDeck[data-view=swipe] .fpCard canvas{width:auto;max-width:100%;max-height:calc(100vh - 122px);object-fit:contain;outline:0}
+  #figPreview .fpDeck[data-view=swipe] .fpPageWrap{width:auto;display:inline-block}
+  #figPreview .fpDeck[data-view=swipe] .fpCard .fpPageCv{width:auto;max-width:100%;max-height:calc(100vh - 132px);object-fit:contain;outline:0}
+  .lyFigActs{display:flex;align-items:center;gap:1px;flex:none}
+  .lyFigActs .lyDel:hover{color:#ff8a8e}
   #figPage .fpStage{flex:1;min-width:0;min-height:0;display:grid;place-items:center} #figPage canvas{max-width:100%;max-height:calc(100vh - 24px);aspect-ratio:792/612;object-fit:contain;background:#fff;box-shadow:0 10px 40px -10px #000}
   .lyGrpBtns{display:flex;align-items:center;gap:6px}
   .pxMode{display:flex;gap:3px;padding:3px;margin-bottom:10px;border-radius:11px;background:rgba(255,255,255,.07)} .pxMode button{flex:1;height:30px;border:0;border-radius:8px;background:none;color:#cfd8dd;font:inherit;font-size:13px;cursor:pointer} .pxMode button.on{background:#4fd1c5;color:#08211e;font-weight:600} .pxCustom.hidden{display:none}

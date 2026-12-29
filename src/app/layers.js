@@ -26,6 +26,7 @@ import { openAny } from 'sw/load-terrain';
 const LAYERS = (() => {
   const svg = (d, w = 1.6) => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
   const EYE = svg('M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z M10 7.8a2.2 2.2 0 1 0 .01 0z'), SHUT = svg('M2.5 9c2 2.8 4.5 4.2 7.5 4.2S15.5 11.8 17.5 9 M5 12.3l-1.5 2 M10 13.5V16 M15 12.3l1.5 2');
+  const EDIT_IC = svg('M4 16l1.2-4L13.5 3.7l2.8 2.8L8 14.8z', 1.6), DEL_IC = svg('M4.5 6h11 M8 6V4.5h4V6 M6.5 6l.8 10h5.4l.8-10', 1.6);
   const SYM = { point: 'M10 3.5a5 5 0 0 1 5 5c0 3.5-5 8-5 8s-5-4.5-5-8a5 5 0 0 1 5-5z', line: 'M2 14l5-7 5 5 6-7', area: 'M4 6l7-3 6 4-2 8-9 1z', grid: 'M2.5 4h15v12h-15z M10 4v12 M2.5 10h15', tri: 'M10 4l6.5 11.5h-13z', photo: 'M2.5 6h3l1.5-2h6l1.5 2h3v10h-15z M10 8.2a2.6 2.6 0 1 0 .01 0z', ground: 'M2 15l5-8 4 5.5 2.5-3.5L18 15z', folder: 'M3 5.5h5l1.5 2H17V15H3z', tag: 'M3.5 10.5l6.5-6.5h6.5v6.5l-6.5 6.5z M13.2 6.8h.01', figure: 'M3 4.5h14v11H3z M3 12.5h14 M11 12.5v3' };
   const el = document.createElement('aside');
   el.id = 'layers'; el.className = 'hidden'; el.setAttribute('aria-label', 'Layers');
@@ -218,6 +219,7 @@ const LAYERS = (() => {
         (r.drag && !find ? '<span class="lyGrip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>' : '') +
         (r.folds ? `<button type="button" class="lyFold" data-k="o:${esc(r.id)}" aria-expanded="${opened.has(r.id)}" aria-label="Open ${esc(r.name)}">${svg(opened.has(r.id) ? 'M5 8l5 5 5-5' : 'M8 5l5 5-5 5', 1.9)}</button>` : '') +
         `<button type="button" class="lyName" data-k="n:${esc(r.id)}" aria-pressed="${r.id === sel}"><i style="color:${r.col}">${svg(SYM[r.sym], 1.8)}</i>${nameOf(r.name)}${r.sync ? `<span class="lySync ${r.sync}" title="${esc(r.syncSay || 'Synced')}"></span>` : ''}<span class="sb">${esc(r.sub)}</span></button>` +
+        (r.id.startsWith('fig:') ? `<span class="lyFigActs"><button type="button" class="lyEye" data-k="fe:${esc(r.id.slice(4))}" title="Edit / Preview" aria-label="Edit ${esc(r.name)}">${EDIT_IC}</button><button type="button" class="lyEye lyDel" data-k="fd:${esc(r.id.slice(4))}" title="Delete" aria-label="Delete ${esc(r.name)}">${DEL_IC}</button></span>` : '') +
         (r.eye === undefined ? '' : `<button type="button" class="lyEye" data-k="e:${esc(r.id)}" aria-pressed="${!!r.eye}" aria-label="Show ${esc(r.name)}" title="${r.eye ? 'Hide' : 'Show'}">${r.eye ? EYE : SHUT}</button>`) + '</div>';
       let html = '';
       for (const [name, rows, empty] of G) {
@@ -259,7 +261,7 @@ const LAYERS = (() => {
     const lwVal = set?.lineWidth ?? 2, foVal = Math.round((set?.fillOpacity ?? 0.18) * 100);
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);
     const isL = !!r.src, can = able(r), acts = [];
-    if (can.show) acts.push(act('show', 'Open')); if (fig) { acts.push(act('figPreview', 'Preview')); acts.push(act('figPptx', 'PowerPoint')); }
+    if (can.show) acts.push(act('show', fig ? 'Preview & Edit' : 'Open'));
     if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
     if (isDir(sel)) acts.push(act('ungroup', 'Ungroup'));
     if (can.formats) acts.push(act('export', 'Export')); if (can.rm && !set) acts.push(act('rm', 'Remove'));
@@ -352,6 +354,8 @@ const LAYERS = (() => {
     if (k.startsWith('o:')) opened[opened.has(id) ? 'delete' : 'add'](id);
     else if (k === 'f:new') { FIGURE.open(); return; }
     else if (k === 'f:photos') { FIGURE.addPhotos(); return; }
+    else if (k.startsWith('fe:')) { FIGURE.preview(k.slice(3)); return; }
+    else if (k.startsWith('fd:')) { remove('fig:' + k.slice(3)); return; }
     else if (k.startsWith('v:')) { const p = PHOTOS.list.find(x => x.id === +id); if (p) PHOTOS.go(p); }
     else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo/figure, or goes to a site
       if (sel === id && e.timeStamp - clicked < 450) { if (photoOf(id) || figOf(id)) run(id, 'show'); else if (siteOf(id)) run(id, 'zoom'); }
@@ -403,7 +407,7 @@ const LAYERS = (() => {
     }
     else if (a === 'zoom' && isPhotos(id)) LAYOUT.layers.fit(photosOf(id).filter(PHOTOS.located).map(p => [p.lat, p.lon]));
     else if (a === 'table') openTable(id);
-    else if (a === 'show') { if (fg) FIGURE.openId(fg.id); else PHOTOS.open(PHOTOS.list.indexOf(ph)); }
+    else if (a === 'show') { if (fg) FIGURE.preview(fg.id); else PHOTOS.open(PHOTOS.list.indexOf(ph)); }
     else if (a === 'figPreview') FIGURE.preview(fg?.id || '');
     else if (a === 'figPdf') FIGURE.saveAll();
     else if (a === 'figPptx') FIGURE.toSlides();
@@ -632,7 +636,7 @@ else if (id.startsWith('ep_')) {
       m.push({ t: 'Rename', key: 'F2', go: () => rename(id) });
       if (fi > 0) m.push({ t: 'Move up', go: () => FIGURE.reorder(id.slice(4), fi - 1).then(() => paint(true)) });
       if (fi >= 0 && fi < FIGURE.items.length - 1) m.push({ t: 'Move down', go: () => FIGURE.reorder(id.slice(4), fi + 1).then(() => paint(true)) });
-      m.push({ hr: 1 }, { t: 'Preview figures', go: () => FIGURE.preview(id.slice(4)) }, { t: 'New figure', go: () => FIGURE.open() }, ...(PHOTOS.list.length ? [{ t: 'Add loaded photos (4-up)', go: () => FIGURE.addPhotos() }] : []), { t: 'PowerPoint', go: () => FIGURE.toSlides() });
+      m.push({ hr: 1 }, { t: 'Preview & Edit', go: () => FIGURE.preview(id.slice(4)) }, { t: 'New figure', go: () => FIGURE.open() }, ...(PHOTOS.list.length ? [{ t: 'Add loaded photos (4-up)', go: () => FIGURE.addPhotos() }] : []));
       m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
       return m;
     }

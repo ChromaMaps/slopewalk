@@ -8,16 +8,16 @@
 //  pho: where a photo was taken, a badge with its number, and an arrow to where it looks. id: which photo it is.
 //  sta: a station with the borehole symbol: where it is, then the middle of its name. id: which station it is.
 // ======================================================================
-export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, area: 3, box: 2, oval: 2, text: 1, blur: 2, sta: 2, pho: 2 };
+export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, hl: 2, area: 3, box: 2, oval: 2, tri: 2, text: 1, blur: 2, sta: 2, pho: 2 };
 export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true };
 const TEXT = [18, 24, 34], HOLE = [13, 17, 23], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
 const TIPS = ['arrow', 'open', 'dot', 'none'], EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
-const CORNERS = new Set(['box', 'oval', 'blur']), OPEN = new Set(['line', 'area', 'pen']);   // OPEN: any number of points
+const CORNERS = new Set(['box', 'oval', 'tri', 'blur']), OPEN = new Set(['line', 'area', 'pen', 'hl']);   // OPEN: any number of points
 export const NAMED = new Set(['call', 'text', 'sta']);                          // marks with a label
 const MOST = 500, MOST_POINTS = 3000, isColour = c => /^#[0-9a-f]{6}$/i.test(c);
 const num = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(2, v)) * 1e5) / 1e5 : NaN;
 
-const SHAPES = new Set(['area', 'box', 'oval']);
+const SHAPES = new Set(['area', 'box', 'oval', 'tri']);
 // The look of a mark, with what is missing or odd filled in
 export function look(m) {
   const one = (v, list, or) => list.includes(v) ? v : or, within = (v, a, b, or) => typeof v === 'number' && v >= a && v <= b ? Math.round(v * 100) / 100 : or;
@@ -56,10 +56,11 @@ export function draw(g, list, W, H, pic) {
     if (m.t === 'blur') continue;
     const X = m.pts.map(p => [p[0] * W, p[1] * H]), w = m.w * u, p = NAMED.has(m.t) ? place(g, m, X.at(-1), W, H, u) : null;
     g.save(); g.lineCap = g.lineJoin = 'round';
-    if (m.t === 'area' || m.t === 'box' || m.t === 'oval') { if (m.f > 0) { outline(g, m, X, u); g.save(); g.globalAlpha = m.f; g.fillStyle = m.fc || m.c; g.fill(); g.restore(); } }
+    if (m.t === 'area' || m.t === 'box' || m.t === 'oval' || m.t === 'tri') { if (m.f > 0) { outline(g, m, X, u); g.save(); g.globalAlpha = m.f; g.fillStyle = m.fc || m.c; g.fill(); g.restore(); } }
     // Once wider or with a shadow, to set it off from the picture, and once as it is: so no part throws a shadow on another part
     if (m.t === 'pho') { photo(g, m, X, u); g.restore(); continue; }
     if (m.t === 'sta') { station(g, m, X[0], p, u); write(g, m, p, u); g.restore(); continue; }
+    if (m.t === 'hl') { g.save(); g.globalAlpha = .38; strokes(g, m, X, p, Math.max(w * 2.6, 10 * u), u, m.c, 0); g.restore(); g.restore(); continue; }
     if (m.t !== 'text' && m.w > 0) { if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); }
     if (p) write(g, m, p, u);
     g.restore();
@@ -88,7 +89,8 @@ function outline(g, m, X, u) {
   g.beginPath();
   if (m.t === 'box') { const [a, b, c, d] = ends(X); if (m.r && g.roundRect) g.roundRect(a, b, c - a, d - b, Math.min(9 * u, (c - a) / 2, (d - b) / 2)); else g.rect(a, b, c - a, d - b); }
   else if (m.t === 'oval') { const [a, b, c, d] = ends(X); g.ellipse((a + c) / 2, (b + d) / 2, (c - a) / 2, (d - b) / 2, 0, 0, Math.PI * 2); }
-  else if (m.t === 'pen') { g.moveTo(...X[0]); for (let i = 1; i < X.length - 1; i++) g.quadraticCurveTo(...X[i], (X[i][0] + X[i + 1][0]) / 2, (X[i][1] + X[i + 1][1]) / 2); g.lineTo(...X.at(-1)); }
+  else if (m.t === 'tri') { const [a, b, c, d] = ends(X); g.moveTo((a + c) / 2, b); g.lineTo(c, d); g.lineTo(a, d); g.closePath(); }
+  else if (m.t === 'pen' || m.t === 'hl') { g.moveTo(...X[0]); for (let i = 1; i < X.length - 1; i++) g.quadraticCurveTo(...X[i], (X[i][0] + X[i + 1][0]) / 2, (X[i][1] + X[i + 1][1]) / 2); g.lineTo(...X.at(-1)); }
   else { g.moveTo(...X[0]); for (const p of X.slice(1)) g.lineTo(...p); if (m.t === 'area') g.closePath(); }
 }
 // The lines of a mark in one colour. more: how much wider on each side
@@ -143,15 +145,16 @@ export function hit(list, x, y, W, H, near = 8) {                             //
     if (m.t === 'pho') { if (Math.hypot(x - X[0][0], y - X[0][1]) <= photoSize(m.s, u) + near / 2 || line(X, r)) return i; continue; }
     if (m.t === 'text' || m.t === 'blur') continue;
     if (m.t === 'box') { const [a, c, d, e] = ends(X); if (line([[a, c], [d, c], [d, e], [a, e]], r, true)) return i; }
+    else if (m.t === 'tri') { const [a, c, d, e] = ends(X); if (line([[(a + d) / 2, c], [d, e], [a, e]], r, true)) return i; }
     else if (m.t === 'oval') { const [a, c, d, e] = ends(X); if (line(Array.from({ length: 40 }, (_, k) => [(a + d) / 2 + (d - a) / 2 * Math.cos(k * Math.PI / 20), (c + e) / 2 + (e - c) / 2 * Math.sin(k * Math.PI / 20)]), r, true)) return i; }
-    else if (line(X, r, m.t === 'area')) return i;
+    else if (line(X, m.t === 'hl' ? r + 6 * u : r, m.t === 'area')) return i;
   }
-  for (const { m, i, X } of all) if (CORNERS.has(m.t)) { const [a, b, c, d] = ends(X); if (m.t === 'oval' ? ((2 * x - a - c) / (c - a || 1)) ** 2 + ((2 * y - b - d) / (d - b || 1)) ** 2 <= 1 : x >= a && x <= c && y >= b && y <= d) return i; } else if (m.t === 'area' && within(x, y, X)) return i;
+  for (const { m, i, X } of all) if (CORNERS.has(m.t)) { const [a, b, c, d] = ends(X); if (m.t === 'oval' ? ((2 * x - a - c) / (c - a || 1)) ** 2 + ((2 * y - b - d) / (d - b || 1)) ** 2 <= 1 : m.t === 'tri' ? within(x, y, [[(a + c) / 2, b], [c, d], [a, d]]) : x >= a && x <= c && y >= b && y <= d) return i; } else if (m.t === 'area' && within(x, y, X)) return i;
   return -1;
 }
 // The points that can be dragged: [x, y, move], where move(x, y) gives the mark's new points
 export function handles(m) {
-  if (m.t === 'pen' || m.t === 'text' || m.t === 'sta') return [];
+  if (m.t === 'pen' || m.t === 'hl' || m.t === 'text' || m.t === 'sta') return [];
   if (m.t === 'pho') return [[...m.pts[1], (x, y) => [m.pts[0], [x, y]]]];
   const swap = (i, p) => m.pts.map((q, j) => j === i ? p : q);
   if (CORNERS.has(m.t)) { const [a, b, c, d] = ends(m.pts); return [[a, b, c, d], [c, b, a, d], [c, d, a, b], [a, d, c, b]].map(([x, y, ox, oy]) => [x, y, (px, py) => [[ox, oy], [px, py]]]); }

@@ -67,19 +67,14 @@ const FIG = (() => {
     return () => { for (const o of off) o.visible = true; };
   }
 
-  // ---- the frame on the screen (draggable inside; drag outside to pan/orbit) ----
-  let F = { x: 0, y: 0, w: 1, h: 1 }, pos = { x: null, y: null };
+  // ---- the frame on the screen (centered; drag anywhere on screen to pan map / orbit 3D, drag edges to resize) ----
+  let F = { x: 0, y: 0, w: 1, h: 1 };
   function fit() {
-    const v = (flat ? map.getContainer() : renderer.domElement).getBoundingClientRect(), left = innerWidth > 760 ? 284 : 12, W = innerWidth - left - 24, H = innerHeight - 48, full = sheetOf(P).F, k = Math.max(.15, Math.min(W / full.w, H / full.h)), [pw, ph] = size(), w = pw * k, h = ph * k;
-    const defX = left + 12 + (W - w) / 2, defY = 24 + (H - h) / 2;
-    const x = pos.x === null || sec ? defX : Math.max(left + 4, Math.min(innerWidth - w - 8, pos.x));
-    const y = pos.y === null || sec ? defY : Math.max(8, Math.min(innerHeight - h - 8, pos.y));
-    if (pos.x !== null && !sec) { pos.x = x; pos.y = y; }
+    const v = (flat ? map.getContainer() : renderer.domElement).getBoundingClientRect(), left = innerWidth > 760 ? 284 : 12, W = innerWidth - left - 24, H = innerHeight - 48, full = sheetOf(P).F, k = Math.max(.15, Math.min(W / full.w, H / full.h)), [pw, ph] = size(), w = pw * k, h = ph * k, x = left + 12 + (W - w) / 2, y = 24 + (H - h) / 2;
     Object.assign(frame.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
-    frame.classList.toggle('movable', !sec);
-    Object.assign(q('.fgSheet').style, { left: (x + (w - full.w * k) / 2) + 'px', top: (y + (h - full.h * k) / 2) + 'px', width: full.w * k + 'px', height: full.h * k + 'px' });
+    Object.assign(q('.fgSheet').style, { left: left + 12 + (W - full.w * k) / 2 + 'px', top: 24 + (H - full.h * k) / 2 + 'px', width: full.w * k + 'px', height: full.h * k + 'px' });
     q('.fgSheet').classList.toggle('hidden', pw > full.w - 1 && ph > full.h - 1);
-    q('.fgFull')?.classList.toggle('hidden', !P.w && !P.h && pos.x === null);
+    q('.fgFull')?.classList.toggle('hidden', !P.w && !P.h);
     F = { k, x: x - v.left, y: y - v.top, w, h, vw: v.width, vh: v.height }; const d = Math.min(2, devicePixelRatio || 1); ink.width = Math.round(w * d); ink.height = Math.round(h * d); seenAt = ''; kick();
   }
   const cam = new THREE.PerspectiveCamera();
@@ -258,9 +253,9 @@ const FIG = (() => {
     return { shot: Q.shot, blob, W, H, g, busy: Q.busy, at: { sec: true, lat, lon, epsg: s.epsg, S: Q.S, vex: Q.vex, land: s.land, credits: [s.land ? `LiDAR: ${s.land}.` : 'Heights: public data.', ...(s.pipe?.z ? [`Pipe: ${s.pipe.name || '3D centreline'}, heights at its ${s.pipe.ref}.`] : []), ...(s.cover ? [`Cover: ${s.cover.name}, ${{ lidar: s.pub?.every(Boolean) ? 'from public ground data' : 'from LiDAR ground', survey: 'from the heights in the survey', pipe: 'heights of the pipe itself' }[s.cover.base]}.`] : []), `Stations within ${s.reach} m of the line.`, ...(s.plan ? (s.credits || []).filter(t => !/^LiDAR/.test(t)) : [])] } };
   }
   async function freeze() {
-    if (busy || !sec && !flat && !T) return; busy = true; const b = q('[data-x=freeze]'); b.disabled = true; b.textContent = 'Freezing…'; await new Promise(ok => setTimeout(ok, 30));
+    if (busy || !sec && !flat && !T) return; busy = true; let frozenId = ''; const b = q('[data-x=freeze]'); b.disabled = true; b.textContent = 'Freezing…'; await new Promise(ok => setTimeout(ok, 30));
     try {
-      unit.k = big(); const { shot, blob, W, H, g, at, busy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], busy); st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
+      unit.k = big(); const { shot, blob, W, H, g, at, busy: secBusy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], secBusy); st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
       cur.shot = shot; cur.away = r.away; cur.marks = [...r.marks, ...st.marks];
       if (at) cur.at = at; else { const E = lookFrom(shot), z = heightAt(E[0], E[1]), [lat, lon] = ll(E[0], E[1]);
       const mid = aim(shot), c = $('colour'), img = c.value === 'img';
@@ -268,9 +263,10 @@ const FIG = (() => {
       if (!cur.id) { cur.id = newId(); cur.n = (list.at(-1)?.n ?? list.length) + 1; list.push(cur); } { const k = nameK(); for (const n of Object.values(cur.names)) if (n.off) n.off = [n.off[0] * k[0], n.off[1] * k[1]]; } cur.pic = size(); cur.page = P.paper === 'slide' ? { ...P, w: cur.pic[0], h: cur.pic[1] } : { ...P }; cur.t = Date.now(); cur.blob = blob;
       try { await kv.keep(PIC + cur.id, blob); } catch (e) { toast('This browser cannot keep the figure. Save it before you close the page.', 6000); } store(); say(st, r);
       const left = [st.away && `${many(st.away, 'station')} behind the ground left out`, r.away.length && `${many(r.away.length, 'mark')} out of this view`].filter(Boolean).join('. '); if (left) toast(left + '.', 4500);
-      await edit();
+      frozenId = cur.id; delete cur.blob;
     } catch (e) { console.error(e); toast('Could not freeze the view: ' + e.message, 5000); }
     finally { busy = false; b.disabled = !sec && !flat && !T; b.textContent = sec ? 'Make figure' : 'Freeze'; }
+    if (frozenId) { close(); await previewAll(frozenId, { initialView: 'swipe' }); }
   }
   const aim = s => { for (const y of [.5, .6, .7, .8]) { const w = anchor([{ t: 'text', pts: [[.5, y]] }], s, height, cell())[0]; if (w.at) return w.at[0]; } return null; };
   const notify = () => dispatchEvent(new Event('sw:figchanged'));
@@ -340,21 +336,32 @@ const FIG = (() => {
     const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id));
     return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) };
   }
-  async function previewAll(startId = '') {
+  async function previewAll(startId = '', { initialView = '' } = {}) {
     if (busy) return; await ready;
     const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]);
     const found = []; for (const f of list) if (await hasPicture(f)) found.push(f);
     if (!found.length) return toast('No figures with pictures yet', 3000);
     const startAt = Math.max(0, found.findIndex(f => f.id === startId));
     const items = found.map(f => ({
-      id: f.id, num: number(f), title: f.title || '', sub: titled(f),
+      id: f.id, num: number(f), title: f.title || '', sub: titled(f), kind: f.kind || (f.at?.flat ? 'map' : '3d'),
       load: () => loadPayload(f, E),
     }));
     openPreview(items, {
-      kv, toast, esc, startAt,
-      onPptx: () => toSlides(),
-      onEdit: id => openId(id),
+      kv, toast, esc, startAt, initialView,
+      onReframe: async id => {
+        const f = list.find(l => l.id === id); if (!f) return;
+        cur = f; cur.gone ||= []; cur.names ||= {};
+        if (!on) {
+          on = true; sec = null; want = null; P = paper(); LAYOUT.close?.();
+          const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
+          hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; };
+          if (!raf) tick(); $('tFigure').classList.add('open');
+        }
+        moveOn();
+      },
+      onEditSlots: id => openId(id),
       onAddPhotos: PHOTOS.list.length ? () => pickPhotos({ reopenPreview: true }) : null,
+      onMarks: (id, marks) => { const f = list.find(l => l.id === id); if (!f) return; f.marks = marks; keepOne(f); notify(); },
       onTitle: (id, t) => renameId(id, t),
       onNo: (id, no) => { const f = list.find(l => l.id === id); if (!f) return; setNo(f, no); keepOne(f); if (stage === 'move') show(); notify(); },
     });
@@ -423,68 +430,34 @@ const FIG = (() => {
   // ---- the panel ----
   const titled = f => f.title || (f.kind === 'grid4' ? `${f.slots?.length || 0} photos (2×2)` : f.kind === 'sec' ? `${f.sec.pipe ? 'Pipe profile' : 'Section'} ${f.sec.letter}-${f.sec.letter}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${f.at.S.toLocaleString('en-CA')}` : '') || `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round((f.at?.dir || 0) / 45) % 8]}`;
   function show() {
-    q('.fgSta').innerHTML = L.length ? `<h4>Show as boreholes</h4>${L.map((l, i) => `<label title="${esc(l.name)}"><input type="checkbox" data-l="${i}"${l.on ? ' checked' : ''}><span>${esc(l.name)}</span><small>${l.pts.length}</small></label>`).join('')}` : ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale').classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
-    q('.muHint').textContent = sec ? `${sec.pipe ? 'Pipe profile' : 'Section'} ${sec.letter}-${sec.letter}', ${Math.round(sec.len).toLocaleString('en-CA')} m long. Set it up, then make the figure to add marks.` : flat ? 'Drag the frame box to position it, drag its edges to resize, or drag outside to pan the map.' : T ? 'Drag the frame box to position it, drag its edges to resize, or drag outside to orbit.' : 'Load LiDAR to make a figure of it.';
+    q('.fgSta').innerHTML = ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale').classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
+    q('.muHint').textContent = sec ? `${sec.pipe ? 'Pipe profile' : 'Section'} ${sec.letter}-${sec.letter}', ${Math.round(sec.len).toLocaleString('en-CA')} m long. Set it up, then make the figure.` : flat ? 'Pan and zoom the map inside the frame, or drag its edges to resize. Then freeze it.' : T ? 'Move the scene until it looks right in the frame, or drag its edges to resize. Then freeze it.' : 'Load LiDAR to make a figure of it.';
     const s = sheetOf(P); q('.fgPaper').innerHTML = `<label for="fgSize"><span>Paper</span><select id="fgSize" data-p="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${k === P.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></label><label for="fgMargin"${P.paper === 'slide' ? ' class="hidden"' : ''}><span>Margins</span><select id="fgMargin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === s.M ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></label><button type="button" class="fgFull hidden" data-x="full">Fill the page again</button>`;
-    q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(titled(f))}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button><button type="button" class="gb fgAll" data-x="all">${list.length > 1 ? `Save all ${list.length} as one PDF` : 'Save as PDF'}</button><button type="button" class="gb fgAll" data-x="pptx">PowerPoint</button>${PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos</button>' : ''}` : (PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos (4-up)</button>' : '');
+    q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open in preview. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(f.title || 'Untitled')}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button>${PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos</button>' : ''}` : (PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos (4-up)</button>' : '');
   }
-  function setStage(s) { stage = s; shutMenu(); el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = layers(); show(); fit(); } seenAt = ''; kick(); }
+  function setStage(s) { stage = s; shutMenu(); el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = []; show(); fit(); } seenAt = ''; kick(); }
   let opening = false;                                                         // a double click opens it once
   async function toggle(line = null) {
-    if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; } finally { opening = false; } on = true; sec = line; pos = { x: null, y: null }; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
+    if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; } finally { opening = false; } on = true; sec = line; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
     cur = idle(); ties = []; const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
     hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; }; setStage('move'); if (!raf) tick(); $('tFigure').classList.add('open');
   }
   function close() { if (!on || busy) return; on = false; shutMenu(); unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
   el.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'pickpho') pickPhotos(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') { pos = { x: null, y: null }; shape({ ...P, w: null, h: null }); }
-    else if (f) openOne(list.find(l => l.id === f));
+    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'pickpho') pickPhotos(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') shape({ ...P, w: null, h: null });
+    else if (f) { close(); previewAll(f, { initialView: 'swipe' }); }
   });
   // A change of the paper or the frame keeps the scale of a map
   function shape(p) { const S = flat && !sec && flatShot().S, k = F.k; resize(p); fit(); if (flat && !sec && F.k !== k) scaleTo(S); }
-  q('.fgPaper').onchange = e => { const k = e.target.dataset.p; if (!k) return; e.target.blur(); pos = { x: null, y: null }; const p = { ...P, [k]: k === 'm' ? +e.target.value : e.target.value, w: null, h: null }; paper(p); shape(p); show(); fit(); };
-  // ---- dragging the frame box itself (inside) or resizing from any edge/corner ----
+  q('.fgPaper').onchange = e => { const k = e.target.dataset.p; if (!k) return; e.target.blur(); const p = { ...P, [k]: k === 'm' ? +e.target.value : e.target.value, w: null, h: null }; paper(p); shape(p); show(); fit(); };
+  // ---- the edges of the frame: the picture stays in the middle of the paper, so both sides move ----
   frame.addEventListener('pointerdown', e => {
-    if (busy || e.button) return;
-    const c = e.target.dataset.e;
-    if (!c) {
-      if (sec) return;
-      e.preventDefault(); e.stopPropagation();
-      frame.setPointerCapture(e.pointerId); frame.classList.add('dragging');
-      const r = frame.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
-      const move = m => { pos.x = m.clientX - ox; pos.y = m.clientY - oy; fit(); };
-      const done = () => { frame.classList.remove('dragging'); frame.onpointermove = frame.onpointerup = frame.onpointercancel = null; };
-      frame.onpointermove = move; frame.onpointerup = frame.onpointercancel = done;
-      return;
-    }
-    e.preventDefault(); e.stopPropagation(); e.target.setPointerCapture(e.pointerId);
-    const r = frame.getBoundingClientRect(), full = sheetOf(P).F, i = e.target, k = F.k;
-    const leftEdge = r.left, rightEdge = r.right, topEdge = r.top, botEdge = r.bottom;
-    const minW = SMALLEST[0] * k, maxW = full.w * k, minH = SMALLEST[1] * k, maxH = full.h * k;
-    const dx = (c.includes('l') ? leftEdge : rightEdge) - e.clientX, dy = (c.includes('t') ? topEdge : botEdge) - e.clientY;
-    i.onpointermove = m => {
-      const p = { ...P };
-      let nx = leftEdge, nw = r.width, ny = topEdge, nh = r.height;
-      if (c.includes('l')) { const cl = Math.max(rightEdge - maxW, Math.min(rightEdge - minW, m.clientX + dx)); nw = rightEdge - cl; nx = cl; }
-      else if (c.includes('r')) { nw = Math.max(minW, Math.min(maxW, m.clientX + dx - leftEdge)); }
-      if (c.includes('t')) { const ct = Math.max(botEdge - maxH, Math.min(botEdge - minH, m.clientY + dy)); nh = botEdge - ct; ny = ct; }
-      else if (c.includes('b')) { nh = Math.max(minH, Math.min(maxH, m.clientY + dy - topEdge)); }
-      if (/[lr]/.test(c)) p.w = nw > maxW - 8 ? null : Math.max(SMALLEST[0], Math.round(nw / k));
-      if (/[tb]/.test(c)) p.h = nh > maxH - 8 ? null : Math.max(SMALLEST[1], Math.round(nh / k));
-      if (!sec) { pos.x = nx; pos.y = ny; }
-      shape(p);
-    };
+    const c = e.target.dataset.e; if (!c || busy || e.button) return; e.preventDefault(); e.stopPropagation(); e.target.setPointerCapture(e.pointerId); const r = frame.getBoundingClientRect(), mx = r.x + r.width / 2, my = r.y + r.height / 2, dx = (/[lr]/.exec(c)?.[0] === 'l' ? r.left : r.right) - e.clientX, dy = (/[tb]/.exec(c)?.[0] === 't' ? r.top : r.bottom) - e.clientY, full = sheetOf(P).F, i = e.target;
+    const near = (v, least, most) => v > most - 8 / F.k ? null : Math.max(least, Math.round(v));
+    i.onpointermove = m => { const p = { ...P }; if (/[lr]/.test(c)) p.w = near(2 * Math.abs(m.clientX + dx - mx) / F.k, SMALLEST[0], full.w); if (/[tb]/.test(c)) p.h = near(2 * Math.abs(m.clientY + dy - my) / F.k, SMALLEST[1], full.h); shape(p); };
     i.onpointerup = i.onpointercancel = () => { i.onpointermove = i.onpointerup = i.onpointercancel = null; };
   });
-  // Forward wheel scroll inside the frame box so zooming the map/3D scene still works seamlessly
-  frame.addEventListener('wheel', e => {
-    if (sec) return;
-    const target = flat ? map.getContainer() : renderer.domElement;
-    if (!target) return;
-    e.preventDefault(); e.stopPropagation();
-    target.dispatchEvent(new WheelEvent('wheel', { deltaX: e.deltaX, deltaY: e.deltaY, deltaZ: e.deltaZ, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true }));
-  }, { passive: false });
-  frame.addEventListener('dblclick', () => { pos = { x: null, y: null }; shape({ ...P, w: null, h: null }); });
+  frame.addEventListener('dblclick', () => shape({ ...P, w: null, h: null }));
 
   // ---- the list: menu, names, order ----
   let pop = null; const shutMenu = () => { pop?.remove(); pop = null; };
