@@ -128,7 +128,7 @@ const FIG = (() => {
   async function makeStrip(Q, key) {                                           // the map along the line, turned so that the line runs from left to right
     if (stripBusy || !Q.strip || stripKey === key || stripBad === key) return; stripBusy = true; const s = sec;
     try {
-      if (s.strip && (s.strip.key === key || !INDEX && LMAP.on)) { const im = new Image(); im.src = s.strip.url; await im.decode(); stripImg = im; stripKey = key; return; }
+      if (s.strip && (s.strip.key === key || !INDEX && LMAP.on)) { const im = new Image(); im.src = s.strip.url; await im.decode(); if (s.strip.key === key) stripImg = im; else { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = im.naturalWidth; c.height = Math.max(1, Math.round(c.width * Q.strip.h / Q.strip.w)); g.fillStyle = '#e6e6e6'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, (c.height - im.naturalHeight) / 2); stripImg = c; } stripKey = key; return; }      // without the LiDAR, the map that was kept: cut at its sides, never stretched
       const [{ MAKER }, PDF] = await Promise.all([import('./mapmaker-core.js?v=3'), import('./geopdf.js?v=5')]), half = Q.strip.h / 2 * Q.m, ux = (s.b[0] - s.a[0]) / s.len, uy = (s.b[1] - s.a[1]) / s.len, cs = s.p ? s.p.flatMap(p => [[p[0] - half, p[1] - half], [p[0] + half, p[1] + half]]) : [[s.a, 1], [s.a, -1], [s.b, 1], [s.b, -1]].map(([p, k]) => [p[0] + uy * half * k, p[1] - ux * half * k]), x0 = Math.min(...cs.map(p => p[0])), x1 = Math.max(...cs.map(p => p[0])), y0 = Math.min(...cs.map(p => p[1])), y1 = Math.max(...cs.map(p => p[1])), f = grid(s.epsg), [lon, lat] = f.inverse([(x0 + x1) / 2, (y0 + y1) / 2]), k = 3.2, res = Math.max(Q.m / k, Math.sqrt((x1 - x0) * (y1 - y0) / 6e6)), W = Math.max(8, Math.round((x1 - x0) / res)), H = Math.max(8, Math.round((y1 - y0) / res));
       const colour = $('colour').value, back = !LMAP.on ? { topo: 'topo', street: 'street' }[$('basemap').value] || 'sat' : colour === 'slope' ? 'slope' : colour === 'chg' && T?.CH ? 'chg' : 'hill', { cv, credits } = await MAKER.ground({ epsg: s.epsg, f, x0, y1, x1, y0, lat, lon }, W, H, back, { stop: false, waits: new Set() });
       const c = document.createElement('canvas'); c.width = Math.round(Q.strip.w * k); c.height = Math.round(Q.strip.h * k); const g = c.getContext('2d'), q = k / Q.m * (x1 - x0) / W, d = (x0 - s.a[0]) * ux + (y1 - s.a[1]) * uy, o = (x0 - s.a[0]) * uy - (y1 - s.a[1]) * ux; if (s.p) bend(g, cv, s, Q, k, half, [x0, y1, (x1 - x0) / W]); else { g.setTransform(q * ux, q * uy, -q * uy, q * ux, d * k / Q.m, (o + half) * k / Q.m); g.imageSmoothingQuality = 'high'; g.drawImage(cv, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0); }
@@ -275,9 +275,14 @@ const FIG = (() => {
     for (const m of was) { const n = now.get(m.id); if (!n) { if (!cur.gone.includes(m.id)) cur.gone.push(m.id); continue; } cur.gone = cur.gone.filter(x => x !== m.id); if (JSON.stringify(n) !== JSON.stringify(m)) { const { t, id, pts, text, ...look } = n; cur.names[m.id] = { text, look, off: [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]] }; } }
     for (const id of now.keys()) cur.gone = cur.gone.filter(x => x !== id); cur.marks = marks; store();
   }
-  async function edit() {
-    const f = cur; setStage('edit'); const blob = f.blob || await kv.get(PIC + f.id); if (!(blob instanceof Blob)) { toast('The picture of this figure is gone from this browser. Move the view and freeze it again.', 5000); setStage('move'); return; }
-    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=4'), near = f.at?.flat || f.at?.sec || f.kind === 'photo' && f.at.lat !== null ? await PHOTOS.namesNear({ lat: f.at.lat, lon: f.at.lon }) : f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
+  async function edit() { try { await editNow(); } catch (e) { console.warn('Figure', e); noPicture(cur); } }
+  function noPicture(f) {                                                      // its marks are still tied to their ground, so the view can be frozen again
+    if (f.kind === 'photo') { toast('The picture of this figure is gone from this browser. Open the photo and keep it in figures again.', 6000); cur = idle(); ties = []; setStage('move'); return; }
+    toast('The picture of this figure is gone from this browser. Freeze it again: its marks are still there.', 6000); moveOn();
+  }
+  async function editNow() {
+    const f = cur; setStage('edit'); const blob = f.blob || await kv.get(PIC + f.id); if (!(blob instanceof Blob)) return noPicture(f);
+    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=5'), near = f.at?.flat || f.at?.sec || f.kind === 'photo' && f.at.lat !== null ? await PHOTOS.namesNear({ lat: f.at.lat, lon: f.at.lon }) : f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
     f.marks = fresh(f.marks); editor = await E.open({ name: titled(f), src: u, marks: f.marks, near, toast, esc, save: took, size: 744 / Math.max(...sizeOf(f)),
       more: [...(f.kind === 'photo' ? [] : [{ text: f.kind === 'sec' ? f.sec.pipe ? 'Change profile' : 'Change section' : f.at?.flat ? 'Move map' : 'Move view', title: f.kind === 'sec' ? 'Change its scale, stations and paper. The marks stay on their ground.' : `Back to the ${f.at?.flat ? '2D map' : '3D scene'}. The marks stay on their ground.`, go: () => { next = 'back'; editor.close(); } }]), { text: 'PDF page', title: 'Put it on a page with your title block', go: (im, m) => page(im, m) }],
       done: () => { URL.revokeObjectURL(u); editor = null; delete f.blob; if (next === 'back') moveOn(); else close(); } });
@@ -305,13 +310,13 @@ const FIG = (() => {
     return { ...o, map: around(a.lat, a.lon, a.dir, span, mid), note: `Not to scale. Looking ${Math.round(a.dir) % 360}°${a.up > 0 ? ` from ${Math.round(a.up)} m above the ground` : ''}.${lit}${a.land ? ` LiDAR: ${a.land}.` : ''}${a.img ? ' Imagery: Esri, Maxar.' : ''}` };
   }
   async function page(im, marks) {
-    const f = cur, { open } = await import('./figure-page.js?v=6');
+    const f = cur, { open } = await import('./figure-page.js?v=7'); if (document.getElementById('figPage') || !editor) return;
     open({ ...about(f), image: im, marks, setTitle: t => { f.title = t; store(); }, setNo: t => { f.no = t === String(list.indexOf(f) + 1) ? '' : t; store(); }, setPage: p => { f.page = p; paper(p); store(); }, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
   async function allPages() {                                                  // every figure of the list, in its order, in one file
     if (busy) return; busy = true; const b = q('[data-x=all]'), gone = [], had = b.textContent; b.disabled = true;
     try {
-      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=6'), import('./mark-editor.js?v=4')]), found = []; for (const f of list) (await kv.get(PIC + f.id)) instanceof Blob ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=7'), import('./mark-editor.js?v=5')]), found = []; for (const f of list) (await kv.get(PIC + f.id)) instanceof Blob ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
       const name = await saveAll(found.map(f => async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) }; }), { kv, step: (n, all) => { b.textContent = `Page ${n} of ${all}…`; } });
       toast(`Saved ${name}${gone.length ? `. ${many(gone.length, 'figure')} without a picture left out` : ''}`, 4000);
     } catch (e) { console.error(e); toast('Could not save the figures: ' + e.message, 6000); } finally { busy = false; b.disabled = false; b.textContent = had; }
@@ -321,14 +326,14 @@ const FIG = (() => {
   async function toSlides() {
     if (busy || slides) return; slides = true;
     try {
-      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=6'), import('./mark-editor.js?v=4')]), found = []; for (const f of list) if ((f.blob || await kv.get(PIC + f.id)) instanceof Blob) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=7'), import('./mark-editor.js?v=5')]), found = []; for (const f of list) if ((f.blob || await kv.get(PIC + f.id)) instanceof Blob) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
       await openSlides({ kv, JSZip, toast, esc, lost: list.length - found.length, figures: found.map(f => async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); try { return { title: f.title || (f.at.flat ? 'Map' : titled(f)), no: number(f), ...await forSlide({ ...about(f), image: await E.loadImage(u), marks: fresh(f.marks) }) }; } finally { URL.revokeObjectURL(u); } }), onTemplate: frame => { setSlide(frame); if (stage === 'move') { if (P.paper === 'slide') shape({ ...P, ...(frame ? {} : { paper: 'letter-l' }), w: null, h: null }); show(); fit(); } } });
     } catch (e) { console.error(e); toast('Could not open the PowerPoint export: ' + e.message, 6000); } finally { slides = false; }
   }
   const slideReady = kv.get('sheetPptx').then(t => t?.frame && setSlide(t.frame)).catch(() => {});
   // A marked photo in the list, with a copy of its picture. The same photo is kept once.
   async function addPhoto({ key, file, marks, title, facts, at, page: p }) {
-    await ready; const E = await import('./mark-editor.js?v=4'), u = URL.createObjectURL(file); let blob; try { blob = await E.flatten(await E.loadImage(u), [], { most: 3100, quality: .92 }); } finally { URL.revokeObjectURL(u); }
+    await ready; const E = await import('./mark-editor.js?v=5'), u = URL.createObjectURL(file); let blob; try { blob = await E.flatten(await E.loadImage(u), [], { most: 3100, quality: .92 }); } finally { URL.revokeObjectURL(u); }
     let f = list.find(l => l.kind === 'photo' && l.key === key); if (!f) { f = { ...idle(), id: newId(), kind: 'photo', key, n: (list.at(-1)?.n ?? list.length) + 1 }; list.push(f); }
     Object.assign(f, { title, marks: clean(marks), facts, at, page: p, t: Date.now() }); await kv.keep(PIC + f.id, blob); await kv.keep(KEY + f.id, (({ id, ...r }) => r)(f)); return number(f);
   }
@@ -371,19 +376,20 @@ const FIG = (() => {
     q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(titled(f))}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="all">${list.length > 1 ? `Save all ${list.length} as one PDF` : 'Save as PDF'}</button><button type="button" class="gb fgAll" data-x="pptx">PowerPoint</button>` : '';
   }
   function setStage(s) { stage = s; shutMenu(); el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = layers(); show(); fit(); } seenAt = ''; kick(); }
+  let opening = false;                                                         // a double click opens it once
   async function toggle(line = null) {
-    if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); await ready; await slideReady; on = true; sec = line; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
+    if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; } finally { opening = false; } on = true; sec = line; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
     cur = idle(); ties = []; const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
     hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; }; setStage('move'); if (!raf) tick(); $('tFigure').classList.add('open');
   }
-  function close() { if (!on) return; on = false; shutMenu(); unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
+  function close() { if (!on || busy) return; on = false; shutMenu(); unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
   el.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') shape({ ...P, w: null, h: null });
     else if (f) openOne(list.find(l => l.id === f));
   });
   // A change of the paper or the frame keeps the scale of a map
   function shape(p) { const S = flat && !sec && flatShot().S, k = F.k; resize(p); fit(); if (flat && !sec && F.k !== k) scaleTo(S); }
-  q('.fgPaper').onchange = e => { const k = e.target.dataset.p; if (!k) return; e.target.blur(); const p = { ...P, [k]: k === 'm' ? +e.target.value : e.target.value, w: null, h: null }; paper(p); shape(p); };
+  q('.fgPaper').onchange = e => { const k = e.target.dataset.p; if (!k) return; e.target.blur(); const p = { ...P, [k]: k === 'm' ? +e.target.value : e.target.value, w: null, h: null }; paper(p); shape(p); show(); fit(); };
   // ---- the edges of the frame: the picture stays in the middle of the paper, so both sides move ----
   frame.addEventListener('pointerdown', e => {
     const c = e.target.dataset.e; if (!c || busy || e.button) return; e.preventDefault(); e.stopPropagation(); e.target.setPointerCapture(e.pointerId); const r = frame.getBoundingClientRect(), mx = r.x + r.width / 2, my = r.y + r.height / 2, dx = (/[lr]/.exec(c)?.[0] === 'l' ? r.left : r.right) - e.clientX, dy = (/[tb]/.exec(c)?.[0] === 't' ? r.top : r.bottom) - e.clientY, full = sheetOf(P).F, i = e.target;
@@ -403,12 +409,12 @@ const FIG = (() => {
     m.onkeydown = e => { const all = [...m.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; e.stopPropagation(); if (d) { e.preventDefault(); all[(i + d + all.length) % all.length].focus(); } };
   }
   addEventListener('pointerdown', e => { if (pop && !pop.contains(e.target)) shutMenu(); }, true);
-  function openOne(f) { cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
+  function openOne(f) { sec = null; cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
   function drop(f) { list.splice(list.indexOf(f), 1); kv.del(KEY + f.id); kv.del(PIC + f.id); if (f === cur) { cur = idle(); ties = []; seenAt = ''; } show(); fit(); }
   function order(f, to) { list.splice(list.indexOf(f), 1); list.splice(Math.max(0, Math.min(list.length, to)), 0, f); list.forEach((l, i) => { if (l.n !== i + 1) { l.n = i + 1; keepOne(l); } }); show(); fit(); q(`[data-f="${f.id}"]`)?.focus(); }
   function rename(f) {
     const b = q(`[data-f="${f.id}"]`), i = document.createElement('input'); if (!b) return; i.type = 'text'; i.className = 'fgName'; i.maxLength = 160; i.value = f.title; i.placeholder = titled(f); i.setAttribute('aria-label', `Name of figure ${number(f)}`); b.replaceWith(i); i.parentNode.draggable = false; i.focus(); i.select(); let done = false;
-    const end = keep => { if (done) return; done = true; if (keep && i.value.trim() !== f.title) { f.title = i.value.trim(); keepOne(f); } show(); fit(); q(`[data-f="${f.id}"]`)?.focus(); }; i.onblur = () => end(true); i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); } }; i.end = end;
+    const end = keep => { if (done) return; done = true; if (keep && i.value.trim() !== f.title) { f.title = i.value.trim(); keepOne(f); } const had = document.activeElement === i; b.lastElementChild.textContent = titled(f); if (i.isConnected) { i.parentNode.draggable = true; i.replaceWith(b); } if (had) b.focus(); }; i.onblur = () => end(true); i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); } }; i.end = end;
   }
   const rows = q('.fgList'), rowOf = e => e.target.closest?.('[data-r]'); let drag = null;
   rows.addEventListener('contextmenu', e => { const r = rowOf(e); if (!r || busy) return; e.preventDefault(); menu(list.find(l => l.id === r.dataset.r), r, e.clientX, e.clientY); });
@@ -419,7 +425,9 @@ const FIG = (() => {
   rows.addEventListener('dragend', () => { drag = null; mark(); });
   addEventListener('sw:figures', async () => { await ready; await read(); if (stage === 'move') { show(); fit(); } });            // a package brought some
   addEventListener('resize', () => { if (stage === 'move') setTimeout(() => shape(P), 60); });
-  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg')) return; if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } }, true);
+  const OWN = /^(arrow|[wasdqe]$|shift|control|alt|meta|f\d)/i;                  // keys that move the view or belong to the browser. The other shortcuts of the app would change what is behind the frame
+  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  el.addEventListener('keydown', e => { if (!OWN.test(e.key) || e.target.matches('input,select')) e.stopPropagation(); });
 
   // ---- a location map around a place, also for photos ----
   function around(lat, lon, dir, span, mid = [lat, lon]) {

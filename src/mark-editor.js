@@ -190,7 +190,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
   // ---- buttons and keys ----
   el.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const { t, k, v, x, kind: kindTo, say: word, go } = b.dataset;
-    if (go) { stopSay(); finish(); extra[+go].go(im, JSON.parse(last)); return; }
+    if (go) { stopSay(); finish(); Promise.resolve(extra[+go].go(im, JSON.parse(last))).catch(err => { console.warn('Mark up', err); toast('Could not open that. Check the connection and try again.', 4000); }); return; }
     if (word) { say.value = word; stopSay(); return; }
     if (t) pickTool(P[t] && GROUP[t] ? P[t] : t); else if (kindTo) pickTool(kindTo); else if (k) set(k, read(k, v));
     else if (x === 'more') { P.more = !P.more; keep(); bar(); }
@@ -201,7 +201,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
   async function give(x, b) {
     stopSay(); finish(); b.disabled = true;
     try {
-      const file = name.replace(/\.[^.]+$/, '') + ' marked.jpg';
+      const file = name.replace(/\.(jpe?g|png|webp|heic|heif|tiff?|gif|bmp)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + ' marked.jpg';
       if (x === 'copy') {
         if (!window.ClipboardItem || !navigator.clipboard?.write) throw new Error('this browser cannot copy pictures. Use Save picture.');
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': flatten(im, marks, { most: 2600, type: 'image/png', size: k }) })]); toast('Copied. Paste it into Word or PowerPoint.', 2600);

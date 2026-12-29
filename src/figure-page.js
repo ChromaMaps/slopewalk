@@ -1,4 +1,4 @@
-import { flatten, loadImage } from './mark-editor.js?v=4';
+import { flatten, loadImage } from './mark-editor.js?v=5';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 
@@ -119,9 +119,10 @@ export async function saveAll(list, { kv, step }) {
 }
 
 export async function open(o) {
+  if (document.getElementById('figPage')) return;                              // a double click opens one page
   const { map = null, kv, toast, esc, back } = o, v = text(o), page = o.page = { paper: 'letter-l', m: 24, ...o.page }, keep = () => { try { const { title: t, date, ...s } = v; if (o.no !== undefined) s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   const el = document.createElement('div'); el.id = 'figPage'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure page');
-  el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
+  el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone" disabled>Save PDF</button></div>
       <div class="fpForm"><label for="fpTitle">Title</label><textarea id="fpTitle" data-f="title" rows="2" maxlength="160">${esc(v.title)}</textarea>${FIELDS.map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fp_${k}">${t}</label><input type="text" id="fp_${k}" data-f="${k}" maxlength="${n}" value="${esc(v[k])}" autocomplete="off"></div>`).join('')}
         ${o.plan ? '' : paperForm(page, 'fp')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
@@ -139,7 +140,7 @@ export async function open(o) {
   el.addEventListener('click', async e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.x === 'back') shut(); if (b.dataset.x === 'add') { b.disabled = true; try { const n = await o.add({ title: v.title.trim(), page: { ...page } }); b.textContent = `Kept as figure ${n}`; } catch (err) { console.error(err); b.disabled = false; toast('Could not keep the photo: ' + err.message, 5000); } } const i = b.dataset.nologo; if (i) { logos[+i] = null; b.hidden = true; kv.del('sheetLogo' + i); paint(); } });
   function esc_(e) { if (e.key === 'Escape') { e.preventDefault(); shut(); } e.stopImmediatePropagation(); } addEventListener('keydown', esc_, true); el.addEventListener('keyup', e => e.stopPropagation());
   q('form').onsubmit = async e => {
-    e.preventDefault(); const b = q('[type=submit]'); b.disabled = true; say('Making the PDF…');
+    e.preventDefault(); if (!flat) return; const b = q('[type=submit]'); b.disabled = true; say('Making the PDF…');
     try {
       if (v.map) await mapP; const d = new Pdf(v.title || 'Figure ' + v.fig); await toPdf(d, parts(o, v, small, logos), flat, small, logos);
       const { saveBlob } = await import('./export-run.js?v=2'), name = fileName(`Figure ${v.fig}${v.title ? ' ' + v.title : ''}`); saveBlob(await d.build(), name); toast(`Saved ${name}`, 3000);
@@ -147,7 +148,7 @@ export async function open(o) {
     say(HOME); b.disabled = false; el.focus({ preventScroll: true });
   };
   q('#fpTitle').focus(); say('Making the page…');
-  try { flat = await flatOf(o); if (gone) { URL.revokeObjectURL(flat.src); return; } paint(); } catch (err) { toast('Could not make the page: ' + err.message, 5000); shut(); return; }
+  try { flat = await flatOf(o); if (gone) { URL.revokeObjectURL(flat.src); return; } q('[type=submit]').disabled = false; paint(); } catch (err) { toast('Could not make the page: ' + err.message, 5000); shut(); return; }
   say(HOME);
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
