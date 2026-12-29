@@ -67,11 +67,19 @@ const FIG = (() => {
     return () => { for (const o of off) o.visible = true; };
   }
 
-  // ---- the frame on the screen ----
-  let F = { x: 0, y: 0, w: 1, h: 1 };
+  // ---- the frame on the screen (draggable inside; drag outside to pan/orbit) ----
+  let F = { x: 0, y: 0, w: 1, h: 1 }, pos = { x: null, y: null };
   function fit() {
-    const v = (flat ? map.getContainer() : renderer.domElement).getBoundingClientRect(), left = innerWidth > 760 ? 284 : 12, W = innerWidth - left - 24, H = innerHeight - 48, full = sheetOf(P).F, k = Math.max(.15, Math.min(W / full.w, H / full.h)), [pw, ph] = size(), w = pw * k, h = ph * k, x = left + 12 + (W - w) / 2, y = 24 + (H - h) / 2;
-    Object.assign(frame.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' }); Object.assign(q('.fgSheet').style, { left: left + 12 + (W - full.w * k) / 2 + 'px', top: 24 + (H - full.h * k) / 2 + 'px', width: full.w * k + 'px', height: full.h * k + 'px' }); q('.fgSheet').classList.toggle('hidden', pw > full.w - 1 && ph > full.h - 1); q('.fgFull')?.classList.toggle('hidden', !P.w && !P.h);
+    const v = (flat ? map.getContainer() : renderer.domElement).getBoundingClientRect(), left = innerWidth > 760 ? 284 : 12, W = innerWidth - left - 24, H = innerHeight - 48, full = sheetOf(P).F, k = Math.max(.15, Math.min(W / full.w, H / full.h)), [pw, ph] = size(), w = pw * k, h = ph * k;
+    const defX = left + 12 + (W - w) / 2, defY = 24 + (H - h) / 2;
+    const x = pos.x === null || sec ? defX : Math.max(left + 4, Math.min(innerWidth - w - 8, pos.x));
+    const y = pos.y === null || sec ? defY : Math.max(8, Math.min(innerHeight - h - 8, pos.y));
+    if (pos.x !== null && !sec) { pos.x = x; pos.y = y; }
+    Object.assign(frame.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' });
+    frame.classList.toggle('movable', !sec);
+    Object.assign(q('.fgSheet').style, { left: (x + (w - full.w * k) / 2) + 'px', top: (y + (h - full.h * k) / 2) + 'px', width: full.w * k + 'px', height: full.h * k + 'px' });
+    q('.fgSheet').classList.toggle('hidden', pw > full.w - 1 && ph > full.h - 1);
+    q('.fgFull')?.classList.toggle('hidden', !P.w && !P.h && pos.x === null);
     F = { k, x: x - v.left, y: y - v.top, w, h, vw: v.width, vh: v.height }; const d = Math.min(2, devicePixelRatio || 1); ink.width = Math.round(w * d); ink.height = Math.round(h * d); seenAt = ''; kick();
   }
   const cam = new THREE.PerspectiveCamera();
@@ -314,6 +322,24 @@ const FIG = (() => {
     const f = cur, { open } = await import('./figure-page.js?v=8'); if (document.getElementById('figPage') || !editor) return;
     open({ ...about(f), image: im, marks, setTitle: t => { f.title = t; store(); }, setNo: t => { setNo(f, t); store(); }, setPage: p => { f.page = p; paper(p); store(); }, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
+  async function previewAll(startId = '') {
+    if (busy) return; await ready;
+    const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]);
+    const found = []; for (const f of list) if ((f.blob || await kv.get(PIC + f.id)) instanceof Blob) found.push(f);
+    if (!found.length) return toast('No figures with pictures yet', 3000);
+    const startAt = Math.max(0, found.findIndex(f => f.id === startId));
+    const items = found.map(f => ({
+      id: f.id, num: number(f), title: f.title || '', sub: titled(f),
+      load: async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) }; },
+    }));
+    openPreview(items, {
+      kv, toast, esc, startAt,
+      onPptx: () => toSlides(),
+      onEdit: id => openId(id),
+      onTitle: (id, t) => renameId(id, t),
+      onNo: (id, no) => { const f = list.find(l => l.id === id); if (!f) return; setNo(f, no); keepOne(f); if (stage === 'move') show(); notify(); },
+    });
+  }
   async function allPages() {                                                  // every figure of the list, in its order, in one file
     if (busy) return; await ready; busy = true; const b = q('[data-x=all]'), gone = [], had = b?.textContent || ''; if (b) b.disabled = true;
     try {
@@ -375,33 +401,67 @@ const FIG = (() => {
   const titled = f => f.title || (f.kind === 'sec' ? `${f.sec.pipe ? 'Pipe profile' : 'Section'} ${f.sec.letter}-${f.sec.letter}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${f.at.S.toLocaleString('en-CA')}` : '') || `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(f.at.dir / 45) % 8]}`;
   function show() {
     q('.fgSta').innerHTML = L.length ? `<h4>Show as boreholes</h4>${L.map((l, i) => `<label title="${esc(l.name)}"><input type="checkbox" data-l="${i}"${l.on ? ' checked' : ''}><span>${esc(l.name)}</span><small>${l.pts.length}</small></label>`).join('')}` : ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale').classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
-    q('.muHint').textContent = sec ? `${sec.pipe ? 'Pipe profile' : 'Section'} ${sec.letter}-${sec.letter}', ${Math.round(sec.len).toLocaleString('en-CA')} m long. Set it up, then make the figure to add marks.` : flat ? 'Move the map until the area fits the frame, or drag the edges of the frame. Then freeze it.' : T ? 'Move the scene until it looks right in the frame, or drag the edges of the frame. Then freeze it.' : 'Load LiDAR to make a figure of it.';
+    q('.muHint').textContent = sec ? `${sec.pipe ? 'Pipe profile' : 'Section'} ${sec.letter}-${sec.letter}', ${Math.round(sec.len).toLocaleString('en-CA')} m long. Set it up, then make the figure to add marks.` : flat ? 'Drag the frame box to position it, drag its edges to resize, or drag outside to pan the map.' : T ? 'Drag the frame box to position it, drag its edges to resize, or drag outside to orbit.' : 'Load LiDAR to make a figure of it.';
     const s = sheetOf(P); q('.fgPaper').innerHTML = `<label for="fgSize"><span>Paper</span><select id="fgSize" data-p="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${k === P.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></label><label for="fgMargin"${P.paper === 'slide' ? ' class="hidden"' : ''}><span>Margins</span><select id="fgMargin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === s.M ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></label><button type="button" class="fgFull hidden" data-x="full">Fill the page again</button>`;
-    q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(titled(f))}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="all">${list.length > 1 ? `Save all ${list.length} as one PDF` : 'Save as PDF'}</button><button type="button" class="gb fgAll" data-x="pptx">PowerPoint</button>` : '';
+    q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(titled(f))}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button><button type="button" class="gb fgAll" data-x="all">${list.length > 1 ? `Save all ${list.length} as one PDF` : 'Save as PDF'}</button><button type="button" class="gb fgAll" data-x="pptx">PowerPoint</button>` : '';
   }
   function setStage(s) { stage = s; shutMenu(); el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = layers(); show(); fit(); } seenAt = ''; kick(); }
   let opening = false;                                                         // a double click opens it once
   async function toggle(line = null) {
-    if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; } finally { opening = false; } on = true; sec = line; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
+    if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; } finally { opening = false; } on = true; sec = line; pos = { x: null, y: null }; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
     cur = idle(); ties = []; const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
     hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; }; setStage('move'); if (!raf) tick(); $('tFigure').classList.add('open');
   }
   function close() { if (!on || busy) return; on = false; shutMenu(); unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
   el.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') shape({ ...P, w: null, h: null });
+    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') { pos = { x: null, y: null }; shape({ ...P, w: null, h: null }); }
     else if (f) openOne(list.find(l => l.id === f));
   });
   // A change of the paper or the frame keeps the scale of a map
   function shape(p) { const S = flat && !sec && flatShot().S, k = F.k; resize(p); fit(); if (flat && !sec && F.k !== k) scaleTo(S); }
-  q('.fgPaper').onchange = e => { const k = e.target.dataset.p; if (!k) return; e.target.blur(); const p = { ...P, [k]: k === 'm' ? +e.target.value : e.target.value, w: null, h: null }; paper(p); shape(p); show(); fit(); };
-  // ---- the edges of the frame: the picture stays in the middle of the paper, so both sides move ----
+  q('.fgPaper').onchange = e => { const k = e.target.dataset.p; if (!k) return; e.target.blur(); pos = { x: null, y: null }; const p = { ...P, [k]: k === 'm' ? +e.target.value : e.target.value, w: null, h: null }; paper(p); shape(p); show(); fit(); };
+  // ---- dragging the frame box itself (inside) or resizing from any edge/corner ----
   frame.addEventListener('pointerdown', e => {
-    const c = e.target.dataset.e; if (!c || busy || e.button) return; e.preventDefault(); e.stopPropagation(); e.target.setPointerCapture(e.pointerId); const r = frame.getBoundingClientRect(), mx = r.x + r.width / 2, my = r.y + r.height / 2, dx = (/[lr]/.exec(c)?.[0] === 'l' ? r.left : r.right) - e.clientX, dy = (/[tb]/.exec(c)?.[0] === 't' ? r.top : r.bottom) - e.clientY, full = sheetOf(P).F, i = e.target;
-    const near = (v, least, most) => v > most - 8 / F.k ? null : Math.max(least, Math.round(v));
-    i.onpointermove = m => { const p = { ...P }; if (/[lr]/.test(c)) p.w = near(2 * Math.abs(m.clientX + dx - mx) / F.k, SMALLEST[0], full.w); if (/[tb]/.test(c)) p.h = near(2 * Math.abs(m.clientY + dy - my) / F.k, SMALLEST[1], full.h); shape(p); };
+    if (busy || e.button) return;
+    const c = e.target.dataset.e;
+    if (!c) {
+      if (sec) return;
+      e.preventDefault(); e.stopPropagation();
+      frame.setPointerCapture(e.pointerId); frame.classList.add('dragging');
+      const r = frame.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
+      const move = m => { pos.x = m.clientX - ox; pos.y = m.clientY - oy; fit(); };
+      const done = () => { frame.classList.remove('dragging'); frame.onpointermove = frame.onpointerup = frame.onpointercancel = null; };
+      frame.onpointermove = move; frame.onpointerup = frame.onpointercancel = done;
+      return;
+    }
+    e.preventDefault(); e.stopPropagation(); e.target.setPointerCapture(e.pointerId);
+    const r = frame.getBoundingClientRect(), full = sheetOf(P).F, i = e.target, k = F.k;
+    const leftEdge = r.left, rightEdge = r.right, topEdge = r.top, botEdge = r.bottom;
+    const minW = SMALLEST[0] * k, maxW = full.w * k, minH = SMALLEST[1] * k, maxH = full.h * k;
+    const dx = (c.includes('l') ? leftEdge : rightEdge) - e.clientX, dy = (c.includes('t') ? topEdge : botEdge) - e.clientY;
+    i.onpointermove = m => {
+      const p = { ...P };
+      let nx = leftEdge, nw = r.width, ny = topEdge, nh = r.height;
+      if (c.includes('l')) { const cl = Math.max(rightEdge - maxW, Math.min(rightEdge - minW, m.clientX + dx)); nw = rightEdge - cl; nx = cl; }
+      else if (c.includes('r')) { nw = Math.max(minW, Math.min(maxW, m.clientX + dx - leftEdge)); }
+      if (c.includes('t')) { const ct = Math.max(botEdge - maxH, Math.min(botEdge - minH, m.clientY + dy)); nh = botEdge - ct; ny = ct; }
+      else if (c.includes('b')) { nh = Math.max(minH, Math.min(maxH, m.clientY + dy - topEdge)); }
+      if (/[lr]/.test(c)) p.w = nw > maxW - 8 ? null : Math.max(SMALLEST[0], Math.round(nw / k));
+      if (/[tb]/.test(c)) p.h = nh > maxH - 8 ? null : Math.max(SMALLEST[1], Math.round(nh / k));
+      if (!sec) { pos.x = nx; pos.y = ny; }
+      shape(p);
+    };
     i.onpointerup = i.onpointercancel = () => { i.onpointermove = i.onpointerup = i.onpointercancel = null; };
   });
-  frame.addEventListener('dblclick', () => shape({ ...P, w: null, h: null }));
+  // Forward wheel scroll inside the frame box so zooming the map/3D scene still works seamlessly
+  frame.addEventListener('wheel', e => {
+    if (sec) return;
+    const target = flat ? map.getContainer() : renderer.domElement;
+    if (!target) return;
+    e.preventDefault(); e.stopPropagation();
+    target.dispatchEvent(new WheelEvent('wheel', { deltaX: e.deltaX, deltaY: e.deltaY, deltaZ: e.deltaZ, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, bubbles: true, cancelable: true }));
+  }, { passive: false });
+  frame.addEventListener('dblclick', () => { pos = { x: null, y: null }; shape({ ...P, w: null, h: null }); });
 
   // ---- the list: menu, names, order ----
   let pop = null; const shutMenu = () => { pop?.remove(); pop = null; };
@@ -446,7 +506,7 @@ const FIG = (() => {
   addEventListener('sw:figures', async () => { await ready; await read(); if (stage === 'move') { show(); fit(); } notify(); });            // a package brought some
   addEventListener('resize', () => { if (stage === 'move') setTimeout(() => shape(P), 60); });
   const OWN = /^(arrow|[wasdqe]$|shift|control|alt|meta|f\d)/i;                  // keys that move the view or belong to the browser. The other shortcuts of the app would change what is behind the frame
-  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg') || document.getElementById('figPreview')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   el.addEventListener('keydown', e => { if (!OWN.test(e.key) || e.target.matches('input,select')) e.stopPropagation(); });
 
   // ---- a location map around a place, also for photos ----
@@ -456,7 +516,7 @@ const FIG = (() => {
     for (const l of layers()) if (l.on) for (const p of l.pts) { const [a, o] = ll(p.E, p.N); if (!out([o, a]) && points.length < 200) points.push([o, a]); }
     return { lat, lon, dir, span, mid, lines, points };
   }
-  return { get on() { return on; }, toggle: () => toggle(), section, pipe, close, openId, renameId, orderId, dropId, restoreOne, allPages, toSlides, get sec() { return sec; }, around, get cur() { return cur; }, get live() { return live; }, get list() { return list; }, get stage() { return stage; }, get flat() { return flat; }, flatShot, paper, addPhoto, photoOf, photoSet, get size() { return size(); } };
+  return { get on() { return on; }, toggle: () => toggle(), section, pipe, close, openId, renameId, orderId, dropId, restoreOne, previewAll, allPages, toSlides, get sec() { return sec; }, around, get cur() { return cur; }, get live() { return live; }, get list() { return list; }, get stage() { return stage; }, get flat() { return flat; }, flatShot, paper, addPhoto, photoOf, photoSet, get size() { return size(); } };
 })();
 
 export { FIG };

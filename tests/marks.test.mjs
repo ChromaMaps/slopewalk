@@ -32,3 +32,13 @@ test('Dragging one corner of a box keeps the opposite one', () => {
   const h = handles(mark('box', [[.8, .9], [.2, .1]])); assert.equal(h.length, 4); const [x, y, move] = h[2]; assert.deepEqual([x, y], [.8, .9]); assert.deepEqual(move(.5, .6), [[.2, .1], [.5, .6]]);
   assert.deepEqual(handles(mark('area', [[0, 0], [1, 0], [1, 1]]))[1][2](.4, .4), [[0, 0], [.4, .4], [1, 1]]); assert.equal(handles(mark('pen', [[0, 0], [1, 1]])).length, 0);
 });
+test('Shapes allow outline None (w: 0) while lines keep a minimum width', () => {
+  const b = clean([mark('box', [[.1, .1], [.6, .6]], { w: 0, f: .4 })])[0];
+  assert.equal(b.w, 0);
+  const ln = clean([mark('line', [[.1, .1], [.6, .6]], { w: 0 })])[0];
+  assert.equal(ln.w, LOOK.w);
+  const { g, calls } = pen();
+  draw(g, [b], 1000, 500);
+  assert.ok(calls.some(c => c[0] === 'fill'));
+  assert.ok(!calls.some(c => c[0] === 'stroke'));
+});

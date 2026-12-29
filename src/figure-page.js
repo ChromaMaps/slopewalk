@@ -155,4 +155,160 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
+export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, onEdit, onTitle, onNo, back } = {}) {
+  if (document.getElementById('figPreview') || !items?.length) return;
+  const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
+  let view = items.length > 1 ? 'scroll' : 'swipe', idx = Math.max(0, Math.min(items.length - 1, startAt)), gone = false, busy = false;
+  const logos = [null, null], state = items.map(it => ({ id: it.id, load: it.load, o: null, flat: null, small: null, ready: false, err: '' }));
+  const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
+  el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
+      <div class="fpForm"><div class="wide fpCurRow"><label for="fpCurTitle">Title <span class="fpCurTag"></span></label><input type="text" id="fpCurTitle" data-cur="title" maxlength="160" autocomplete="off"></div>
+        <div><label for="fpCurNo">Figure #</label><input type="text" id="fpCurNo" data-cur="no" maxlength="8" autocomplete="off"></div>
+        <div class="fpEditWrap"><button type="button" class="gb fpEditBtn" data-x="edit">Edit marks</button></div>
+        ${FIELDS.filter(([k]) => k !== 'fig').map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fpv_${k}">${t}</label><input type="text" id="fpv_${k}" data-f="${k}" maxlength="${n}" value="${esc(shared[k])}" autocomplete="off"></div>`).join('')}
+        ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
+        <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label></div>
+      ${onPptx ? '<button type="button" class="gb fpPptx" data-x="pptx">PowerPoint</button>' : ''}
+      <p class="muHint" role="status"></p></form>
+    <div class="fpDeck" data-view="${view}">
+      <div class="fpDeckBar">
+        <div class="fpSeg" role="group" aria-label="Preview layout">
+          <button type="button" data-v="scroll" class="${view === 'scroll' ? 'on' : ''}" aria-pressed="${view === 'scroll'}">Scroll</button>
+          <button type="button" data-v="swipe" class="${view === 'swipe' ? 'on' : ''}" aria-pressed="${view === 'swipe'}">Swipe</button>
+        </div>
+        <div class="fpNav">
+          <button type="button" data-nav="-1" aria-label="Previous figure" title="Previous (←)">‹</button>
+          <span class="fpCount"></span>
+          <button type="button" data-nav="1" aria-label="Next figure" title="Next (→)">›</button>
+        </div>
+      </div>
+      <div class="fpDeckBody">
+        <button type="button" class="fpArrow prev" data-nav="-1" aria-label="Previous figure">‹</button>
+        <div class="fpPages">${items.map((it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.sub || '')}</span></figcaption><canvas aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas></figure>`).join('')}</div>
+        <button type="button" class="fpArrow next" data-nav="1" aria-label="Next figure">›</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const q = s => el.querySelector(s), cards = [...el.querySelectorAll('.fpCard')], say = t => { q('.muHint').textContent = t; };
+  const valFor = st => ({ ...shared, title: st.o?.title || '', fig: st.o?.no ?? '' });
+
+  function paintOne(i) {
+    const st = state[i], card = cards[i]; if (gone || !st?.flat || !card) return;
+    const cv = card.querySelector('canvas'), v = valFor(st), S = parts(st.o, v, st.small, logos), { W, H } = S.sheet;
+    const k = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
+    cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.aspectRatio = `${W}/${H}`;
+    const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high';
+    const from = { flat: st.flat, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
+    sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), S);
+    cv.dataset.n = +(cv.dataset.n || 0) + 1;
+    card.querySelector('figcaption b').textContent = `Figure ${v.fig || i + 1}`;
+    card.querySelector('figcaption span').textContent = v.title || '';
+  }
+  const paintAll = () => { for (let i = 0; i < state.length; i++) if (state[i].flat) paintOne(i); };
+
+  function syncActive(scrollInto = false) {
+    q('.fpDeck').dataset.view = view;
+    for (const b of el.querySelectorAll('[data-v]')) { const on = b.dataset.v === view; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+    q('.fpCount').textContent = `${idx + 1} / ${items.length}`;
+    for (const b of el.querySelectorAll('[data-nav="-1"]')) b.disabled = idx <= 0;
+    for (const b of el.querySelectorAll('[data-nav="1"]')) b.disabled = idx >= items.length - 1;
+    cards.forEach((c, i) => c.classList.toggle('active', i === idx));
+    const st = state[idx], it = items[idx];
+    q('.fpCurTag').textContent = `(Figure ${st.o?.no || it.num || idx + 1})`;
+    if (document.activeElement !== q('#fpCurTitle')) q('#fpCurTitle').value = st.o ? st.o.title || '' : it.title || '';
+    if (document.activeElement !== q('#fpCurNo')) q('#fpCurNo').value = st.o ? st.o.no ?? '' : it.num || String(idx + 1);
+    if (scrollInto && view === 'scroll') cards[idx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (view === 'swipe' && st.flat) paintOne(idx);
+  }
+  const goTo = (n, scrollInto = true) => { idx = Math.max(0, Math.min(items.length - 1, n)); syncActive(scrollInto); };
+
+  const shut = (skipBack = false) => {
+    if (gone) return; gone = true; removeEventListener('keydown', key_, true);
+    for (const st of state) { if (st.flat) URL.revokeObjectURL(st.flat.src); st.o?.free?.(); }
+    el.remove(); if (!skipBack) back?.();
+  };
+  const key_ = e => {
+    if (e.key === 'Escape') { e.preventDefault(); shut(); e.stopImmediatePropagation(); return; }
+    if (e.target.matches?.('#figPreview :is(input[type=text],textarea)')) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); el.focus({ preventScroll: true }); } e.stopImmediatePropagation(); return; }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); goTo(idx - 1); e.stopImmediatePropagation(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); goTo(idx + 1); e.stopImmediatePropagation(); }
+    else e.stopImmediatePropagation();
+  };
+  addEventListener('keydown', key_, true); el.addEventListener('keyup', e => e.stopPropagation());
+
+  el.addEventListener('input', e => {
+    const { f, c, cur } = e.target.dataset;
+    if (cur) {
+      const st = state[idx], v = e.target.value.replace(/\s*\n\s*/g, ' ');
+      if (cur === 'title') { if (st.o) st.o.title = v; onTitle?.(st.id, v.trim()); paintOne(idx); }
+      else if (cur === 'no') { if (st.o) st.o.no = v.trim(); onNo?.(st.id, v.trim()); q('.fpCurTag').textContent = `(Figure ${v.trim() || idx + 1})`; paintOne(idx); }
+      return;
+    }
+    if (f) { shared[f] = e.target.value.replace(/\s*\n\s*/g, ' '); keepShared(); paintAll(); }
+    if (c) { shared[c] = e.target.checked; keepShared(); paintAll(); }
+  });
+  const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paintAll(); };
+  el.addEventListener('change', async e => {
+    const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = '';
+    try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); }
+  });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (b) {
+      const { x, v, nav, nologo } = b.dataset;
+      if (x === 'back') return shut();
+      if (x === 'edit') { const id = state[idx].id; shut(true); onEdit?.(id); return; }
+      if (x === 'pptx') { onPptx?.(); return; }
+      if (v) { view = v; syncActive(false); paintAll(); return; }
+      if (nav) { goTo(idx + +nav); return; }
+      if (nologo) { logos[+nologo] = null; b.hidden = true; kv.del('sheetLogo' + nologo); paintAll(); return; }
+    }
+    const card = e.target.closest('.fpCard');
+    if (card) { const ci = +card.dataset.i; if (ci !== idx) goTo(ci, false); }
+  });
+  q('.fpPages').addEventListener('dblclick', e => {
+    const card = e.target.closest('.fpCard'); if (!card) return;
+    idx = +card.dataset.i; view = view === 'scroll' ? 'swipe' : 'scroll'; syncActive(true); paintAll();
+  });
+  // Horizontal pointer swipe in Swipe view
+  let swX = null;
+  q('.fpDeckBody').addEventListener('pointerdown', e => { if (view === 'swipe' && !e.target.closest('button')) swX = e.clientX; });
+  q('.fpDeckBody').addEventListener('pointerup', e => { if (swX === null) return; const dx = e.clientX - swX; swX = null; if (Math.abs(dx) > 48) goTo(idx + (dx < 0 ? 1 : -1)); });
+  q('.fpDeckBody').addEventListener('pointercancel', () => { swX = null; });
+
+  q('form').onsubmit = async e => {
+    e.preventDefault(); if (busy) return; busy = true; const b = q('[type=submit]'); b.disabled = true;
+    try {
+      const name = fileName(shared.project ? `${shared.project} figures` : 'Figures'), d = new Pdf(name.slice(0, -4));
+      for (let i = 0; i < state.length; i++) {
+        say(`Making page ${i + 1} of ${state.length}…`);
+        const st = state[i];
+        if (!st.o) st.o = await st.load();
+        if (!st.flat) st.flat = await flatOf(st.o);
+        if (st.o.map && shared.map && !st.small) st.small = await locate(st.o.map, 620).catch(() => null);
+        await toPdf(d, parts(st.o, valFor(st), st.small, logos), st.flat, st.small, logos);
+      }
+      (await import('./export-run.js?v=2')).saveBlob(await d.build(), name);
+      toast(`Saved ${name}`, 4000); say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
+    } catch (err) { console.error(err); toast('Could not save the PDF: ' + err.message, 6000); say('Could not save the PDF.'); }
+    finally { busy = false; b.disabled = false; el.focus({ preventScroll: true }); }
+  };
+
+  syncActive(false); el.focus({ preventScroll: true });
+  for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
+  say(`Rendering ${items.length} figure${items.length === 1 ? '' : 's'}…`);
+  for (let i = 0; i < state.length; i++) {
+    if (gone) return;
+    const st = state[i];
+    try {
+      st.o = await st.load(); if (gone) return;
+      st.flat = await flatOf(st.o); if (gone) return;
+      paintOne(i);
+      if (i === idx) syncActive(false);
+      if (st.o.map) locate(st.o.map, 620).then(m => { if (!gone) { st.small = m; paintOne(i); } }, () => {});
+    } catch (err) { st.err = err.message; console.warn('Preview figure', i, err); }
+  }
+  if (!gone) say(`${items.length} figure${items.length === 1 ? '' : 's'}. Switch between Scroll and Swipe, or save as PDF.`);
+}
+
 export const paperForm = (page, id) => `<div class="wide"><label for="${id}Paper">Paper</label><select id="${id}Paper" data-p="paper">${Object.entries(PAPERS).filter(([k]) => k !== 'slide').map(([k, p]) => `<option value="${k}"${k === page.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></div><div class="wide"><label for="${id}Margin">Margins</label><select id="${id}Margin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === page.m ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>`;

@@ -5,7 +5,7 @@ import { $, PHONE, kv, toast } from 'sw/core';
 // can display Figures immediately; the heavy editor/capture code (src/figure-core.js) loads on first use.
 const FIGURE = (() => {
   const b = $('tFigure');
-  if (PHONE || !b) return { on: false, rev: 0, items: [], open() {}, close() {}, openId() {}, rename() {}, reorder() {}, remove() {}, saveAll() {}, toSlides() {}, thumb() { return Promise.resolve(''); }, refresh() {} };
+  if (PHONE || !b) return { on: false, rev: 0, items: [], open() {}, close() {}, openId() {}, preview() {}, rename() {}, reorder() {}, remove() {}, saveAll() {}, toSlides() {}, thumb() { return Promise.resolve(''); }, refresh() {} };
   const KEY = 'fig:', PIC = 'figpic:';
   let impl = null, loadP = null, items = [], rev = 0, readP = null;
   const titled = f => f.title || (f.kind === 'sec' ? `${f.sec?.pipe ? 'Pipe profile' : 'Section'} ${f.sec?.letter || 'A'}-${f.sec?.letter || 'A'}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${(f.at.S || 0).toLocaleString('en-CA')}` : '') || (Number.isFinite(f.at?.dir) ? `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(f.at.dir / 45) % 8]}` : 'Figure');
@@ -24,6 +24,7 @@ const FIGURE = (() => {
   const fail = e => { console.warn('Figure', e); toast('Could not open figures. Check the connection and try again.', 4000); };
   const open = () => ensure().then(f => f.toggle(), fail);
   const openId = id => ensure().then(f => f.openId(id), fail);
+  const preview = (id = '') => ensure().then(f => f.previewAll(id), fail);
   const saveAll = () => ensure().then(f => f.allPages(), fail);
   const toSlides = () => ensure().then(f => f.toSlides(), fail);
   async function rename(id, title) {
@@ -72,7 +73,7 @@ const FIGURE = (() => {
   addEventListener('sw:figures', () => { if (!impl) readList(); });
   addEventListener('sw:section', () => ensure().then(f => f.section(), fail));      // from the profile on the 2D map
   b.onclick = e => { e.currentTarget.blur(); open(); };
-  return { get on() { return !!impl?.on; }, get rev() { return rev; }, get items() { return items; }, open, openId, close() { impl?.close(); }, rename, reorder, remove, saveAll, toSlides, thumb, refresh: readList };
+  return { get on() { return !!impl?.on; }, get rev() { return rev; }, get items() { return items; }, open, openId, preview, close() { impl?.close(); }, rename, reorder, remove, saveAll, toSlides, thumb, refresh: readList };
 })();
 
 export { FIGURE };

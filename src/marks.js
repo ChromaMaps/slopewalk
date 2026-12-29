@@ -17,10 +17,12 @@ export const NAMED = new Set(['call', 'text', 'sta']);                          
 const MOST = 500, MOST_POINTS = 3000, isColour = c => /^#[0-9a-f]{6}$/i.test(c);
 const num = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(2, v)) * 1e5) / 1e5 : NaN;
 
+const SHAPES = new Set(['area', 'box', 'oval']);
 // The look of a mark, with what is missing or odd filled in
 export function look(m) {
   const one = (v, list, or) => list.includes(v) ? v : or, within = (v, a, b, or) => typeof v === 'number' && v >= a && v <= b ? Math.round(v * 100) / 100 : or;
-  return { w: within(m.w, 1, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, LOOK.tip), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), r: m.r !== false };
+  const minW = !m.t || SHAPES.has(m.t) ? 0 : 1;
+  return { w: within(m.w, minW, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, LOOK.tip), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), r: m.r !== false };
 }
 // Marks from a file or from storage: only what is understood comes through
 export function clean(list) {
@@ -58,7 +60,7 @@ export function draw(g, list, W, H, pic) {
     // Once wider or with a shadow, to set it off from the picture, and once as it is: so no part throws a shadow on another part
     if (m.t === 'pho') { photo(g, m, X, u); g.restore(); continue; }
     if (m.t === 'sta') { station(g, m, X[0], p, u); write(g, m, p, u); g.restore(); continue; }
-    if (m.t !== 'text') { if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); }
+    if (m.t !== 'text' && m.w > 0) { if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); }
     if (p) write(g, m, p, u);
     g.restore();
   }

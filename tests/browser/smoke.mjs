@@ -1618,8 +1618,8 @@ await check('Figure: the frame and the paper change shape, marks go to another f
   await app.openFiles(page); await app.lidarMap(page); await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); }, [AREA.x0, AREA.y0]);
   const fig = (f, pg = page) => pg.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=9'); return new Function('F', 'return ' + src)(FIG); }, [f]), freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#markUp .muInk'); }, open = async () => { await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); };
   await open(); await page.selectOption('#fgScale', '2000');
-  // Drag the right edge: the picture gets narrower on both sides, at the same scale
-  const box = await page.locator('.fgFrame').boundingBox(), y = box.y + box.height / 2; await page.mouse.move(box.x + box.width, y); await page.mouse.down(); await page.mouse.move(box.x + box.width * .75, y, { steps: 5 }); await page.mouse.up();
+  // Drag the right edge: the picture gets narrower from that edge, at the same scale
+  const box = await page.locator('.fgFrame').boundingBox(), y = box.y + box.height / 2; await page.mouse.move(box.x + box.width, y); await page.mouse.down(); await page.mouse.move(box.x + box.width * .5, y, { steps: 5 }); await page.mouse.up();
   const w = (await fig('F.size'))[0]; assert.ok(Math.abs(w - 372) < 6, `Half as wide: ${w}`); assert.equal((await fig('F.flatShot()')).S, 2000); assert.equal(await page.locator('.fgFull').isVisible(), true);
   await freeze(); const one = await fig('({ shot: F.cur.shot, pic: F.cur.pic, page: F.cur.page })'); assert.ok(Math.abs(one.shot.F[2] - one.pic[0] / 72 * .0254 * 2000) < .01, 'Still to scale');
   const s = await page.locator('#markUp .muStage').boundingBox(), R = one.pic[0] / one.pic[1], W = Math.min(s.width, s.height * R), at = (x, y) => [s.x + (s.width - W) / 2 + x * W, s.y + (s.height - W / R) / 2 + y * W / R];

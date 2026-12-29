@@ -259,7 +259,7 @@ const LAYERS = (() => {
     const lwVal = set?.lineWidth ?? 2, foVal = Math.round((set?.fillOpacity ?? 0.18) * 100);
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);
     const isL = !!r.src, can = able(r), acts = [];
-    if (can.show) acts.push(act('show', 'Open')); if (fig) { acts.push(act('figPdf', FIGURE.items.length > 1 ? `All ${FIGURE.items.length} PDF` : 'PDF')); acts.push(act('figPptx', 'PowerPoint')); }
+    if (can.show) acts.push(act('show', 'Open')); if (fig) { acts.push(act('figPreview', 'Preview')); acts.push(act('figPptx', 'PowerPoint')); }
     if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
     if (isDir(sel)) acts.push(act('ungroup', 'Ungroup'));
     if (can.formats) acts.push(act('export', 'Export')); if (can.rm && !set) acts.push(act('rm', 'Remove'));
@@ -403,6 +403,7 @@ const LAYERS = (() => {
     else if (a === 'zoom' && isPhotos(id)) LAYOUT.layers.fit(photosOf(id).filter(PHOTOS.located).map(p => [p.lat, p.lon]));
     else if (a === 'table') openTable(id);
     else if (a === 'show') { if (fg) FIGURE.openId(fg.id); else PHOTOS.open(PHOTOS.list.indexOf(ph)); }
+    else if (a === 'figPreview') FIGURE.preview(fg?.id || '');
     else if (a === 'figPdf') FIGURE.saveAll();
     else if (a === 'figPptx') FIGURE.toSlides();
     else if (a === 'here') placeHere(ph);
@@ -630,7 +631,7 @@ else if (id.startsWith('ep_')) {
       m.push({ t: 'Rename', key: 'F2', go: () => rename(id) });
       if (fi > 0) m.push({ t: 'Move up', go: () => FIGURE.reorder(id.slice(4), fi - 1).then(() => paint(true)) });
       if (fi >= 0 && fi < FIGURE.items.length - 1) m.push({ t: 'Move down', go: () => FIGURE.reorder(id.slice(4), fi + 1).then(() => paint(true)) });
-      m.push({ hr: 1 }, { t: 'New figure', go: () => FIGURE.open() }, { t: FIGURE.items.length > 1 ? `Save all ${FIGURE.items.length} as PDF` : 'Save as PDF', go: () => FIGURE.saveAll() }, { t: 'PowerPoint', go: () => FIGURE.toSlides() });
+      m.push({ hr: 1 }, { t: 'Preview figures', go: () => FIGURE.preview(id.slice(4)) }, { t: 'New figure', go: () => FIGURE.open() }, { t: 'PowerPoint', go: () => FIGURE.toSlides() });
       m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
       return m;
     }
