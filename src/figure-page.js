@@ -1,4 +1,4 @@
-import { flatten, loadImage } from './mark-editor.js?v=5';
+import { flatten, loadImage } from './mark-editor.js?v=6';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 
@@ -43,7 +43,7 @@ function sheet(D, S) {
   if (!side) extras(D, S, F, plan);
   const small = (...a) => inset(D, S, ...a);
   if (side) {
-    const sx = F.x + F.w - side + 14, sw = side - 14; let ty = F.y + 2; if (map) { small(sx + 2.5, ty + 2.5, sw - 5); ty += sw + 28; } else ty += 8;
+    const sx = F.x + F.w - side + 14, sw = side - 19; let ty = F.y + 2; if (map) { small(sx + 2.5, ty + 2.5, sw - 5); ty += sw + 28; } else ty += 8;
     for (const [n, t] of facts) { D.text(sx, ty, n, { size: 7, color: soft }); ty += 10.5; for (const l of wrap(t, 9, false, sw, 3)) { D.text(sx, ty, l, { size: 9, color: ink }); ty += 11.5; } ty += 6; }
   }
   D.rect(F.x, F.y, F.w, F.h, { stroke: ink, lw: .7 });
@@ -120,7 +120,7 @@ export async function saveAll(list, { kv, step }) {
 
 export async function open(o) {
   if (document.getElementById('figPage')) return;                              // a double click opens one page
-  const { map = null, kv, toast, esc, back } = o, v = text(o), page = o.page = { paper: 'letter-l', m: 24, ...o.page }, keep = () => { try { const { title: t, date, ...s } = v; if (o.no !== undefined) s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
+  const { map = null, kv, toast, esc, back } = o, v = text(o), page = o.page = { m: 24, ...o.page, paper: PAPERS[o.page?.paper] && (o.page.paper !== 'slide' || o.plan) ? o.page.paper : 'letter-l' }, keep = () => { try { const { title: t, date, ...s } = v; if (o.no !== undefined) s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   const el = document.createElement('div'); el.id = 'figPage'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure page');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone" disabled>Save PDF</button></div>
       <div class="fpForm"><label for="fpTitle">Title</label><textarea id="fpTitle" data-f="title" rows="2" maxlength="160">${esc(v.title)}</textarea>${FIELDS.map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fp_${k}">${t}</label><input type="text" id="fp_${k}" data-f="${k}" maxlength="${n}" value="${esc(v[k])}" autocomplete="off"></div>`).join('')}
@@ -133,12 +133,14 @@ export async function open(o) {
   let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const S = parts(o, v, small, logos), { W, H } = S.sheet, k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)) * 792 / Math.max(W, H); cv.width = W * k; cv.height = H * k; cv.style.aspectRatio = `${W}/${H}`; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), S); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
   const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paint(); };
   const shut = () => { if (gone) return; gone = true; removeEventListener('keydown', esc_, true); if (flat) URL.revokeObjectURL(flat.src); el.remove(); back?.(); };
-  el.addEventListener('input', e => { const { f, c } = e.target.dataset; if (f) { v[f] = e.target.value; if (f === 'title') o.setTitle?.(v.title.trim()); else if (f === 'fig' && o.setNo) o.setNo(v.fig.trim()); else keep(); paint(); } if (c) { v[c] = e.target.checked; keep(); paint(); } });
+  // A photo in the list of figures: its button says what it does now, and its number is the one of the list
+  let kept = o.kept || '', typed = false; const again = () => { const b = q('[data-x=add]'); if (kept && b) { b.disabled = false; b.textContent = `Update figure ${v.fig}`; b.title = 'Its title, marks and paper become the ones of this page'; } }; again();
+  el.addEventListener('input', e => { const { f, c } = e.target.dataset; if (f) { v[f] = e.target.value.replace(/\s*\n\s*/g, ' '); if (f === 'title') { o.setTitle?.(v.title.trim()); again(); } else if (f === 'fig' && o.no !== undefined) { o.setNo?.(v.fig.trim()); again(); } else { if (f === 'fig') typed = true; keep(); } paint(); } if (c) { v[c] = e.target.checked; keep(); paint(); } });
   el.addEventListener('change', async e => {
-    const p = e.target.dataset.p; if (p) { page[p] = p === 'm' ? +e.target.value : e.target.value; o.setPage?.({ ...page }); paint(); return; }
+    const p = e.target.dataset.p; if (p) { page[p] = p === 'm' ? +e.target.value : e.target.value; o.setPage?.({ ...page }); again(); paint(); return; }
     const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = ''; try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); } });
-  el.addEventListener('click', async e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.x === 'back') shut(); if (b.dataset.x === 'add') { b.disabled = true; try { const n = await o.add({ title: v.title.trim(), page: { ...page } }); b.textContent = `Kept as figure ${n}`; } catch (err) { console.error(err); b.disabled = false; toast('Could not keep the photo: ' + err.message, 5000); } } const i = b.dataset.nologo; if (i) { logos[+i] = null; b.hidden = true; kv.del('sheetLogo' + i); paint(); } });
-  function esc_(e) { if (e.key === 'Escape') { e.preventDefault(); shut(); } e.stopImmediatePropagation(); } addEventListener('keydown', esc_, true); el.addEventListener('keyup', e => e.stopPropagation());
+  el.addEventListener('click', async e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.x === 'back') shut(); if (b.dataset.x === 'add') { b.disabled = true; try { const n = await o.add({ title: v.title.trim(), page: { ...page }, no: typed || kept ? v.fig.trim() : '' }); kept = o.no = v.fig = String(n); q('#fp_fig').value = n; b.textContent = `Kept as figure ${n}`; paint(); } catch (err) { console.error(err); b.disabled = false; toast('Could not keep the photo: ' + err.message, 5000); } } const i = b.dataset.nologo; if (i) { logos[+i] = null; b.hidden = true; kv.del('sheetLogo' + i); paint(); } });
+  function esc_(e) { if (e.key === 'Escape') { e.preventDefault(); shut(); } else if (e.key === 'Enter' && !e.isComposing && e.target.matches?.('#figPage :is(input[type=text],textarea)')) { e.preventDefault(); el.focus({ preventScroll: true }); } e.stopImmediatePropagation(); } addEventListener('keydown', esc_, true); el.addEventListener('keyup', e => e.stopPropagation());
   q('form').onsubmit = async e => {
     e.preventDefault(); if (!flat) return; const b = q('[type=submit]'); b.disabled = true; say('Making the PDF…');
     try {

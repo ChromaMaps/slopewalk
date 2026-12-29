@@ -75,6 +75,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
   const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || P;
   const swatches = (k, v, first = '') => `<div class="muSw" role="group">${first}${Object.entries(COLOURS).map(([c, n]) => `<button type="button" data-k="${k}" data-v="${c}" class="${v === c ? 'on' : ''}" aria-pressed="${v === c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join('')}<label class="own${v && !COLOURS[v] ? ' on' : ''}" style="--c:${v && !COLOURS[v] ? v : 'conic-gradient(#e5484d,#ffc53d,#30c48d,#2f9bff,#a56bff,#e5484d)'}" title="Any colour"><input type="color" data-k="${k}" value="${v || '#ffc53d'}" aria-label="Any colour"></label></div>`;
   const seg = (k, v, list) => `<div class="muSeg" role="group">${list.map(([x, inner, title]) => `<button type="button" data-k="${k}" data-v="${x}" class="${String(v) === String(x) ? 'on' : ''}" aria-pressed="${String(v) === String(x)}" title="${title || inner}" aria-label="${title || inner}">${inner}</button>`).join('')}</div>`;
+  let drawn = null;
   function panel() {
     const k = kind(), m = now(), has = x => k && USES[x](k), g = !sel && groupOf(tool), row = (t, x, h) => has(x) ? `<section><h4>${t}</h4>${h}</section>` : '', aa = (b, t) => [b, `<span class="aa ${b}">Aa</span>`, t], wide = (x, v, a, b, s, t, name) => `<label class="muR"><input type="range" data-k="${x}" min="${a}" max="${b}" step="${s}" value="${v}" aria-label="${name}"><output>${t}</output></label>`;
     const more = [row('Fill colour', 'f', swatches('fc', m.fc, `<button type="button" class="same${m.fc ? '' : ' on'}" data-k="fc" data-v="" aria-pressed="${!m.fc}" title="Same as the line" aria-label="Same as the line">=</button>`)),
@@ -84,13 +85,14 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
       row('Corners', 'r', seg('r', m.r, [[true, 'Round'], [false, 'Square']])),
       row('Edge', 'e', seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])),
       marks.length > 1 && has('e') ? `<button type="button" class="muAll" data-x="all" title="Everything except the colours">Use this look on all ${k === 'sta' ? 'stations' : 'marks'}</button>` : ''].join('');
-    const at = style.scrollTop; style.innerHTML = !k ? '' : `${g ? `<div class="muSeg muKind" role="group" aria-label="Kind">${Object.entries(GROUP[g].kinds).map(([t, n]) => `<button type="button" data-kind="${t}" class="${t === tool ? 'on' : ''}" aria-pressed="${t === tool}">${n}</button>`).join('')}</div>` : ''}
+    const at = style.scrollTop, html = !k ? '' : `${g ? `<div class="muSeg muKind" role="group" aria-label="Kind">${Object.entries(GROUP[g].kinds).map(([t, n]) => `<button type="button" data-kind="${t}" class="${t === tool ? 'on' : ''}" aria-pressed="${t === tool}">${n}</button>`).join('')}</div>` : ''}
       ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
       ${row('Thickness', 'w', wide('w', m.w, 1, 12, .5, m.w, 'Thickness'))}
       ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill'))}
       ${row(k === 'blur' ? 'Strength' : 'Text size', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]))}
       ${more ? `<button type="button" class="muMore" data-x="more" aria-expanded="${P.more}">${P.more ? 'Less' : 'More'}</button>${P.more ? more : ''}` : ''}`;
-    style.scrollTop = at; style.style.setProperty('--m', m.c); style.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
+    if (html !== drawn) { style.innerHTML = drawn = html; style.scrollTop = at; }                  // the same buttons stay: a press that also ends the typing of a label is then not lost
+    style.style.setProperty('--m', m.c); style.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
   }
   // set(what, value): the selected mark and the marks that follow. last: false while a slider moves
   function set(k, v, last = true) { if (sel?.t !== 'sta' && sel?.t !== 'pho') P[k] = v; if (sel) sel[k] = v; if (last) { keep(); if (sel) commit(); else bar(); } else paint(); }
@@ -111,7 +113,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     sug.hidden = !all.length; sug.innerHTML = all.map(w => `<button type="button" data-say="${esc(w)}">${esc(w)}</button>`).join(''); const top = say.offsetTop + 42; sug.style.left = Math.min(say.offsetLeft, Math.max(4, sw - 274)) + 'px'; sug.style.top = (top + sug.offsetHeight > sh ? Math.max(4, say.offsetTop - sug.offsetHeight - 6) : top) + 'px';
   }
   sug.addEventListener('pointerdown', e => e.preventDefault()); say.addEventListener('input', suggest);                 // the text box keeps the focus
-  function ask(m) { saying = m; sel = m; say.value = m.text || ''; say.hidden = false; show(); sit(); say.focus(); say.select(); }
+  function ask(m) { saying = m; sel = m; say.value = m.text || ''; say.hidden = false; bar(); show(); sit(); say.focus(); say.select(); }
   function stopSay() {
     if (!saying) return; const m = saying; saying = null; say.hidden = sug.hidden = true; m.text = say.value.replace(/\s+/g, ' ').trim();
     if (!m.text) { marks = marks.filter(x => x !== m); sel = null; } else if (!QUICK.includes(m.text) && !near.includes(m.text)) { P.words = [m.text, ...P.words.filter(w => w !== m.text)].slice(0, 8); keep(); }
