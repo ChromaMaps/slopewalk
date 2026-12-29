@@ -15,7 +15,7 @@ const SYNC = (() => {
   const none = { rev: 0, link() {}, restore() {}, state: () => null, press() {}, hint() {} };
   if (PHONE || typeof FileSystemFileHandle === 'undefined') return none;
   let sf = null, sfP = null, syncRev = 0;
-  const loadSf = () => sfP ||= import('../site-file.js?v=2').then(m => sf = m);
+  const loadSf = () => sfP ||= import('../site-file.js?v=3').then(m => sf = m);
   const L = new Map();                                         // set → { handle, pick, stamp, on, now: what the file held when it was last read, say, tone, ask }
   const sitesOf = k => SITES.filter(s => s.set === k.id), stampOf = f => f.size + ':' + f.lastModified, name = l => l.handle.name;
   const rowsOf = k => new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, s]));      // which site stood for which row

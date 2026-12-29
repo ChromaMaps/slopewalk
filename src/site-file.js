@@ -12,10 +12,10 @@ const DATE = /^(\d{4})-(\d\d)-(\d\d)(?:[ T](\d\d):(\d\d))?$/;
 
 // ---- the file ----
 // Reads the rows. rows[i].n is the number of the row in the file.
-export async function openTable(file, JSZip) {
+export async function openTable(file, JSZip, every = false) {
   if (/\.xls[xm]$/i.test(file.name)) {
     const bytes = await file.arrayBuffer(), book = await readWorkbook(bytes, JSZip), { sheet, others } = bestSheet(book);
-    return { kind: 'xlsx', bytes, rows: sheet?.rows || [], sheet, others, dates: book.dates, d1904: book.d1904 };
+    return { kind: 'xlsx', bytes, rows: sheet?.rows || [], sheet, ...(every && { sheets: [...book] }), others, dates: book.dates, d1904: book.d1904 };
   }
   const raw = await readText(file), rows = readDelimited(raw);
   return { kind: 'csv', raw, rows, others: [], delim: rows.delim, head: new Uint8Array(await file.slice(0, 3).arrayBuffer()), utf8: await whole(file) };

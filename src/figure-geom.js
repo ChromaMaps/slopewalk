@@ -5,6 +5,7 @@
 //  o: [cx, cy, z0, vex] }. Scene x = E - cx, y = (z - z0) * vex, scene z = cy - N. Picture positions run from 0 to 1.
 //  Also the paper sizes, and the check of figures that come out of a package.
 //  A shot of the 2D map has F: [x0, y1, width, height] in metres instead, or to: a function from E, N to the picture.
+//  A section can follow a path instead of a straight line: p: [[E, N, metres along it], …].
 //  A shot of a section has X: { a, b: ends as [E, N], len, x: [left, right], y: [top, bottom] on the picture, z: [top, bottom] heights }.
 // ======================================================================
 const mul = (m, [x, y, z, w]) => [0, 1, 2, 3].map(i => m[i] * x + m[i + 4] * y + m[i + 8] * z + m[i + 12] * w);
@@ -13,9 +14,18 @@ export const lookFrom = s => { const [cx, cy, z0, vex] = s.o, [x, y, z] = eye(s)
 // The bearing the camera looks at, in degrees from grid north
 export const bearing = s => (Math.atan2(-s.W[8], s.W[10]) * 180 / Math.PI + 360) % 360;
 
+// How far along a path a place is, and how far beside it: right is positive. Before its start and past its end the path goes straight on.
+export function pathAt(p, E, N) {
+  let best = null, near = Infinity; for (let i = 1; i < p.length; i++) {
+    const [x, y, d] = p[i - 1], ex = p[i][0] - x, ey = p[i][1] - y, l = Math.hypot(ex, ey); if (!l) continue; let t = ((E - x) * ex + (N - y) * ey) / l; if (i > 1) t = Math.max(0, t); if (i < p.length - 1) t = Math.min(l, t);
+    const px = E - x - ex / l * t, py = N - y - ey / l * t, q = Math.hypot(px, py); if (q < near) { near = q; best = [d + t, Math.sign(px * ey - py * ex) * q]; }
+  }
+  return best || [NaN, NaN];
+}
+export function pathPoint(p, d) { let a = 1, b = p.length - 1; while (a < b) { const m = a + b >> 1; if (p[m][2] < d) a = m + 1; else b = m; } const [x, y, s] = p[a - 1], l = p[a][2] - s || 1, t = (d - s) / l; return [x + (p[a][0] - x) * t, y + (p[a][1] - y) * t]; }
 // Ground point [E, N, z] to picture [x, y], or null when it is behind the camera
 export function toPicture(s, [E, N, z]) {
-  if (s.X) { const { a, b, len, x, y, z: h } = s.X, d = ((E - a[0]) * (b[0] - a[0]) + (N - a[1]) * (b[1] - a[1])) / len; return [x[0] + (x[1] - x[0]) * d / len, y[0] + (y[1] - y[0]) * (h[0] - z) / (h[0] - h[1])]; }
+  if (s.X) { const { a, b, len, x, y, z: h, p } = s.X, d = p ? pathAt(p, E, N)[0] : ((E - a[0]) * (b[0] - a[0]) + (N - a[1]) * (b[1] - a[1])) / len; return [x[0] + (x[1] - x[0]) * d / len, y[0] + (y[1] - y[0]) * (h[0] - z) / (h[0] - h[1])]; }
   if (s.to) return s.to(E, N); if (s.F) return [(E - s.F[0]) / s.F[2], (s.F[1] - N) / s.F[3]];
   const [cx, cy, z0, vex] = s.o, v = mul(s.P, mul(s.V, [E - cx, (z - z0) * vex, cy - N, 1])); return v[3] <= 1e-6 ? null : [(v[0] / v[3] + 1) / 2, (1 - v[1] / v[3]) / 2];
 }
@@ -34,7 +44,7 @@ function march(s, o, d, height, most, cell) {
   return null;
 }
 export function toGround(s, p, height, cell = 1) {
-  if (s.X) { const { a, b, x, y, z } = s.X, t = (p[0] - x[0]) / (x[1] - x[0]); return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, z[0] - (z[0] - z[1]) * (p[1] - y[0]) / (y[1] - y[0])]; }
+  if (s.X) { const { a, b, x, y, z, len, p: path } = s.X, t = (p[0] - x[0]) / (x[1] - x[0]), at = path && pathPoint(path, t * len); return [...(at || [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]), z[0] - (z[0] - z[1]) * (p[1] - y[0]) / (y[1] - y[0])]; }
   if (s.F) return [s.F[0] + p[0] * s.F[2], s.F[1] - p[1] * s.F[3], 0];
   const { o, d } = ray(s, p), t = march(s, o, d, height, 20000, Math.max(.25, cell)); if (t === null) return null;
   const [cx, cy, z0, vex] = s.o; return [o[0] + d[0] * t + cx, cy - o[2] - d[2] * t, (o[1] + d[1] * t) / vex + z0];
@@ -95,8 +105,9 @@ export function tidy(f) {
   else if (!num(a.lat) || !num(a.lon) || !num(a.epsg) || !obj(s)) return null;
   else if (f.kind === 'sec') {
     const X = s.X, c = f.sec, pair = v => nums(v, 2), row = (l, n) => Array.isArray(l) && l.length === n && l.every(v => v === null || num(v)); if (!obj(X) || !pair(X.a) || !pair(X.b) || !(X.len > 0) || ![X.x, X.y, X.z].every(pair) || !obj(c) || !pair(c.a) || !pair(c.b) || !(c.len > 0) || !Array.isArray(c.z) || c.z.length < 2 || c.z.length > 5000 || !row(c.z, c.z.length) || c.old && !row(c.old, c.z.length) || c.pub && !row(c.pub, c.z.length) || !(a.S > 0)) return null;
-    shot = { X: { a: X.a, b: X.b, len: X.len, x: X.x, y: X.y, z: X.z } }; Object.assign(at, { sec: true, epsg: a.epsg, S: a.S, vex: num(a.vex) ? a.vex : 1, land: str(a.land), credits: (Array.isArray(a.credits) ? a.credits : []).filter(v => typeof v === 'string').slice(0, 12) }); const st = c.strip;
-    sec = { a: c.a, b: c.b, len: c.len, epsg: a.epsg, z: c.z, old: c.old || null, pub: c.pub || null, S: c.S > 0 ? c.S : null, vex: c.vex > 0 ? c.vex : null, reach: c.reach > 0 ? +c.reach : 25, plan: c.plan !== false, letter: /^[A-Z]$/.test(c.letter) ? c.letter : 'A', years: Array.isArray(c.years) && c.years.length === 2 ? c.years.map(v => str(String(v), 12)) : null, land: str(c.land), strip: obj(st) && typeof st.url === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(st.url) && st.url.length < 4e6 ? { key: str(st.key, 300), url: st.url } : null };
+    const path = c.p == null ? null : Array.isArray(c.p) && c.p.length > 1 && c.p.length <= 5000 && c.p.every((v, i) => nums(v, 3) && (!i || v[2] > c.p[i - 1][2])) ? c.p : 0, u = obj(c.pipe) ? c.pipe : null, k = obj(c.cover) ? c.cover : null; if (path === 0 || u?.z && !row(u.z, c.z.length) || k && !(Array.isArray(k.pts) && k.pts.length <= 20000 && k.pts.every(v => obj(v) && num(v.d) && num(v.doc) && (v.gs == null || num(v.gs))))) return null;
+    shot = { X: { a: X.a, b: X.b, len: X.len, x: X.x, y: X.y, z: X.z, ...(path && { p: path }) } }; Object.assign(at, { sec: true, epsg: a.epsg, S: a.S, vex: num(a.vex) ? a.vex : 1, land: str(a.land), credits: (Array.isArray(a.credits) ? a.credits : []).filter(v => typeof v === 'string').slice(0, 12) }); const st = c.strip;
+    sec = { a: c.a, b: c.b, len: c.len, epsg: a.epsg, z: c.z, old: c.old || null, pub: c.pub || null, S: c.S > 0 ? c.S : null, vex: c.vex > 0 ? c.vex : null, reach: c.reach > 0 ? +c.reach : 25, plan: c.plan !== false, ...(path && { p: path }), ...(u && { pipe: { z: u.z || null, ref: u.ref === 'top' ? 'top' : 'centre', dia: u.dia > 0 && u.dia < 5 ? u.dia : 0, name: str(u.name, 120) } }), ...(k && { cover: { base: ['lidar', 'survey', 'pipe'].includes(k.base) ? k.base : 'lidar', name: str(k.name, 120), pts: k.pts.map(v => ({ d: v.d, o: num(v.o) ? v.o : 0, doc: v.doc, gs: num(v.gs) ? v.gs : null })) } }), low: c.low > 0 ? c.low : 0, letter: /^[A-Z]$/.test(c.letter) ? c.letter : 'A', years: Array.isArray(c.years) && c.years.length === 2 ? c.years.map(v => str(String(v), 12)) : null, land: str(c.land), strip: obj(st) && typeof st.url === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(st.url) && st.url.length < 4e6 ? { key: str(st.key, 300), url: st.url } : null };
   }
   else if (a.flat) { if (!nums(s.F, 4) || !num(s.epsg) || !(a.S > 0) || !(s.F[2] > 0) || !(s.F[3] > 0)) return null; shot = { F: s.F, epsg: s.epsg, S: a.S, lat: a.lat, lon: a.lon }; Object.assign(at, { flat: true, epsg: a.epsg, S: a.S, back: str(a.back), land: str(a.land), legend: (Array.isArray(a.legend) ? a.legend : []).filter(r => Array.isArray(r) && r.length === 3 && r.every(x => typeof x === 'string')).slice(0, 12), credits: (Array.isArray(a.credits) ? a.credits : []).filter(c => typeof c === 'string').slice(0, 12) }); }
   else { if (![s.P, s.W, s.V].every(m => nums(m, 16)) || !nums(s.o, 4) || ![a.E, a.N, a.z, a.dir].every(num)) return null; shot = { P: s.P, W: s.W, V: s.V, o: s.o }; Object.assign(at, { E: a.E, N: a.N, z: a.z, dir: a.dir, up: num(a.up) ? a.up : null, vex: num(a.vex) ? a.vex : 1, epsg: a.epsg, target: nums(a.target, 3) ? a.target : null, land: str(a.land), colour: str(a.colour), img: !!a.img }); }

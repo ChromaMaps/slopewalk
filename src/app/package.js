@@ -70,7 +70,7 @@ const PACK = (() => {
 
   // Figures come after the ones that are here. The same figure is kept once; one that was changed since comes in beside it.
   async function figures(list, z) {
-    const { tidy } = await import('../figure-geom.js?v=5'), had = await kv.startsWith('fig:'); let n = 0, last = Math.max(0, had.size, ...[...had.values()].map(f => f.n || 0));
+    const { tidy } = await import('../figure-geom.js?v=6'), had = await kv.startsWith('fig:'); let n = 0, last = Math.max(0, had.size, ...[...had.values()].map(f => f.n || 0));
     for (const g of list) {
       const f = tidy(g); if (!f || !/^[\w-]{4,60}$/.test(g.id) || !z.files.has(g.file)) continue; let id = g.id; if (had.has(id)) { if (had.get(id).t === f.t) continue; id = `${id.slice(0, 40)}-${f.t.toString(36)}`; if (had.has(id)) continue; }
       const pic = new Blob([await (await z.get(g.file)).arrayBuffer()], { type: 'image/jpeg' }); await kv.keep('figpic:' + id, pic); f.n = ++last; await kv.keep('fig:' + id, f); had.set(id, f); n++;

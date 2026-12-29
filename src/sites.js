@@ -367,7 +367,7 @@ export function createSitesTool(ctx) {
   const COLS = ['xCol', 'yCol', 'nameCol', 'folderCol', 'descCol', 'colorCol', 'epsgCol'];
   const pickOf = (parsed, cfg) => ({ crsMode: cfg.crsMode, utmEpsg: cfg.utmEpsg, west: !!cfg.west, requireCode: !!cfg.requireCode, cols: Object.fromEntries(COLS.map(k => [k, parsed.headers[cfg[k]] ?? null])) });
   async function readSiteTable(file, pick) {
-    const { openTable } = await import('./site-file.js?v=2');
+    const { openTable } = await import('./site-file.js?v=3');
     const doc = await openTable(file, JSZip), parsed = doc.rows.length > 1 && detectColumns(doc.rows); if (!parsed) throw new Error('it no longer has a table with coordinates');
     let cfg = { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true };
     if (pick) { cfg = { ...cfg, ...pick }; for (const k of COLS) cfg[k] = pick.cols[k] === null ? -1 : parsed.headers.indexOf(pick.cols[k]); if (cfg.xCol < 0 || cfg.yCol < 0) throw new Error(`the column “${pick.cols[cfg.xCol < 0 ? 'xCol' : 'yCol']}” is gone`); }
@@ -556,7 +556,7 @@ export function createSitesTool(ctx) {
       if (/\.xls$/i.test(file.name)) throw new Error('the old .xls format is not supported. In Excel, use Save As and pick .xlsx.');
       const excel = /\.xls[xm]$/i.test(file.name);
       if (excel || /\.(csv|tsv|txt)$/i.test(file.name)) {
-        const doc = opts.doc || await (await import('./site-file.js?v=2')).openTable(file, JSZip), { rows, others } = doc, link = opts.handle && { handle: opts.handle, doc, stamp: file.size + ':' + file.lastModified };
+        const doc = opts.doc || await (await import('./site-file.js?v=3')).openTable(file, JSZip), { rows, others } = doc, link = opts.handle && { handle: opts.handle, doc, stamp: file.size + ':' + file.lastModified };
         busy(null);
         if (rows.length < 2) { toast('The table needs a header row and at least 1 row of data.', 3500); return; }
         const parsed = detectColumns(rows);

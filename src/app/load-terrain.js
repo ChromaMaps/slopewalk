@@ -353,7 +353,7 @@ async function handleDropSiteOrInstr(file, append, handle) {
     let doc = null;
     try {
       busy('Reading ' + file.name + '…'); await tick();
-      const { openTable } = await import('../site-file.js?v=2');
+      const { openTable } = await import('../site-file.js?v=3');
       doc = await openTable(file, JSZip);
       if (INSTR.fitsRows(doc.rows)) {
         busy(null);

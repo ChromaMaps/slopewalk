@@ -1,5 +1,5 @@
 import { flatten, loadImage } from './mark-editor.js?v=4';
-import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=5';
+import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 
 // ======================================================================
@@ -67,7 +67,7 @@ function extras(D, S, F, plan, name = S.sheet.name) {
   const { map, note, stations } = S, ink = '#14191d';
   if (map) { const s = 104; inset(D, S, F.x + F.w - s - 9, F.y + F.h - s - 21, s); }
   if (note) { const t = fit(note, 7, false, F.w - (map ? 135 : 24)), tw = textW(t, 7) + 10; D.rect(F.x + 5, F.y + F.h - 18, tw, 13, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); D.text(F.x + 10, F.y + F.h - 9, t, { size: 7, color: ink }); }
-  if (plan?.section) { const one = v => `1:${Math.round(v).toLocaleString('en-CA')}`, t = plan.section > 1 ? `Horizontal ${one(plan.S)}, vertical ${one(plan.S / plan.section)}: heights ${plan.section} times larger.` : `${one(plan.S)}, horizontal and vertical.`; D.text(F.x + 9, F.y + F.h - 14, t, { size: 7, bold: true, color: ink }); D.text(F.x + 9, F.y + F.h - 6, fit(plan.credits, 5.6, false, F.w * .55), { size: 5.6, color: '#555f66' }); }
+  if (plan?.section) { const one = v => `1:${Math.round(v).toLocaleString('en-CA')}`, t = plan.section > 1 ? `Horizontal ${one(plan.S)}, vertical ${one(plan.S / plan.section)}: heights ${plan.section} times larger.` : `${one(plan.S)}, horizontal and vertical.`; D.text(F.x + 9, F.y + F.h - 14, t, { size: 7, bold: true, color: ink }); D.text(F.x + 9, F.y + F.h - 6, fit(plan.credits, 5.6, false, plan.pipe ? F.w - 18 : F.w * .55), { size: 5.6, color: '#555f66' }); }
   else if (plan) legend(D, plan, stations, F, name);
   else if (stations) { const lw = 60, lx = F.x + F.w - lw - 6, ly = F.y + 6; D.rect(lx, ly, lw, 17, { fill: '#ffffff', stroke: '#c5cccf', lw: .4 }); hole(D, lx + 11, ly + 8.5, 4.6, stations); D.text(lx + 21, ly + 11.2, 'Station', { size: 7.5, color: ink }); }
 }
@@ -128,7 +128,7 @@ export async function open(o) {
         ${map ? `<label class="wide fpCheck"><input type="checkbox" data-c="map"${v.map ? ' checked' : ''}>Location map</label>` : ''}</div>
       ${o.add ? '<button type="button" class="gb fpAdd" data-x="add">Keep in figures</button>' : ''}<p class="muHint" role="status"></p></form><div class="fpStage"><canvas aria-label="Preview of the page"></canvas></div>`;
   document.body.appendChild(el); const q = s => el.querySelector(s), cv = q('canvas'), say = t => { q('.muHint').textContent = t; };
-  const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = `Your title block is remembered on this device.${o.plan ? ` To change the paper or the scale, go back and press ${o.plan.section ? 'Change section' : 'Move map'}.` : ''}`, mapP = map && locate(map, 620).then(m => { small = m; paint(); }, e => console.warn('Location map', e));   // saving waits for it
+  const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = `Your title block is remembered on this device.${o.plan ? ` To change the paper or the scale, go back and press ${o.plan.section ? `Change ${o.plan.pipe ? 'profile' : 'section'}` : 'Move map'}.` : ''}`, mapP = map && locate(map, 620).then(m => { small = m; paint(); }, e => console.warn('Location map', e));   // saving waits for it
   let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const S = parts(o, v, small, logos), { W, H } = S.sheet, k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)) * 792 / Math.max(W, H); cv.width = W * k; cv.height = H * k; cv.style.aspectRatio = `${W}/${H}`; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), S); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
   const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paint(); };
   const shut = () => { if (gone) return; gone = true; removeEventListener('keydown', esc_, true); if (flat) URL.revokeObjectURL(flat.src); el.remove(); back?.(); };
