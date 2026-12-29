@@ -100,8 +100,13 @@ export function pictureOf(page = {}) { const { F } = sheetOf(page), fit = (v, i,
 // ---- a figure out of a package: only what a figure can hold, or null ----
 export function tidy(f) {
   const num = v => typeof v === 'number' && Number.isFinite(v), nums = (l, n) => Array.isArray(l) && l.length === n && l.every(num), str = (v, n = 200) => typeof v === 'string' ? v.slice(0, n) : '', obj = v => v && typeof v === 'object' && !Array.isArray(v);
-  if (!obj(f) || !Array.isArray(f.marks) || !obj(f.at)) return null; const a = f.at, photo = f.kind === 'photo', s = f.shot, at = { lat: a.lat, lon: a.lon }; let shot = null, sec = null;
-  if (photo) { if (num(a.lat) !== num(a.lon)) return null; if (!num(a.lat)) at.lat = at.lon = null; at.dir = num(a.dir) ? a.dir : null; }
+  if (!obj(f) || !Array.isArray(f.marks) || !obj(f.at)) return null; const a = f.at, photo = f.kind === 'photo', grid4 = f.kind === 'grid4', s = f.shot, at = { lat: a.lat, lon: a.lon }; let shot = null, sec = null, slots = null;
+  if (grid4) {
+    if (!Array.isArray(f.slots) || !f.slots.length || f.slots.length > 4) return null;
+    slots = f.slots.filter(obj).map(sl => ({ id: str(sl.id, 60), picId: str(sl.picId, 120), name: str(sl.name, 160), label: str(sl.label, 40), key: str(sl.key, 400), marks: Array.isArray(sl.marks) ? sl.marks : [], lat: num(sl.lat) ? sl.lat : null, lon: num(sl.lon) ? sl.lon : null, dir: num(sl.dir) ? sl.dir : null }));
+    if (!slots.length) return null;
+    at.lat = at.lon = null;
+  } else if (photo) { if (num(a.lat) !== num(a.lon)) return null; if (!num(a.lat)) at.lat = at.lon = null; at.dir = num(a.dir) ? a.dir : null; }
   else if (!num(a.lat) || !num(a.lon) || !num(a.epsg) || !obj(s)) return null;
   else if (f.kind === 'sec') {
     const X = s.X, c = f.sec, pair = v => nums(v, 2), row = (l, n) => Array.isArray(l) && l.length === n && l.every(v => v === null || num(v)); if (!obj(X) || !pair(X.a) || !pair(X.b) || !(X.len > 0) || ![X.x, X.y, X.z].every(pair) || !obj(c) || !pair(c.a) || !pair(c.b) || !(c.len > 0) || !Array.isArray(c.z) || c.z.length < 2 || c.z.length > 5000 || !row(c.z, c.z.length) || c.old && !row(c.old, c.z.length) || c.pub && !row(c.pub, c.z.length) || !(a.S > 0)) return null;
@@ -112,6 +117,6 @@ export function tidy(f) {
   else if (a.flat) { if (!nums(s.F, 4) || !num(s.epsg) || !(a.S > 0) || !(s.F[2] > 0) || !(s.F[3] > 0)) return null; shot = { F: s.F, epsg: s.epsg, S: a.S, lat: a.lat, lon: a.lon }; Object.assign(at, { flat: true, epsg: a.epsg, S: a.S, back: str(a.back), land: str(a.land), legend: (Array.isArray(a.legend) ? a.legend : []).filter(r => Array.isArray(r) && r.length === 3 && r.every(x => typeof x === 'string')).slice(0, 12), credits: (Array.isArray(a.credits) ? a.credits : []).filter(c => typeof c === 'string').slice(0, 12) }); }
   else { if (![s.P, s.W, s.V].every(m => nums(m, 16)) || !nums(s.o, 4) || ![a.E, a.N, a.z, a.dir].every(num)) return null; shot = { P: s.P, W: s.W, V: s.V, o: s.o }; Object.assign(at, { E: a.E, N: a.N, z: a.z, dir: a.dir, up: num(a.up) ? a.up : null, vex: num(a.vex) ? a.vex : 1, epsg: a.epsg, target: nums(a.target, 3) ? a.target : null, land: str(a.land), colour: str(a.colour), img: !!a.img }); }
   const pg = obj(f.page) ? f.page : {}, names = {}; for (const [k, v] of Object.entries(obj(f.names) ? f.names : {}).slice(0, 500)) if (obj(v) && nums(v.off, 2)) names[k] = { text: str(v.text, 80), off: v.off, look: obj(v.look) ? v.look : {} };
-  return { ...(sec && { kind: 'sec', sec }), ...(photo && { kind: 'photo', key: str(f.key, 400), facts: (Array.isArray(f.facts) ? f.facts : []).filter(r => Array.isArray(r) && r.length === 2 && r.every(x => typeof x === 'string')).slice(0, 12) }), title: str(f.title, 160), no: str(f.no, 8), marks: f.marks, shot, at, t: num(f.t) ? f.t : 0, gone: (Array.isArray(f.gone) ? f.gone : []).filter(x => typeof x === 'string'), names, away: [],
+  return { ...(sec && { kind: 'sec', sec }), ...(photo && { kind: 'photo', key: str(f.key, 400), facts: (Array.isArray(f.facts) ? f.facts : []).filter(r => Array.isArray(r) && r.length === 2 && r.every(x => typeof x === 'string')).slice(0, 12) }), ...(grid4 && { kind: 'grid4', slots }), title: str(f.title, 160), no: str(f.no, 8), marks: f.marks, shot, at, t: num(f.t) ? f.t : 0, gone: (Array.isArray(f.gone) ? f.gone : []).filter(x => typeof x === 'string'), names, away: [],
     page: { paper: PAPERS[pg.paper] ? pg.paper : 'letter-l', m: MARGINS.includes(pg.m) ? pg.m : 24, w: pg.w > 0 ? +pg.w : null, h: pg.h > 0 ? +pg.h : null }, pic: nums(f.pic, 2) && f.pic.every(v => v > 0) ? f.pic : [744, 476] };
 }

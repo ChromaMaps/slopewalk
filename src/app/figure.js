@@ -5,17 +5,17 @@ import { $, PHONE, kv, toast } from 'sw/core';
 // can display Figures immediately; the heavy editor/capture code (src/figure-core.js) loads on first use.
 const FIGURE = (() => {
   const b = $('tFigure');
-  if (PHONE || !b) return { on: false, rev: 0, items: [], open() {}, close() {}, openId() {}, preview() {}, rename() {}, reorder() {}, remove() {}, saveAll() {}, toSlides() {}, thumb() { return Promise.resolve(''); }, refresh() {} };
+  if (PHONE || !b) return { on: false, rev: 0, items: [], open() {}, close() {}, openId() {}, preview() {}, addPhotos() {}, rename() {}, reorder() {}, remove() {}, saveAll() {}, toSlides() {}, thumb() { return Promise.resolve(''); }, refresh() {} };
   const KEY = 'fig:', PIC = 'figpic:';
   let impl = null, loadP = null, items = [], rev = 0, readP = null;
-  const titled = f => f.title || (f.kind === 'sec' ? `${f.sec?.pipe ? 'Pipe profile' : 'Section'} ${f.sec?.letter || 'A'}-${f.sec?.letter || 'A'}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${(f.at.S || 0).toLocaleString('en-CA')}` : '') || (Number.isFinite(f.at?.dir) ? `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(f.at.dir / 45) % 8]}` : 'Figure');
+  const titled = f => f.title || (f.kind === 'grid4' ? `${f.slots?.length || 0} photos (2×2)` : f.kind === 'sec' ? `${f.sec?.pipe ? 'Pipe profile' : 'Section'} ${f.sec?.letter || 'A'}-${f.sec?.letter || 'A'}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${(f.at.S || 0).toLocaleString('en-CA')}` : '') || (Number.isFinite(f.at?.dir) ? `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(f.at.dir / 45) % 8]}` : 'Figure');
   const summarize = list => list.map((f, i) => ({ id: f.id, num: f.no || String(i + 1), title: f.title || '', label: `Figure ${f.no || String(i + 1)}`, sub: titled(f), kind: f.kind || (f.at?.flat ? 'map' : '3d') }));
   const syncFromImpl = () => { if (!impl) return; items = summarize(impl.list); rev++; dispatchEvent(new Event('sw:figui')); };
   const readList = () => {
     if (impl) { syncFromImpl(); return Promise.resolve(items); }
     return (readP = kv.startsWith(KEY).then(m => {
       if (impl) { syncFromImpl(); return items; }
-      const list = [...m].map(([id, f]) => ({ id, ...f })).filter(f => (f.shot || f.kind === 'photo') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t);
+      const list = [...m].map(([id, f]) => ({ id, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t);
       items = summarize(list); rev++; dispatchEvent(new Event('sw:figui')); return items;
     }).catch(() => items));
   };
@@ -25,6 +25,7 @@ const FIGURE = (() => {
   const open = () => ensure().then(f => f.toggle(), fail);
   const openId = id => ensure().then(f => f.openId(id), fail);
   const preview = (id = '') => ensure().then(f => f.previewAll(id), fail);
+  const addPhotos = () => ensure().then(f => f.pickPhotos(), fail);
   const saveAll = () => ensure().then(f => f.allPages(), fail);
   const toSlides = () => ensure().then(f => f.toSlides(), fail);
   async function rename(id, title) {
@@ -55,25 +56,31 @@ const FIGURE = (() => {
   async function remove(id) {
     const meta = await kv.get(KEY + id).catch(() => null);
     const pic = await kv.get(PIC + id).catch(() => null);
+    const slotPics = meta?.kind === 'grid4' ? await Promise.all((meta.slots || []).map(async sl => [sl.picId, await kv.get(PIC + sl.picId).catch(() => null)])) : [];
     if (impl) { impl.dropId(id); syncFromImpl(); }
-    else { await Promise.all([kv.del(KEY + id), kv.del(PIC + id)]).catch(() => {}); await readList(); }
+    else { await Promise.all([kv.del(KEY + id), kv.del(PIC + id), ...slotPics.map(([pid]) => kv.del(PIC + pid))]).catch(() => {}); await readList(); }
     return async () => {
       if (!meta) return;
       await kv.keep(KEY + id, meta).catch(() => {});
       if (pic instanceof Blob) await kv.keep(PIC + id, pic).catch(() => {});
+      for (const [pid, b] of slotPics) if (b instanceof Blob) await kv.keep(PIC + pid, b).catch(() => {});
       if (impl) { await impl.restoreOne(id, meta); syncFromImpl(); }
       else await readList();
     };
   }
   async function thumb(id) {
-    const blob = await kv.get(PIC + id).catch(() => null);
+    let blob = await kv.get(PIC + id).catch(() => null);
+    if (!(blob instanceof Blob)) {
+      const meta = await kv.get(KEY + id).catch(() => null);
+      if (meta?.kind === 'grid4' && meta.slots?.[0]?.picId) blob = await kv.get(PIC + meta.slots[0].picId).catch(() => null);
+    }
     return blob instanceof Blob ? URL.createObjectURL(blob) : '';
   }
   addEventListener('sw:figchanged', () => { if (impl) syncFromImpl(); else readList(); });
   addEventListener('sw:figures', () => { if (!impl) readList(); });
   addEventListener('sw:section', () => ensure().then(f => f.section(), fail));      // from the profile on the 2D map
   b.onclick = e => { e.currentTarget.blur(); open(); };
-  return { get on() { return !!impl?.on; }, get rev() { return rev; }, get items() { return items; }, open, openId, preview, close() { impl?.close(); }, rename, reorder, remove, saveAll, toSlides, thumb, refresh: readList };
+  return { get on() { return !!impl?.on; }, get rev() { return rev; }, get items() { return items; }, open, openId, preview, addPhotos, close() { impl?.close(); }, rename, reorder, remove, saveAll, toSlides, thumb, refresh: readList };
 })();
 
 export { FIGURE };

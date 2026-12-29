@@ -223,7 +223,7 @@ const LAYERS = (() => {
       for (const [name, rows, empty] of G) {
         const vis = find ? rows.filter(r => !r.more && has(r.name + ' ' + (r.sub || '') + (r.id.startsWith('k:') ? ' sites' : ''))) : rows, eyes = rows.filter(r => r.eye !== undefined && !r.kid && r.id !== 'outside'), on = eyes.filter(r => r.eye).length;
         if (find && !vis.length) continue;
-        const headBtn = name === 'Figures' ? `<button type="button" data-k="f:new" title="Capture a new figure" aria-label="New figure">+ New</button>` : eyes.length > 1 ? `<button type="button" data-k="g:${name}" title="${on ? 'Hide' : 'Show'} all" aria-label="${on ? 'Hide' : 'Show'} all in ${name}">${on} of ${eyes.length}</button>` : '';
+        const headBtn = name === 'Figures' ? `<span class="lyGrpBtns">${PHOTOS.list.length ? '<button type="button" data-k="f:photos" title="Add loaded photos (4-up)" aria-label="Add photos">+ Photos</button>' : ''}<button type="button" data-k="f:new" title="Capture a new figure" aria-label="New figure">+ New</button></span>` : eyes.length > 1 ? `<button type="button" data-k="g:${name}" title="${on ? 'Hide' : 'Show'} all" aria-label="${on ? 'Hide' : 'Show'} all in ${name}">${on} of ${eyes.length}</button>` : '';
         html += `<div class="lyGrp"><h3>${name}</h3>${headBtn}</div>` + (vis.length ? vis.map(row).join('') : `<p class="lyNone">${empty}</p>`);
       }
       if (find) {
@@ -351,6 +351,7 @@ const LAYERS = (() => {
     const id = k.slice(2);
     if (k.startsWith('o:')) opened[opened.has(id) ? 'delete' : 'add'](id);
     else if (k === 'f:new') { FIGURE.open(); return; }
+    else if (k === 'f:photos') { FIGURE.addPhotos(); return; }
     else if (k.startsWith('v:')) { const p = PHOTOS.list.find(x => x.id === +id); if (p) PHOTOS.go(p); }
     else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo/figure, or goes to a site
       if (sel === id && e.timeStamp - clicked < 450) { if (photoOf(id) || figOf(id)) run(id, 'show'); else if (siteOf(id)) run(id, 'zoom'); }
@@ -631,7 +632,7 @@ else if (id.startsWith('ep_')) {
       m.push({ t: 'Rename', key: 'F2', go: () => rename(id) });
       if (fi > 0) m.push({ t: 'Move up', go: () => FIGURE.reorder(id.slice(4), fi - 1).then(() => paint(true)) });
       if (fi >= 0 && fi < FIGURE.items.length - 1) m.push({ t: 'Move down', go: () => FIGURE.reorder(id.slice(4), fi + 1).then(() => paint(true)) });
-      m.push({ hr: 1 }, { t: 'Preview figures', go: () => FIGURE.preview(id.slice(4)) }, { t: 'New figure', go: () => FIGURE.open() }, { t: 'PowerPoint', go: () => FIGURE.toSlides() });
+      m.push({ hr: 1 }, { t: 'Preview figures', go: () => FIGURE.preview(id.slice(4)) }, { t: 'New figure', go: () => FIGURE.open() }, ...(PHOTOS.list.length ? [{ t: 'Add loaded photos (4-up)', go: () => FIGURE.addPhotos() }] : []), { t: 'PowerPoint', go: () => FIGURE.toSlides() });
       m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
       return m;
     }

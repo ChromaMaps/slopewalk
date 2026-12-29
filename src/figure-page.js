@@ -36,15 +36,37 @@ async function locate(m, px) {
 }
 
 // ---- the drawing; D: a pen with pic(what, x, y, w, h) ----
+function drawGrid4(D, S) {
+  const { grid4, sheet: { F } } = S, ink = '#14191d', pad = 6, gap = 8;
+  const cw = (F.w - pad * 2 - gap) / 2, ch = (F.h - pad * 2 - gap) / 2;
+  for (let i = 0; i < Math.min(4, grid4.length); i++) {
+    const sl = grid4[i], col = i % 2, row = Math.floor(i / 2);
+    const sx = F.x + pad + col * (cw + gap), sy = F.y + pad + row * (ch + gap);
+    const k = Math.min(cw / sl.w, ch / sl.h), w = sl.w * k, h = sl.h * k;
+    const px = sx + (cw - w) / 2, py = sy + (ch - h) / 2;
+    D.pic('slot' + i, px, py, w, h);
+    D.rect(px, py, w, h, { stroke: ink, lw: .6 });
+    if (sl.label) {
+      const lbl = fit(sl.label, 8.5, true, w - 16), bw = textW(lbl, 8.5, true) + 12, bh = 16;
+      D.rect(px + 5, py + 5, bw, bh, { fill: '#ffffff', stroke: ink, lw: .6 });
+      D.text(px + 11, py + 15.5, lbl, { size: 8.5, bold: true, color: ink });
+    }
+  }
+}
 function sheet(D, S) {
-  const { v, pic, pw, ph, side, map, note, facts, stations, logos, sheet: { F, W, H, M }, box } = S, ink = '#14191d', soft = '#555f66';
-  const pane = side ? { x: F.x + 5, y: F.y + 5, w: F.w - side - 5, h: F.h - 10 } : { x: F.x, y: F.y + (F.h - box[1]) / 2, w: box[0], h: box[1] }, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x : F.x + (F.w - w) / 2, y = side ? pane.y : pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h); if (side || w < F.w - 1 || h < F.h - 1) D.rect(x, y, w, h, { stroke: ink, lw: .5 });
-  const plan = toScale(S, w);
-  if (!side) extras(D, S, F, plan);
-  const small = (...a) => inset(D, S, ...a);
-  if (side) {
-    const sx = F.x + F.w - side + 14, sw = side - 19; let ty = F.y + 2; if (map) { small(sx + 2.5, ty + 2.5, sw - 5); ty += sw + 28; } else ty += 8;
-    for (const [n, t] of facts) { D.text(sx, ty, n, { size: 7, color: soft }); ty += 10.5; for (const l of wrap(t, 9, false, sw, 3)) { D.text(sx, ty, l, { size: 9, color: ink }); ty += 11.5; } ty += 6; }
+  const { v, pic, pw, ph, side, map, note, facts, stations, logos, grid4, sheet: { F, W, H, M }, box } = S, ink = '#14191d', soft = '#555f66';
+  let plan = null;
+  if (grid4) {
+    drawGrid4(D, S);
+  } else {
+    const pane = side ? { x: F.x + 5, y: F.y + 5, w: F.w - side - 5, h: F.h - 10 } : { x: F.x, y: F.y + (F.h - box[1]) / 2, w: box[0], h: box[1] }, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x : F.x + (F.w - w) / 2, y = side ? pane.y : pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h); if (side || w < F.w - 1 || h < F.h - 1) D.rect(x, y, w, h, { stroke: ink, lw: .5 });
+    plan = toScale(S, w);
+    if (!side) extras(D, S, F, plan);
+    const small = (...a) => inset(D, S, ...a);
+    if (side) {
+      const sx = F.x + F.w - side + 14, sw = side - 19; let ty = F.y + 2; if (map) { small(sx + 2.5, ty + 2.5, sw - 5); ty += sw + 28; } else ty += 8;
+      for (const [n, t] of facts) { D.text(sx, ty, n, { size: 7, color: soft }); ty += 10.5; for (const l of wrap(t, 9, false, sw, 3)) { D.text(sx, ty, l, { size: 9, color: ink }); ty += 11.5; } ty += 6; }
+    }
   }
   D.rect(F.x, F.y, F.w, F.h, { stroke: ink, lw: .7 });
   // the title block
@@ -91,21 +113,47 @@ const text = o => {                                                            /
   const v = { project: '', drawn: '', check: '', date: new Date().toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }), job: '', rev: '0', fig: '1', map: true }; try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; for (const k in v) if (typeof s[k] === typeof v[k] && k !== 'date') v[k] = s[k]; } catch (e) {}
   v.title = o.title || ''; if (o.no !== undefined) v.fig = o.no; return v;
 };
-const flatOf = async o => { const b = await flatten(o.image, o.marks, { most: 4400, quality: .93, size: o.pic ? 744 / Math.max(...o.pic) : 1 }), u = URL.createObjectURL(b); return Object.assign(await loadImage(u), { blob: b }); };
+const flatOf = async o => {
+  if (o.slots) {
+    const list = [];
+    for (const sl of o.slots) {
+      const b = await flatten(sl.image, sl.marks || [], { most: 2400, quality: .91, size: 1 }), u = URL.createObjectURL(b);
+      list.push(Object.assign(await loadImage(u), { blob: b, label: sl.label || '' }));
+    }
+    return { slots: list };
+  }
+  const b = await flatten(o.image, o.marks, { most: 4400, quality: .93, size: o.pic ? 744 / Math.max(...o.pic) : 1 }), u = URL.createObjectURL(b); return Object.assign(await loadImage(u), { blob: b });
+};
+const freeFlat = f => { if (!f) return; if (f.slots) f.slots.forEach(s => URL.revokeObjectURL(s.src)); else if (f.src) URL.revokeObjectURL(f.src); };
 async function logoOf(blob) {                                                  // white behind it, at most 900 px, so that it goes into the PDF as it is
   const u = URL.createObjectURL(blob); try { const im = await loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = canvas(im.naturalWidth * k, im.naturalHeight * k), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); return { c, w: c.width, h: c.height, bytes: await jpeg(c) }; } finally { URL.revokeObjectURL(u); }
 }
-function parts(o, v, small, logos) {
+function parts(o, v, small, logos, flat = null) {
   const { image, marks, facts, map, note = '', plan = null, page } = o, on = map && v.map && small;
+  if (o.slots && flat?.slots) {
+    return { v, grid4: flat.slots.map(s => ({ w: s.naturalWidth, h: s.naturalHeight, label: s.label })), logos, sheet: sheetOf(page), box: pictureOf(page) };
+  }
   return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && marks.find(m => m.t === 'sta')?.c, logos, frozen: o.pic, sheet: sheetOf(page), box: pictureOf(page) };
 }
 async function toPdf(d, S, flat, small, logos) {
-  const { W, H } = S.sheet, from = { flat: [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight], map: small && [small.bytes, small.c.width, small.c.height] }; logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
+  const { W, H } = S.sheet, from = { map: small && [small.bytes, small.c.width, small.c.height] };
+  if (flat?.slots) {
+    for (let i = 0; i < flat.slots.length; i++) from['slot' + i] = [new Uint8Array(await flat.slots[i].blob.arrayBuffer()), flat.slots[i].naturalWidth, flat.slots[i].naturalHeight];
+  } else if (flat) from.flat = [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight];
+  logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
   sheet(Object.assign(pdfPen(d.ops, H), { pic: (n, x, y, w, h) => from[n] && d.image(...from[n], x, y, w, h, H) }), S); d.next(W, H);
 }
 export async function forSlide(o) {
-  const v = text(o), [flat, small] = await Promise.all([flatOf(o), o.map && !o.facts && v.map ? locate(o.map, 620).catch(() => null) : null]), S = parts(o, v, small, []), bytes = new Uint8Array(await flat.blob.arrayBuffer()), w = flat.naturalWidth, h = flat.naturalHeight; URL.revokeObjectURL(flat.src);
-  return { bytes, w, h, map: small?.bytes, draw: o.facts ? null : (D, F, wide) => extras(D, S, F, toScale(S, wide), 'slide') };
+  const v = text(o);
+  if (o.slots) {
+    const flat = await flatOf(o);
+    const slots = [];
+    for (const s of flat.slots) slots.push({ bytes: new Uint8Array(await s.blob.arrayBuffer()), w: s.naturalWidth, h: s.naturalHeight, label: s.label });
+    freeFlat(flat);
+    return { kind: 'grid4', slots, scale: 'NTS' };
+  }
+  const [flat, small] = await Promise.all([flatOf(o), o.map && !o.facts && v.map ? locate(o.map, 620).catch(() => null) : null]), S = parts(o, v, small, []), bytes = new Uint8Array(await flat.blob.arrayBuffer()), w = flat.naturalWidth, h = flat.naturalHeight; freeFlat(flat);
+  return { bytes, w, h, map: small?.bytes, isPhoto: !!o.facts, scale: S.plan ? (S.plan.section > 1 ? 'AS SHOWN' : `1:${S.plan.S.toLocaleString('en-CA')}`) : 'NTS', draw: o.facts ? null : (D, F, wide) => extras(D, S, F, toScale(S, wide), 'slide') };
 }
 const fileName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf';
 
@@ -113,7 +161,7 @@ export async function saveAll(list, { kv, step }) {
   const logos = await Promise.all([0, 1].map(i => kv.get('sheetLogo' + i).then(b => b instanceof Blob ? logoOf(b) : null).catch(() => null))), { project } = text({}), name = fileName(project ? `${project} figures` : 'Figures'), d = new Pdf(name.slice(0, -4)); let n = 0;
   for (const make of list) {
     step(++n, list.length); const o = await make(), v = text(o), [flat, small] = await Promise.all([flatOf(o), o.map && v.map ? locate(o.map, 620).catch(() => null) : null]);
-    await toPdf(d, parts(o, v, small, logos), flat, small, logos); URL.revokeObjectURL(flat.src); o.free?.();
+    await toPdf(d, parts(o, v, small, logos, flat), flat, small, logos); freeFlat(flat); o.free?.();
   }
   (await import('./export-run.js?v=2')).saveBlob(await d.build(), name); return name;
 }
@@ -155,7 +203,7 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
-export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, onEdit, onTitle, onNo, back } = {}) {
+export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, onEdit, onAddPhotos, onTitle, onNo, back } = {}) {
   if (document.getElementById('figPreview') || !items?.length) return;
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   let view = items.length > 1 ? 'scroll' : 'swipe', idx = Math.max(0, Math.min(items.length - 1, startAt)), gone = false, busy = false;
@@ -168,6 +216,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, 
         ${FIELDS.filter(([k]) => k !== 'fig').map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fpv_${k}">${t}</label><input type="text" id="fpv_${k}" data-f="${k}" maxlength="${n}" value="${esc(shared[k])}" autocomplete="off"></div>`).join('')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
         <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label></div>
+      ${onAddPhotos ? '<button type="button" class="gb fpPptx" data-x="photos">+ Add photos (4-up)</button>' : ''}
       ${onPptx ? '<button type="button" class="gb fpPptx" data-x="pptx">PowerPoint</button>' : ''}
       <p class="muHint" role="status"></p></form>
     <div class="fpDeck" data-view="${view}">
@@ -194,11 +243,12 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, 
 
   function paintOne(i) {
     const st = state[i], card = cards[i]; if (gone || !st?.flat || !card) return;
-    const cv = card.querySelector('canvas'), v = valFor(st), S = parts(st.o, v, st.small, logos), { W, H } = S.sheet;
+    const cv = card.querySelector('canvas'), v = valFor(st), S = parts(st.o, v, st.small, logos, st.flat), { W, H } = S.sheet;
     const k = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
     cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.aspectRatio = `${W}/${H}`;
     const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high';
-    const from = { flat: st.flat, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
+    const from = { flat: st.flat.slots ? null : st.flat, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
+    if (st.flat.slots) st.flat.slots.forEach((s, j) => { from['slot' + j] = s; });
     sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), S);
     cv.dataset.n = +(cv.dataset.n || 0) + 1;
     card.querySelector('figcaption b').textContent = `Figure ${v.fig || i + 1}`;
@@ -224,7 +274,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, 
 
   const shut = (skipBack = false) => {
     if (gone) return; gone = true; removeEventListener('keydown', key_, true);
-    for (const st of state) { if (st.flat) URL.revokeObjectURL(st.flat.src); st.o?.free?.(); }
+    for (const st of state) { freeFlat(st.flat); st.o?.free?.(); }
     el.remove(); if (!skipBack) back?.();
   };
   const key_ = e => {
@@ -258,6 +308,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, 
       const { x, v, nav, nologo } = b.dataset;
       if (x === 'back') return shut();
       if (x === 'edit') { const id = state[idx].id; shut(true); onEdit?.(id); return; }
+      if (x === 'photos') { shut(true); onAddPhotos?.(); return; }
       if (x === 'pptx') { onPptx?.(); return; }
       if (v) { view = v; syncActive(false); paintAll(); return; }
       if (nav) { goTo(idx + +nav); return; }
@@ -286,7 +337,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, onPptx, 
         if (!st.o) st.o = await st.load();
         if (!st.flat) st.flat = await flatOf(st.o);
         if (st.o.map && shared.map && !st.small) st.small = await locate(st.o.map, 620).catch(() => null);
-        await toPdf(d, parts(st.o, valFor(st), st.small, logos), st.flat, st.small, logos);
+        await toPdf(d, parts(st.o, valFor(st), st.small, logos, st.flat), st.flat, st.small, logos);
       }
       (await import('./export-run.js?v=2')).saveBlob(await d.build(), name);
       toast(`Saved ${name}`, 4000); say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);

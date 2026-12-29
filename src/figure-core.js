@@ -33,7 +33,7 @@ const FIG = (() => {
   document.body.appendChild(el); const q = s => el.querySelector(s), frame = q('.fgFrame'), ink = frame.firstChild;
   let on = false, flat = false, sec = null, stage = '', cur = null, ties = [], list = [], editor = null, busy = false, hook = null;
   const idle = () => ({ id: '', title: '', no: '', marks: [], shot: null, gone: [], names: {} });      // names: where a name was moved to, from its station. gone: stations taken off this figure
-  const read = () => kv.startsWith(KEY).then(m => { list = [...m].map(([id, f]) => (cur?.id === id ? cur : { id, ...f })).filter(f => (f.shot || f.kind === 'photo') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); }); const ready = read();
+  const read = () => kv.startsWith(KEY).then(m => { list = [...m].map(([id, f]) => (cur?.id === id ? cur : { id, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); }); const ready = read();
   const number = f => f.no || String(list.indexOf(f) + 1 || list.length + 1);
 
   // ---- the paper, and the size of the picture on it in points ----
@@ -311,6 +311,7 @@ const FIG = (() => {
   // ---- the page ----
   function about(f) {                                                          // what its page says, without the picture
     const a = f.at, slide = f.page?.paper === 'slide', o = { title: f.title, no: number(f), page: slide ? { paper: 'letter-l', m: 24, w: sizeOf(f)[0], h: sizeOf(f)[1] } : f.page, pic: sizeOf(f) };
+    if (f.kind === 'grid4') return { ...o, pic: null };
     if (f.kind === 'photo') return { ...o, pic: null, facts: f.facts || [], map: a.lat === null ? null : around(a.lat, a.lon, a.dir ?? NaN, 300) };
     if (f.kind === 'sec') return { ...o, plan: { S: a.S, section: a.vex || 1, pipe: !!f.sec?.pipe, credits: a.credits.join(' ') } };
     if (a.flat) { const [, , w, h] = f.shot.F, span = [1000, 2000, 5000, 10000, 20000, 50000, 100000].find(s => s >= w * 6) || 200000, zone = a.epsg % 100; return { ...o, map: { ...around(a.lat, a.lon, NaN, span), box: [w, h] }, plan: { S: a.S, legend: a.legend, credits: [...a.credits, `Grid north up, UTM zone ${zone}, EPSG:${a.epsg}.`].join(' ') } }; }
@@ -322,20 +323,38 @@ const FIG = (() => {
     const f = cur, { open } = await import('./figure-page.js?v=8'); if (document.getElementById('figPage') || !editor) return;
     open({ ...about(f), image: im, marks, setTitle: t => { f.title = t; store(); }, setNo: t => { setNo(f, t); store(); }, setPage: p => { f.page = p; paper(p); store(); }, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
+  async function hasPicture(f) {
+    if (f.kind === 'grid4') return !!(f.slots?.length && (await kv.get(PIC + f.slots[0].picId)) instanceof Blob);
+    return (f.blob || await kv.get(PIC + f.id)) instanceof Blob;
+  }
+  async function loadPayload(f, E) {
+    if (f.kind === 'grid4') {
+      const urls = [], slots = [];
+      for (const sl of f.slots || []) {
+        const b = await kv.get(PIC + sl.picId); if (!(b instanceof Blob)) continue;
+        const u = URL.createObjectURL(b); urls.push(u);
+        slots.push({ image: await E.loadImage(u), marks: fresh(sl.marks || []), label: sl.label || '' });
+      }
+      return { ...about(f), slots, free: () => urls.forEach(u => URL.revokeObjectURL(u)) };
+    }
+    const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id));
+    return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) };
+  }
   async function previewAll(startId = '') {
     if (busy) return; await ready;
     const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]);
-    const found = []; for (const f of list) if ((f.blob || await kv.get(PIC + f.id)) instanceof Blob) found.push(f);
+    const found = []; for (const f of list) if (await hasPicture(f)) found.push(f);
     if (!found.length) return toast('No figures with pictures yet', 3000);
     const startAt = Math.max(0, found.findIndex(f => f.id === startId));
     const items = found.map(f => ({
       id: f.id, num: number(f), title: f.title || '', sub: titled(f),
-      load: async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) }; },
+      load: () => loadPayload(f, E),
     }));
     openPreview(items, {
       kv, toast, esc, startAt,
       onPptx: () => toSlides(),
       onEdit: id => openId(id),
+      onAddPhotos: PHOTOS.list.length ? () => pickPhotos({ reopenPreview: true }) : null,
       onTitle: (id, t) => renameId(id, t),
       onNo: (id, no) => { const f = list.find(l => l.id === id); if (!f) return; setNo(f, no); keepOne(f); if (stage === 'move') show(); notify(); },
     });
@@ -343,18 +362,22 @@ const FIG = (() => {
   async function allPages() {                                                  // every figure of the list, in its order, in one file
     if (busy) return; await ready; busy = true; const b = q('[data-x=all]'), gone = [], had = b?.textContent || ''; if (b) b.disabled = true;
     try {
-      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]), found = []; for (const f of list) (await kv.get(PIC + f.id)) instanceof Blob ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
-      const name = await saveAll(found.map(f => async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) }; }), { kv, step: (n, all) => { if (b) b.textContent = `Page ${n} of ${all}…`; } });
+      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]), found = []; for (const f of list) (await hasPicture(f)) ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const name = await saveAll(found.map(f => () => loadPayload(f, E)), { kv, step: (n, all) => { if (b) b.textContent = `Page ${n} of ${all}…`; } });
       toast(`Saved ${name}${gone.length ? `. ${many(gone.length, 'figure')} without a picture left out` : ''}`, 4000);
     } catch (e) { console.error(e); toast('Could not save the figures: ' + e.message, 6000); } finally { busy = false; if (b) { b.disabled = false; b.textContent = had; } }
   }
-  // The same figures in the person's PowerPoint template. The window and the filling are in src/figure-pptx.js
+  // Built-in PowerPoint preset (or optional custom template). Window and XML generation in src/figure-pptx.js
   let slides = false;
   async function toSlides() {
     if (busy || slides) return; await ready; slides = true;
     try {
-      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]), found = []; for (const f of list) if ((f.blob || await kv.get(PIC + f.id)) instanceof Blob) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
-      await openSlides({ kv, JSZip, toast, esc, lost: list.length - found.length, figures: found.map(f => async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); try { return { title: f.title || (f.at.flat ? 'Map' : titled(f)), no: number(f), ...await forSlide({ ...about(f), image: await E.loadImage(u), marks: fresh(f.marks) }) }; } finally { URL.revokeObjectURL(u); } }), onTemplate: frame => { setSlide(frame); if (stage === 'move') { if (P.paper === 'slide') shape({ ...P, ...(frame ? {} : { paper: 'letter-l' }), w: null, h: null }); show(); fit(); } } });
+      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]), found = []; for (const f of list) if (await hasPicture(f)) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const loadLogos = async () => Promise.all([0, 1].map(async i => {
+        const b = await kv.get('sheetLogo' + i).catch(() => null); if (!(b instanceof Blob)) return null;
+        const u = URL.createObjectURL(b); try { const im = await E.loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); const jb = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .92)); return jb ? { w: c.width, h: c.height, bytes: new Uint8Array(await jb.arrayBuffer()) } : null; } finally { URL.revokeObjectURL(u); }
+      }));
+      await openSlides({ kv, JSZip, toast, esc, loadLogos, lost: list.length - found.length, figures: found.map(f => async () => { const payload = await loadPayload(f, E); try { return { title: f.title || (f.at?.flat ? 'Map' : titled(f)), no: number(f), ...await forSlide(payload) }; } finally { payload.free?.(); } }), onTemplate: frame => { setSlide(frame); if (stage === 'move') { if (P.paper === 'slide') shape({ ...P, ...(frame ? {} : { paper: 'letter-l' }), w: null, h: null }); show(); fit(); } } });
     } catch (e) { console.error(e); toast('Could not open the PowerPoint export: ' + e.message, 6000); } finally { slides = false; }
   }
   const slideReady = kv.get('sheetPptx').then(t => t?.frame && setSlide(t.frame)).catch(() => {});
@@ -398,12 +421,12 @@ const FIG = (() => {
   q('.fgSta').onchange = e => { const i = e.target.dataset.l; if (i === undefined) return; L[i].on = e.target.checked; pick[L[i].id] = e.target.checked; try { localStorage.setItem('sw.figSta', JSON.stringify(pick)); } catch (err) {} seenAt = ''; kick(); };
 
   // ---- the panel ----
-  const titled = f => f.title || (f.kind === 'sec' ? `${f.sec.pipe ? 'Pipe profile' : 'Section'} ${f.sec.letter}-${f.sec.letter}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${f.at.S.toLocaleString('en-CA')}` : '') || `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(f.at.dir / 45) % 8]}`;
+  const titled = f => f.title || (f.kind === 'grid4' ? `${f.slots?.length || 0} photos (2×2)` : f.kind === 'sec' ? `${f.sec.pipe ? 'Pipe profile' : 'Section'} ${f.sec.letter}-${f.sec.letter}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${f.at.S.toLocaleString('en-CA')}` : '') || `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round((f.at?.dir || 0) / 45) % 8]}`;
   function show() {
     q('.fgSta').innerHTML = L.length ? `<h4>Show as boreholes</h4>${L.map((l, i) => `<label title="${esc(l.name)}"><input type="checkbox" data-l="${i}"${l.on ? ' checked' : ''}><span>${esc(l.name)}</span><small>${l.pts.length}</small></label>`).join('')}` : ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale').classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
     q('.muHint').textContent = sec ? `${sec.pipe ? 'Pipe profile' : 'Section'} ${sec.letter}-${sec.letter}', ${Math.round(sec.len).toLocaleString('en-CA')} m long. Set it up, then make the figure to add marks.` : flat ? 'Drag the frame box to position it, drag its edges to resize, or drag outside to pan the map.' : T ? 'Drag the frame box to position it, drag its edges to resize, or drag outside to orbit.' : 'Load LiDAR to make a figure of it.';
     const s = sheetOf(P); q('.fgPaper').innerHTML = `<label for="fgSize"><span>Paper</span><select id="fgSize" data-p="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${k === P.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></label><label for="fgMargin"${P.paper === 'slide' ? ' class="hidden"' : ''}><span>Margins</span><select id="fgMargin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === s.M ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></label><button type="button" class="fgFull hidden" data-x="full">Fill the page again</button>`;
-    q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(titled(f))}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button><button type="button" class="gb fgAll" data-x="all">${list.length > 1 ? `Save all ${list.length} as one PDF` : 'Save as PDF'}</button><button type="button" class="gb fgAll" data-x="pptx">PowerPoint</button>` : '';
+    q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(titled(f))}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button><button type="button" class="gb fgAll" data-x="all">${list.length > 1 ? `Save all ${list.length} as one PDF` : 'Save as PDF'}</button><button type="button" class="gb fgAll" data-x="pptx">PowerPoint</button>${PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos</button>' : ''}` : (PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos (4-up)</button>' : '');
   }
   function setStage(s) { stage = s; shutMenu(); el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = layers(); show(); fit(); } seenAt = ''; kick(); }
   let opening = false;                                                         // a double click opens it once
@@ -414,7 +437,7 @@ const FIG = (() => {
   }
   function close() { if (!on || busy) return; on = false; shutMenu(); unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
   el.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') { pos = { x: null, y: null }; shape({ ...P, w: null, h: null }); }
+    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m } = b.dataset; if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'pickpho') pickPhotos(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') { pos = { x: null, y: null }; shape({ ...P, w: null, h: null }); }
     else if (f) openOne(list.find(l => l.id === f));
   });
   // A change of the paper or the frame keeps the scale of a map
@@ -473,11 +496,146 @@ const FIG = (() => {
     m.onkeydown = e => { const all = [...m.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; e.stopPropagation(); if (d) { e.preventDefault(); all[(i + d + all.length) % all.length].focus(); } };
   }
   addEventListener('pointerdown', e => { if (pop && !pop.contains(e.target)) shutMenu(); }, true);
-  function openOne(f) { if (!f) return; sec = null; cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
+  function openOne(f) { if (!f) return; if (f.kind === 'grid4') return openGrid4(f); sec = null; cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
+  // ---- 4-up (2×2) photo grid editor + loaded SlopeWalk photo picker ----
+  async function openGrid4(f) {
+    if (document.getElementById('figGridEd')) return;
+    const E = await import('./mark-editor.js?v=6'), urls = [];
+    const dlg = document.createElement('div'); dlg.id = 'figGridEd'; dlg.className = 'fgMod'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Edit 4-up photo figure');
+    const shut = () => { removeEventListener('keydown', key_, true); urls.forEach(u => URL.revokeObjectURL(u)); dlg.remove(); if (stage === 'move') show(); notify(); };
+    const key_ = e => { if (e.key === 'Escape' && !document.getElementById('markUp')) { e.preventDefault(); shut(); e.stopImmediatePropagation(); } };
+    addEventListener('keydown', key_, true);
+    const render = async () => {
+      urls.splice(0).forEach(u => URL.revokeObjectURL(u));
+      const cells = await Promise.all((f.slots || []).map(async (sl, i) => {
+        const b = await kv.get(PIC + sl.picId).catch(() => null), u = b instanceof Blob ? URL.createObjectURL(b) : '';
+        if (u) urls.push(u);
+        return `<div class="fgSlot" data-i="${i}"><div class="fgSlotImg">${u ? `<img src="${u}" alt="${esc(sl.name || '')}">` : '<span>Missing image</span>'}</div>
+          <div class="fgSlotBar"><input type="text" data-lbl="${i}" value="${esc(sl.label || '')}" placeholder="Label (e.g. Figure b.)" maxlength="40">
+          <button type="button" data-mk="${i}">Mark up${sl.marks?.length ? ` (${sl.marks.length})` : ''}</button>
+          <button type="button" data-mv="${i}:-1" title="Move left"${i === 0 ? ' disabled' : ''}>◀</button>
+          <button type="button" data-mv="${i}:1" title="Move right"${i === f.slots.length - 1 ? ' disabled' : ''}>▶</button>
+          <button type="button" data-rm="${i}" class="red" title="Remove photo"${f.slots.length <= 1 ? ' disabled' : ''}>✕</button></div></div>`;
+      }));
+      dlg.innerHTML = `<div class="fgModCard"><div class="hd"><b>Figure ${esc(number(f))} — 4-up Photo Grid</b><div class="fgModBtns"><button type="button" class="gb" data-a="preview">Preview</button><button type="button" data-a="x" aria-label="Close">✕</button></div></div>
+        <div class="fgGrid4">${cells.join('')}</div></div>`;
+    };
+    document.body.appendChild(dlg);
+    await render();
+    dlg.addEventListener('input', e => { const i = e.target.dataset.lbl; if (i === undefined) return; f.slots[+i].label = e.target.value.trim(); keepOne(f); notify(); });
+    dlg.addEventListener('click', async e => {
+      if (e.target === dlg) return shut();
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.a === 'x') return shut();
+      if (b.dataset.a === 'preview') { shut(); return previewAll(f.id); }
+      if (b.dataset.mk !== undefined) {
+        const sl = f.slots[+b.dataset.mk], blob = await kv.get(PIC + sl.picId).catch(() => null);
+        if (!(blob instanceof Blob)) return toast('Photo image not found', 3000);
+        const u = URL.createObjectURL(blob);
+        await E.open({ name: sl.label || sl.name || 'Photo', src: u, marks: sl.marks || [], toast, esc, save: m => { sl.marks = m; keepOne(f); notify(); }, done: () => { URL.revokeObjectURL(u); render(); } });
+        return;
+      }
+      if (b.dataset.mv) {
+        const [i, d] = b.dataset.mv.split(':').map(Number), j = i + d;
+        if (j >= 0 && j < f.slots.length) { [f.slots[i], f.slots[j]] = [f.slots[j], f.slots[i]]; keepOne(f); notify(); render(); }
+        return;
+      }
+      if (b.dataset.rm !== undefined && f.slots.length > 1) {
+        const [gone] = f.slots.splice(+b.dataset.rm, 1); kv.del(PIC + gone.picId); keepOne(f); notify(); render();
+      }
+    });
+  }
+  async function pickPhotos({ reopenPreview = false } = {}) {
+    await ready;
+    if (!PHOTOS.list.length) return toast('Load photos into SlopeWalk first (drag a folder of photos onto the page)', 3600);
+    if (document.getElementById('figPhoPick')) return;
+    const picked = new Set(), urls = [];
+    let filter = '', packMode = 'grid4';
+    const dlg = document.createElement('div'); dlg.id = 'figPhoPick'; dlg.className = 'fgMod'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Add loaded photos to figures');
+    dlg.innerHTML = `<div class="fgModCard"><div class="hd"><b>Add loaded photos to Figures</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
+      <div class="fgPickTop"><input type="search" id="fgPhoQ" placeholder="Filter photos..." autocomplete="off">
+        <select id="fgPhoMode" aria-label="Layout"><option value="grid4">4-up grid (2×2 per page)</option><option value="single">1 per page</option></select>
+        <button type="button" class="gb" data-a="all">Select all</button><button type="button" class="gb" data-a="none">Clear</button></div>
+      <div class="fgPickGrid"></div>
+      <div class="ft"><span class="stat" role="status">Select photos to add</span><button type="button" class="gb pri" data-a="add" disabled>Add to figures</button></div></div>`;
+    document.body.appendChild(dlg);
+    const pq = s => dlg.querySelector(s), gridEl = pq('.fgPickGrid'), statEl = pq('.stat'), addBtn = pq('[data-a=add]');
+    const shut = () => { removeEventListener('keydown', key_, true); dlg.remove(); };
+    const key_ = e => { if (e.key === 'Escape') { e.preventDefault(); shut(); e.stopImmediatePropagation(); } };
+    addEventListener('keydown', key_, true);
+    const visible = () => { const t = filter.trim().toLowerCase(); return t ? PHOTOS.list.filter(p => (p.name + ' ' + (p.grp || '') + ' ' + (p.site || '')).toLowerCase().includes(t)) : PHOTOS.list; };
+    const updateStat = () => {
+      const n = picked.size, pages = packMode === 'grid4' ? Math.ceil(n / 4) : n;
+      statEl.textContent = n ? `${n} photo${n === 1 ? '' : 's'} → ${pages} figure page${pages === 1 ? '' : 's'}` : 'Select photos to add';
+      addBtn.disabled = !n;
+    };
+    const render = () => {
+      const vis = visible();
+      gridEl.innerHTML = vis.map(p => `<label class="fgPhoItem${picked.has(p.id) ? ' on' : ''}" data-pid="${p.id}"><input type="checkbox"${picked.has(p.id) ? ' checked' : ''}><div class="fgPhoThumb"><img alt=""></div><span title="${esc(p.name)}">${esc(p.name)}</span></label>`).join('');
+      for (const p of vis) {
+        const im = gridEl.querySelector(`[data-pid="${p.id}"] img`); if (!im) continue;
+        PHOTOS.thumb(p).then(u => { if (im.isConnected) im.src = u; }, () => {});
+      }
+      updateStat();
+    };
+    render();
+    pq('#fgPhoQ').oninput = e => { filter = e.target.value; render(); };
+    pq('#fgPhoMode').onchange = e => { packMode = e.target.value; updateStat(); };
+    gridEl.addEventListener('change', e => {
+      const lbl = e.target.closest('[data-pid]'); if (!lbl) return;
+      const pid = +lbl.dataset.pid;
+      if (e.target.checked) picked.add(pid); else picked.delete(pid);
+      lbl.classList.toggle('on', e.target.checked);
+      updateStat();
+    });
+    dlg.addEventListener('click', async e => {
+      if (e.target === dlg) return shut();
+      const b = e.target.closest('button'); if (!b) return;
+      const a = b.dataset.a;
+      if (a === 'x') return shut();
+      if (a === 'all') { visible().forEach(p => picked.add(p.id)); render(); return; }
+      if (a === 'none') { picked.clear(); render(); return; }
+      if (a === 'add' && picked.size) {
+        addBtn.disabled = true; statEl.textContent = 'Adding photos…';
+        try {
+          const E = await import('./mark-editor.js?v=6');
+          const chosen = PHOTOS.list.filter(p => picked.has(p.id));
+          let letterIdx = list.reduce((acc, f) => acc + (f.kind === 'grid4' ? (f.slots?.length || 0) : 1), 0);
+          let firstAddedId = '';
+          if (packMode === 'grid4') {
+            for (let i = 0; i < chosen.length; i += 4) {
+              const chunk = chosen.slice(i, i + 4), slots = [];
+              for (const p of chunk) {
+                const u = URL.createObjectURL(p.file); let blob;
+                try { blob = await E.flatten(await E.loadImage(u), [], { most: 2400, quality: .90 }); } finally { URL.revokeObjectURL(u); }
+                const picId = 'g_' + newId();
+                await kv.keep(PIC + picId, blob);
+                slots.push({ id: newId(), picId, name: p.name, label: `Figure ${letters(letterIdx++)}.`, key: p.key || '', marks: [], lat: PHOTOS.located(p) ? p.lat : null, lon: PHOTOS.located(p) ? p.lon : null, dir: Number.isFinite(p.dir) ? p.dir : null });
+              }
+              const f = { ...idle(), id: newId(), kind: 'grid4', title: `Site Photos (${slots.map(s => s.label.replace(/^Figure\s+|\.$/g, '')).join('–')})`, slots, at: { lat: null, lon: null }, page: { paper: 'letter-l', m: 24, w: null, h: null }, n: (list.at(-1)?.n ?? list.length) + 1, t: Date.now() };
+              list.push(f); await keepOne(f);
+              if (!firstAddedId) firstAddedId = f.id;
+            }
+          } else {
+            for (const p of chosen) {
+              const facts = [...(p.date ? [['Taken', p.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3')]] : []), ...(p.site ? [['Site', p.site]] : [])];
+              await addPhoto({ key: p.key || p.name, file: p.file, marks: [], title: p.name.replace(/\.\w+$/, ''), facts, at: { lat: PHOTOS.located(p) ? p.lat : null, lon: PHOTOS.located(p) ? p.lon : null, dir: Number.isFinite(p.dir) ? p.dir : null }, page: { paper: 'letter-l', m: 24, w: null, h: null } });
+              if (!firstAddedId) firstAddedId = list.at(-1)?.id || '';
+            }
+          }
+          notify(); if (stage === 'move') show();
+          toast(`Added ${chosen.length} photo${chosen.length === 1 ? '' : 's'} to Figures`, 3000);
+          shut();
+          if (reopenPreview && firstAddedId) previewAll(firstAddedId);
+        } catch (err) { console.error(err); toast('Could not add photos: ' + err.message, 5000); addBtn.disabled = false; updateStat(); }
+      }
+    });
+  }
   async function openId(id) {
     if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500);
     await ready; await slideReady;
     const f = list.find(l => l.id === id); if (!f) return;
+    if (f.kind === 'grid4') return openGrid4(f);
     if (!on) {
       on = true; sec = null; turn(document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.();
       const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
@@ -486,7 +644,7 @@ const FIG = (() => {
     }
     openOne(f);
   }
-  function drop(f) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); kv.del(KEY + f.id); kv.del(PIC + f.id); if (f === cur) { cur = idle(); ties = []; seenAt = ''; } if (stage === 'move') { show(); fit(); } notify(); }
+  function drop(f) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); kv.del(KEY + f.id); kv.del(PIC + f.id); if (f.kind === 'grid4') for (const sl of f.slots || []) kv.del(PIC + sl.picId); if (f === cur) { cur = idle(); ties = []; seenAt = ''; } if (stage === 'move') { show(); fit(); } notify(); }
   function dropId(id) { const f = list.find(l => l.id === id); if (f) drop(f); }
   async function restoreOne(id, meta) { await ready; if (list.some(l => l.id === id)) return; list.push({ id, ...meta }); list.sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); if (stage === 'move') { show(); fit(); } notify(); }
   function order(f, to) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); list.splice(Math.max(0, Math.min(list.length, to)), 0, f); list.forEach((l, j) => { if (l.n !== j + 1) { l.n = j + 1; keepOne(l); } }); if (stage === 'move') { show(); fit(); q(`[data-f="${f.id}"]`)?.focus(); } notify(); }
@@ -506,7 +664,7 @@ const FIG = (() => {
   addEventListener('sw:figures', async () => { await ready; await read(); if (stage === 'move') { show(); fit(); } notify(); });            // a package brought some
   addEventListener('resize', () => { if (stage === 'move') setTimeout(() => shape(P), 60); });
   const OWN = /^(arrow|[wasdqe]$|shift|control|alt|meta|f\d)/i;                  // keys that move the view or belong to the browser. The other shortcuts of the app would change what is behind the frame
-  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg') || document.getElementById('figPreview')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg') || document.getElementById('figPreview') || document.getElementById('figPhoPick') || document.getElementById('figGridEd')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   el.addEventListener('keydown', e => { if (!OWN.test(e.key) || e.target.matches('input,select')) e.stopPropagation(); });
 
   // ---- a location map around a place, also for photos ----
@@ -516,7 +674,7 @@ const FIG = (() => {
     for (const l of layers()) if (l.on) for (const p of l.pts) { const [a, o] = ll(p.E, p.N); if (!out([o, a]) && points.length < 200) points.push([o, a]); }
     return { lat, lon, dir, span, mid, lines, points };
   }
-  return { get on() { return on; }, toggle: () => toggle(), section, pipe, close, openId, renameId, orderId, dropId, restoreOne, previewAll, allPages, toSlides, get sec() { return sec; }, around, get cur() { return cur; }, get live() { return live; }, get list() { return list; }, get stage() { return stage; }, get flat() { return flat; }, flatShot, paper, addPhoto, photoOf, photoSet, get size() { return size(); } };
+  return { get on() { return on; }, toggle: () => toggle(), section, pipe, close, openId, renameId, orderId, dropId, restoreOne, previewAll, allPages, toSlides, pickPhotos, get sec() { return sec; }, around, get cur() { return cur; }, get live() { return live; }, get list() { return list; }, get stage() { return stage; }, get flat() { return flat; }, flatShot, paper, addPhoto, photoOf, photoSet, get size() { return size(); } };
 })();
 
 export { FIG };

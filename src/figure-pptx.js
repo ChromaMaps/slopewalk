@@ -138,35 +138,189 @@ export async function fillDeck(blob, JSZip, { pattern: slide, fields = null, kee
   return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
 }
 
+// ---- built-in standalone .pptx generator (10 × 7.5 in Letter landscape, 1-up + 4-up 2×2, zero template upload) ----
+const BASE_THEME = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><a:theme xmlns:a="${NS.a}" name="SlopeWalk"><a:themeElements><a:clrScheme name="SlopeWalk"><a:dk1><a:srgbClr val="14191D"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="1F2933"/></a:dk2><a:lt2><a:srgbClr val="F2F4F5"/></a:lt2><a:accent1><a:srgbClr val="17786F"/></a:accent1><a:accent2><a:srgbClr val="4FD1C5"/></a:accent2><a:accent3><a:srgbClr val="3AA0E0"/></a:accent3><a:accent4><a:srgbClr val="E8603C"/></a:accent4><a:accent5><a:srgbClr val="F6C453"/></a:accent5><a:accent6><a:srgbClr val="5CC968"/></a:accent6><a:hlink><a:srgbClr val="1F6FB8"/></a:hlink><a:folHlink><a:srgbClr val="6B46C1"/></a:folHlink></a:clrScheme><a:fontScheme name="SlopeWalk"><a:majorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface="Arial"/></a:majorFont><a:minorFont><a:latin typeface="Arial"/><a:ea typeface=""/><a:cs typeface="Arial"/></a:minorFont></a:fontScheme><a:fmtScheme name="SlopeWalk"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="25400"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+const BASE_MASTER = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldMaster xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`;
+const BASE_LAYOUT = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sldLayout xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}" type="blank"><p:cSld name="Blank"><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr></p:spTree></p:cSld></p:sldLayout>`;
+
+export async function buildPresetDeck(JSZip, { figures, fields = {}, logos = [], layoutMode = 'auto', step }) {
+  const zip = new JSZip(), W = 720, H = 540, M = 14, BLOCK = 74, F = { x: M, y: M, w: W - 2 * M, h: H - 2 * M - BLOCK };
+  const resolved = [];
+  for (let i = 0; i < figures.length; i++) { step?.(i + 1, figures.length); resolved.push(await figures[i]()); }
+  // Build slide entries: keep grid4 figures as 4-up slides; if layoutMode === 'grid4', pack single figures 4 per slide
+  const plan = [];
+  if (layoutMode === 'grid4') {
+    let bucket = [];
+    const flush = () => { if (bucket.length) { plan.push({ kind: 'grid4', title: bucket[0].title || 'Figures', no: bucket[0].no || '', scale: 'NTS', slots: bucket }); bucket = []; } };
+    for (const f of resolved) {
+      if (f.kind === 'grid4') { flush(); plan.push(f); }
+      else { bucket.push({ bytes: f.bytes, w: f.w, h: f.h, label: f.no ? `Figure ${f.no}.` : '' }); if (bucket.length === 4) flush(); }
+    }
+    flush();
+  } else {
+    for (const f of resolved) plan.push(f);
+  }
+  const overrides = [
+    '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>',
+    '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>',
+    '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>',
+    '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>',
+  ];
+  const presRels = ['<Relationship Id="rId1" Type="' + REL + 'slideMaster" Target="slideMasters/slideMaster1.xml"/>'];
+  const sldIds = [];
+  let picN = 0;
+  const addMedia = (rels, bytes) => { const fn = `figure${++picN}.jpg`; zip.file('ppt/media/' + fn, bytes, { compression: 'STORE' }); const rid = 'rId' + (rels.length + 1); rels.push(`<Relationship Id="${rid}" Type="${REL}image" Target="../media/${fn}"/>`); return rid; };
+
+  const drawTitleBlock = (pen, meta, logoIds) => {
+    const ink = '#14191d', soft = '#555f66', y0 = F.y + F.h, y1 = H - M, R = W - M, q = [F.x + 178, F.x + 270, R - 96], mid = y0 + BLOCK / 2, row = BLOCK / 4;
+    const L = (x1, a, x2, b) => pen.poly([[[x1, a], [x2, b]]], { stroke: ink, lw: .7 });
+    const tag = (t, a, b) => pen.text(a + 4, b + 7, t, { size: 5.2, color: soft });
+    pen.rect(F.x, F.y, F.w, F.h, { stroke: ink, lw: .8 });
+    pen.rect(F.x, y0, F.w, BLOCK, { stroke: ink, lw: .8 });
+    for (const c of q) L(c, y0, c, y1);
+    L(F.x, mid, q[0], mid); L(q[1], mid, R, mid);
+    for (let i = 1; i < 4; i++) L(q[0], y0 + row * i, q[1], y0 + row * i);
+    L(q[2], y0 + row, R, y0 + row);
+    tag('CLIENT', F.x, y0); tag('CONSULTANT', F.x, mid);
+    [y0, mid].forEach((b, i) => {
+      const l = logos[i], rid = logoIds[i]; if (!l || !rid) return;
+      const s = Math.min(110 / l.w, 26 / l.h), lw = l.w * s, lh = l.h * s;
+      pen.pic('logo' + i, F.x + 106 - lw / 2, b + BLOCK / 4 - lh / 2 + 1, lw, lh);
+    });
+    [['DRAWN BY', fields.drawn || ''], ["CHK'D BY", fields.check || ''], ['SCALE', meta.scale || 'NTS'], ['DATE', fields.date || '']].forEach(([t, s], i) => {
+      tag(t, q[0], y0 + row * i); if (s) pen.text(q[1] - 5, y0 + row * i + 13.5, s.slice(0, 22), { size: 8.5, align: 'right', color: ink });
+    });
+    tag('PROJECT', q[1], y0); if (fields.project) pen.text((q[1] + q[2]) / 2, y0 + BLOCK / 4 + 4, fields.project.slice(0, 68), { size: 9.5, align: 'center', color: ink });
+    tag('TITLE', q[1], mid); if (meta.title) pen.text((q[1] + q[2]) / 2, mid + BLOCK / 4 + 4, meta.title.slice(0, 68), { size: 10, bold: true, align: 'center', color: ink });
+    tag('JOB NO.', q[2], y0); if (fields.job) pen.text(R - 5, y0 + 13.5, fields.job.slice(0, 18), { size: 8.5, align: 'right', color: ink });
+    tag('REV.', q[2], y0 + row); if (fields.rev) pen.text(R - 5, y0 + row + 13.5, fields.rev.slice(0, 8), { size: 8.5, align: 'right', color: ink });
+    tag('FIGURE', q[2], mid); pen.text(R - 8, mid + 27, String(meta.no || ''), { size: 19, bold: true, align: 'right', color: ink });
+  };
+
+  for (let i = 0; i < plan.length; i++) {
+    const f = plan[i], rels = ['<Relationship Id="rId1" Type="' + REL + 'slideLayout" Target="../slideLayouts/slideLayout1.xml"/>'];
+    let id = 1; const next = () => ++id, shapes = [];
+    const logoIds = logos.map(l => l ? addMedia(rels, l.bytes) : null);
+    const picMap = { logo0: logoIds[0], logo1: logoIds[1] };
+
+    if (f.kind === 'grid4' && f.slots?.length) {
+      const pad = 6, gap = 8, cw = (F.w - pad * 2 - gap) / 2, ch = (F.h - pad * 2 - gap) / 2;
+      for (let j = 0; j < Math.min(4, f.slots.length); j++) {
+        const sl = f.slots[j], col = j % 2, row = Math.floor(j / 2);
+        const sx = F.x + pad + col * (cw + gap), sy = F.y + pad + row * (ch + gap);
+        const k = Math.min(cw / sl.w, ch / sl.h), w = sl.w * k, h = sl.h * k, px = sx + (cw - w) / 2, py = sy + (ch - h) / 2;
+        const rid = addMedia(rels, sl.bytes);
+        shapes.push(picXml(next(), `Photo ${j + 1}`, sl.label || `Photo ${j + 1}`, rid, { x: px * PT, y: py * PT, w: w * PT, h: h * PT }));
+        const lp = shapePen(next, {});
+        lp.rect(px, py, w, h, { stroke: '#14191d', lw: .6 });
+        if (sl.label) {
+          const bw = textW(sl.label, 8.5, true) + 12;
+          lp.rect(px + 5, py + 5, bw, 16, { fill: '#ffffff', stroke: '#14191d', lw: .6 });
+          lp.text(px + 11, py + 15.5, sl.label, { size: 8.5, bold: true, color: '#14191d' });
+        }
+        shapes.push(...lp.out);
+      }
+    } else if (f.bytes) {
+      const k = Math.min(F.w / f.w, F.h / f.h), w = f.w * k, h = f.h * k, px = F.x + (F.w - w) / 2, py = F.y + (F.h - h) / 2;
+      const rid = addMedia(rels, f.bytes);
+      shapes.push(picXml(next(), 'Figure', `Figure ${f.no}. ${f.title}`, rid, { x: px * PT, y: py * PT, w: w * PT, h: h * PT }));
+      if (f.map) picMap.map = addMedia(rels, f.map);
+      if (f.draw) { const ep = shapePen(next, picMap); f.draw(ep, F, w); const g = ep.group(); if (g) shapes.push(g); }
+    }
+    const tb = shapePen(next, picMap);
+    drawTitleBlock(tb, f, logoIds);
+    shapes.push(...tb.out);
+
+    const sPath = `ppt/slides/slide${i + 1}.xml`, rPath = `ppt/slides/_rels/slide${i + 1}.xml.rels`;
+    zip.file(sPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>${shapes.join('')}</p:spTree></p:cSld></p:sld>`);
+    zip.file(rPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}">${rels.join('')}</Relationships>`);
+    overrides.push(`<Override PartName="/${sPath}" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>`);
+    const prid = 'rId' + (presRels.length + 1);
+    presRels.push(`<Relationship Id="${prid}" Type="${REL}slide" Target="slides/slide${i + 1}.xml"/>`);
+    sldIds.push(`<p:sldId id="${256 + i}" r:id="${prid}"/>`);
+  }
+
+  zip.file('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="${NS.ct}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpg" ContentType="image/jpeg"/>${overrides.join('')}</Types>`);
+  zip.file('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}"><Relationship Id="rId1" Type="${REL}officeDocument" Target="ppt/presentation.xml"/></Relationships>`);
+  zip.file('ppt/presentation.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="${NS.p}"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${sldIds.join('')}</p:sldIdLst><p:sldSz cx="${Math.round(W * PT)}" cy="${Math.round(H * PT)}" type="letter"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`);
+  zip.file('ppt/_rels/presentation.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}">${presRels.join('')}</Relationships>`);
+  zip.file('ppt/slideMasters/slideMaster1.xml', BASE_MASTER);
+  zip.file('ppt/slideMasters/_rels/slideMaster1.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}"><Relationship Id="rId1" Type="${REL}slideLayout" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Type="${REL}theme" Target="../theme/theme1.xml"/></Relationships>`);
+  zip.file('ppt/slideLayouts/slideLayout1.xml', BASE_LAYOUT);
+  zip.file('ppt/slideLayouts/_rels/slideLayout1.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${NS.rel}"><Relationship Id="rId1" Type="${REL}slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`);
+  zip.file('ppt/theme/theme1.xml', BASE_THEME);
+  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 }, mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+}
+
 // ---- the window ----
-const STORE = 'sw.pptx', KEY = 'sheetPptx';                                    // the template stays in this browser; what was typed in its title block is remembered by its name
-export async function openSlides({ kv, JSZip, figures, lost = 0, toast, esc, onTemplate }) {
-  let T = await kv.get(KEY).catch(() => null), D = null, at = 0, run = false, over, gone = false; if (!(T?.blob instanceof Blob)) T = null; const done = new Promise(ok => { over = ok; }), typed = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch (e) { return {}; } };
+const STORE = 'sw.pptx', KEY = 'sheetPptx', SHEET_STORE = 'sw.sheet';          // built-in preset by default; optional custom template remembered in kv
+const PRESET_FIELDS = [['project', 'Project'], ['drawn', 'Drawn by'], ['check', 'Checked by'], ['date', 'Date'], ['job', 'Job no.'], ['rev', 'Rev.']];
+export async function openSlides({ kv, JSZip, figures, lost = 0, toast, esc, onTemplate, loadLogos }) {
+  let T = await kv.get(KEY).catch(() => null), D = null, at = 0, run = false, over, gone = false; if (!(T?.blob instanceof Blob)) T = null;
+  let mode = T ? 'custom' : 'preset', layoutMode = 'auto';
+  const done = new Promise(ok => { over = ok; }), typed = () => { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch (e) { return {}; } };
+  const sheetVals = () => { const v = { project: '', drawn: '', check: '', date: new Date().toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }), job: '', rev: '0' }; try { Object.assign(v, JSON.parse(localStorage.getItem(SHEET_STORE)) || {}); } catch (e) {} return v; };
   const el = document.createElement('div'); el.id = 'packDlg'; el.className = 'pxDlg'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figures in PowerPoint'); document.body.append(el); const q = s => el.querySelector(s);
-  el.innerHTML = `<form class="card"><div class="hd"><b>PowerPoint</b><button type="button" data-a="x" aria-label="Close">✕</button></div><p>One slide for each figure, in your own template.</p>
-    <div class="pkForm"><label for="pxFile">Template</label><div class="pxPick"><span class="pxName"></span><label class="pxBtn"><span></span><input type="file" id="pxFile" accept=".pptx,.potx"></label></div></div><div class="pkForm pxMore"></div>
+  el.innerHTML = `<form class="card"><div class="hd"><b>PowerPoint</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
+    <div class="pxMode" role="group" aria-label="PowerPoint mode"><button type="button" data-m="preset">Built-in preset</button><button type="button" data-m="custom">Custom template</button></div>
+    <div class="pkForm pxCustom"><label for="pxFile">Template</label><div class="pxPick"><span class="pxName"></span><label class="pxBtn"><span></span><input type="file" id="pxFile" accept=".pptx,.potx"></label></div></div>
+    <div class="pkForm pxMore"></div>
     <div class="pkBar hidden"><i></i></div><div class="ft"><span class="stat" role="status"></span><button type="submit" class="pri">Save</button></div></form>`;
-  const say = (t, bad) => { q('.stat').textContent = t; q('.stat').classList.toggle('bad', !!bad); }, home = () => `${figures.length} figure${figures.length === 1 ? '' : 's'}${lost ? `, ${lost} without a picture left out` : ''}. Your template file is not changed.`;
+  const say = (t, bad) => { q('.stat').textContent = t; q('.stat').classList.toggle('bad', !!bad); }, home = () => `${figures.length} figure${figures.length === 1 ? '' : 's'}${lost ? `, ${lost} without a picture left out` : ''}. ${mode === 'preset' ? 'Letter landscape (10 × 7.5 in), ready to save.' : 'Your template file is not changed.'}`;
   function show() {
-    q('.pxName').textContent = T?.name || 'None yet'; q('.pxBtn span').textContent = T ? 'Change' : 'Choose'; q('.pri').disabled = !D; if (!D) { q('.pxMore').innerHTML = ''; return; } const p = D.patterns[at], was = typed()[T.name] || {}, inch = v => (v / 72).toFixed(1);
+    for (const b of el.querySelectorAll('[data-m]')) { const on = b.dataset.m === mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+    q('.pxCustom').classList.toggle('hidden', mode !== 'custom');
+    q('.pxName').textContent = T?.name || 'None yet'; q('.pxBtn span').textContent = T ? 'Change' : 'Choose';
+    if (mode === 'preset') {
+      q('.pri').disabled = false;
+      const sv = sheetVals();
+      q('.pxMore').innerHTML = `<label for="pxPresetLayout">Layout</label><select id="pxPresetLayout"><option value="auto"${layoutMode === 'auto' ? ' selected' : ''}>Auto (1-up maps, 4-up photos)</option><option value="single"${layoutMode === 'single' ? ' selected' : ''}>1-up full page</option><option value="grid4"${layoutMode === 'grid4' ? ' selected' : ''}>4-up 2×2 grid</option></select>
+        <span>Title block</span><div class="pxFields">${PRESET_FIELDS.map(([k, lbl]) => `<label>${lbl}<input type="text" data-pf="${k}" value="${esc(sv[k] || '')}" autocomplete="off"></label>`).join('')}</div>`;
+      say(home());
+      return;
+    }
+    q('.pri').disabled = !D; if (!D) { q('.pxMore').innerHTML = ''; return; } const p = D.patterns[at], was = typed()[T.name] || {}, inch = v => (v / 72).toFixed(1);
     q('.pxMore').innerHTML = `<label for="pxSlide">Layout</label><select id="pxSlide">${D.patterns.map((p, i) => `<option value="${i}"${i === at ? ' selected' : ''}>Like slide ${p.slide + 1}${p.say ? `: ${esc(p.say)}` : ''}</option>`).join('')}</select><span></span><small>Picture ${inch(p.frame[2])} × ${inch(p.frame[3])} in. ${p.caption ? `The title goes into ${p.caption}.` : 'This slide has no place for a title.'}</small>
       ${p.fields.length ? `<span>Title block</span><div class="pxFields">${p.fields.map((f, i) => { const v = was[f.name + i] ?? f.value; return `<label>${esc(f.name[0] + f.name.slice(1).toLowerCase())}${f.value.includes('\n') ? `<textarea rows="3" data-i="${i}">${esc(v)}</textarea>` : `<input type="text" data-i="${i}" value="${esc(v)}" autocomplete="off">`}</label>`; }).join('')}</div>` : ''}
       <span></span><label class="pxKeep"><input type="checkbox" data-k${typed().keep ? ' checked' : ''}>Also keep the ${D.slides} slide${D.slides === 1 ? '' : 's'} of the template</label>`;
   }
   async function use(t, fresh) {
+    mode = 'custom';
     say('Reading the template…'); try { const d = await readDeck(t.blob, JSZip); if (gone) return; T = t; D = d; at = fresh ? d.best : Math.min(t.at ?? d.best, d.patterns.length - 1); await store(); say(home()); } catch (e) { console.warn('Template', e); if (gone) return; if (!fresh) { T = D = null; onTemplate(null); } say(`Could not use ${t.name}: ${e.message}.`, true); } show();
   }
   async function store() { const p = D.patterns[at]; T = { name: T.name, blob: T.blob, at, frame: p.frame.slice(2) }; onTemplate(T.frame); try { await kv.keep(KEY, T); } catch (e) { toast('This browser cannot keep the template. Choose it again next time.', 5000); } }
   const shut = () => { if (run || gone) return; gone = true; removeEventListener('keydown', key, true); el.remove(); over(); }, key = e => { if (e.key === 'Escape') { e.preventDefault(); shut(); } e.stopImmediatePropagation(); }; addEventListener('keydown', key, true); el.addEventListener('keyup', e => e.stopPropagation());
-  el.addEventListener('click', e => { if (e.target.closest('[data-a=x]')) shut(); }); el.addEventListener('pointerdown', e => { if (e.target === el) shut(); });
-  el.addEventListener('change', async e => { const t = e.target; if (t.id === 'pxFile') { const f = t.files[0]; t.value = ''; if (f) use({ name: f.name, blob: new Blob([await f.arrayBuffer()]) }, true); } else if (t.id === 'pxSlide') { at = +t.value; await store(); show(); } else if (t.dataset.i || t.dataset.k !== undefined) { const s = typed(), i = t.dataset.i; if (i) { const f = D.patterns[at].fields[i], m = s[T.name] ||= {}; if (t.value === f.value) delete m[f.name + i]; else m[f.name + i] = t.value; } else s.keep = t.checked; try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (err) {} } });
+  el.addEventListener('click', e => {
+    if (e.target.closest('[data-a=x]')) return shut();
+    const mb = e.target.closest('[data-m]'); if (mb) { mode = mb.dataset.m; show(); if (mode === 'custom' && !D) say('Choose a file with one slide that has a large picture and a caption.'); }
+  });
+  el.addEventListener('pointerdown', e => { if (e.target === el) shut(); });
+  el.addEventListener('change', async e => {
+    const t = e.target;
+    if (t.id === 'pxPresetLayout') { layoutMode = t.value; return; }
+    if (t.dataset.pf) { const s = sheetVals(); s[t.dataset.pf] = t.value.trim(); try { const { date, ...keepS } = s; localStorage.setItem(SHEET_STORE, JSON.stringify(keepS)); } catch (err) {} return; }
+    if (t.id === 'pxFile') { const f = t.files[0]; t.value = ''; if (f) use({ name: f.name, blob: new Blob([await f.arrayBuffer()]) }, true); }
+    else if (t.id === 'pxSlide') { at = +t.value; await store(); show(); }
+    else if (t.dataset.i || t.dataset.k !== undefined) { const s = typed(), i = t.dataset.i; if (i) { const f = D.patterns[at].fields[i], m = s[T.name] ||= {}; if (t.value === f.value) delete m[f.name + i]; else m[f.name + i] = t.value; } else s.keep = t.checked; try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (err) {} }
+  });
   q('form').onsubmit = async e => {
-    e.preventDefault(); if (run || !D) return; run = true; const p = D.patterns[at], fields = p.fields.map((f, i) => q(`[data-i="${i}"]`).value), keep = q('[data-k]').checked, off = [...el.querySelectorAll('input,select,textarea,button')]; off.forEach(x => { x.disabled = true; }); q('.pkBar').classList.remove('hidden'); let ok = false;
+    e.preventDefault(); if (run || (mode === 'custom' && !D)) return; run = true;
+    const off = [...el.querySelectorAll('input,select,textarea,button')]; off.forEach(x => { x.disabled = true; }); q('.pkBar').classList.remove('hidden'); let ok = false;
     try {
-      const blob = await fillDeck(T.blob, JSZip, { pattern: p.slide, fields, keep, figures, step: (n, all) => { say(`Slide ${n} of ${all}…`); q('.pkBar i').style.width = `${Math.round((n - .5) / all * 100)}%`; } }), name = T.name.replace(/\.(pptx|potx)$/i, '') + ' figures.pptx';
+      let blob, name;
+      if (mode === 'preset') {
+        const fields = {}; for (const [k] of PRESET_FIELDS) fields[k] = q(`[data-pf="${k}"]`)?.value?.trim() || '';
+        const logos = loadLogos ? await loadLogos() : [];
+        blob = await buildPresetDeck(JSZip, { figures, fields, logos, layoutMode, step: (n, all) => { say(`Slide ${n} of ${all}…`); q('.pkBar i').style.width = `${Math.round((n - .5) / all * 100)}%`; } });
+        name = (fields.project ? `${fields.project} figures` : 'Figures').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 90) + '.pptx';
+      } else {
+        const p = D.patterns[at], fields = p.fields.map((f, i) => q(`[data-i="${i}"]`).value), keep = q('[data-k]').checked;
+        blob = await fillDeck(T.blob, JSZip, { pattern: p.slide, fields, keep, figures, step: (n, all) => { say(`Slide ${n} of ${all}…`); q('.pkBar i').style.width = `${Math.round((n - .5) / all * 100)}%`; } });
+        name = T.name.replace(/\.(pptx|potx)$/i, '') + ' figures.pptx';
+      }
       (await import('./export-run.js?v=2')).saveBlob(blob, name); toast(`Saved ${name}`, 4000); ok = true;
     } catch (err) { console.error(err); say('Could not make the file: ' + err.message, true); }
     run = false; if (ok) return shut(); off.forEach(x => { x.disabled = false; }); q('.pkBar').classList.add('hidden');
   };
-  show(); if (T) await use(T); else say('Choose a file with one slide that has a large picture and a caption.'); (D ? q('.pri') : q('#pxFile')).focus(); return done;
+  show(); if (T) await use(T); (mode === 'preset' || D ? q('.pri') : q('#pxFile')).focus(); return done;
 }
