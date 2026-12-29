@@ -83,7 +83,22 @@ const USES = {
   r: k => k === 'box',
 };
 const lineIcon = d => `<svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6h28" stroke-dasharray="${['', '6 5', '.1 5'][d]}"/></svg>`;
-const tipIcon = { arrow: '<path d="M3 6h18"/><path d="M31 6L20 1.500l2.500 4.500L20 10.500z" fill="currentColor"/>', open: '<path d="M3 6h27 M23 1l7 5-7 5"/>', dot: '<path d="M3 6h22"/><circle cx="27" cy="6" r="3.500" fill="currentColor"/>', none: '<path d="M3 6h28"/>' };
+const CAP_LIST = [
+  ['none', 'None'], ['open', 'Open arrow'], ['odot', 'Open dot'], ['sq', 'Square'],
+  ['bar', 'Bar'], ['arrow', 'Filled arrow'], ['dot', 'Filled dot'], ['dia', 'Diamond'],
+];
+const tipIcon = {
+  none: '<circle cx="17" cy="6" r="4.5"/><path d="M13.8 9.2l6.4-6.4"/>',
+  bar: '<path d="M4 6h23 M27 2v8"/>',
+  open: '<path d="M3 6h27 M23 1.5l7 4.5-7 4.5"/>',
+  arrow: '<path d="M3 6h18"/><path d="M31 6L20 1.5l2.5 4.5L20 10.5z" fill="currentColor"/>',
+  odot: '<path d="M3 6h20"/><circle cx="26.5" cy="6" r="3.2" fill="#141c22"/>',
+  dot: '<path d="M3 6h22"/><circle cx="27" cy="6" r="3.4" fill="currentColor"/>',
+  sq: '<path d="M3 6h21"/><rect x="24" y="2.8" width="6.4" height="6.4" fill="currentColor"/>',
+  dia: '<path d="M3 6h20"/><path d="M27 2l4 4-4 4-4-4z" fill="currentColor"/>',
+};
+const capSvg = (cap, flip = false) => `<svg viewBox="0 0 34 12" aria-hidden="true"${flip ? ' style="transform:scaleX(-1)"' : ''}>${tipIcon[cap] || tipIcon.none}</svg>`;
+const fontSizeOf = m => m.fs >= 8 ? m.fs : [14, 18, 26][m.s ?? 1] || 18;
 const STORE = 'sw.marks';
 const svg = k => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICON[k] || ICON.box}"/></svg>`;
 
@@ -111,36 +126,58 @@ const penOf = (P, tool) => PEN_PRESET[tool] ? P.pens[tool] : null, withPen = (P,
 const FREE = new Set(['pen', 'hl']);
 function savePrefs(P) { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} }
 
-function renderStyleBar(styleEl, { k, m, marksCount, moreOpen }) {
+function renderStyleBar(styleEl, { k, m, moreOpen, popOpen = '' }) {
   const realK = k === 'rbox' ? 'box' : k === 'marker' ? 'pen' : k === 'pline' ? 'line' : k;
-  const isShape = SHAPES.includes(realK), has = x => realK && USES[x](realK);
+  const isShape = SHAPES.includes(realK), isLine = realK === 'line' || realK === 'arrow', has = x => realK && USES[x](realK);
   const row = (t, x, h) => has(x) ? `<section><h4>${t}</h4>${h}</section>` : '';
   const aa = (b, t) => [b, `<span class="aa ${b}">Aa</span>`, t];
   const wide = (x, v, a, b, s, t, name) => `<label class="muR"><input type="range" data-k="${x}" min="${a}" max="${b}" step="${s}" value="${v}" aria-label="${name}"><output>${t}</output></label>`;
   const swatches = (key, v, first = '') => `<div class="muSw" role="group">${first}${Object.entries(COLOURS).map(([c, n]) => `<button type="button" data-k="${key}" data-v="${c}" class="${v === c ? 'on' : ''}" aria-pressed="${v === c}" style="--c:${c}" title="${n}" aria-label="${n}"></button>`).join('')}<label class="own${v && !COLOURS[v] ? ' on' : ''}" style="--c:${v && !COLOURS[v] ? v : 'conic-gradient(#e5484d,#ffc53d,#30c48d,#2f9bff,#a56bff,#e5484d)'}" title="Any colour"><input type="color" data-k="${key}" value="${v || '#ffc53d'}" aria-label="Any colour"></label></div>`;
   const seg = (key, v, list) => `<div class="muSeg" role="group">${list.map(([x, inner, title]) => `<button type="button" data-k="${key}" data-v="${x}" class="${String(v) === String(x) ? 'on' : ''}" aria-pressed="${String(v) === String(x)}" title="${title || inner}" aria-label="${title || inner}">${inner}</button>`).join('')}</div>`;
+  styleEl.style.setProperty('--m', m.c);
+  styleEl.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
+  if (!realK || realK === 'eraser') return '';
+  if (isLine) {
+    const curTip = m.tip || (realK === 'arrow' ? 'arrow' : 'none'), curStip = m.stip || 'none', wVal = Math.max(1, m.w || 3);
+    const capGrid = (key, cur, flip) => `<div class="muPop muCapPop"><div class="muCapGrid">${CAP_LIST.map(([id, lbl]) => `<button type="button" data-k="${key}" data-v="${id}" class="${cur === id ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${capSvg(id, flip)}</button>`).join('')}</div></div>`;
+    const lPop = `<div class="muPop muLPop">
+      <section><h4>Line style</h4>${seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']])}</section>
+      <section><h4>Line weight</h4>${wide('w', wVal, 1, 12, .5, wVal, 'Line weight')}</section>
+      <section><h4>Edge</h4>${seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])}</section>
+    </div>`;
+    return `<div class="muBar">
+      <section>${swatches('c', m.c)}</section>
+      <button type="button" class="muIcoBtn${popOpen === 'lstyle' ? ' on' : ''}" data-pop="lstyle" title="Line style & weight" aria-label="Line style and weight" aria-expanded="${popOpen === 'lstyle'}"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M3 5h14" stroke-width="1.4"/><path d="M3 10h14" stroke-width="2.4"/><path d="M3 15.5h14" stroke-width="3.6"/></svg></button>
+      <div class="muCapBtns" role="group" aria-label="Line ends">
+        <button type="button" class="muCapBtn${popOpen === 'stip' ? ' on' : ''}" data-pop="stip" title="Start point" aria-label="Start point" aria-expanded="${popOpen === 'stip'}">${capSvg(curStip, true)}</button>
+        <button type="button" class="muSwapBtn" data-x="swap" title="Swap line ends" aria-label="Swap line ends"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 6L3 10l4 4 M13 6l4 4-4 4"/></svg></button>
+        <button type="button" class="muCapBtn${popOpen === 'tip' ? ' on' : ''}" data-pop="tip" title="End point" aria-label="End point" aria-expanded="${popOpen === 'tip'}">${capSvg(curTip, false)}</button>
+      </div>
+    </div>${popOpen === 'lstyle' ? lPop : popOpen === 'stip' ? capGrid('stip', curStip, true) : popOpen === 'tip' ? capGrid('tip', curTip, false) : ''}`;
+  }
   const more = [
     row('Fill colour', 'f', swatches('fc', m.fc, `<button type="button" class="same${m.fc ? '' : ' on'}" data-k="fc" data-v="" aria-pressed="${!m.fc}" title="Same as outline" aria-label="Same as outline">=</button>`)),
     row('Line', 'd', seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']])),
-    row('Arrow end', 'tip', seg('tip', m.tip, Object.entries(tipIcon).map(([x, h]) => [x, `<svg viewBox="0 0 34 12" aria-hidden="true">${h}</svg>`, { arrow: 'Arrow', open: 'Open arrow', dot: 'Dot', none: 'Nothing' }[x]]))),
     row('Label', 'b', seg('b', m.b, [aa('plain', 'Text only'), aa('white', 'White'), aa('boxed', 'Boxed'), aa('dark', 'Dark'), aa('colour', 'Colour')])),
     row('Corners', 'r', seg('r', m.r, [[true, 'Round'], [false, 'Square']])),
     row('Edge', 'e', seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])),
-    marksCount > 1 && has('e') ? `<button type="button" class="muAll" data-x="all" title="Everything except the colours">Apply to all</button>` : '',
   ].join('');
   const wMin = isShape ? 0 : 1, wVal = isShape ? m.w : Math.max(1, m.w), wOut = wVal === 0 ? 'None' : wVal;
-  const tblBtns = realK === 'table' ? `<section><h4>Rows</h4><div class="muSeg"><button type="button" data-tx="r-" title="Remove row">−</button><button type="button" data-tx="r+" title="Add row">+</button></div></section><section><h4>Cols</h4><div class="muSeg"><button type="button" data-tx="c-" title="Remove column">−</button><button type="button" data-tx="c+" title="Add column">+</button></div></section><button type="button" class="muMore" data-tx="edit">Edit cells</button>` : '';
-  const html = !realK || realK === 'eraser' ? '' : `<div class="muBar">
+  const fsVal = fontSizeOf(m);
+  const sizeCtrl = realK === 'blur'
+    ? row('Strength', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]))
+    : (NAMED.has(realK) || realK === 'table')
+      ? `<section><h4>Font</h4><div class="muFs" role="group" aria-label="Font size"><button type="button" data-fs="-2" title="Smaller" aria-label="Decrease font size">−</button><input type="number" data-k="fs" min="8" max="96" step="1" value="${fsVal}" aria-label="Font size"><button type="button" data-fs="2" title="Larger" aria-label="Increase font size">+</button></div></section>`
+      : row('Size', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]));
+  const tblBtns = realK === 'table' ? `<section><h4>Rows</h4><div class="muSeg"><button type="button" data-tx="r-" title="Remove row">−</button><button type="button" data-tx="r+" title="Add row">+</button></div></section><section><h4>Cols</h4><div class="muSeg"><button type="button" data-tx="c-" title="Remove column">−</button><button type="button" data-tx="c+" title="Add column">+</button></div></section><button type="button" class="muMore" data-tx="edit">Edit table</button>` : '';
+  return `<div class="muBar">
     ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
     ${row(isShape ? 'Outline' : 'Width', 'w', `${isShape ? `<button type="button" class="muNoW${wVal === 0 ? ' on' : ''}" data-k="w" data-v="${wVal === 0 ? 3 : 0}" aria-pressed="${wVal === 0}" title="Toggle outline">None</button>` : ''}${wide('w', wVal, wMin, 12, .5, wOut, isShape ? 'Outline' : 'Thickness')}`)}
     ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill'))}
-    ${row(realK === 'blur' ? 'Strength' : 'Size', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]))}
+    ${sizeCtrl}
     ${tblBtns}
     ${more ? `<button type="button" class="muMore${moreOpen ? ' on' : ''}" data-x="more" aria-expanded="${moreOpen}">More</button>` : ''}
   </div>${more && moreOpen ? `<div class="muPop">${more}</div>` : ''}`;
-  styleEl.style.setProperty('--m', m.c);
-  styleEl.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
-  return html;
 }
 
 const railHtml = () => `<div class="muTools">${RAIL.map(k => {
@@ -149,28 +186,43 @@ const railHtml = () => `<div class="muTools">${RAIL.map(k => {
 }).join('')}</div><div class="muFly" hidden></div>`;
 
 const DEFAULT_TABLE = () => [['Header 1', 'Header 2', 'Header 3'], ['', '', ''], ['', '', '']];
-function openTableEditor(m, onSave) {
-  if (document.getElementById('fpTblEd')) return;
+// Inline Attribute-Table-style docked table editor (no separate modal popup)
+function openTableEditor(m, onSave, host = null, onClose = null) {
+  const target = host || document.querySelector('#figPreview .fpDeck') || document.getElementById('markUp') || document.body;
+  target.querySelector('.fpTblDock')?.remove();
   const rows = (m.rows || DEFAULT_TABLE()).map(r => [...r]);
-  const dlg = document.createElement('div'); dlg.id = 'fpTblEd'; dlg.className = 'fgMod'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Edit table cells');
-  const shut = () => { removeEventListener('keydown', key_, true); dlg.remove(); onSave(rows); };
-  const key_ = e => { if (e.key === 'Escape') { e.preventDefault(); shut(); e.stopImmediatePropagation(); } };
-  addEventListener('keydown', key_, true);
-  const render = () => {
+  const dock = document.createElement('div');
+  dock.className = 'fpTblDock';
+  dock.setAttribute('role', 'region');
+  dock.setAttribute('aria-label', 'Edit table');
+  const shut = () => { dock.remove(); onSave(rows); onClose?.(); };
+  const escAttr = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const render = (focusAt = null) => {
     const cn = Math.max(1, ...rows.map(r => r.length));
-    dlg.innerHTML = `<div class="fgModCard fpTblCard"><div class="hd"><b>Edit Table</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
-      <div class="fpTblWrap"><table>${rows.map((row, ri) => `<tr>${Array.from({ length: cn }, (_, ci) => `<td><input type="text" data-r="${ri}" data-c="${ci}" value="${String(row[ci] ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" placeholder="${ri === 0 ? 'Header' : ''}"></td>`).join('')}</tr>`).join('')}</table></div>
-      <div class="ft"><div class="fpTblBtns"><button type="button" class="gb" data-a="r+">+ Row</button><button type="button" class="gb" data-a="r-">− Row</button><button type="button" class="gb" data-a="c+">+ Col</button><button type="button" class="gb" data-a="c-">− Col</button></div><button type="button" class="gb pri" data-a="x">Done</button></div></div>`;
+    dock.innerHTML = `<div class="tdTop"><b>Table</b><span class="tdN">${rows.length} × ${cn}</span>
+        <div class="tdB"><button type="button" data-a="r+">+ Row</button><button type="button" data-a="r-">− Row</button><button type="button" data-a="c+">+ Col</button><button type="button" data-a="c-">− Col</button></div>
+        <button type="button" class="tdDone" data-a="x">Done</button></div>
+      <div class="tdGrid"><table><thead><tr><th class="tdNum">#</th>${Array.from({ length: cn }, (_, ci) => `<th>Col ${ci + 1}</th>`).join('')}</tr></thead>
+        <tbody>${rows.map((row, ri) => `<tr${ri === 0 ? ' class="tdHdr"' : ''}><td class="tdNum">${ri + 1}</td>${Array.from({ length: cn }, (_, ci) => `<td><input type="text" data-r="${ri}" data-c="${ci}" value="${escAttr(row[ci])}" placeholder="${ri === 0 ? 'Header' : ''}"></td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    if (focusAt) dock.querySelector(`input[data-r="${focusAt[0]}"][data-c="${focusAt[1]}"]`)?.focus();
   };
-  document.body.appendChild(dlg);
-  render();
-  dlg.addEventListener('input', e => {
+  target.appendChild(dock);
+  render([0, 0]);
+  dock.addEventListener('input', e => {
     const { r, c } = e.target.dataset; if (r === undefined) return;
     rows[+r][+c] = e.target.value.slice(0, 60);
     onSave(rows);
   });
-  dlg.addEventListener('click', e => {
-    if (e.target === dlg) return shut();
+  dock.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Escape') { e.preventDefault(); shut(); return; }
+    const { r, c } = e.target.dataset || {}; if (r === undefined) return;
+    const ri = +r, ci = +c, cn = Math.max(1, ...rows.map(x => x.length));
+    if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); dock.querySelector(`input[data-r="${Math.min(rows.length - 1, ri + 1)}"][data-c="${ci}"]`)?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); dock.querySelector(`input[data-r="${Math.max(0, ri - 1)}"][data-c="${ci}"]`)?.focus(); }
+    else if (e.key === 'Tab' && !e.shiftKey && ri === rows.length - 1 && ci === cn - 1 && rows.length < 12) { e.preventDefault(); rows.push(Array(cn).fill('')); render([rows.length - 1, 0]); onSave(rows); }
+  });
+  dock.addEventListener('click', e => {
     const a = e.target.closest('button')?.dataset.a; if (!a) return;
     const cn = Math.max(1, ...rows.map(r => r.length));
     if (a === 'x') return shut();
@@ -180,6 +232,7 @@ function openTableEditor(m, onSave) {
     else if (a === 'c-' && cn > 1) rows.forEach(r => r.pop());
     render(); onSave(rows);
   });
+  return { close: shut };
 }
 
 const coloursIn = (marks, own) => { const n = new Map(); for (const m of marks) if (m.t !== 'blur') for (const c of [m.c, m.fc]) if (c) n.set(c.toLowerCase(), (n.get(c.toLowerCase()) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 11).concat(own && !n.has(own) ? [own] : []); };
@@ -352,7 +405,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (saying) { savePrefs(P); if (last) bar(); show(); return; }
     if (last) { savePrefs(P); if (sel) commit(); else bar(); } else paint();
   }
-  const read = (k, v) => ['w', 'f', 'd', 's'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
+  const read = (k, v) => ['w', 'f', 'd', 's', 'fs'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
   style.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : k === 'w' && +e.target.value === 0 ? 'None' : e.target.value; });
   style.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); (saying ? say : el).focus({ preventScroll: true }); } });
   function commit() { const all = JSON.stringify(clean(marks)); if (all !== last) { undo.push(last); if (undo.length > 200) undo.shift(); redo = []; last = all; save(JSON.parse(all)); } bar(); }
@@ -561,17 +614,22 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     flyEl.className = 'muFly';
     flyEl.innerHTML = FLYOUT[fly].map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('');
   }
+  let popOpen = '', tblDock = null;
+  const uBtnOf = () => root.querySelector('[data-cx=undo]');
   function bar() {
     const activeRail = groupOf(tool) || tool;
     for (const b of railHost.querySelectorAll('.muTools [data-t]')) { const on = b.dataset.t === activeRail; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     paintFly();
     const t = curTarget();
-    const uBtn = root.querySelector('[data-cx=undo]'), rBtn = root.querySelector('[data-cx=redo]');
+    const uBtn = uBtnOf(), rBtn = root.querySelector('[data-cx=redo]'), cBtn = root.querySelector('[data-cx=cpstyle]'), dBtn = root.querySelector('[data-cx=del]'), pBtn = root.querySelector('[data-cx=dup]');
     if (uBtn) uBtn.disabled = !undo.length;
     if (rBtn) rBtn.disabled = !redo.length;
-    const html = t?.editable ? renderStyleBar(styleHost, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), marksCount: marksOf().length, moreOpen: P.more }) : '';
+    if (cBtn) { cBtn.hidden = !sel && !brush; cBtn.classList.toggle('on', !!brush); }
+    if (dBtn) dBtn.hidden = !sel || !!sel.lk;
+    if (pBtn) pBtn.hidden = !sel || !!sel.lk;
+    const html = t?.editable ? renderStyleBar(styleHost, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), moreOpen: P.more, popOpen }) : '';
     if (html !== drawn) styleHost.innerHTML = drawn = html;
-    if (hintEl) hintEl.textContent = t?.editable && tool !== 'select' ? (HINT[tool] || '') : '';
+    if (hintEl) hintEl.textContent = t?.editable ? (brush ? 'Click any mark to paste copied style (Esc to cancel).' : tool !== 'select' ? (HINT[tool] || '') : '') : '';
     drawOverlay();
   }
   function drawOverlay() { names(); paintInk(); if (saying) sit(); picked.draw(); }
@@ -626,7 +684,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     if (saying) { savePrefs(P); if (lastVal) bar(); else drawOverlay(); return; }
     if (lastVal) { savePrefs(P); if (sel) commit(); else bar(); } else { const t = curTarget(); if (sel && t) onMarksChange(t.id, clean(t.marks), true); drawOverlay(); }
   }
-  const read = (k, v) => ['w', 'f', 'd', 's'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
+  const read = (k, v) => ['w', 'f', 'd', 's', 'fs'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
   styleHost.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : k === 'w' && +e.target.value === 0 ? 'None' : e.target.value; });
   styleHost.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); if (saying) say.focus({ preventScroll: true }); } });
 
@@ -804,26 +862,35 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   });
   styleHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const { k, v, x, tx } = b.dataset;
+    const { k, v, x, tx, pop, fs } = b.dataset;
+    if (pop) { popOpen = popOpen === pop ? '' : pop; bar(); return; }
+    if (fs) { set('fs', Math.max(8, Math.min(96, fontSizeOf(now()) + +fs))); return; }
     if (tx && sel?.t === 'table') {
       sel.rows ||= DEFAULT_TABLE();
       const cn = Math.max(1, ...sel.rows.map(r => r.length));
-      if (tx === 'edit') { openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); return; }
+      if (tx === 'edit') { tblDock = openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, root.querySelector('.fpDeck'), () => { tblDock = null; }); return; }
       if (tx === 'r+' && sel.rows.length < 12) sel.rows.push(Array(cn).fill(''));
       else if (tx === 'r-' && sel.rows.length > 1) sel.rows.pop();
       else if (tx === 'c+' && cn < 8) sel.rows.forEach((r, i) => r.push(i === 0 ? `Header ${cn + 1}` : ''));
       else if (tx === 'c-' && cn > 1) sel.rows.forEach(r => r.pop());
       commit(); return;
     }
-    if (k) set(k, read(k, v));
+    if (k) { if (k === 'stip' || k === 'tip') popOpen = ''; set(k, read(k, v)); }
+    else if (x === 'swap') {
+      const m = now(), oldSt = m.stip || 'none', oldTi = m.tip || (kind() === 'arrow' ? 'arrow' : 'none');
+      P.stip = oldTi; P.tip = oldSt;
+      if (sel) { sel.stip = oldTi; sel.tip = oldSt; if (sel.pts?.length > 1) sel.pts = [...sel.pts].reverse(); commit(); } else { savePrefs(P); bar(); }
+    }
     else if (x === 'more') { P.more = !P.more; savePrefs(P); bar(); }
-    else if (x === 'all') { const t = curTarget(); if (!t?.editable) return; const { c, fc, ...rest } = look(now()); for (const m of t.marks) if (!m.lk && m.t !== 'blur' && m.t !== 'pho') Object.assign(m, rest); commit(); toast?.('Applied to all marks.', 2200); }
   });
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-cx]'); if (!b) return;
     const cx = b.dataset.cx;
     if (cx === 'undo') turn(undo, redo);
     else if (cx === 'redo') turn(redo, undo);
+    else if (cx === 'cpstyle') { if (brush) { brush = null; bar(); } else if (sel) act('style'); }
+    else if (cx === 'dup') dup();
+    else if (cx === 'del') remove();
   });
 
   function onKey(e) {

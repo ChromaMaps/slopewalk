@@ -15,7 +15,7 @@ const FIGURE = (() => {
     if (impl) { syncFromImpl(); return Promise.resolve(items); }
     return (readP = kv.startsWith(KEY).then(m => {
       if (impl) { syncFromImpl(); return items; }
-      const list = [...m].map(([id, f]) => ({ id, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t);
+      const list = [...m].map(([id, f]) => ({ id, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4' || f.kind === 'blank') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t);
       items = summarize(list); rev++; dispatchEvent(new Event('sw:figui')); return items;
     }).catch(() => items));
   };
@@ -40,7 +40,7 @@ const FIGURE = (() => {
   async function reorder(id, toIndex) {
     if (impl) { impl.orderId(id, toIndex); syncFromImpl(); return; }
     const m = await kv.startsWith(KEY).catch(() => new Map());
-    const list = [...m].map(([fid, f]) => ({ id: fid, ...f })).filter(f => (f.shot || f.kind === 'photo') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t);
+    const list = [...m].map(([fid, f]) => ({ id: fid, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4' || f.kind === 'blank') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t);
     const k = list.findIndex(f => f.id === id);
     if (k < 0) return;
     const [item] = list.splice(k, 1);

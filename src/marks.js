@@ -11,9 +11,10 @@
 //  sta: a station with the borehole symbol: where it is, then the middle of its name. id: which station it is.
 // ======================================================================
 export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, hl: 2, area: 3, box: 2, oval: 2, tri: 2, table: 2, text: 1, blur: 2, sta: 2, pho: 2 };
-export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true, op: 1 };
+export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', stip: 'none', e: 'shadow', b: 'white', s: 1, fs: 0, r: true, op: 1 };
 const TEXT = [18, 24, 34], HOLE = [13, 17, 23], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
-const TIPS = ['arrow', 'open', 'dot', 'none'], EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
+export const TIPS = ['none', 'arrow', 'open', 'dot', 'odot', 'bar', 'sq', 'dia'];
+const EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
 const CORNERS = new Set(['box', 'oval', 'tri', 'table', 'blur']), OPEN = new Set(['line', 'area', 'pen', 'hl']);   // OPEN: any number of points
 export const NAMED = new Set(['call', 'text', 'sta']);                          // marks with a label
 const MOST = 500, MOST_POINTS = 3000, isColour = c => /^#[0-9a-f]{6}$/i.test(c);
@@ -24,7 +25,9 @@ const SHAPES = new Set(['area', 'box', 'oval', 'tri']);
 export function look(m) {
   const one = (v, list, or) => list.includes(v) ? v : or, within = (v, a, b, or) => typeof v === 'number' && v >= a && v <= b ? Math.round(v * 100) / 100 : or;
   const minW = !m.t || SHAPES.has(m.t) ? 0 : 1;
-  return { w: within(m.w, minW, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, LOOK.tip), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), r: m.r !== false, op: within(m.op, .05, 1, m.t === 'hl' ? .38 : 1) };
+  const defTip = m.t === 'line' ? 'none' : LOOK.tip;
+  const fs = typeof m.fs === 'number' && m.fs >= 8 && m.fs <= 96 ? Math.round(m.fs) : 0;
+  return { w: within(m.w, minW, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, defTip), stip: one(m.stip, TIPS, 'none'), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), fs, r: m.r !== false, op: within(m.op, .05, 1, m.t === 'hl' ? .38 : 1) };
 }
 export const Z = [.4, 8];
 // What was typed, as it is kept: a text can have six lines, a name has one
@@ -87,7 +90,7 @@ function drawTable(g, m, X, u) {
   for (let r = 1; r < rn; r++) { g.moveTo(a, b + r * rh); g.lineTo(c, b + r * rh); }
   for (let k = 1; k < cn; k++) { g.moveTo(a + k * cw, b); g.lineTo(a + k * cw, d); }
   g.stroke();
-  const fsz = Math.max(6, Math.min(rh * .55, TEXT[m.s ?? 1] * u * .72));
+  const fsz = Math.max(6, Math.min(rh * .55, (m.fs >= 8 ? m.fs * 1.1 : TEXT[m.s ?? 1] * .72) * u));
   g.fillStyle = '#14191d'; g.textAlign = 'left'; g.textBaseline = 'middle';
   for (let r = 0; r < rn; r++) {
     g.font = `${r === 0 ? 700 : 400} ${fsz}px "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif`;
@@ -127,24 +130,59 @@ function outline(g, m, X, u) {
   else if (m.t === 'pen' || m.t === 'hl') { g.moveTo(...X[0]); for (let i = 1; i < X.length - 1; i++) g.quadraticCurveTo(...X[i], (X[i][0] + X[i + 1][0]) / 2, (X[i][1] + X[i + 1][1]) / 2); g.lineTo(...X.at(-1)); }
   else { g.moveTo(...X[0]); for (const p of X.slice(1)) g.lineTo(...p); if (m.t === 'area') g.closePath(); }
 }
+// Draw one line end-cap at point b arriving from direction `at`
+function drawCap(g, cap, b, at, w, u, more, L) {
+  if (!cap || cap === 'none') return;
+  const spot = (r, e) => [b[0] - r * Math.cos(at + e), b[1] - r * Math.sin(at + e)];
+  if (cap === 'arrow') {
+    const soft = Math.min(1.6 * u, L * .1); g.lineWidth = 2 * (soft + more); g.beginPath(); g.moveTo(...spot(soft * 1.6, 0)); g.lineTo(...spot(L, .36)); g.lineTo(...spot(L * .74, 0)); g.lineTo(...spot(L, -.36)); g.closePath(); g.fill(); g.stroke();
+  } else if (cap === 'open') {
+    g.beginPath(); g.moveTo(...spot(L, .55)); g.lineTo(...spot(w * .5, 0)); g.lineTo(...spot(L, -.55)); g.stroke();
+  } else if (cap === 'dot' || cap === 'odot') {
+    const r = w * .9 + 3 * u + more; g.beginPath(); g.arc(...b, r, 0, Math.PI * 2);
+    if (cap === 'dot') g.fill(); else { g.save(); g.fillStyle = '#ffffff'; g.fill(); g.restore(); g.stroke(); }
+  } else if (cap === 'bar') {
+    const r = L * .45; g.beginPath(); g.moveTo(b[0] - r * Math.sin(at), b[1] + r * Math.cos(at)); g.lineTo(b[0] + r * Math.sin(at), b[1] - r * Math.cos(at)); g.stroke();
+  } else if (cap === 'sq' || cap === 'dia') {
+    const r = w * .9 + 3.2 * u + more; g.save(); g.translate(b[0], b[1]); g.rotate(at + (cap === 'dia' ? Math.PI / 4 : 0)); g.beginPath(); g.rect(-r, -r, 2 * r, 2 * r); g.fill(); g.restore();
+  }
+}
 // The lines of a mark in one colour. more: how much wider on each side
 function strokes(g, m, X, p, w, u, colour, more) {
   g.strokeStyle = g.fillStyle = colour; g.lineWidth = w + 2 * more; const dash = () => g.setLineDash(m.d === 1 ? [w * 2.6 + 3 * u, w * 2 + 3 * u] : m.d === 2 ? [.01, w * 2.1 + 1 * u] : []);
-  if (m.t !== 'call' && m.t !== 'arrow') { dash(); outline(g, m, X, u); g.stroke(); g.setLineDash([]); return; }
-  const a = p ? [p.x, p.y] : X[0], b = m.t === 'call' ? X[0] : X[1], long = Math.hypot(b[0] - a[0], b[1] - a[1]), at = Math.atan2(b[1] - a[1], b[0] - a[0]), L = Math.min(w * 2.6 + 8 * u, Math.max(1, long * .6)), spot = (r, e) => [b[0] - r * Math.cos(at + e), b[1] - r * Math.sin(at + e)];
-  const cut = m.tip === 'arrow' ? L * .72 : m.tip === 'open' ? w * .5 : 0; dash(); g.beginPath(); g.moveTo(...a); g.lineTo(...spot(cut, 0)); g.stroke(); g.setLineDash([]);
-  if (m.tip === 'arrow') {                                                     // a slim head with a notch at the back and slightly rounded corners, its point exactly at b
-    const soft = Math.min(1.6 * u, L * .1), tip = soft; g.lineWidth = 2 * (soft + more); g.beginPath(); g.moveTo(...spot(tip * 1.6, 0)); g.lineTo(...spot(L, .36)); g.lineTo(...spot(L * .74, 0)); g.lineTo(...spot(L, -.36)); g.closePath(); g.fill(); g.stroke();
-  } else if (m.tip === 'open') { g.beginPath(); g.moveTo(...spot(L, .55)); g.lineTo(...spot(w * .5, 0)); g.lineTo(...spot(L, -.55)); g.stroke(); }
-  else if (m.tip === 'dot') { g.beginPath(); g.arc(...b, w * .9 + 3 * u + more, 0, Math.PI * 2); g.fill(); }
+  if (m.t === 'call') {
+    const a = p ? [p.x, p.y] : X[0], b = X[0], long = Math.hypot(b[0] - a[0], b[1] - a[1]), at = Math.atan2(b[1] - a[1], b[0] - a[0]), L = Math.min(w * 2.6 + 8 * u, Math.max(1, long * .6));
+    const cut = m.tip === 'arrow' ? L * .72 : m.tip === 'open' ? w * .5 : 0; dash(); g.beginPath(); g.moveTo(...a); g.lineTo(b[0] - cut * Math.cos(at), b[1] - cut * Math.sin(at)); g.stroke(); g.setLineDash([]);
+    drawCap(g, m.tip, b, at, w, u, more, L); return;
+  }
+  if (m.t === 'arrow' || m.t === 'line') {
+    const pts = X.map(q => [q[0], q[1]]), n = pts.length;
+    const tip = m.tip || (m.t === 'arrow' ? 'arrow' : 'none'), stip = m.stip || 'none';
+    const dEnd = Math.hypot(pts[n - 1][0] - pts[n - 2][0], pts[n - 1][1] - pts[n - 2][1]);
+    const atEnd = Math.atan2(pts[n - 1][1] - pts[n - 2][1], pts[n - 1][0] - pts[n - 2][0]);
+    const LEnd = Math.min(w * 2.6 + 8 * u, Math.max(1, dEnd * .6));
+    const dSt = Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]);
+    const atSt = Math.atan2(pts[0][1] - pts[1][1], pts[0][0] - pts[1][0]);
+    const LSt = Math.min(w * 2.6 + 8 * u, Math.max(1, dSt * .6));
+    const cutOf = (cap, L) => cap === 'arrow' ? L * .72 : cap === 'open' ? w * .5 : 0;
+    const cEnd = cutOf(tip, LEnd), cSt = cutOf(stip, LSt);
+    const drawPts = pts.map(q => [q[0], q[1]]);
+    if (cSt > 0 && dSt > cSt) drawPts[0] = [pts[0][0] - cSt * Math.cos(atSt), pts[0][1] - cSt * Math.sin(atSt)];
+    if (cEnd > 0 && dEnd > cEnd) drawPts[n - 1] = [pts[n - 1][0] - cEnd * Math.cos(atEnd), pts[n - 1][1] - cEnd * Math.sin(atEnd)];
+    dash(); g.beginPath(); g.moveTo(...drawPts[0]); for (let i = 1; i < n; i++) g.lineTo(...drawPts[i]); g.stroke(); g.setLineDash([]);
+    drawCap(g, stip, pts[0], atSt, w, u, more, LSt);
+    drawCap(g, tip, pts[n - 1], atEnd, w, u, more, LEnd);
+    return;
+  }
+  dash(); outline(g, m, X, u); g.stroke(); g.setLineDash([]);
 }
 // The label stays inside the picture, however close to its edge it was put
 const FONT = '"Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif', LINE = 1.22;
 // Size of the letters of a name, its font and the height of a line, for typing on the picture itself
-export function letters(m, W, H) { const size = (m.t === 'sta' ? HOLE : TEXT)[m.s] * Math.max(W, H) / 1000 * unit.k * (m.t === 'text' && m.z || 1); return { size, font: `600 ${size}px ${FONT}`, line: size * LINE, ink: inkOf(m) }; }
+export function letters(m, W, H) { const size = (m.t === 'sta' ? HOLE[m.s] : m.fs >= 8 ? m.fs * 1.33 : TEXT[m.s]) * Math.max(W, H) / 1000 * unit.k * (m.t === 'text' && m.z || 1); return { size, font: `600 ${size}px ${FONT}`, line: size * LINE, ink: inkOf(m) }; }
 const backOf = m => m.b === 'dark' ? '#1b2126' : m.b === 'colour' ? m.c : '#ffffff', inkOf = m => m.b === 'plain' ? m.c : pale(backOf(m)) ? '#14191d' : '#ffffff';
 function place(g, m, [x, y], W, H, u) {
-  const size = (m.t === 'sta' ? HOLE : TEXT)[m.s] * u * (m.t === 'text' && m.z || 1); g.font = `600 ${size}px ${FONT}`;
+  const size = (m.t === 'sta' ? HOLE[m.s] : m.fs >= 8 ? m.fs * 1.33 : TEXT[m.s]) * u * (m.t === 'text' && m.z || 1); g.font = `600 ${size}px ${FONT}`;
   const t = (m.text || ' ').split('\n'), w = Math.max(...t.map(l => g.measureText(l).width)), pad = size * (m.b === 'boxed' ? .4 : .58), hw = w / 2 + pad, hh = size * (m.b === 'boxed' ? .74 : .84) + (t.length - 1) * size * LINE / 2, e = 4 * u;
   x = W < 2 * (hw + e) ? W / 2 : Math.max(hw + e, Math.min(W - hw - e, x)); y = H < 2 * (hh + e) ? H / 2 : Math.max(hh + e, Math.min(H - hh - e, y));
   labels.set(m, [x - hw, y - hh, 2 * hw, 2 * hh]); return { x, y, w, size, t, font: g.font };

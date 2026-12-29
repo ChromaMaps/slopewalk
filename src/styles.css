@@ -448,7 +448,7 @@
   :is(#markUp,#figPreview) .muPenTray .penDiv{width:32px;height:1px;border:0;margin:2px 0;background:rgba(255,255,255,.12)}
   :is(#markUp,#figPreview) .muPenTray .penCol{width:28px;height:28px;padding:0;border-radius:50%!important;background:var(--c)!important;box-shadow:0 0 0 2px #141c22,0 0 0 3.5px rgba(255,255,255,.35)} :is(#markUp,#figPreview) .muPenTray .penCol.on{box-shadow:0 0 0 2px #141c22,0 0 0 4.5px #4fd1c5}
   :is(#markUp,#figPreview) .muPenTray .penWtBtn{width:34px;height:34px;padding:0;justify-content:center;border-radius:10px}
-  :is(#markUp,#figPreview) .muPenCard{position:absolute;left:calc(100% + 10px);bottom:0;display:flex;flex-direction:column;gap:12px;width:228px;padding:14px;border-radius:16px;background:rgba(20,28,34,.98);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 34px -8px rgba(0,0,0,.78)}
+  :is(#markUp,#figPreview) .muPenCard{position:absolute;left:calc(100% + 10px);bottom:0;display:flex;flex-direction:column;gap:12px;width:228px;padding:14px;border-radius:16px;background:rgba(20,28,34,.98);border:1px solid rgba(255,255,255,.14);box-shadow:0 14px 34px -8px rgba(0,0,0,.78);z-index:10}
   :is(#markUp,#figPreview) .muColCard{width:auto;gap:12px;padding:16px;bottom:auto;top:0}
   :is(#markUp,#figPreview) .muColCard h5{display:flex;align-items:center;gap:9px;margin:0;font-size:14px;font-weight:600;color:#fff;white-space:nowrap} :is(#markUp,#figPreview) .pcDots+h5{margin-top:8px!important} :is(#markUp,#figPreview) .muColCard h5 svg{width:20px;height:20px}
   :is(#markUp,#figPreview) .pcDots{display:grid;grid-template-columns:repeat(6,34px);gap:10px}
@@ -460,6 +460,39 @@
   :is(#markUp,#figPreview) .muPick{display:flex;gap:2px;padding:4px;border-radius:99px} :is(#markUp,#figPreview) .muPick button{display:grid;place-items:center;width:34px;height:34px;padding:0;border-radius:50%!important} :is(#markUp,#figPreview) .muPick [data-pa=menu] svg{stroke-width:3} :is(#markUp,#figPreview) .muPick [aria-expanded=true]{background:rgba(79,209,197,.22)}
   :is(#markUp,#figPreview) .muMenu{z-index:21;width:236px;box-sizing:border-box;padding:8px;border-radius:16px;font-size:13.5px} :is(#markUp,#figPreview) .muMenu>button{display:flex;align-items:center;gap:11px;width:100%;height:34px;padding:0 8px;border-radius:9px;text-align:left} :is(#markUp,#figPreview) .muMenu>button span{flex:1} :is(#markUp,#figPreview) .muMenu kbd{padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.08);color:#c3cfd6;font:inherit;font-size:11.5px}
   :is(#markUp,#figPreview) .muMenu hr{height:1px;margin:7px 4px;border:0;background:rgba(255,255,255,.12)} :is(#markUp,#figPreview) .muAl{padding:2px 8px 4px} :is(#markUp,#figPreview) .muAl>div{display:flex;align-items:center;gap:2px;margin:6px -6px 0} :is(#markUp,#figPreview) .muAl button{display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:9px} :is(#markUp,#figPreview) .muAl i{width:1px;height:18px;margin:0 4px;background:rgba(255,255,255,.14)}
+  :is(#markUp,#figPreview) .muIcoBtn,:is(#markUp,#figPreview) .muCapBtn,:is(#markUp,#figPreview) .muSwapBtn{display:grid;place-items:center;height:30px;padding:0 7px;border-radius:9px;background:rgba(255,255,255,.07)!important;color:#e6ecef}
+  :is(#markUp,#figPreview) .muIcoBtn:hover,:is(#markUp,#figPreview) .muCapBtn:hover,:is(#markUp,#figPreview) .muSwapBtn:hover{background:rgba(255,255,255,.15)!important}
+  :is(#markUp,#figPreview) .muIcoBtn.on,:is(#markUp,#figPreview) .muCapBtn.on{background:rgba(79,209,197,.22)!important;color:#7fe3d9!important}
+  :is(#markUp,#figPreview) .muCapBtns{display:inline-flex;align-items:center;gap:3px}
+  :is(#markUp,#figPreview) .muCapBtn svg{width:28px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  :is(#markUp,#figPreview) .muSwapBtn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  :is(#markUp,#figPreview) .muCapPop{width:224px;padding:10px}
+  :is(#markUp,#figPreview) .muCapGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  :is(#markUp,#figPreview) .muCapGrid button{display:grid;place-items:center;height:34px;padding:0;border-radius:9px;background:rgba(255,255,255,.06)!important;color:#e6ecef}
+  :is(#markUp,#figPreview) .muCapGrid button:hover{background:rgba(255,255,255,.14)!important}
+  :is(#markUp,#figPreview) .muCapGrid button.on{background:rgba(79,209,197,.24)!important;color:#7fe3d9!important;box-shadow:inset 0 0 0 1.5px #4fd1c5}
+  :is(#markUp,#figPreview) .muCapGrid svg{width:30px;height:12px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  :is(#markUp,#figPreview) .muFs{display:inline-flex;align-items:center;gap:2px;padding:2px;border-radius:10px;background:rgba(255,255,255,.08)}
+  :is(#markUp,#figPreview) .muFs button{width:24px;height:26px;padding:0;border-radius:7px;font-size:15px;line-height:1}
+  :is(#markUp,#figPreview) .muFs button:hover{background:rgba(255,255,255,.12)!important}
+  :is(#markUp,#figPreview) .muFs input{width:42px;height:26px;padding:0 4px;border:0;border-radius:7px;background:#0d1317;color:#fff;font:600 12.5px system-ui;text-align:center;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+  :is(#markUp,#figPreview) .muFs input::-webkit-outer-spin-button,:is(#markUp,#figPreview) .muFs input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  :is(#markUp,#figPreview) .fpTblDock{flex:none;display:flex;flex-direction:column;max-height:240px;border-radius:16px;overflow:hidden;background:rgba(14,19,23,.97);border:1px solid rgba(255,255,255,.15);box-shadow:0 -12px 32px -12px rgba(0,0,0,.75);color:#e9eef1}
+  :is(#markUp,#figPreview) .fpTblDock .tdTop{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,.1);background:#141c22}
+  :is(#markUp,#figPreview) .fpTblDock .tdTop b{font-size:13.5px;color:#fff}
+  :is(#markUp,#figPreview) .fpTblDock .tdN{font-size:12px;color:#9fb0ba;font-variant-numeric:tabular-nums;margin-right:auto}
+  :is(#markUp,#figPreview) .fpTblDock .tdB{display:flex;gap:5px}
+  :is(#markUp,#figPreview) .fpTblDock .tdTop button{height:28px;padding:0 10px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#eef2f4;font-size:12px;cursor:pointer}
+  :is(#markUp,#figPreview) .fpTblDock .tdTop button:hover{background:rgba(255,255,255,.15)}
+  :is(#markUp,#figPreview) .fpTblDock .tdTop .tdDone{background:#4fd1c5;border-color:#4fd1c5;color:#08211e;font-weight:600}
+  :is(#markUp,#figPreview) .fpTblDock .tdGrid{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+  :is(#markUp,#figPreview) .fpTblDock table{width:100%;border-collapse:collapse;font-size:12.5px}
+  :is(#markUp,#figPreview) .fpTblDock th,:is(#markUp,#figPreview) .fpTblDock td{border-bottom:1px solid rgba(255,255,255,.07);border-right:1px solid rgba(255,255,255,.06);padding:0}
+  :is(#markUp,#figPreview) .fpTblDock thead th{position:sticky;top:0;z-index:2;height:28px;padding:0 8px;background:#1b242a;color:#9fb0ba;font-weight:600;text-align:left}
+  :is(#markUp,#figPreview) .fpTblDock .tdNum{position:sticky;left:0;z-index:1;width:36px;text-align:right;padding:0 8px;background:#1b242a;color:#8a9aa5;font-variant-numeric:tabular-nums}
+  :is(#markUp,#figPreview) .fpTblDock td input{width:100%;height:30px;box-sizing:border-box;padding:0 8px;border:0;background:transparent;color:#eef2f4;font:inherit;outline:0}
+  :is(#markUp,#figPreview) .fpTblDock td input:focus{background:rgba(79,209,197,.12);box-shadow:inset 0 0 0 1.5px #4fd1c5}
+  :is(#markUp,#figPreview) .fpTblDock tr.tdHdr td input{font-weight:600;background:rgba(79,209,197,.07)}
   :is(#markUp,#figPreview) .pcRow{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:#cfd8dd}
   :is(#markUp,#figPreview) .pcCtrl{display:flex;align-items:center;gap:10px}
   :is(#markUp,#figPreview) .pcCtrl input{flex:1;min-width:0;accent-color:#4fd1c5}
@@ -505,7 +538,7 @@
   #figBar .fgList div{position:relative;display:flex;border-radius:10px} #figBar .fgList div.on{background:rgba(79,209,197,.16)} #figBar .fgList div button:first-child{flex:1;min-width:0;display:flex;gap:9px;align-items:baseline;min-height:34px;padding:7px 6px;text-align:left} #figBar .fgList b{flex:none;min-width:16px;font-weight:600;color:#7fe3d9} #figBar .fgList div button+button,#figBar .fgList div input+button{flex:none;min-width:32px;opacity:.65} #figBar .fgList div button+button:is(:hover,:focus-visible){opacity:1}
   #figBar .fgList :is(.above,.below)::after{content:'';position:absolute;left:4px;right:4px;height:2px;border-radius:2px;background:#4fd1c5} #figBar .fgList .above::after{top:-1px} #figBar .fgList .below::after{bottom:-1px} #figBar .fgName{flex:1;min-width:0;height:34px;box-sizing:border-box;padding:0 8px;border-radius:9px;border:1px solid #4fd1c5;background:#0d1317;color:#fff;font:inherit} #figBar .fgAll{width:100%;margin-top:10px} #figBar .fgAll+.fgAll{margin-top:6px}
   #figBar .fgFrame{position:fixed;z-index:61;pointer-events:none;box-shadow:0 0 0 1.5px #fff,0 0 0 200vmax rgba(8,13,17,.62)} #figBar .fgFrame.movable{pointer-events:auto;cursor:grab;touch-action:none} #figBar .fgFrame.dragging{cursor:grabbing} #figBar canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-  :is(#figPage,#figPreview){position:fixed;inset:0;z-index:745;display:flex;gap:12px;padding:12px;box-sizing:border-box;background:#0d1317;color:#eef2f4;font:13.5px/1.4 system-ui,Segoe UI,Roboto,sans-serif;outline:0}
+  :is(#figPage,#figPreview){position:fixed;inset:0;z-index:765;display:flex;gap:12px;padding:12px;box-sizing:border-box;background:#0d1317;color:#eef2f4;font:13.5px/1.4 system-ui,Segoe UI,Roboto,sans-serif;outline:0}
   :is(#figPage,#figPreview) .muSide{display:flex;flex-direction:column;width:252px;flex:none;box-sizing:border-box;padding:12px;border-radius:18px;background:#141c22;border:1px solid rgba(255,255,255,.12);overflow:auto}
   :is(#figPage,#figPreview) .muSide>*{flex:none}
   :is(#figPage,#figPreview) .muTop{display:flex;align-items:center;margin-bottom:12px} :is(#figPage,#figPreview) .muTop .gb{height:36px;margin-left:auto} :is(#figPage,#figPreview) .fpBack{height:36px;padding:0 10px}
@@ -518,7 +551,7 @@
   #figPreview .fpEditWrap{display:flex;align-items:flex-end} #figPreview .fpEditBtn{width:100%;height:36px;padding:0 8px} #figPreview .fpPptx{width:100%;height:36px;margin-top:10px} #figPreview .fpCurTag{color:#7fe3d9;font-weight:500}
   #figPreview .fpDeck{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
   #figPreview .fpDeckBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.1);flex-wrap:wrap}
-  #figPreview .fpCx{display:flex;align-items:center;gap:2px;flex:none} #figPreview .fpCx button{display:grid;place-items:center;width:32px;height:32px;padding:0} #figPreview .fpCx button:disabled{opacity:.3;cursor:default} #figPreview .fpCx button[hidden]{display:none}
+  #figPreview .fpCx{display:flex;align-items:center;gap:2px;flex:none} #figPreview .fpCx button{display:grid;place-items:center;width:32px;height:32px;padding:0} #figPreview .fpCx button.on,#markUp .muTop button.on{background:#4fd1c5!important;color:#08211e!important} #figPreview .fpCx button:disabled{opacity:.3;cursor:default} #figPreview .fpCx button[hidden]{display:none}
   #figPreview .fpDeckRight{display:flex;align-items:center;gap:10px;margin-left:auto;flex:none}
   #figPreview .fpSeg{display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(255,255,255,.07)} #figPreview .fpSeg button{height:28px;padding:0 14px;border-radius:8px;font-size:13px} #figPreview .fpSeg button.on{background:#4fd1c5;color:#08211e;font-weight:600}
   #figPreview .fpNav{display:flex;align-items:center;gap:6px} #figPreview .fpNav button{width:32px;height:32px;font-size:18px;line-height:1} #figPreview .fpNav button:disabled{opacity:.3;cursor:default} #figPreview .fpCount{min-width:46px;text-align:center;font-variant-numeric:tabular-nums;font-size:13px;color:#cfd8dd}
@@ -540,6 +573,9 @@
   #figPreview .fpDeck[data-view=swipe] .fpCard.active{display:flex}
   #figPreview .fpDeck[data-view=swipe] .fpPageWrap{width:auto;display:inline-block}
   #figPreview .fpDeck[data-view=swipe] .fpCard .fpPageCv{width:auto;max-width:100%;max-height:calc(100vh - 132px);object-fit:contain;outline:0}
+  #figPreview .fpDeck[data-view=grid] .fpPages{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start;gap:16px;padding:12px 18px 36px}
+  #figPreview .fpDeck[data-view=grid] .fpCard{width:100%}
+  #figPreview .fpDeck[data-view=grid] .fpInk{pointer-events:none}
   .lyFigActs{display:flex;align-items:center;gap:1px;flex:none}
   .lyFigActs .lyDel:hover{color:#ff8a8e}
   #figPage .fpStage{flex:1;min-width:0;min-height:0;display:grid;place-items:center} #figPage canvas{max-width:100%;max-height:calc(100vh - 24px);aspect-ratio:792/612;object-fit:contain;background:#fff;box-shadow:0 10px 40px -10px #000}

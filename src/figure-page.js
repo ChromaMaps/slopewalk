@@ -55,10 +55,13 @@ function drawGrid4(D, S) {
   }
 }
 function sheet(D, S) {
-  const { v, pic, pw, ph, side, map, note, facts, stations, logos, grid4, sheet: { F, W, H, M }, box } = S, ink = '#14191d', soft = '#555f66';
+  const { v, pic, pw, ph, side, map, note, facts, stations, logos, grid4, blank, sheet: { F, W, H, M }, box } = S, ink = '#14191d', soft = '#555f66';
   let plan = null, picRect = null;
   if (grid4) {
     drawGrid4(D, S);
+  } else if (blank) {
+    D.pic('blank', F.x, F.y, F.w, F.h);
+    picRect = { x: F.x, y: F.y, w: F.w, h: F.h, W, H };
   } else {
     const pane = side ? { x: F.x + 5, y: F.y + 5, w: F.w - side - 5, h: F.h - 10 } : { x: F.x, y: F.y + (F.h - box[1]) / 2, w: box[0], h: box[1] }, k = Math.min(pane.w / pw, pane.h / ph), w = pw * k, h = ph * k, x = side ? pane.x : F.x + (F.w - w) / 2, y = side ? pane.y : pane.y + (pane.h - h) / 2; D.pic(pic, x, y, w, h); if (side || w < F.w - 1 || h < F.h - 1) D.rect(x, y, w, h, { stroke: ink, lw: .5 });
     picRect = { x, y, w, h, W, H };
@@ -117,6 +120,13 @@ const text = o => {                                                            /
   v.title = o.title || ''; if (o.no !== undefined) v.fig = o.no; return v;
 };
 const flatOf = async o => {
+  if (o.blank) {
+    const c = canvas(1488, 952), g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+    if (o.marks?.length) { const was = markUnit.k; markUnit.k = 1; try { drawMarks(g, o.marks, c.width, c.height, null); } finally { markUnit.k = was; } }
+    const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .92)), u = URL.createObjectURL(b);
+    return Object.assign(await loadImage(u), { blob: b });
+  }
   if (o.slots) {
     const list = [];
     for (const sl of o.slots) {
@@ -132,9 +142,12 @@ async function logoOf(blob) {                                                  /
   const u = URL.createObjectURL(blob); try { const im = await loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = canvas(im.naturalWidth * k, im.naturalHeight * k), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, c.width, c.height); return { c, w: c.width, h: c.height, bytes: await jpeg(c) }; } finally { URL.revokeObjectURL(u); }
 }
 function parts(o, v, small, logos, flat = null) {
-  const { image, marks, facts, map, note = '', plan = null, page } = o, on = map && v.map && small;
+  const { image, marks, facts, map, note = '', plan = null, page, blank } = o, on = map && v.map && small;
   if (o.slots && flat?.slots) {
     return { v, grid4: flat.slots.map(s => ({ w: s.naturalWidth, h: s.naturalHeight, label: s.label })), logos, sheet: sheetOf(page), box: pictureOf(page) };
+  }
+  if (blank) {
+    return { v, pic: 'blank', blank: true, pw: 744, ph: 476, side: 0, facts: [], map: false, note: '', plan: null, stations: null, logos, frozen: null, sheet: sheetOf(page), box: pictureOf(page) };
   }
   return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && marks.find(m => m.t === 'sta')?.c, logos, frozen: o.pic, sheet: sheetOf(page), box: pictureOf(page) };
 }
@@ -142,7 +155,7 @@ async function toPdf(d, S, flat, small, logos) {
   const { W, H } = S.sheet, from = { map: small && [small.bytes, small.c.width, small.c.height] };
   if (flat?.slots) {
     for (let i = 0; i < flat.slots.length; i++) from['slot' + i] = [new Uint8Array(await flat.slots[i].blob.arrayBuffer()), flat.slots[i].naturalWidth, flat.slots[i].naturalHeight];
-  } else if (flat) from.flat = [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight];
+  } else if (flat) from[S.blank ? 'blank' : 'flat'] = [new Uint8Array(await flat.blob.arrayBuffer()), flat.naturalWidth, flat.naturalHeight];
   logos.forEach((l, i) => { if (l) from['logo' + i] = [l.bytes, l.w, l.h]; });
   sheet(Object.assign(pdfPen(d.ops, H), { pic: (n, x, y, w, h) => from[n] && d.image(...from[n], x, y, w, h, H) }), S); d.next(W, H);
 }
@@ -206,12 +219,13 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
-export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onEditSlots, onAddPhotos, onNewFigure, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
+export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onEditSlots, onAddPhotos, onAddBlank, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
   if (document.getElementById('figPreview') || !items?.length) return;
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   let marginPt = 24; try { const sp = JSON.parse(localStorage.getItem('sw.figPaper')); if (MARGINS.includes(sp?.m)) marginPt = sp.m; } catch (e) {}
   let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), gone = false, busy = false;
   const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
+  const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
   const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
       <div class="fpForm"><div class="wide fpCurRow"><label for="fpCurTitle">Title <span class="fpCurTag"></span></label><input type="text" id="fpCurTitle" data-cur="title" maxlength="160" autocomplete="off" placeholder="Enter figure title"></div>
@@ -221,7 +235,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         ${FIELDS.filter(([k]) => k !== 'fig').map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fpv_${k}">${t}</label><input type="text" id="fpv_${k}" data-f="${k}" maxlength="${n}" value="${esc(shared[k])}" autocomplete="off"></div>`).join('')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
         <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label></div>
-      ${onNewFigure ? '<button type="button" class="gb fpPptx" data-x="newfig">+ Add figure</button>' : ''}
+      ${onAddBlank ? '<button type="button" class="gb fpPptx" data-x="newfig">+ Add figure</button>' : ''}
       ${onAddPhotos ? '<button type="button" class="gb fpPptx" data-x="photos">+ Add photos (4-up)</button>' : ''}
       ${onPptx ? '<button type="button" class="gb fpPptx" data-x="pptx">Export PowerPoint</button>' : ''}
       <p class="muHint" role="status"></p></form>
@@ -230,12 +244,16 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         <div class="fpCx">
           <button type="button" data-cx="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5L3 9l4 4 M3 9h8a5 5 0 0 1 5 5v1"/></svg></button>
           <button type="button" data-cx="redo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5l4 4-4 4 M17 9H9a5 5 0 0 0-5 5v1"/></svg></button>
+          <button type="button" data-cx="cpstyle" title="Copy style (Ctrl+Alt+C)" aria-label="Copy style" hidden><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h10v4H4z M14 6h2v4l-6 2v4"/></svg></button>
+          <button type="button" data-cx="dup" title="Duplicate (Ctrl+D)" aria-label="Duplicate" hidden><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h9v9H7z M4 13V4h9"/></svg></button>
+          <button type="button" data-cx="del" title="Delete (Del)" aria-label="Delete" hidden><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12 M8 6V4h4v2 M6 6l1 11h6l1-11"/></svg></button>
         </div>
         <div class="muStyle fpStyle" role="group" aria-label="Drawing style"></div>
         <div class="fpDeckRight">
           <div class="fpSeg" role="group" aria-label="Preview layout">
             <button type="button" data-v="scroll" class="${view === 'scroll' ? 'on' : ''}" aria-pressed="${view === 'scroll'}">Scroll</button>
             <button type="button" data-v="swipe" class="${view === 'swipe' ? 'on' : ''}" aria-pressed="${view === 'swipe'}">Swipe</button>
+            <button type="button" data-v="grid" class="${view === 'grid' ? 'on' : ''}" aria-pressed="${view === 'grid'}">Grid</button>
           </div>
           <div class="fpNav">
             <button type="button" data-nav="-1" aria-label="Previous figure" title="Previous (←)">‹</button>
@@ -247,7 +265,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       <div class="fpDeckBody">
         <div class="muRail fpRail" role="toolbar" aria-label="Drawing tools"></div>
         <button type="button" class="fpArrow prev" data-nav="-1" aria-label="Previous figure">‹</button>
-        <div class="fpPages">${items.map((it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`).join('')}</div>
+        <div class="fpPages">${items.map(cardHtml).join('')}</div>
         <button type="button" class="fpArrow next" data-nav="1" aria-label="Next figure">›</button>
         <p class="fpDrawHint" role="status"></p>
       </div>
@@ -266,14 +284,29 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const st = state[i], card = cards[i]; if (gone || !st?.o || !card) return;
     if (st.o.slots && !st.flat) return;
     const cv = card.querySelector('.fpPageCv'), v = valFor(st), S = parts(withMargin(st.o), v, st.small, logos, st.flat), { W, H } = S.sheet;
-    const base = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
-    // As many pixels as the screen shows, so that text and lines are sharp on a large screen
-    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) : Math.min(860, room.clientWidth - 86) / W, k = Math.min(3200 / Math.max(W, H), Math.max(base, fit * Math.min(2, devicePixelRatio)));
+    const base = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : view === 'grid' ? Math.min(1.0, Math.max(.75, devicePixelRatio * .65)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
+    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) : view === 'grid' ? 0 : Math.min(860, room.clientWidth - 86) / W, k = Math.min(3200 / Math.max(W, H), Math.max(base, fit * Math.min(2, devicePixelRatio)));
     cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.aspectRatio = `${W}/${H}`;
     const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high';
-    const from = { flat: st.o.slots ? null : st.o.image, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
+    const from = { flat: st.o.slots || st.o.blank ? null : st.o.image, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
     if (st.flat?.slots) st.flat.slots.forEach((s, j) => { from['slot' + j] = s; });
     st.picRect = sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => {
+      if (n === 'blank') {
+        g.save();
+        if (!st.o.marks?.length) {
+          g.strokeStyle = '#d3dce1'; g.lineWidth = Math.max(1, k); g.setLineDash([6 * k, 5 * k]);
+          g.strokeRect((x + 18) * k, (y + 18) * k, (w - 36) * k, (h - 36) * k);
+          g.setLineDash([]); g.fillStyle = '#8b99a2'; g.font = `500 ${13 * k}px system-ui, Segoe UI, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+          g.fillText('Blank figure — click Move view to add a map or 3D view', (x + w / 2) * k, (y + h / 2) * k);
+        } else {
+          g.translate(x * k, y * k); g.beginPath(); g.rect(0, 0, w * k, h * k); g.clip();
+          const wasK = markUnit.k; markUnit.k = 1;
+          const hideM = canva?.editing;
+          try { drawMarks(g, hideM ? st.o.marks.filter(m => m !== hideM) : st.o.marks, w * k, h * k, null); } finally { markUnit.k = wasK; }
+        }
+        g.restore();
+        return;
+      }
       if (!from[n]) return;
       g.drawImage(from[n], x * k, y * k, w * k, h * k);
       if (n === 'flat' && st.o.marks?.length) {
@@ -297,10 +330,11 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     railHost: q('.fpRail'),
     styleHost: q('.fpStyle'),
     hintEl: q('.fpDrawHint'),
+    dockHost: q('.fpDeck'),
     toast,
     getTarget() {
       const st = state[idx], card = cards[idx];
-      if (!st?.o || !card || st.o.slots || !st.picRect) return { id: st?.id || '', editable: false };
+      if (!st?.o || !card || st.o.slots || !st.picRect || view === 'grid') return { id: st?.id || '', editable: false };
       const ink = card.querySelector('.fpInk'), r = ink.getBoundingClientRect();
       return { id: st.id, editable: true, ink, rect: r, w: r.width, h: r.height, marks: st.o.marks, image: st.o.image, sizeK: st.o.pic ? 744 / Math.max(...st.o.pic) : 1 };
     },
@@ -328,10 +362,11 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (rb) {
       if (st.kind === 'grid4') { rb.textContent = 'Edit photos'; rb.hidden = !onEditSlots; }
       else if (st.kind === 'photo') { rb.hidden = true; }
+      else if (st.kind === 'blank') { rb.textContent = 'Add view'; rb.hidden = !onReframe; }
       else { rb.textContent = st.kind === 'sec' ? 'Change section' : st.kind === 'map' ? 'Move map' : 'Move view'; rb.hidden = !onReframe; }
     }
-    q('.fpRail').classList.toggle('hidden', st.kind === 'grid4');
-    if (scrollInto && view === 'scroll') cards[idx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    q('.fpRail').classList.toggle('hidden', st.kind === 'grid4' || view === 'grid');
+    if (scrollInto && (view === 'scroll' || view === 'grid')) cards[idx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     if (view === 'swipe' && st.o) paintOne(idx);
     canva.syncTarget();
   }
@@ -355,12 +390,13 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   };
   addEventListener('keydown', key_, true); el.addEventListener('keyup', e => e.stopPropagation());
 
-  // Mouse wheel scrolling: scrolls pages smoothly in Scroll view; flips pages in Swipe view; never leaks to map/3D behind!
+  // Mouse wheel scrolling: scrolls pages smoothly in Scroll & Grid views; flips pages in Swipe view; never leaks to map/3D behind!
   let wheelAt = 0;
   q('.fpDeck').addEventListener('wheel', e => {
+    if (e.target.closest('.fpTblDock')) return;
     e.stopPropagation();
     const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    if (view === 'scroll') {
+    if (view === 'scroll' || view === 'grid') {
       e.preventDefault();
       q('.fpPages').scrollTop += dy;
       return;
@@ -377,10 +413,12 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   q('.fpDeckBody').addEventListener('pointerdown', e => {
     const card = e.target.closest('.fpCard');
     if (card) { const ci = +card.dataset.i; if (ci !== idx) goTo(ci, false); }
+    if (view === 'grid') return;
     if (e.target.classList.contains('fpInk')) {
-      if (canva.onDown(e)) { drawing = true; try { e.target.setPointerCapture(e.pointerId); } catch (err) {} return; }
+      if (canva.onDown(e)) { drawing = true; try { e.target.setPointerCapture(e.pointerId); } catch (err) {} }
+      return;
     }
-    if (view === 'swipe' && !canva.busy && !e.target.closest('button,.muRail,.muFly')) swX = e.clientX;
+    if (view === 'swipe' && e.pointerType === 'touch' && !canva.busy && !e.target.closest('.fpPageWrap,.fpCard,button,.muRail,.muFly')) swX = e.clientX;
   });
   q('.fpDeckBody').addEventListener('pointermove', e => { if (drawing) canva.onMove(e); else canva.onHover(e); });
   const endDraw = e => {
@@ -390,9 +428,10 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   q('.fpDeckBody').addEventListener('pointerup', endDraw);
   q('.fpDeckBody').addEventListener('pointercancel', endDraw);
   q('.fpPages').addEventListener('dblclick', e => {
-    // On the picture a double click only edits marks. The view changes with Scroll and Swipe, or by a double click beside the picture in Scroll
+    const card = e.target.closest('.fpCard');
+    if (view === 'grid' && card) { idx = +card.dataset.i; view = 'swipe'; syncActive(true); paintAll(); return; }
     if (e.target.classList.contains('fpInk')) { canva.onDbl(e); return; }
-    const card = e.target.closest('.fpCard'); if (!card || view !== 'scroll' || canva.busy) return;
+    if (!card || view !== 'scroll' || canva.busy) return;
     idx = +card.dataset.i; view = 'swipe'; syncActive(true); paintAll();
   });
   q('.fpPages').addEventListener('contextmenu', e => { if (e.target.classList.contains('fpInk')) { e.preventDefault(); canva.onMenu(e); } });
@@ -421,7 +460,19 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       const { x, v, nav, nologo } = b.dataset;
       if (x === 'back') return shut();
       if (x === 'reframe') { const st = state[idx]; shut(true); if (st.kind === 'grid4') onEditSlots?.(st.id); else onReframe?.(st.id); return; }
-      if (x === 'newfig') { shut(true); onNewFigure?.(); return; }
+      if (x === 'newfig' && onAddBlank) {
+        const it = await onAddBlank(); if (!it) return;
+        const ni = items.length;
+        items.push(it);
+        const st = { id: it.id, kind: it.kind || 'blank', load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
+        state.push(st);
+        q('.fpPages').insertAdjacentHTML('beforeend', cardHtml(it, ni));
+        cards.push(q(`.fpCard[data-i="${ni}"]`));
+        st.o = await st.load();
+        idx = ni; syncActive(true); paintOne(ni);
+        say(`Added blank Figure ${it.num}. Click Add view to capture a map or 3D scene.`);
+        return;
+      }
       if (x === 'photos') { shut(true); onAddPhotos?.(); return; }
       if (x === 'pptx') { onPptx?.(); return; }
       if (v && b.closest('.fpSeg')) { view = v; syncActive(false); paintAll(); return; }

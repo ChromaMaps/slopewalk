@@ -34,7 +34,7 @@ const FIG = (() => {
   document.body.appendChild(el); const q = s => el.querySelector(s), frame = q('.fgFrame'), ink = frame.firstChild;
   let on = false, flat = false, sec = null, stage = '', cur = null, ties = [], list = [], editor = null, busy = false, hook = null;
   const idle = () => ({ id: '', title: '', no: '', marks: [], shot: null, gone: [], names: {} });      // names: where a name was moved to, from its station. gone: stations taken off this figure
-  const read = () => kv.startsWith(KEY).then(m => { list = [...m].map(([id, f]) => (cur?.id === id ? cur : { id, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); }); const ready = read();
+  const read = () => kv.startsWith(KEY).then(m => { list = [...m].map(([id, f]) => (cur?.id === id ? cur : { id, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4' || f.kind === 'blank') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); }); const ready = read();
   const number = f => f.no || String(list.indexOf(f) + 1 || list.length + 1);
 
   // ---- the paper, and the size of the picture on it in points ----
@@ -256,7 +256,7 @@ const FIG = (() => {
   async function freeze() {
     if (busy || !sec && !flat && !T) return; busy = true; let frozenId = ''; const b = q('[data-x=freeze]'); b.disabled = true; b.textContent = 'Freezing…'; await new Promise(ok => setTimeout(ok, 30));
     try {
-      unit.k = big(); const { shot, blob, W, H, g, at, busy: secBusy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], secBusy); st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
+      unit.k = big(); const { shot, blob, W, H, g, at, busy: secBusy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], secBusy); st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } else if (cur.kind === 'blank') delete cur.kind; if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
       cur.shot = shot; cur.away = r.away; cur.marks = [...r.marks, ...st.marks];
       if (at) cur.at = at; else { const E = lookFrom(shot), z = heightAt(E[0], E[1]), [lat, lon] = ll(E[0], E[1]);
       const mid = aim(shot), c = $('colour'), img = c.value === 'img';
@@ -294,7 +294,9 @@ const FIG = (() => {
       done: () => { URL.revokeObjectURL(u); editor = null; delete f.blob; if (next === 'back') moveOn(); else close(); } });
   }
   function moveOn() {                                                          // back into the scene, where this view was taken (restores Sat vs LiDAR vs 3D)
-    const f = cur; P = { ...paper(), ...f.page }; if (P.paper === 'slide' && PAPERS.slide) P.w = P.h = null; if (f.kind === 'sec') { import('./geopdf.js?v=5').then(m => { PEN = m; ties = [...anchor(f.marks.filter(m => !auto(m)), f.shot), ...(f.away || [])]; sec = { ...f.sec }; turn(true); setStage('move'); }); return; }
+    const f = cur; P = { ...paper(), ...f.page }; if (P.paper === 'slide' && PAPERS.slide) P.w = P.h = null;
+    if (f.kind === 'blank') { ties = []; turn(document.body.classList.contains('bigmap') || !T); if (flat && !document.body.classList.contains('bigmap')) toggleBig(true); if (!flat && T && mode !== 'orbit') setMode('orbit'); setStage('move'); return; }
+    if (f.kind === 'sec') { import('./geopdf.js?v=5').then(m => { PEN = m; ties = [...anchor(f.marks.filter(m => !auto(m)), f.shot), ...(f.away || [])]; sec = { ...f.sec }; turn(true); setStage('move'); }); return; }
     if (f.at.flat) {
       const isLidar = ['hill', 'slope', 'chg'].includes(f.at.back);
       turn(true); if (!document.body.classList.contains('bigmap')) toggleBig(true);
@@ -347,6 +349,7 @@ const FIG = (() => {
   // ---- the page ----
   function about(f) {                                                          // what its page says, without the picture
     const a = f.at, slide = f.page?.paper === 'slide', o = { title: f.title, no: number(f), page: slide ? { paper: 'letter-l', m: 24, w: sizeOf(f)[0], h: sizeOf(f)[1] } : f.page, pic: sizeOf(f) };
+    if (f.kind === 'blank') return { ...o, blank: true };
     if (f.kind === 'grid4') return { ...o, pic: null };
     if (f.kind === 'photo') return { ...o, pic: null, facts: f.facts || [], map: a.lat === null ? null : around(a.lat, a.lon, a.dir ?? NaN, 300) };
     if (f.kind === 'sec') return { ...o, plan: { S: a.S, section: a.vex || 1, pipe: !!f.sec?.pipe, credits: a.credits.join(' ') } };
@@ -360,10 +363,12 @@ const FIG = (() => {
     open({ ...about(f), image: im, marks, setTitle: t => { f.title = t; store(); }, setNo: t => { setNo(f, t); store(); }, setPage: p => { f.page = p; paper(p); store(); }, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
   async function hasPicture(f) {
+    if (f.kind === 'blank') return true;
     if (f.kind === 'grid4') return !!(f.slots?.length && (await kv.get(PIC + f.slots[0].picId)) instanceof Blob);
     return (f.blob || await kv.get(PIC + f.id)) instanceof Blob;
   }
   async function loadPayload(f, E) {
+    if (f.kind === 'blank') return { ...about(f), blank: true, image: null, marks: fresh(f.marks), free: () => {} };
     if (f.kind === 'grid4') {
       const urls = [], slots = [];
       for (const sl of f.slots || []) {
@@ -376,8 +381,13 @@ const FIG = (() => {
     const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id));
     return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) };
   }
+  async function addBlank(E) {
+    const f = { ...idle(), id: newId(), kind: 'blank', title: '', at: { lat: null, lon: null }, page: { paper: 'letter-l', m: P.m || 24, w: null, h: null }, n: (list.at(-1)?.n ?? list.length) + 1, t: Date.now() };
+    list.push(f); await keepOne(f); notify();
+    return { id: f.id, num: number(f), title: '', sub: 'Blank page', kind: 'blank', load: () => loadPayload(f, E) };
+  }
   async function previewAll(startId = '', { initialView = '' } = {}) {
-    if (busy) return; await ready;
+    if (busy) return; if (on) close(); await ready;
     const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=10'), import('./mark-editor.js?v=8')]);
     const found = []; for (const f of list) if (await hasPicture(f)) found.push(f);
     if (!found.length) return toast('No figures with pictures yet', 3000);
@@ -400,7 +410,7 @@ const FIG = (() => {
         moveOn();
       },
       onEditSlots: id => openId(id),
-      onNewFigure: () => toggle(),
+      onAddBlank: () => addBlank(E),
       onAddPhotos: PHOTOS.list.length ? () => pickPhotos({ reopenPreview: true }) : null,
       onPptx: () => toSlides(),
       onMargin: m => { P = { ...P, m }; paper(P); for (const f of list) { f.page = { ...(f.page || { paper: 'letter-l' }), m }; keepOne(f); } },
@@ -471,7 +481,7 @@ const FIG = (() => {
   q('.fgSta').onchange = e => { const i = e.target.dataset.l; if (i === undefined) return; L[i].on = e.target.checked; pick[L[i].id] = e.target.checked; try { localStorage.setItem('sw.figSta', JSON.stringify(pick)); } catch (err) {} seenAt = ''; kick(); };
 
   // ---- the panel ----
-  const titled = f => f.title || (f.kind === 'grid4' ? `${f.slots?.length || 0} photos (2×2)` : f.kind === 'sec' ? `${f.sec.pipe ? 'Pipe profile' : 'Section'} ${f.sec.letter}-${f.sec.letter}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${f.at.S.toLocaleString('en-CA')}` : '') || `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round((f.at?.dir || 0) / 45) % 8]}`;
+  const titled = f => f.title || (f.kind === 'blank' ? 'Blank page' : f.kind === 'grid4' ? `${f.slots?.length || 0} photos (2×2)` : f.kind === 'sec' ? `${f.sec.pipe ? 'Pipe profile' : 'Section'} ${f.sec.letter}-${f.sec.letter}'` : f.kind === 'photo' ? f.facts?.find(x => x[0] === 'Taken')?.[1] || 'Photo' : f.at?.flat ? `Map, 1:${f.at.S.toLocaleString('en-CA')}` : '') || `Looking ${['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round((f.at?.dir || 0) / 45) % 8]}`;
   function show() {
     const vSeg = q('.fgViewSeg');
     if (vSeg) {
