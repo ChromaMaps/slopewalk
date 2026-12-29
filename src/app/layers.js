@@ -16,6 +16,7 @@ import { ATTR } from 'sw/attr';
 import { SYNC } from 'sw/sync';
 import { SHAPES } from 'sw/shapes';
 import { PACK } from 'sw/package';
+import { FIGURE } from 'sw/figure';
 import { openAny } from 'sw/load-terrain';
 
 // ======================================================================
@@ -25,7 +26,7 @@ import { openAny } from 'sw/load-terrain';
 const LAYERS = (() => {
   const svg = (d, w = 1.6) => `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
   const EYE = svg('M2 10s3-5.2 8-5.2S18 10 18 10s-3 5.2-8 5.2S2 10 2 10z M10 7.8a2.2 2.2 0 1 0 .01 0z'), SHUT = svg('M2.5 9c2 2.8 4.5 4.2 7.5 4.2S15.5 11.8 17.5 9 M5 12.3l-1.5 2 M10 13.5V16 M15 12.3l1.5 2');
-  const SYM = { point: 'M10 3.5a5 5 0 0 1 5 5c0 3.5-5 8-5 8s-5-4.5-5-8a5 5 0 0 1 5-5z', line: 'M2 14l5-7 5 5 6-7', area: 'M4 6l7-3 6 4-2 8-9 1z', grid: 'M2.5 4h15v12h-15z M10 4v12 M2.5 10h15', tri: 'M10 4l6.5 11.5h-13z', photo: 'M2.5 6h3l1.5-2h6l1.5 2h3v10h-15z M10 8.2a2.6 2.6 0 1 0 .01 0z', ground: 'M2 15l5-8 4 5.5 2.5-3.5L18 15z', folder: 'M3 5.5h5l1.5 2H17V15H3z', tag: 'M3.5 10.5l6.5-6.5h6.5v6.5l-6.5 6.5z M13.2 6.8h.01' };
+  const SYM = { point: 'M10 3.5a5 5 0 0 1 5 5c0 3.5-5 8-5 8s-5-4.5-5-8a5 5 0 0 1 5-5z', line: 'M2 14l5-7 5 5 6-7', area: 'M4 6l7-3 6 4-2 8-9 1z', grid: 'M2.5 4h15v12h-15z M10 4v12 M2.5 10h15', tri: 'M10 4l6.5 11.5h-13z', photo: 'M2.5 6h3l1.5-2h6l1.5 2h3v10h-15z M10 8.2a2.6 2.6 0 1 0 .01 0z', ground: 'M2 15l5-8 4 5.5 2.5-3.5L18 15z', folder: 'M3 5.5h5l1.5 2H17V15H3z', tag: 'M3.5 10.5l6.5-6.5h6.5v6.5l-6.5 6.5z M13.2 6.8h.01', figure: 'M3 4.5h14v11H3z M3 12.5h14 M11 12.5v3' };
   const el = document.createElement('aside');
   el.id = 'layers'; el.className = 'hidden'; el.setAttribute('aria-label', 'Layers');
   el.innerHTML = `<div class="lyTop"><input type="search" id="lyQ" placeholder="Find a layer or site" aria-label="Find a layer or site" autocomplete="off">
@@ -120,6 +121,10 @@ const LAYERS = (() => {
     if (PHOTOS.list.length) photoRows(mine);
     if (PINS.list.length) mine.push({ id: 'pins', name: 'Dropped pins', sub: String(PINS.list.length), sym: 'point', col: '#f2c300', eye: PINS.visible });
     out.push(['My data', mine, 'Drop files or folders anywhere on the page.']);
+    if (!PHONE && typeof FIGURE !== 'undefined') {
+      const figs = FIGURE.items.map(f => ({ id: 'fig:' + f.id, name: f.label, sub: f.sub, sym: 'figure', col: '#4fd1c5', drag: FIGURE.items.length > 1 }));
+      out.push(['Figures', figs, 'No figures yet. Click + New to capture a view.']);
+    }
     const lid = R.filter(r => r.id.startsWith('ep_') || r.id === 'pri' || r.id === 'cmp').map(r => ({ id: r.id, name: r.name, sub: r.badge === 'Primary' ? 'main' : '', sym: 'grid', col: r.col, src: r, off: r.muted, drag: r.id.startsWith('ep_') && EPOCHS.list.length > 1 }));
     if (CHG.files?.length || EPOCHS.list.length >= 2) lid.push({ id: 'change', name: 'Change Detection', sub: pairOf(), sym: 'area', col: '#4fd1c5', eye: base.value === 'chg' });
     if (INDEX) lid.push({ id: 'outside', name: 'Public HRDEM', sub: bg.value === 'none' ? '' : text(bg), sym: 'grid', col: '#9fb0ba', eye: bg.value !== 'none' });
@@ -200,7 +205,8 @@ const LAYERS = (() => {
     if (base.value !== 'chg') lastCol = base.value;             // Change off goes back to the colour you had
     const ab = AB_INFRA.state;
     const syRev = typeof SYNC !== 'undefined' ? SYNC.rev : 0;
-    const fk = `${sel}|${q}|${opened.size}|${SITES_UI.rev}|${SITES.length}|${SETS.length}|${EPOCHS.list.length}|${EPOCHS.primaryId}|${EPOCHS.compareId}|${PHOTOS.list.length}|${PHOTOS.visible}|${PINS.list.length}|${PINS.visible}|${INSTR.stations.length}|${INSTR.visible}|${INSTR.name}|${base.value}|${cont.value}|${bg.value}|${ab.pipes}|${ab.pipeCount}|${ab.hydro}|${ab.hydroCount}|${CHG.files?.length || 0}|${CHG.sign}|${LMAP.on}|${PUB_LIDAR.on}|${PUB_LIDAR.wmsActive}|${document.body.classList.contains('bigmap')}|${!!INDEX}|${syRev}`;
+    const figRev = typeof FIGURE !== 'undefined' ? FIGURE.rev : 0;
+    const fk = `${sel}|${q}|${opened.size}|${SITES_UI.rev}|${SITES.length}|${SETS.length}|${EPOCHS.list.length}|${EPOCHS.primaryId}|${EPOCHS.compareId}|${PHOTOS.list.length}|${PHOTOS.visible}|${PINS.list.length}|${PINS.visible}|${INSTR.stations.length}|${INSTR.visible}|${INSTR.name}|${base.value}|${cont.value}|${bg.value}|${ab.pipes}|${ab.pipeCount}|${ab.hydro}|${ab.hydroCount}|${CHG.files?.length || 0}|${CHG.sign}|${LMAP.on}|${PUB_LIDAR.on}|${PUB_LIDAR.wmsActive}|${document.body.classList.contains('bigmap')}|${!!INDEX}|${syRev}|${figRev}`;
     if (poll && !force && fk === fastSig) return;
     fastSig = fk;
     const G = groups(), s = JSON.stringify([G, sel, q, [...opened], q.trim() ? SITES_UI.rev : 0, q.trim() ? PHOTOS.list.length : 0]);
@@ -215,9 +221,10 @@ const LAYERS = (() => {
         (r.eye === undefined ? '' : `<button type="button" class="lyEye" data-k="e:${esc(r.id)}" aria-pressed="${!!r.eye}" aria-label="Show ${esc(r.name)}" title="${r.eye ? 'Hide' : 'Show'}">${r.eye ? EYE : SHUT}</button>`) + '</div>';
       let html = '';
       for (const [name, rows, empty] of G) {
-        const vis = find ? rows.filter(r => !r.more && has(r.name + (r.id.startsWith('k:') ? ' sites' : ''))) : rows, eyes = rows.filter(r => r.eye !== undefined && !r.kid && r.id !== 'outside'), on = eyes.filter(r => r.eye).length;
+        const vis = find ? rows.filter(r => !r.more && has(r.name + ' ' + (r.sub || '') + (r.id.startsWith('k:') ? ' sites' : ''))) : rows, eyes = rows.filter(r => r.eye !== undefined && !r.kid && r.id !== 'outside'), on = eyes.filter(r => r.eye).length;
         if (find && !vis.length) continue;
-        html += `<div class="lyGrp"><h3>${name}</h3>${eyes.length > 1 ? `<button type="button" data-k="g:${name}" title="${on ? 'Hide' : 'Show'} all" aria-label="${on ? 'Hide' : 'Show'} all in ${name}">${on} of ${eyes.length}</button>` : ''}</div>` + (vis.length ? vis.map(row).join('') : `<p class="lyNone">${empty}</p>`);
+        const headBtn = name === 'Figures' ? `<button type="button" data-k="f:new" title="Capture a new figure" aria-label="New figure">+ New</button>` : eyes.length > 1 ? `<button type="button" data-k="g:${name}" title="${on ? 'Hide' : 'Show'} all" aria-label="${on ? 'Hide' : 'Show'} all in ${name}">${on} of ${eyes.length}</button>` : '';
+        html += `<div class="lyGrp"><h3>${name}</h3>${headBtn}</div>` + (vis.length ? vis.map(row).join('') : `<p class="lyNone">${empty}</p>`);
       }
       if (find) {
         const hit = SITES.filter(x => has(x.name + ' ' + (x.id || ''))).slice(0, 8);
@@ -242,9 +249,9 @@ const LAYERS = (() => {
   }
   function detail(G) {
     const r = G.flatMap(g => g[1]).find(x => x.id === sel); if (!r) return;
-    const set = setOfRow(sel), pho = photoOf(sel), fade = set ? 1 - set.fade : sel === 'change' ? 1 - (CHG.opacity ?? .9) : 1 - (fades[sel] ?? 1), onMap = document.body.classList.contains('bigmap'),
+    const set = setOfRow(sel), pho = photoOf(sel), fig = figOf(sel), fade = set ? 1 - set.fade : sel === 'change' ? 1 - (CHG.opacity ?? .9) : 1 - (fades[sel] ?? 1), onMap = document.body.classList.contains('bigmap'),
       canFade = !!set || sel === 'change' || sel === 'contours' || (!onMap && ['pipes', 'water'].includes(sel));
-    const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, LMAP.on, PUB_LIDAR.on, PUB_LIDAR.wmsActive, set?.by, set?.labels, set?.lineWidth, set?.fillOpacity, one && SITES_UI.rev, !!LAYOUT.layers.change.textContent.trim()]);
+    const one = siteOf(sel), s = JSON.stringify([sel, r, base.value, cont.value, bg.value, onMap, LMAP.on, PUB_LIDAR.on, PUB_LIDAR.wmsActive, set?.by, set?.labels, set?.lineWidth, set?.fillOpacity, one && SITES_UI.rev, !!LAYOUT.layers.change.textContent.trim(), fig && FIGURE.rev]);
     if (s === selSig || box.contains(document.activeElement) && document.activeElement.matches('input,select') && selSigId === sel) return;
     selSig = s; selSigId = sel; const by = set ? ATTR.choices(set) : [], lbls = set ? ATTR.labelChoices(set) : [];
     const hasShapes = !!set && SITES.some(x => x.set === set.id && x.kind !== 'point');
@@ -252,7 +259,8 @@ const LAYERS = (() => {
     const lwVal = set?.lineWidth ?? 2, foVal = Math.round((set?.fillOpacity ?? 0.18) * 100);
     park.append(LAYOUT.layers.change, LAYOUT.layers.infra);
     const isL = !!r.src, can = able(r), acts = [];
-    if (can.show) acts.push(act('show', 'Open')); if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
+    if (can.show) acts.push(act('show', 'Open')); if (fig) { acts.push(act('figPdf', FIGURE.items.length > 1 ? `All ${FIGURE.items.length} PDF` : 'PDF')); acts.push(act('figPptx', 'PowerPoint')); }
+    if (can.zoom) acts.push(act('zoom', 'Go to')); if (can.here) acts.push(act('here', 'Place in view')); if (can.table) acts.push(act('table', 'Table')); else if (can.list) acts.push(act('list', 'Open list')); if (can.use) acts.push(act('use', 'Use as main'));
     if (isDir(sel)) acts.push(act('ungroup', 'Ungroup'));
     if (can.formats) acts.push(act('export', 'Export')); if (can.rm && !set) acts.push(act('rm', 'Remove'));
     const in2dLidar = onMap && LMAP.on;
@@ -283,11 +291,13 @@ const LAYERS = (() => {
       (set ? `<div class="lyF"><span>Colour</span><div class="lyCols" role="group" aria-label="Colour">${SET_COLORS.map((c, i) => `<button type="button" data-c="${c}" class="${c === set.color ? 'on' : ''}" style="--c:${c || 'conic-gradient(#3aa0e0 33%,#e8603c 0 66%,#4fd1c5 0)'}" title="${COLOR_NAMES[i]}" aria-label="${COLOR_NAMES[i]}"></button>`).join('')}</div></div>` : '') +
       (one ? facts(one) : '') +
       (pho ? `<div class="lyPh"><img alt=""><p>${esc([pho.date && pho.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3'), PHOTOS.located(pho) ? (pho.hand ? 'Placed by hand' : '') : 'No location. Drag it onto the ground or the map.'].filter(Boolean).join(' · '))}</p></div>` : '') +
+      (fig ? `<div class="lyPh"><img alt=""><p>${esc(fig.sub)}</p></div>` : '') +
       (acts.length ? `<div class="lyActs">${acts.join('')}</div>` : '');
     if (sel === 'change' || sel === 'pipes' || sel === 'water') LAYOUT.layers.paint();
     if (sel === 'change' && LAYOUT.layers.change.textContent.trim()) box.appendChild(LAYOUT.layers.change);
     if (sel === 'pipes' || sel === 'water') { LAYOUT.layers.infra.dataset.for = sel; box.appendChild(LAYOUT.layers.infra); }
     if (pho) { const im = box.querySelector('.lyPh img'); PHOTOS.thumb(pho).then(u => { im.src = u; }, () => im.remove()); }
+    if (fig) { const im = box.querySelector('.lyPh img'), fid = fig.id; FIGURE.thumb(fid).then(u => { if (!u || !im.isConnected) { if (u) URL.revokeObjectURL(u); im.remove(); return; } im.onload = () => URL.revokeObjectURL(u); im.onerror = () => { URL.revokeObjectURL(u); im.remove(); }; im.src = u; }, () => im.remove()); }
     const f = $('lyFade'); if (f) f.style.setProperty('--fill', (f.value - 10) / 90 * 100 + '%');
     const fl = $('lyLine'); if (fl) fl.style.setProperty('--fill', (fl.value / 6) * 100 + '%');
     const ff = $('lyFill'); if (ff) ff.style.setProperty('--fill', (ff.value / 80) * 100 + '%');
@@ -340,9 +350,10 @@ const LAYERS = (() => {
     if (e.detail) b.blur();                                   // a mouse click gives the keys back to walking and driving
     const id = k.slice(2);
     if (k.startsWith('o:')) opened[opened.has(id) ? 'delete' : 'add'](id);
+    else if (k === 'f:new') { FIGURE.open(); return; }
     else if (k.startsWith('v:')) { const p = PHOTOS.list.find(x => x.id === +id); if (p) PHOTOS.go(p); }
-    else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo, or goes to a site
-      if (sel === id && e.timeStamp - clicked < 450) { if (photoOf(id)) run(id, 'show'); else if (siteOf(id)) run(id, 'zoom'); }
+    else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo/figure, or goes to a site
+      if (sel === id && e.timeStamp - clicked < 450) { if (photoOf(id) || figOf(id)) run(id, 'show'); else if (siteOf(id)) run(id, 'zoom'); }
       sel = id; clicked = e.timeStamp;
       if (siteOf(id) && ATTR.open) ATTR.find(siteOf(id), false);
       else if (isSites(id)) ATTR.follow(...(fold(id) ? parts(id) : [id.slice(2), null]));      // an open table shows the layer you pick. The keys stay with the panel: Delete removes the layer
@@ -360,6 +371,7 @@ const LAYERS = (() => {
   const COLOR_NAMES = ['By type', 'Orange', 'Purple', 'Green', 'Yellow', 'Red', 'Cyan', 'Pink'];
   function setOfRow(id) { return id.startsWith('k:') ? SETS.find(k => k.id === id.slice(2)) : null; }
   function photoOf(id) { return id.startsWith('p:') ? PHOTOS.list.find(p => p.id === +id.slice(2)) : null; }
+  function figOf(id) { return id.startsWith('fig:') && typeof FIGURE !== 'undefined' ? FIGURE.items.find(f => f.id === id.slice(4)) || null : null; }
   function siteOf(id) { if (!id.startsWith('x:')) return null; siteCache(); const s = byUid.get(+id.slice(2)); return s && gsAll.has(s) ? s : null; }
   const isDir = id => id.startsWith('d:'), setsIn = id => SETS.filter(k => k.dir === id.slice(2));
   function fold(id) { return id.startsWith('f:'); }
@@ -374,13 +386,13 @@ const LAYERS = (() => {
   };
   const photosOf = id => PHOTOS.list.filter(p => id === 'photos' || id === 'y:' + p.year && PHOTOS.located(p) || id === 'h:' + p.grp || id === 'p:' + p.id);
   function able(r) {
-    const id = r.id, s = r.src, ph = photoOf(id), at = isPhotos(id) && photosOf(id).some(PHOTOS.located), k = SETS.indexOf(setOfRow(id)), one = !!siteOf(id), dir = isDir(id);
-    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || one || dir || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, table: !PHONE && (isSites(id) || one), use: !!s?.use, name: isSites(id) || one || dir || id.startsWith('ep_'),
-      show: !!ph, here: !!ph && !PHOTOS.located(ph), off: !!ph?.hand, up: k > 0, down: k >= 0 && k < SETS.length - 1, color: k >= 0,
-      formats: isSites(id) || id === 'pins' || !!s && main(r), rm: s ? !!s.rm : id === 'instr' || id === 'pins' || isSites(id) || one || dir || isPhotos(id) };
+    const id = r.id, s = r.src, ph = photoOf(id), fg = figOf(id), fi = fg ? FIGURE.items.indexOf(fg) : -1, at = isPhotos(id) && photosOf(id).some(PHOTOS.located), k = SETS.indexOf(setOfRow(id)), one = !!siteOf(id), dir = isDir(id);
+    return { zoom: s ? !!s.zoom : id === 'instr' || isSites(id) || one || dir || at, list: id === 'instr' || id === 'photos' || id === 'pins' || k >= 0, table: !PHONE && (isSites(id) || one), use: !!s?.use, name: isSites(id) || one || dir || id.startsWith('ep_') || !!fg,
+      show: !!ph || !!fg, here: !!ph && !PHOTOS.located(ph), off: !!ph?.hand, up: k > 0 || fi > 0, down: k >= 0 && k < SETS.length - 1 || fi >= 0 && fi < FIGURE.items.length - 1, color: k >= 0,
+      formats: isSites(id) || id === 'pins' || !!s && main(r), rm: s ? !!s.rm : id === 'instr' || id === 'pins' || isSites(id) || one || dir || isPhotos(id) || !!fg };
   }
   function run(id, a) {
-    const ph = photoOf(id);
+    const ph = photoOf(id), fg = figOf(id);
     if (a === 'zoom' && PHONE) toggle(false);
     if (a === 'zoom' && siteOf(id) && !document.body.classList.contains('bigmap')) goSite(siteOf(id));
     else if (a === 'zoom' && (isSites(id) || isDir(id) || siteOf(id))) {
@@ -390,7 +402,9 @@ const LAYERS = (() => {
     }
     else if (a === 'zoom' && isPhotos(id)) LAYOUT.layers.fit(photosOf(id).filter(PHOTOS.located).map(p => [p.lat, p.lon]));
     else if (a === 'table') openTable(id);
-    else if (a === 'show') PHOTOS.open(PHOTOS.list.indexOf(ph));
+    else if (a === 'show') { if (fg) FIGURE.openId(fg.id); else PHOTOS.open(PHOTOS.list.indexOf(ph)); }
+    else if (a === 'figPdf') FIGURE.saveAll();
+    else if (a === 'figPptx') FIGURE.toSlides();
     else if (a === 'here') placeHere(ph);
     else if (a === 'off') { PHOTOS.moveTo(ph, null); reveal(ph); }
     else if (a === 'list') { LAYOUT.show(id === 'photos' ? 'photos' : 'sites'); const t = { pins: 'pinsSec', instr: 'instrSec' }[id] || (id !== 'photos' && 'sitesSec'); if (t) document.querySelector(`.stabs [data-t="${t}"]`)?.click(); }
@@ -471,6 +485,7 @@ const LAYERS = (() => {
   async function remove(id) {
     const r = rowOf(id); if (!r || !able(r).rm) return;
     if (isSites(id) || isDir(id) || siteOf(id)) { if (SITES_UI?.editing) SITES_UI.closeEditor(); dropSites(sitesOf(id), r.name, id); }
+    else if (figOf(id)) { const back = await FIGURE.remove(id.slice(4)); offer(r.name, back); }
     else if (isPhotos(id)) { const g = photosOf(id); offer(id === 'photos' ? 'the photos' : r.name, PHOTOS.remove(g)); }
     else if (id === 'pins') offer('the pins', PINS.removeAll());
     else if (id === 'instr') { const t = INSTR.source, n = INSTR.name, v = INSTR.visible; LAYOUT.layers.act(id, 'rm'); offer(r.name, () => { INSTR.build(t, n, true); if (!v) INSTR.setVisible(false); }); }
@@ -483,12 +498,14 @@ else if (id.startsWith('ep_')) {
   function rename(id) {
     const r = rowOf(id); if (!r || !able(r).name) return;
     if (!document.contains(el.querySelector(`[data-k="n:${CSS.escape(id)}"]`))) return;
-    const nm = el.querySelector(`[data-k="n:${CSS.escape(id)}"]`), inp = document.createElement('input');
-    naming = id; inp.type = 'text'; inp.id = 'lyNew'; inp.value = fold(id) ? parts(id)[1] : r.name; inp.setAttribute('aria-label', 'New name'); inp.autocomplete = 'off';
+    const nm = el.querySelector(`[data-k="n:${CSS.escape(id)}"]`), inp = document.createElement('input'), fg = figOf(id);
+    naming = id; inp.type = 'text'; inp.id = 'lyNew'; inp.value = fg ? fg.title : fold(id) ? parts(id)[1] : r.name; if (fg) inp.placeholder = fg.sub; inp.setAttribute('aria-label', 'New name'); inp.autocomplete = 'off';
     nm.replaceWith(inp); inp.focus(); inp.select();
     const end = keep => {
       if (!naming) return; naming = ''; const v = inp.value.trim();
-      if (keep && v && v !== r.name) {
+      if (keep && fg) {
+        if (v !== fg.title) FIGURE.rename(fg.id, v).then(() => { selSig = ''; paint(true); });
+      } else if (keep && v && v !== r.name) {
         if (id.startsWith('ep_')) { EPOCHS.rename(+id.slice(3), v); SWIPE?.sync?.(); }
         else if (siteOf(id)) { const s = siteOf(id); s.name = v; SITES_UI.renamed(s.set); }
         else if (isDir(id)) { for (const k of setsIn(id)) k.dir = v.slice(0, 80); opened.delete(id); opened.add('d:' + v.slice(0, 80)); sel = 'd:' + v.slice(0, 80); tidy(false); }
@@ -514,7 +531,7 @@ else if (id.startsWith('ep_')) {
     if (!id || e.button || e.target.closest('.lyEye,.lyFold')) return;
     if (e.pointerType === 'touch' && !e.target.closest('.lyGrip')) return;
     if (e.pointerType === 'touch') e.preventDefault();
-    const from = [e.clientX, e.clientY], ph = photoOf(id), ep = id.startsWith('ep_'), dir = isDir(id), sub = fold(id), ghost = document.createElement('div'), mark = document.createElement('div');
+    const from = [e.clientX, e.clientY], ph = photoOf(id), fg = !!figOf(id), ep = id.startsWith('ep_'), dir = isDir(id), sub = fold(id), ghost = document.createElement('div'), mark = document.createElement('div');
     let to = null;                                             // what the drop would do
     ghost.className = 'lyGhost'; ghost.textContent = row.querySelector('.nm').textContent; mark.className = 'lyMark';
     const key = r => r.querySelector('[data-k^="n:"]').dataset.k.slice(2), rows = ok => [...$('lyList').querySelectorAll('.lyRow')].filter(r => r.querySelector('[data-k^="n:"]') && ok(key(r)));
@@ -522,11 +539,11 @@ else if (id.startsWith('ep_')) {
     const depth = r => +(/kid(\d)/.exec(r.className)?.[1] || 0), into = r => { $('lyList').querySelector('.into')?.classList.remove('into'); r?.classList.add('into'); };
     const subSetId = sub ? parts(id)[0] : '';
     const aim = y => {                                         // the nearest gap between rows, or a group under the pointer
-      const R = rows(ep ? k => k.startsWith('ep_') : sub ? k => fold(k) && parts(k)[0] === subSetId : k => k.startsWith('k:') || isDir(k)); if (!R.length) return null;
+      const R = rows(fg ? k => k.startsWith('fig:') : ep ? k => k.startsWith('ep_') : sub ? k => fold(k) && parts(k)[0] === subSetId : k => k.startsWith('k:') || isDir(k)); if (!R.length) return null;
       const box = r => { first = r; const a = r.getBoundingClientRect(), b = last(r).getBoundingClientRect(); return { top: a.top, bot: a.bottom, end: isDir(key(r)) && !dir ? a.bottom : b.bottom }; };
       for (const r of R) {
         const b = box(r), k = key(r); if (dir && !isDir(k) && setOfRow(k).dir) continue;      // a group does not go into a group
-        if (!sub && isDir(k) && !dir && y > b.top + 9 && y <= b.bot) return { into: r, dir: k.slice(2) };
+        if (!sub && !fg && isDir(k) && !dir && y > b.top + 9 && y <= b.bot) return { into: r, dir: k.slice(2) };
         if (y < (b.top + b.end) / 2) return { before: r, k }; if (y <= b.end) { first = r; return { after: last(r), k }; }
       }
       first = R.at(-1); return { after: last(first), k: key(first), end: true };
@@ -537,12 +554,13 @@ else if (id.startsWith('ep_')) {
       const L = $('lyList').getBoundingClientRect(); if (e.clientY < L.top + 26) $('lyList').scrollTop -= 12; else if (e.clientY > L.bottom - 26) $('lyList').scrollTop += 12;
       to = document.elementFromPoint(e.clientX, e.clientY)?.closest('#lyList') ? aim(e.clientY) : null; into(to?.into);
       if (to?.before) to.before.before(mark); else if (to?.after) to.after.after(mark); else mark.remove();
-      mark.classList.toggle('in', !!to && !to.into && !dir && !ep && !sub && !isDir(to.k) && !!setOfRow(to.k)?.dir && !to.end);
+      mark.classList.toggle('in', !!to && !to.into && !dir && !ep && !fg && !sub && !isDir(to.k) && !!setOfRow(to.k)?.dir && !to.end);
     };
     const stop = () => { removeEventListener('pointermove', move, true); removeEventListener('pointerup', up, true); removeEventListener('pointercancel', stop, true); removeEventListener('keydown', esc_, true); ghost.remove(); mark.remove(); into(null); document.body.classList.remove('lyCarry'); carry = null; };
     const esc_ = e => { if (e.key === 'Escape' && carry) { e.stopImmediatePropagation(); e.preventDefault(); stop(); } };
     const land = () => {
       if (!to) return;
+      if (fg) { const L = FIGURE.items, a = L.findIndex(x => 'fig:' + x.id === id), b = L.findIndex(x => 'fig:' + x.id === to.k); if (a < 0 || b < 0 || a === b) return; const dst = b + (to.before ? 0 : 1); FIGURE.reorder(id.slice(4), dst > a ? dst - 1 : dst).then(() => paint(true)); return; }
       if (ep) { const E = EPOCHS.list, a = E.find(x => 'ep_' + x.id === id), b = E.find(x => 'ep_' + x.id === to.k); if (a === b) return; E.splice(E.indexOf(a), 1); E.splice(E.indexOf(b) + (to.before ? 0 : 1), 0, a); LAYOUT.layers.paint(true); return; }
       if (sub) {
         const [sid, srcName] = parts(id), dstName = parts(to.k)[1];
@@ -606,7 +624,16 @@ else if (id.startsWith('ep_')) {
     const r = rowOf(id), can = able(r), radio = (from, set) => [...from.options].map(o => ({ t: o.textContent, on: o.value === from.value, go: () => set(o.value) })), m = [];
     if (r.eye !== undefined) m.push({ t: r.eye ? 'Hide' : 'Show', go: () => setEye(id, !r.eye) });
     if (can.show) m.push({ t: 'Open', go: () => run(id, 'show') });
-    if (can.show && !PHONE) m.push({ t: 'Mark up', go: () => PHOTOS.markUp(photoOf(id)) });
+    if (photoOf(id) && !PHONE) m.push({ t: 'Mark up', go: () => PHOTOS.markUp(photoOf(id)) });
+    if (figOf(id)) {
+      const fi = FIGURE.items.indexOf(figOf(id));
+      m.push({ t: 'Rename', key: 'F2', go: () => rename(id) });
+      if (fi > 0) m.push({ t: 'Move up', go: () => FIGURE.reorder(id.slice(4), fi - 1).then(() => paint(true)) });
+      if (fi >= 0 && fi < FIGURE.items.length - 1) m.push({ t: 'Move down', go: () => FIGURE.reorder(id.slice(4), fi + 1).then(() => paint(true)) });
+      m.push({ hr: 1 }, { t: 'New figure', go: () => FIGURE.open() }, { t: FIGURE.items.length > 1 ? `Save all ${FIGURE.items.length} as PDF` : 'Save as PDF', go: () => FIGURE.saveAll() }, { t: 'PowerPoint', go: () => FIGURE.toSlides() });
+      m.push({ hr: 1 }, { t: 'Remove', key: 'Delete', red: 1, go: () => remove(id) });
+      return m;
+    }
     if (can.zoom) m.push({ t: 'Go to', go: () => run(id, 'zoom') });
     if (can.here) m.push({ t: 'Place in view', go: () => run(id, 'here') });
     if (can.off) m.push({ t: 'Take off the map', go: () => run(id, 'off') });
@@ -681,7 +708,7 @@ else if (id.startsWith('ep_')) {
 
   // ---- change detection needs a second LiDAR set ----
   function compare() {
-    toggle(true); const r = groups()[1][1].find(x => x.src && main(x)); if (r) sel = r.id; selSig = ''; paint(true);
+    toggle(true); const r = groups().find(g => g[0] === 'LiDAR')?.[1]?.find(x => x.src && main(x)); if (r) sel = r.id; selSig = ''; paint(true);
     toast(INDEX || T ? 'Drop a second LiDAR folder of the same place to see change' : 'Drop your LiDAR folder first, then a second one of the same place', 3600);
   }
   addEventListener('change', e => {
@@ -717,6 +744,7 @@ else if (id.startsWith('ep_')) {
     if (v) { LAYOUT.layers.paint(true); sig = selSig = fastSig = ''; paint(true); } else { menu(false); shut(); live = false; }
   }
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
+  addEventListener('sw:figui', () => { if (open) paint(true); });
   setInterval(() => { if (open && !document.hidden) paint(false, true); }, 500);
   return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut, dropSites, refresh: () => { if (open) paint(true); },
     exportMenu: (some, at, note) => popup([...(note ? [{ note }] : []), ...VEC.map(([fmt, t]) => ({ t, go: () => save('', fmt, some) }))], at, true),

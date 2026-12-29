@@ -265,7 +265,8 @@ const FIG = (() => {
     finally { busy = false; b.disabled = !sec && !flat && !T; b.textContent = sec ? 'Make figure' : 'Freeze'; }
   }
   const aim = s => { for (const y of [.5, .6, .7, .8]) { const w = anchor([{ t: 'text', pts: [[.5, y]] }], s, height, cell())[0]; if (w.at) return w.at[0]; } return null; };
-  function store() { keepOne(cur); }
+  const notify = () => dispatchEvent(new Event('sw:figchanged'));
+  function store() { keepOne(cur); notify(); }
   const keepOne = f => { const { id, blob, ...r } = f; f.t ||= Date.now(); return kv.keep(KEY + id, { ...r, t: f.t, away: f.away || [] }).catch(() => {}); };
 
   // ---- mark up ----
@@ -314,17 +315,17 @@ const FIG = (() => {
     open({ ...about(f), image: im, marks, setTitle: t => { f.title = t; store(); }, setNo: t => { setNo(f, t); store(); }, setPage: p => { f.page = p; paper(p); store(); }, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
   async function allPages() {                                                  // every figure of the list, in its order, in one file
-    if (busy) return; busy = true; const b = q('[data-x=all]'), gone = [], had = b.textContent; b.disabled = true;
+    if (busy) return; await ready; busy = true; const b = q('[data-x=all]'), gone = [], had = b?.textContent || ''; if (b) b.disabled = true;
     try {
       const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]), found = []; for (const f of list) (await kv.get(PIC + f.id)) instanceof Blob ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
-      const name = await saveAll(found.map(f => async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) }; }), { kv, step: (n, all) => { b.textContent = `Page ${n} of ${all}…`; } });
+      const name = await saveAll(found.map(f => async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) }; }), { kv, step: (n, all) => { if (b) b.textContent = `Page ${n} of ${all}…`; } });
       toast(`Saved ${name}${gone.length ? `. ${many(gone.length, 'figure')} without a picture left out` : ''}`, 4000);
-    } catch (e) { console.error(e); toast('Could not save the figures: ' + e.message, 6000); } finally { busy = false; b.disabled = false; b.textContent = had; }
+    } catch (e) { console.error(e); toast('Could not save the figures: ' + e.message, 6000); } finally { busy = false; if (b) { b.disabled = false; b.textContent = had; } }
   }
   // The same figures in the person's PowerPoint template. The window and the filling are in src/figure-pptx.js
   let slides = false;
   async function toSlides() {
-    if (busy || slides) return; slides = true;
+    if (busy || slides) return; await ready; slides = true;
     try {
       const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=8'), import('./mark-editor.js?v=6')]), found = []; for (const f of list) if ((f.blob || await kv.get(PIC + f.id)) instanceof Blob) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
       await openSlides({ kv, JSZip, toast, esc, lost: list.length - found.length, figures: found.map(f => async () => { const u = URL.createObjectURL(f.blob || await kv.get(PIC + f.id)); try { return { title: f.title || (f.at.flat ? 'Map' : titled(f)), no: number(f), ...await forSlide({ ...about(f), image: await E.loadImage(u), marks: fresh(f.marks) }) }; } finally { URL.revokeObjectURL(u); } }), onTemplate: frame => { setSlide(frame); if (stage === 'move') { if (P.paper === 'slide') shape({ ...P, ...(frame ? {} : { paper: 'letter-l' }), w: null, h: null }); show(); fit(); } } });
@@ -335,10 +336,10 @@ const FIG = (() => {
   async function addPhoto({ key, file, marks, title, facts, at, page: p, no = '' }) {
     await ready; const E = await import('./mark-editor.js?v=6'), u = URL.createObjectURL(file); let blob; try { blob = await E.flatten(await E.loadImage(u), [], { most: 3100, quality: .92 }); } finally { URL.revokeObjectURL(u); }
     let f = list.find(l => l.kind === 'photo' && l.key === key); const isNew = !f; f ||= { ...idle(), id: newId(), kind: 'photo', key, n: (list.at(-1)?.n ?? list.length) + 1 };
-    await kv.keep(PIC + f.id, blob); if (isNew) list.push(f); Object.assign(f, { title, marks: clean(marks), facts, at, page: p, t: Date.now() }); setNo(f, no); await keepOne(f); return number(f);
+    await kv.keep(PIC + f.id, blob); if (isNew) list.push(f); Object.assign(f, { title, marks: clean(marks), facts, at, page: p, t: Date.now() }); setNo(f, no); await keepOne(f); notify(); return number(f);
   }
   const setNo = (f, t) => { f.no = !t || t === String(list.indexOf(f) + 1) ? '' : t; };
-  function photoSet(key, { title, no }) { const f = list.find(l => l.kind === 'photo' && l.key === key); if (!f) return; if (title !== undefined) f.title = title; if (no !== undefined) setNo(f, no); keepOne(f); }
+  function photoSet(key, { title, no }) { const f = list.find(l => l.kind === 'photo' && l.key === key); if (!f) return; if (title !== undefined) f.title = title; if (no !== undefined) setNo(f, no); keepOne(f); notify(); }
   async function photoOf(key) { await ready; const f = list.find(l => l.kind === 'photo' && l.key === key); return f ? { kept: number(f), no: number(f), title: f.title, page: f.page } : null; }      // what the list knows of a photo
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
@@ -412,12 +413,28 @@ const FIG = (() => {
     m.onkeydown = e => { const all = [...m.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; e.stopPropagation(); if (d) { e.preventDefault(); all[(i + d + all.length) % all.length].focus(); } };
   }
   addEventListener('pointerdown', e => { if (pop && !pop.contains(e.target)) shutMenu(); }, true);
-  function openOne(f) { sec = null; cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
-  function drop(f) { list.splice(list.indexOf(f), 1); kv.del(KEY + f.id); kv.del(PIC + f.id); if (f === cur) { cur = idle(); ties = []; seenAt = ''; } show(); fit(); }
-  function order(f, to) { list.splice(list.indexOf(f), 1); list.splice(Math.max(0, Math.min(list.length, to)), 0, f); list.forEach((l, i) => { if (l.n !== i + 1) { l.n = i + 1; keepOne(l); } }); show(); fit(); q(`[data-f="${f.id}"]`)?.focus(); }
+  function openOne(f) { if (!f) return; sec = null; cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
+  async function openId(id) {
+    if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500);
+    await ready; await slideReady;
+    const f = list.find(l => l.id === id); if (!f) return;
+    if (!on) {
+      on = true; sec = null; turn(document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.();
+      const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
+      hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; };
+      $('tFigure').classList.add('open');
+    }
+    openOne(f);
+  }
+  function drop(f) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); kv.del(KEY + f.id); kv.del(PIC + f.id); if (f === cur) { cur = idle(); ties = []; seenAt = ''; } if (stage === 'move') { show(); fit(); } notify(); }
+  function dropId(id) { const f = list.find(l => l.id === id); if (f) drop(f); }
+  async function restoreOne(id, meta) { await ready; if (list.some(l => l.id === id)) return; list.push({ id, ...meta }); list.sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); if (stage === 'move') { show(); fit(); } notify(); }
+  function order(f, to) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); list.splice(Math.max(0, Math.min(list.length, to)), 0, f); list.forEach((l, j) => { if (l.n !== j + 1) { l.n = j + 1; keepOne(l); } }); if (stage === 'move') { show(); fit(); q(`[data-f="${f.id}"]`)?.focus(); } notify(); }
+  function orderId(id, to) { const f = list.find(l => l.id === id); if (f) order(f, to); }
+  function renameId(id, title) { const f = list.find(l => l.id === id); if (!f) return; f.title = title; keepOne(f); if (stage === 'move') show(); notify(); }
   function rename(f) {
     const b = q(`[data-f="${f.id}"]`), i = document.createElement('input'); if (!b) return; i.type = 'text'; i.className = 'fgName'; i.maxLength = 160; i.value = f.title; i.placeholder = titled(f); i.setAttribute('aria-label', `Name of figure ${number(f)}`); b.replaceWith(i); i.parentNode.draggable = false; i.focus(); i.select(); let done = false;
-    const end = keep => { if (done) return; done = true; if (keep && i.value.trim() !== f.title) { f.title = i.value.trim(); keepOne(f); } const had = document.activeElement === i; b.lastElementChild.textContent = titled(f); if (i.isConnected) { i.parentNode.draggable = true; i.replaceWith(b); } if (had) b.focus(); }; i.onblur = () => end(true); i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); } }; i.end = end;
+    const end = keep => { if (done) return; done = true; if (keep && i.value.trim() !== f.title) { f.title = i.value.trim(); keepOne(f); notify(); } const had = document.activeElement === i; b.lastElementChild.textContent = titled(f); if (i.isConnected) { i.parentNode.draggable = true; i.replaceWith(b); } if (had) b.focus(); }; i.onblur = () => end(true); i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); } }; i.end = end;
   }
   const rows = q('.fgList'), rowOf = e => e.target.closest?.('[data-r]'); let drag = null;
   rows.addEventListener('contextmenu', e => { const r = rowOf(e); if (!r || busy) return; e.preventDefault(); menu(list.find(l => l.id === r.dataset.r), r, e.clientX, e.clientY); });
@@ -426,7 +443,7 @@ const FIG = (() => {
   rows.addEventListener('dragover', e => { const r = rowOf(e); if (!drag || !r) return; e.preventDefault(); e.stopPropagation(); mark(r, low(e, r)); });
   rows.addEventListener('drop', e => { const r = rowOf(e); if (!drag || !r) return; e.preventDefault(); e.stopPropagation(); const f = list.find(l => l.id === drag), t = list.findIndex(l => l.id === r.dataset.r) + (low(e, r) ? 1 : 0), k = list.indexOf(f); drag = null; order(f, t > k ? t - 1 : t); });
   rows.addEventListener('dragend', () => { drag = null; mark(); });
-  addEventListener('sw:figures', async () => { await ready; await read(); if (stage === 'move') { show(); fit(); } });            // a package brought some
+  addEventListener('sw:figures', async () => { await ready; await read(); if (stage === 'move') { show(); fit(); } notify(); });            // a package brought some
   addEventListener('resize', () => { if (stage === 'move') setTimeout(() => shape(P), 60); });
   const OWN = /^(arrow|[wasdqe]$|shift|control|alt|meta|f\d)/i;                  // keys that move the view or belong to the browser. The other shortcuts of the app would change what is behind the frame
   addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
@@ -439,7 +456,7 @@ const FIG = (() => {
     for (const l of layers()) if (l.on) for (const p of l.pts) { const [a, o] = ll(p.E, p.N); if (!out([o, a]) && points.length < 200) points.push([o, a]); }
     return { lat, lon, dir, span, mid, lines, points };
   }
-  return { get on() { return on; }, toggle: () => toggle(), section, pipe, close, get sec() { return sec; }, around, get cur() { return cur; }, get live() { return live; }, get list() { return list; }, get stage() { return stage; }, get flat() { return flat; }, flatShot, paper, addPhoto, photoOf, photoSet, get size() { return size(); } };
+  return { get on() { return on; }, toggle: () => toggle(), section, pipe, close, openId, renameId, orderId, dropId, restoreOne, allPages, toSlides, get sec() { return sec; }, around, get cur() { return cur; }, get live() { return live; }, get list() { return list; }, get stage() { return stage; }, get flat() { return flat; }, flatShot, paper, addPhoto, photoOf, photoSet, get size() { return size(); } };
 })();
 
 export { FIG };
