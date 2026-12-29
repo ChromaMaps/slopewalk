@@ -262,7 +262,7 @@ export function createLidar2DTools(ctx, LMAP) {
       box = document.createElement('div');
       box.id = 'profBox';
       if (savedPos) { box.style.left = savedPos.left; box.style.top = savedPos.top; box.style.right = 'auto'; box.style.bottom = 'auto'; }
-      box.innerHTML = `<div class="phd" title="Drag to move"><span style="color:#6f808a;letter-spacing:-1px">⋮⋮</span><b>Profile · ${len < 1000 ? len.toFixed(0) + ' m' : (len / 1000).toFixed(2) + ' km'}</b><span class="pmeta">${meta}</span><div class="pbtns"><button type="button" id="profSlpClr" class="hidden" title="Clear slope line">Clear slope</button><button type="button" id="profX">✕</button></div></div>
+      box.innerHTML = `<div class="phd" title="Drag to move"><span style="color:#6f808a;letter-spacing:-1px">⋮⋮</span><b>Profile · ${len < 1000 ? len.toFixed(0) + ' m' : (len / 1000).toFixed(2) + ' km'}</b><span class="pmeta">${meta}</span><div class="pbtns"><button type="button" id="profSlpClr" class="hidden" title="Clear slope line">Clear slope</button><button type="button" id="profFig" title="Make a figure of this profile, with the stations near it">Figure</button><button type="button" id="profX">✕</button></div></div>
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
           ${yTicks}${xTicks}
           ${fillArea ? `<path d="${fillArea}" fill="rgba(79,209,197,.16)"/>` : ''}
@@ -345,6 +345,7 @@ export function createLidar2DTools(ctx, LMAP) {
       }
 
       clrBtn.onclick = e => { e.currentTarget.blur(); slopeSeg = null; renderSlopeOverlay(null); rd.textContent = 'Drag on chart to measure a slope angle · drag A/B on map to adjust · hover to inspect.'; };
+      box.querySelector('#profFig').onclick = e => { e.currentTarget.blur(); dispatchEvent(new Event('sw:section')); };
       box.querySelector('#profX').onclick = e => { e.currentTarget.blur(); cancel(); };
 
       let slpDragStart = null;
@@ -396,6 +397,7 @@ export function createLidar2DTools(ctx, LMAP) {
     return {
       toggle, cancel, onMapClick,
       get points() { return pts; },
+      get ends() { return ptA && ptB ? [[ptA.E, ptA.N], [ptB.E, ptB.N]] : null; },
       get armed() { return armed; },
       get open() { return !!box; },
     };

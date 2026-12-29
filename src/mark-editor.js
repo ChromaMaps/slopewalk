@@ -1,4 +1,4 @@
-import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, unit } from './marks.js?v=3';
+import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, unit } from './marks.js?v=4';
 
 // ======================================================================
 //  MARK UP: a window over the whole page to put callouts, arrows, lines, areas and blur on a picture. Loaded on first use.
@@ -7,13 +7,13 @@ import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, un
 //    more: more buttons, [{ text, title, go(picture, marks) }]
 // ======================================================================
 const ICON = { select: 'M5 3l10 6-4.500 1.200L8 15z', call: 'M3 4h9v5H3z M12 9l5 7 M17 12v4h-4', arrow: 'M4 16L16 4 M9 4h7v7', line: 'M4 15l5-8 4 5 4-8', pen: 'M4 16l1-4L14 3l3 3-9 9z', area: 'M4 6l7-3 6 5-2 8-9 1z', box: 'M4 5h12v10H4z', oval: 'M10 5c4 0 7 2 7 5s-3 5-7 5-7-2-7-5 3-5 7-5z', text: 'M5 5h10 M10 5v11', blur: 'M4 4h4v4H4z M12 4h4v4h-4z M8 8h4v4H8z M4 12h4v4H4z M12 12h4v4h-4z', undo: 'M7 5L3 9l4 4 M3 9h8a5 5 0 0 1 5 5v1', redo: 'M13 5l4 4-4 4 M17 9H9a5 5 0 0 0-5 5v1', del: 'M4 6h12 M8 6V4h4v2 M6 6l1 11h6l1-11' };
-const NAME = { select: 'Select', call: 'Callout', arrow: 'Arrow', line: 'Line', pen: 'Pen', area: 'Area', box: 'Box', oval: 'Oval', text: 'Text', blur: 'Blur', sta: 'Station' };
+const NAME = { select: 'Select', call: 'Callout', arrow: 'Arrow', line: 'Line', pen: 'Pen', area: 'Area', box: 'Box', oval: 'Oval', text: 'Text', blur: 'Blur', sta: 'Station', pho: 'Photo' };
 // Kinds of one tool: the bar shows the tool, the panel its kinds
 const GROUP = { line: { name: 'Line', kinds: { line: 'Straight', pen: 'Freehand' } }, shape: { name: 'Shape', kinds: { area: 'Area', box: 'Box', oval: 'Oval' } } }, BAR = ['select', 'call', 'arrow', 'line', 'shape', 'text', 'blur'], groupOf = t => Object.keys(GROUP).find(g => GROUP[g].kinds[t]);
 const KEY = { v: 'select', c: 'call', a: 'arrow', l: 'line', p: 'pen', g: 'area', r: 'box', o: 'oval', t: 'text', b: 'blur' };
 const HINT = { select: 'Click a mark to change or move it. Double-click a label to edit it.', call: 'Press on the feature, drag to where the label goes.', arrow: 'Drag from the tail to the tip.', line: 'Drag a straight line, or click each corner and double-click to finish.', pen: 'Draw freehand.', area: 'Click each corner and double-click to finish, or draw around it.', box: 'Drag a box.', oval: 'Drag an oval.', text: 'Click where the text goes.', blur: 'Drag over a face, a plate or a sign.' };
 const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#2f9bff': 'Blue', '#30c48d': 'Green', '#1b2126': 'Black' };
-const SHAPES = ['area', 'box', 'oval'], USES = { c: k => k !== 'blur', w: k => !['blur', 'text', 'sta'].includes(k), d: k => !['blur', 'text', 'sta'].includes(k), f: k => SHAPES.includes(k), tip: k => k === 'call' || k === 'arrow', b: k => NAMED.has(k), s: k => NAMED.has(k) || k === 'blur', e: k => k !== 'blur', r: k => k === 'box' };
+const SHAPES = ['area', 'box', 'oval'], USES = { c: k => k !== 'blur', w: k => !['blur', 'text', 'sta', 'pho'].includes(k), d: k => !['blur', 'text', 'sta', 'pho'].includes(k), f: k => SHAPES.includes(k), tip: k => k === 'call' || k === 'arrow', b: k => NAMED.has(k), s: k => NAMED.has(k) || k === 'blur' || k === 'pho', e: k => k !== 'blur' && k !== 'pho', r: k => k === 'box' };
 const lineIcon = d => `<svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6h28" stroke-dasharray="${['', '6 5', '.1 5'][d]}"/></svg>`;
 const tipIcon = { arrow: '<path d="M3 6h18"/><path d="M31 6L20 1.500l2.500 4.500L20 10.500z" fill="currentColor"/>', open: '<path d="M3 6h27 M23 1l7 5-7 5"/>', dot: '<path d="M3 6h22"/><circle cx="27" cy="6" r="3.500" fill="currentColor"/>', none: '<path d="M3 6h28"/>' };
 const QUICK = ['Head scarp', 'Crest', 'Toe', 'Tension crack', 'Seepage', 'Erosion', 'Movement'], STORE = 'sw.marks';
@@ -93,7 +93,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     style.scrollTop = at; style.style.setProperty('--m', m.c); style.style.setProperty('--mi', pale(m.c) ? '#14191d' : '#fff');
   }
   // set(what, value): the selected mark and the marks that follow. last: false while a slider moves
-  function set(k, v, last = true) { if (sel?.t !== 'sta') P[k] = v; if (sel) sel[k] = v; if (last) { keep(); if (sel) commit(); else bar(); } else paint(); }
+  function set(k, v, last = true) { if (sel?.t !== 'sta' && sel?.t !== 'pho') P[k] = v; if (sel) sel[k] = v; if (last) { keep(); if (sel) commit(); else bar(); } else paint(); }
   const read = (k, v) => ['w', 'f', 'd', 's'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
   style.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : e.target.value; });
   style.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); el.focus({ preventScroll: true }); } });
@@ -194,7 +194,7 @@ export async function open({ name, src, marks: given, near = [], save, done, toa
     if (word) { say.value = word; stopSay(); return; }
     if (t) pickTool(P[t] && GROUP[t] ? P[t] : t); else if (kindTo) pickTool(kindTo); else if (k) set(k, read(k, v));
     else if (x === 'more') { P.more = !P.more; keep(); bar(); }
-    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur' && (m.t === 'sta') === (sel?.t === 'sta')) Object.assign(m, rest); commit(); toast('They all have this look now. Undo brings the old ones back.', 2600); }
+    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur' && m.t !== 'pho' && (m.t === 'sta') === (sel?.t === 'sta')) Object.assign(m, rest); commit(); toast('They all have this look now. Undo brings the old ones back.', 2600); }
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'del') remove(); else if (x === 'done') close(); else if (x) await give(x, b);
     if (el.isConnected && !saying) el.focus({ preventScroll: true });
   });

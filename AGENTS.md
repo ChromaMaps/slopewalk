@@ -43,6 +43,7 @@ When you finish, update the command center as `HANDOFF.md` describes. Never comm
 | Georeferenced PDF | `mapmaker.js`, `../geopdf.js` |
 | Marks on a photo: drawing them, the window | `../marks.js`, `../mark-editor.js` (opened by `photos.js`) |
 | Figures from the 3D view or the 2D map, their list, and the page with a title block | `figure.js`, `../figure-core.js`, `../figure-geom.js`, `../figure-page.js` |
+| A section as a figure, from the profile tool | `../figure-section.js` |
 | Figures in a PowerPoint template | `../figure-pptx.js` |
 | Pins, photos, tape, walks, instruments | `pins.js`, `photos.js`, `tape-walks.js`, `instruments.js` |
 | 2D map | `map2d.js` |
