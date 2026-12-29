@@ -148,6 +148,67 @@ const FIG = (() => {
   function paintSection(g, W, H, wait) {                                       // the drawing on a canvas; its place on the picture comes back
     const p = secParts(), Q = plot(sec, size(), p.holes), [w, h] = size(), key = stripOf(Q), k = W / w; if (key && !wait) makeStrip(Q, key); g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H); g.imageSmoothingQuality = 'high'; Q.busy = drawSection(PEN.canvasPen(g, k), sec, Q, [w, h], { ...p, years: sec.years, strip: stripKey === key && stripImg ? (x, y, a, b) => g.drawImage(stripImg, x * k, y * k, a * k, b * k) : null }); return Q;
   }
+  // Immediately build a section / pipe profile figure and jump straight to Preview (skip intermediate Make figure page)
+  async function makeSecNow(s) {
+    if (busy) return; busy = true;
+    try {
+      PEN ||= await import('./geopdf.js?v=5');
+      sec = s; P = paper(); cur = idle(); L = []; stripImg = null; stripKey = stripBad = '';
+      unit.k = big();
+      const { shot, blob, W, H, g, at, busy: secBusy } = await captureSec();
+      const st = stations(shot, W, H, g, [], secBusy);
+      cur.kind = 'sec'; cur.sec = sec; cur.shot = shot; cur.away = []; cur.marks = st.marks; cur.at = at;
+      cur.id = newId(); cur.n = (list.at(-1)?.n ?? list.length) + 1; list.push(cur);
+      cur.pic = size(); cur.page = { ...P }; cur.t = Date.now(); cur.blob = blob;
+      try { await kv.keep(PIC + cur.id, blob); } catch (e) {}
+      store();
+      const frozenId = cur.id; delete cur.blob; sec = null; stripImg = null; stripKey = stripBad = '';
+      busy = false;
+      await previewAll(frozenId, { initialView: 'swipe' });
+    } catch (e) { console.error(e); toast('Could not make the figure: ' + e.message, 5000); sec = null; }
+    finally { busy = false; }
+  }
+  function secMetaOf(f) {
+    if (f.kind !== 'sec' || !f.sec) return null;
+    const prevSec = sec; sec = f.sec;
+    try {
+      const Q = plot(f.sec, sizeOf(f), secParts().holes);
+      return {
+        S: Q.S, scales: Q.scales, vex: Q.vex, tall: Q.tall, reach: f.sec.reach ?? 25, plan: f.sec.plan !== false,
+        low: f.sec.low || 0, pipe: f.sec.pipe ? { ...f.sec.pipe } : null,
+        cover: f.sec.cover ? { base: f.sec.cover.base, hasSurvey: f.sec.cover.pts?.some(c => c.gs !== null) } : null,
+        pubAll: !!f.sec.pub?.every(Boolean),
+        notes: f.sec.pipe ? check(f.sec).notes : [],
+      };
+    } finally { sec = prevSec; }
+  }
+  async function updateSecInPreview(id, patch, E) {
+    const f = list.find(l => l.id === id); if (!f || f.kind !== 'sec' || !f.sec) return null;
+    PEN ||= await import('./geopdf.js?v=5');
+    const s = f.sec;
+    if (patch.S !== undefined) s.S = +patch.S;
+    if (patch.vex !== undefined) s.vex = +patch.vex;
+    if (patch.reach !== undefined) s.reach = +patch.reach;
+    if (patch.plan !== undefined) s.plan = !!patch.plan;
+    if (patch.low !== undefined) s.low = +patch.low;
+    if (s.pipe) {
+      if (patch.dia !== undefined) s.pipe = { ...s.pipe, dia: Math.max(0, Math.min(3000, +patch.dia || 0)) / 1000 };
+      if (patch.ref !== undefined) s.pipe = { ...s.pipe, ref: patch.ref };
+    }
+    if (s.cover && patch.base !== undefined) s.cover = { ...s.cover, base: patch.base };
+    const prevSec = sec, prevCur = cur, prevP = P;
+    try {
+      sec = s; cur = f; P = { ...paper(), ...f.page }; L = []; stripImg = null; stripKey = stripBad = '';
+      unit.k = big();
+      const { shot, blob, W, H, g, at, busy: secBusy } = await captureSec();
+      const userMarks = clean(f.marks).filter(m => !auto(m));
+      const st = stations(shot, W, H, g, userMarks, secBusy);
+      f.shot = shot; f.at = at; f.marks = [...userMarks, ...st.marks]; f.t = Date.now();
+      await kv.keep(PIC + f.id, blob).catch(() => {});
+      await keepOne(f); notify();
+      return { o: await loadPayload(f, E), secMeta: secMetaOf(f) };
+    } finally { sec = prevSec; cur = prevCur; P = prevP; stripImg = null; stripKey = stripBad = ''; }
+  }
   async function section() {
     const ends = PROF2D.ends, pts = PROF2D.points; if (!ends || pts.length < 2) return toast('Draw a profile first', 2200); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); if (on) close(); await ready;
     const [a, b] = ends, len = Math.hypot(b[0] - a[0], b[1] - a[1]), r = v => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null, local = !!INDEX, old = pts.some(p => Number.isFinite(p.zOld));
@@ -156,7 +217,7 @@ const FIG = (() => {
       const n = Math.max(pts.length, Math.min(1500, Math.round(len / .5))), z = [], pub = []; for (let i = 0; i < n; i++) { const t = i / (n - 1), E = a[0] + (b[0] - a[0]) * t, N = a[1] + (b[1] - a[1]) * t; let p = LMAP.sampleAt(E, N), far = !local || !p || p.public; if (!p || !Number.isFinite(p.z) || local && p.public) { p = LMAP.publicAt(E, N) || p; far = true; } const v = p && Number.isFinite(p.z) ? p.z : heightOn(s, t * len); z.push(r(v)); pub.push(far ? 1 : 0); }
       s.z = z; s.pub = pub.some(Boolean) ? pub : null;
     }
-    PEN ||= await import('./geopdf.js?v=5'); await toggle(s);
+    await makeSecNow(s);
   }
   let PEN = null;
   const newLetter = () => { const used = new Set(cuts().map(l => l.sec.letter)); return [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(l => !used.has(l)) || 'Z'; };
@@ -175,7 +236,7 @@ const FIG = (() => {
       const pub = z.map(v => v === v ? 0 : 1); if (pub.some(Boolean)) { const miss = z.flatMap((v, i) => v === v ? [] : [i]), every = Math.ceil(miss.length / 260); await LMAP.loadElevation(miss.filter((_, i) => !(i % every)).map(at)); for (const i of miss) { const p = at(i), h = (INDEX ? null : LMAP.sampleAt(...p)) || LMAP.publicAt(...p); z[i] = h && Number.isFinite(h.z) ? h.z : NaN; } }
       if (z.filter(v => v === v).length < 2) throw new Error(INDEX ? 'your LiDAR and the public data have no ground along this pipe' : 'there is no ground along this pipe. Open your LiDAR first');
       const { heights, ...rest } = s, out = { ...rest, epsg, z: z.map(v => v === v ? Math.round(v * 1000) / 1000 : null), old: null, pub: pub.some(Boolean) ? pub : null, S: null, vex: null, reach: 25, plan: true, letter: newLetter(), years: null, land: INDEX?.label || '', strip: null, low: 0, pipe: { z: heights?.length ? steps(heights, s.len, n) : null, ref: 'centre', dia: 0, name } }; if (out.cover) out.cover.base = bestBase(out);
-      if (!pipeTop(out)?.some(v => v !== null)) throw new Error('the heights of the pipe and the ground are not in the same place'); if (on) close(); PEN ||= await import('./geopdf.js?v=5'); await toggle(out);
+      if (!pipeTop(out)?.some(v => v !== null)) throw new Error('the heights of the pipe and the ground are not in the same place'); if (on) close(); await makeSecNow(out);
     } });
   }
 
@@ -394,6 +455,7 @@ const FIG = (() => {
     const startAt = Math.max(0, found.findIndex(f => f.id === startId));
     const items = found.map(f => ({
       id: f.id, num: number(f), title: f.title || '', sub: titled(f), kind: f.kind || (f.at?.flat ? 'map' : '3d'),
+      secMeta: f.kind === 'sec' ? secMetaOf(f) : null,
       load: () => loadPayload(f, E),
     }));
     openPreview(items, {
@@ -409,6 +471,7 @@ const FIG = (() => {
         }
         moveOn();
       },
+      onSecUpdate: (id, patch) => updateSecInPreview(id, patch, E),
       onEditSlots: id => openId(id),
       onAddBlank: () => addBlank(E),
       onAddPhotos: PHOTOS.list.length ? () => pickPhotos({ reopenPreview: true }) : null,
@@ -493,9 +556,9 @@ const FIG = (() => {
       }
     }
     q('.fgSta').innerHTML = ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale').classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
-    q('.muHint').textContent = sec ? `${sec.pipe ? 'Pipe profile' : 'Section'} ${sec.letter}-${sec.letter}', ${Math.round(sec.len).toLocaleString('en-CA')} m long. Set it up, then make the figure.` : flat ? 'Pan and zoom the map inside the frame, or drag its edges to resize. Then freeze it.' : T ? 'Move the scene until it looks right in the frame, or drag its edges to resize. Then freeze it.' : 'Load LiDAR to make a figure of it.';
-    const s = sheetOf(P); q('.fgPaper').innerHTML = `<label for="fgSize"><span>Paper</span><select id="fgSize" data-p="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${k === P.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></label><label for="fgMargin"${P.paper === 'slide' ? ' class="hidden"' : ''}><span>Margins</span><select id="fgMargin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === s.M ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></label><button type="button" class="fgFull hidden" data-x="full">Fill the page again</button>`;
-    q('.fgList').innerHTML = list.length ? `<h4>Figures</h4>${list.map(f => `<div draggable="true" data-r="${f.id}" class="${f === cur ? 'on' : ''}"><button type="button" data-f="${f.id}" title="Open in preview. Right-click for more, drag to reorder"><b>${esc(number(f))}</b><span>${esc(f.title || 'Untitled')}</span></button><button type="button" data-m="${f.id}" aria-label="More for figure ${esc(number(f))}" aria-haspopup="menu" title="More"><svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="8" cy="13" r="1.4"/></svg></button></div>`).join('')}<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button>${PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos</button>' : ''}` : (PHOTOS.list.length ? '<button type="button" class="gb fgAll" data-x="pickpho">+ Add loaded photos (4-up)</button>' : '');
+    q('.muHint').textContent = flat ? 'Pan and zoom inside the frame, then freeze.' : T ? 'Frame the 3D view, then freeze.' : 'Load LiDAR to capture a 3D figure.';
+    q('.fgPaper').innerHTML = '';
+    q('.fgList').innerHTML = list.length ? `<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button>` : '';
   }
   function setStage(s) { stage = s; shutMenu(); el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = []; show(); fit(); } seenAt = ''; kick(); }
   let opening = false;                                                         // a double click opens it once

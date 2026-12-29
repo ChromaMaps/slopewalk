@@ -549,6 +549,12 @@
   :is(#figPage,#figPreview) .fpForm :is(input[type=text],textarea,select){width:100%;box-sizing:border-box;margin-top:3px;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#0d1317;color:#fff;font:inherit;resize:none}
   :is(#figPage,#figPreview) .fpLogo{display:flex;align-items:center;gap:6px} :is(#figPage,#figPreview) .fpLogo span{flex:1} :is(#figPage,#figPreview) .fpPick{position:relative;padding:6px 12px;border-radius:9px;background:rgba(255,255,255,.09);color:#eef2f4!important;cursor:pointer} :is(#figPage,#figPreview) .fpPick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer} :is(#figPage,#figPreview) .fpLogo button{padding:6px} :is(#figPage,#figPreview) .fpLogo button[hidden]{display:none} :is(#figPage,#figPreview) .fpCheck{display:flex;align-items:center;gap:9px}
   #figPreview .fpEditWrap{display:flex;align-items:flex-end} #figPreview .fpEditBtn{width:100%;height:36px;padding:0 8px} #figPreview .fpPptx{width:100%;height:36px;margin-top:10px} #figPreview .fpCurTag{color:#7fe3d9;font-weight:500}
+  #figPreview .fpSecPanel.hidden{display:none}
+  #figPreview .fpSecGrid{display:grid;gap:8px;padding:10px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1)}
+  #figPreview .fpSecGrid label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#aebbc3}
+  #figPreview .fpSecGrid :is(select,input[type=number]){width:112px;height:30px;margin:0;padding:0 8px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:#0d1317;color:#fff;font:inherit}
+  #figPreview .fpSecGrid .fpSecChk{justify-content:flex-start;cursor:pointer}
+  #figPreview .fpSecNotes{margin:4px 0 0;padding:0 0 0 15px;font-size:11.5px;line-height:1.4;color:#ffd9a3}
   #figPreview .fpDeck{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
   #figPreview .fpDeckBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.1);flex-wrap:wrap}
   #figPreview .fpCx{display:flex;align-items:center;gap:2px;flex:none} #figPreview .fpCx button{display:grid;place-items:center;width:32px;height:32px;padding:0} #figPreview .fpCx button.on,#markUp .muTop button.on{background:#4fd1c5!important;color:#08211e!important} #figPreview .fpCx button:disabled{opacity:.3;cursor:default} #figPreview .fpCx button[hidden]{display:none}

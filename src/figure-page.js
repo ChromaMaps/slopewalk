@@ -219,18 +219,19 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
-export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onEditSlots, onAddPhotos, onAddBlank, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
+export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onSecUpdate, onEditSlots, onAddPhotos, onAddBlank, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
   if (document.getElementById('figPreview') || !items?.length) return;
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   let marginPt = 24; try { const sp = JSON.parse(localStorage.getItem('sw.figPaper')); if (MARGINS.includes(sp?.m)) marginPt = sp.m; } catch (e) {}
   let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), gone = false, busy = false;
-  const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
+  const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
   const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
   const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
       <div class="fpForm"><div class="wide fpCurRow"><label for="fpCurTitle">Title <span class="fpCurTag"></span></label><input type="text" id="fpCurTitle" data-cur="title" maxlength="160" autocomplete="off" placeholder="Enter figure title"></div>
         <div><label for="fpCurNo">Figure #</label><input type="text" id="fpCurNo" data-cur="no" maxlength="8" autocomplete="off"></div>
         <div class="fpEditWrap"><button type="button" class="gb fpEditBtn" data-x="reframe">Move view</button></div>
+        <div class="wide fpSecPanel hidden"></div>
         <div class="wide"><label for="fpMarginAll">Page margins</label><select id="fpMarginAll">${MARGINS.map(m => `<option value="${m}"${m === marginPt ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>
         ${FIELDS.filter(([k]) => k !== 'fig').map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fpv_${k}">${t}</label><input type="text" id="fpv_${k}" data-f="${k}" maxlength="${n}" value="${esc(shared[k])}" autocomplete="off"></div>`).join('')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
@@ -361,9 +362,30 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const rb = q('[data-x=reframe]');
     if (rb) {
       if (st.kind === 'grid4') { rb.textContent = 'Edit photos'; rb.hidden = !onEditSlots; }
-      else if (st.kind === 'photo') { rb.hidden = true; }
+      else if (st.kind === 'photo' || st.kind === 'sec') { rb.hidden = true; }
       else if (st.kind === 'blank') { rb.textContent = 'Add view'; rb.hidden = !onReframe; }
-      else { rb.textContent = st.kind === 'sec' ? 'Change section' : st.kind === 'map' ? 'Move map' : 'Move view'; rb.hidden = !onReframe; }
+      else { rb.textContent = st.kind === 'map' ? 'Move map' : 'Move view'; rb.hidden = !onReframe; }
+    }
+    const spEl = q('.fpSecPanel');
+    if (spEl) {
+      if (st.kind === 'sec' && st.secMeta && onSecUpdate) {
+        const sm = st.secMeta;
+        const opt = (list, curV) => list.map(([k, lbl]) => `<option value="${k}"${String(k) === String(curV) ? ' selected' : ''}>${lbl}</option>`).join('');
+        spEl.classList.remove('hidden');
+        spEl.innerHTML = `<div class="fpSecGrid">
+          <label><span>Page scale</span><select data-sec="S">${opt(sm.scales.map(v => [v, `1:${v.toLocaleString('en-CA')}`]), sm.S)}</select></label>
+          <label><span>Heights</span><select data-sec="vex">${opt(sm.tall.map(v => [v, v === 1 ? 'True' : `${v} times`]), sm.vex)}</select></label>
+          <label><span>Stations within</span><select data-sec="reach">${opt([5, 10, 25, 50, 100].map(v => [v, `${v} m`]), sm.reach)}</select></label>
+          <label class="fpSecChk"><input type="checkbox" data-sec="plan"${sm.plan ? ' checked' : ''}><span>Map above the section</span></label>
+          ${sm.pipe ? `
+            ${sm.cover ? `<label><span>Cover from</span><select data-sec="base">${opt([['lidar', sm.pubAll ? 'Public ground' : 'LiDAR ground'], ...(sm.cover.hasSurvey ? [['survey', 'Survey ground'], ['pipe', 'Survey pipe']] : [])], sm.cover.base)}</select></label>` : ''}
+            <label><span>Diameter, mm</span><input type="number" data-sec="dia" min="0" max="3000" step="1" placeholder="Unknown" value="${sm.pipe.dia ? Math.round(sm.pipe.dia * 1000) : ''}"></label>
+            ${sm.pipe.z ? `<label><span>Centreline is</span><select data-sec="ref">${opt([['centre', 'Pipe centre'], ['top', 'Top of pipe']], sm.pipe.ref)}</select></label>` : ''}
+            <label><span>Mark cover under</span><select data-sec="low">${opt([[0, 'Off'], ...[.6, .8, .9, 1, 1.2, 1.5].map(v => [v, `${v} m`])], sm.low)}</select></label>
+            ${sm.notes?.length ? `<ul class="fpSecNotes">${sm.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+          ` : ''}
+        </div>`;
+      } else { spEl.classList.add('hidden'); spEl.innerHTML = ''; }
     }
     q('.fpRail').classList.toggle('hidden', st.kind === 'grid4' || view === 'grid');
     if (scrollInto && (view === 'scroll' || view === 'grid')) cards[idx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -450,6 +472,17 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   });
   const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paintAll(); };
   el.addEventListener('change', async e => {
+    const sk = e.target.dataset?.sec;
+    if (sk && onSecUpdate) {
+      const st = state[idx], val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+      say('Updating section…');
+      try {
+        const res = await onSecUpdate(st.id, { [sk]: val });
+        if (res && !gone) { st.o?.free?.(); st.o = res.o; st.secMeta = res.secMeta; paintOne(idx); syncActive(false); }
+        say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
+      } catch (err) { console.warn('Section update', err); toast('Could not update section: ' + err.message, 4000); }
+      return;
+    }
     if (e.target.id === 'fpMarginAll') { marginPt = +e.target.value || 24; onMargin?.(marginPt); paintAll(); return; }
     const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = '';
     try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); }
