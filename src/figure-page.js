@@ -206,9 +206,10 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
-export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onEditSlots, onAddPhotos, onMarks, onTitle, onNo, back } = {}) {
+export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onEditSlots, onAddPhotos, onNewFigure, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
   if (document.getElementById('figPreview') || !items?.length) return;
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
+  let marginPt = 24; try { const sp = JSON.parse(localStorage.getItem('sw.figPaper')); if (MARGINS.includes(sp?.m)) marginPt = sp.m; } catch (e) {}
   let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), gone = false, busy = false;
   const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
   const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
@@ -216,10 +217,13 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       <div class="fpForm"><div class="wide fpCurRow"><label for="fpCurTitle">Title <span class="fpCurTag"></span></label><input type="text" id="fpCurTitle" data-cur="title" maxlength="160" autocomplete="off" placeholder="Enter figure title"></div>
         <div><label for="fpCurNo">Figure #</label><input type="text" id="fpCurNo" data-cur="no" maxlength="8" autocomplete="off"></div>
         <div class="fpEditWrap"><button type="button" class="gb fpEditBtn" data-x="reframe">Move view</button></div>
+        <div class="wide"><label for="fpMarginAll">Page margins</label><select id="fpMarginAll">${MARGINS.map(m => `<option value="${m}"${m === marginPt ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>
         ${FIELDS.filter(([k]) => k !== 'fig').map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fpv_${k}">${t}</label><input type="text" id="fpv_${k}" data-f="${k}" maxlength="${n}" value="${esc(shared[k])}" autocomplete="off"></div>`).join('')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
         <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label></div>
+      ${onNewFigure ? '<button type="button" class="gb fpPptx" data-x="newfig">+ Add figure</button>' : ''}
       ${onAddPhotos ? '<button type="button" class="gb fpPptx" data-x="photos">+ Add photos (4-up)</button>' : ''}
+      ${onPptx ? '<button type="button" class="gb fpPptx" data-x="pptx">Export PowerPoint</button>' : ''}
       <p class="muHint" role="status"></p></form>
     <div class="fpDeck" data-view="${view}">
       <div class="fpDeckBar">
@@ -259,10 +263,11 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const ink = card.querySelector('.fpInk'), { x, y, w, h, W, H } = st.picRect;
     Object.assign(ink.style, { left: (x / W * 100) + '%', top: (y / H * 100) + '%', width: (w / W * 100) + '%', height: (h / H * 100) + '%' });
   }
+  const withMargin = o => ({ ...o, page: { ...(o.page || { paper: 'letter-l' }), m: marginPt, w: null, h: null } });
   function paintOne(i) {
     const st = state[i], card = cards[i]; if (gone || !st?.o || !card) return;
     if (st.o.slots && !st.flat) return;
-    const cv = card.querySelector('.fpPageCv'), v = valFor(st), S = parts(st.o, v, st.small, logos, st.flat), { W, H } = S.sheet;
+    const cv = card.querySelector('.fpPageCv'), v = valFor(st), S = parts(withMargin(st.o), v, st.small, logos, st.flat), { W, H } = S.sheet;
     const k = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
     cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.aspectRatio = `${W}/${H}`;
     const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high';
@@ -301,7 +306,6 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     onMarksChange(id, marks, liveOnly) {
       const i = state.findIndex(s => s.id === id);
       if (i < 0 || !state[i].o) return;
-      state[i].o.marks = marks;
       paintOne(i);
       if (!liveOnly) onMarks?.(id, marks);
     },
@@ -402,6 +406,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   });
   const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paintAll(); };
   el.addEventListener('change', async e => {
+    if (e.target.id === 'fpMarginAll') { marginPt = +e.target.value || 24; onMargin?.(marginPt); paintAll(); return; }
     const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = '';
     try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); }
   });
@@ -411,7 +416,9 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       const { x, v, nav, nologo } = b.dataset;
       if (x === 'back') return shut();
       if (x === 'reframe') { const st = state[idx]; shut(true); if (st.kind === 'grid4') onEditSlots?.(st.id); else onReframe?.(st.id); return; }
+      if (x === 'newfig') { shut(true); onNewFigure?.(); return; }
       if (x === 'photos') { shut(true); onAddPhotos?.(); return; }
+      if (x === 'pptx') { onPptx?.(); return; }
       if (v) { view = v; syncActive(false); paintAll(); return; }
       if (nav) { goTo(idx + +nav); return; }
       if (nologo) { logos[+nologo] = null; b.hidden = true; kv.del('sheetLogo' + nologo); paintAll(); return; }
@@ -430,7 +437,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         if (!st.o) st.o = await st.load();
         const flat = await flatOf(st.o);
         if (st.o.map && shared.map && !st.small) st.small = await locate(st.o.map, 620).catch(() => null);
-        await toPdf(d, parts(st.o, valFor(st), st.small, logos, flat), flat, st.small, logos);
+        await toPdf(d, parts(withMargin(st.o), valFor(st), st.small, logos, flat), flat, st.small, logos);
         freeFlat(flat);
       }
       (await import('./export-run.js?v=2')).saveBlob(await d.build(), name);

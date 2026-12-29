@@ -8,11 +8,11 @@
 //  pho: where a photo was taken, a badge with its number, and an arrow to where it looks. id: which photo it is.
 //  sta: a station with the borehole symbol: where it is, then the middle of its name. id: which station it is.
 // ======================================================================
-export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, hl: 2, area: 3, box: 2, oval: 2, tri: 2, text: 1, blur: 2, sta: 2, pho: 2 };
+export const KINDS = { call: 2, arrow: 2, line: 2, pen: 2, hl: 2, area: 3, box: 2, oval: 2, tri: 2, table: 2, text: 1, blur: 2, sta: 2, pho: 2 };
 export const LOOK = { w: 3, d: 0, f: .15, fc: '', tip: 'arrow', e: 'shadow', b: 'white', s: 1, r: true };
 const TEXT = [18, 24, 34], HOLE = [13, 17, 23], CELL = [11, 17, 27];                                 // thousandths of the longer side, like w
 const TIPS = ['arrow', 'open', 'dot', 'none'], EDGES = ['none', 'shadow', 'white'], LABELS = ['white', 'boxed', 'dark', 'colour', 'plain'];
-const CORNERS = new Set(['box', 'oval', 'tri', 'blur']), OPEN = new Set(['line', 'area', 'pen', 'hl']);   // OPEN: any number of points
+const CORNERS = new Set(['box', 'oval', 'tri', 'table', 'blur']), OPEN = new Set(['line', 'area', 'pen', 'hl']);   // OPEN: any number of points
 export const NAMED = new Set(['call', 'text', 'sta']);                          // marks with a label
 const MOST = 500, MOST_POINTS = 3000, isColour = c => /^#[0-9a-f]{6}$/i.test(c);
 const num = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.max(-1, Math.min(2, v)) * 1e5) / 1e5 : NaN;
@@ -33,7 +33,8 @@ export function clean(list) {
     if (pts.length < KINDS[m.t] || pts.some(p => p.length < 2 || p.some(Number.isNaN))) continue;
     const text = String(m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
     if (NAMED.has(m.t) && !text) continue;
-    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(text && { text }), ...((m.t === 'sta' || m.t === 'pho') && m.id && { id: String(m.id).slice(0, 160) }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
+    const rows = m.t === 'table' && Array.isArray(m.rows) && m.rows.length ? m.rows.slice(0, 12).map(r => Array.isArray(r) ? r.slice(0, 8).map(v => String(v ?? '').slice(0, 60)) : ['']) : null;
+    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(text && { text }), ...(rows && { rows }), ...((m.t === 'sta' || m.t === 'pho') && m.id && { id: String(m.id).slice(0, 160) }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
   }
   return out;
 }
@@ -60,11 +61,39 @@ export function draw(g, list, W, H, pic) {
     // Once wider or with a shadow, to set it off from the picture, and once as it is: so no part throws a shadow on another part
     if (m.t === 'pho') { photo(g, m, X, u); g.restore(); continue; }
     if (m.t === 'sta') { station(g, m, X[0], p, u); write(g, m, p, u); g.restore(); continue; }
+    if (m.t === 'table') { drawTable(g, m, X, u); g.restore(); continue; }
     if (m.t === 'hl') { g.save(); g.globalAlpha = .38; strokes(g, m, X, p, Math.max(w * 2.6, 10 * u), u, m.c, 0); g.restore(); g.restore(); continue; }
     if (m.t !== 'text' && m.w > 0) { if (m.e === 'shadow') { shade(g, u); strokes(g, m, X, p, w, u, m.c, 0); flat(g); } else if (m.e === 'white') strokes(g, m, X, p, w, u, pale(m.c) ? '#1b2126' : '#ffffff', 1.3 * u); strokes(g, m, X, p, w, u, m.c, 0); }
     if (p) write(g, m, p, u);
     g.restore();
   }
+}
+// Crisp table mark: header row + editable cells
+function drawTable(g, m, X, u) {
+  const [a, b, c, d] = ends(X), W = c - a, H = d - b; if (W < 8 || H < 8) return;
+  const rows = m.rows?.length ? m.rows : [['Header 1', 'Header 2', 'Header 3'], ['', '', ''], ['', '', '']];
+  const rn = rows.length, cn = Math.max(1, ...rows.map(r => r.length)), cw = W / cn, rh = H / rn;
+  g.save();
+  g.fillStyle = '#ffffff'; g.fillRect(a, b, W, H);
+  g.fillStyle = m.c || '#17786f'; g.globalAlpha = .18; g.fillRect(a, b, W, rh); g.globalAlpha = 1;
+  g.strokeStyle = '#14191d'; g.lineWidth = Math.max(.8, 1.1 * u);
+  g.strokeRect(a, b, W, H);
+  g.beginPath();
+  for (let r = 1; r < rn; r++) { g.moveTo(a, b + r * rh); g.lineTo(c, b + r * rh); }
+  for (let k = 1; k < cn; k++) { g.moveTo(a + k * cw, b); g.lineTo(a + k * cw, d); }
+  g.stroke();
+  const fsz = Math.max(6, Math.min(rh * .55, TEXT[m.s ?? 1] * u * .72));
+  g.fillStyle = '#14191d'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  for (let r = 0; r < rn; r++) {
+    g.font = `${r === 0 ? 700 : 400} ${fsz}px "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif`;
+    for (let k = 0; k < cn; k++) {
+      const txt = String(rows[r]?.[k] ?? ''); if (!txt) continue;
+      g.save(); g.beginPath(); g.rect(a + k * cw + 2 * u, b + r * rh, cw - 4 * u, rh); g.clip();
+      g.fillText(txt, a + k * cw + 4 * u, b + (r + .52) * rh);
+      g.restore();
+    }
+  }
+  g.restore();
 }
 // The classic borehole symbol: a circle in quarters. Its centre is the station; a thin line leads to a name that was moved away.
 export const stationSize = (s, u) => HOLE[s] * u * .58;

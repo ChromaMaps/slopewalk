@@ -360,7 +360,10 @@ const FIG = (() => {
         moveOn();
       },
       onEditSlots: id => openId(id),
+      onNewFigure: () => toggle(),
       onAddPhotos: PHOTOS.list.length ? () => pickPhotos({ reopenPreview: true }) : null,
+      onPptx: () => toSlides(),
+      onMargin: m => { P = { ...P, m }; paper(P); for (const f of list) { f.page = { ...(f.page || { paper: 'letter-l' }), m }; keepOne(f); } },
       onMarks: (id, marks) => { const f = list.find(l => l.id === id); if (!f) return; f.marks = marks; keepOne(f); notify(); },
       onTitle: (id, t) => renameId(id, t),
       onNo: (id, no) => { const f = list.find(l => l.id === id); if (!f) return; setNo(f, no); keepOne(f); if (stage === 'move') show(); notify(); },

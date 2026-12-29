@@ -14,7 +14,7 @@ const ICON = {
   pen: 'M4 16l1.2-4.2L14 3l3 3-8.8 8.8z',
   hl: 'M3 16h6 M6 13l7-7 3 3-7 7-3-3z',
   eraser: 'M4 14l6-6 6 6-3 3H7z M10 17h7',
-  shape: 'M8 10a4.5 4.5 0 1 0 0-.01z M9.5 9.5h7v7h-7z',
+  shape: 'M7.5 3.3a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4 M9.5 9.5h7v7h-7z',
   box: 'M4 5h12v10H4z',
   rbox: 'M6 5h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z',
   oval: 'M10 5c4 0 7 2 7 5s-3 5-7 5-7-2-7-5 3-5 7-5z',
@@ -24,19 +24,20 @@ const ICON = {
   line: 'M4 16L16 4',
   arrow: 'M4 16L16 4 M9 4h7v7',
   text: 'M5 5h10 M10 5v11',
+  table: 'M3 4.5h14v11H3z M3 8.2h14 M3 11.8h14 M7.8 4.5v11 M12.5 4.5v11',
   blur: 'M4 4h4v4H4z M12 4h4v4h-4z M8 8h4v4H8z M4 12h4v4H4z M12 12h4v4h-4z',
   undo: 'M7 5L3 9l4 4 M3 9h8a5 5 0 0 1 5 5v1',
   redo: 'M13 5l4 4-4 4 M17 9H9a5 5 0 0 0-5 5v1',
   dup: 'M7 7h9v9H7z M4 13V4h9',
   del: 'M4 6h12 M8 6V4h4v2 M6 6l1 11h6l1-11',
 };
-const NAME = { select: 'Select', draw: 'Draw', pen: 'Pen', hl: 'Highlighter', eraser: 'Eraser', shape: 'Shapes', box: 'Rectangle', rbox: 'Rounded box', oval: 'Oval', tri: 'Triangle', area: 'Polygon', lineGrp: 'Lines', line: 'Line', arrow: 'Arrow', text: 'Text', blur: 'Blur', call: 'Callout', sta: 'Station', pho: 'Photo' };
+const NAME = { select: 'Select', draw: 'Draw', pen: 'Pen', hl: 'Highlighter', eraser: 'Eraser', shape: 'Shapes', box: 'Rectangle', rbox: 'Rounded box', oval: 'Oval', tri: 'Triangle', area: 'Polygon', lineGrp: 'Lines', line: 'Line', arrow: 'Arrow', text: 'Text', table: 'Table', blur: 'Blur', call: 'Callout', sta: 'Station', pho: 'Photo' };
 const FLYOUT = {
   draw: [['pen', 'Pen'], ['hl', 'Highlighter'], ['eraser', 'Eraser']],
   shape: [['box', 'Rectangle'], ['rbox', 'Rounded box'], ['oval', 'Oval'], ['tri', 'Triangle'], ['area', 'Polygon']],
   lineGrp: [['line', 'Line'], ['arrow', 'Arrow']],
 };
-const RAIL = ['select', 'draw', 'shape', 'lineGrp', 'text', 'blur'];
+const RAIL = ['select', 'draw', 'shape', 'lineGrp', 'text', 'table', 'blur'];
 const groupOf = t => Object.keys(FLYOUT).find(g => FLYOUT[g].some(([k]) => k === t));
 const KEY = { v: 'select', p: 'pen', h: 'hl', e: 'eraser', r: 'box', o: 'oval', g: 'area', l: 'line', a: 'arrow', t: 'text', b: 'blur', c: 'call' };
 const HINT = {
@@ -52,6 +53,7 @@ const HINT = {
   line: 'Drag a line, or click corners and double-click to finish.',
   arrow: 'Drag from tail to tip.',
   text: 'Click anywhere on the figure to type text.',
+  table: 'Drag to place a table. Double-click a table to edit cells.',
   blur: 'Drag over an area to blur.',
   call: 'Drag from feature to label.',
 };
@@ -59,13 +61,13 @@ const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#f
 const SHAPES = ['area', 'box', 'oval', 'tri'];
 const USES = {
   c: k => k !== 'blur' && k !== 'eraser',
-  w: k => !['blur', 'text', 'sta', 'pho', 'eraser'].includes(k),
-  d: k => !['blur', 'text', 'sta', 'pho', 'pen', 'hl', 'eraser'].includes(k),
+  w: k => !['blur', 'text', 'table', 'sta', 'pho', 'eraser'].includes(k),
+  d: k => !['blur', 'text', 'table', 'sta', 'pho', 'pen', 'hl', 'eraser'].includes(k),
   f: k => SHAPES.includes(k),
   tip: k => k === 'call' || k === 'arrow',
   b: k => NAMED.has(k),
-  s: k => NAMED.has(k) || k === 'blur' || k === 'pho',
-  e: k => !['blur', 'pho', 'hl', 'eraser'].includes(k),
+  s: k => NAMED.has(k) || k === 'blur' || k === 'pho' || k === 'table',
+  e: k => !['blur', 'pho', 'hl', 'table', 'eraser'].includes(k),
   r: k => k === 'box',
 };
 const lineIcon = d => `<svg viewBox="0 0 34 12" aria-hidden="true"><path d="M3 6h28" stroke-dasharray="${['', '6 5', '.1 5'][d]}"/></svg>`;
@@ -111,11 +113,13 @@ function renderStyleBar(styleEl, { k, m, marksCount, moreOpen }) {
     marksCount > 1 && has('e') ? `<button type="button" class="muAll" data-x="all" title="Everything except the colours">Apply to all</button>` : '',
   ].join('');
   const wMin = isShape ? 0 : 1, wVal = isShape ? m.w : Math.max(1, m.w), wOut = wVal === 0 ? 'None' : wVal;
+  const tblBtns = realK === 'table' ? `<section><h4>Rows</h4><div class="muSeg"><button type="button" data-tx="r-" title="Remove row">−</button><button type="button" data-tx="r+" title="Add row">+</button></div></section><section><h4>Cols</h4><div class="muSeg"><button type="button" data-tx="c-" title="Remove column">−</button><button type="button" data-tx="c+" title="Add column">+</button></div></section><button type="button" class="muMore" data-tx="edit">Edit cells</button>` : '';
   const html = !realK || realK === 'eraser' ? '' : `<div class="muBar">
     ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
     ${row(isShape ? 'Outline' : 'Width', 'w', `${isShape ? `<button type="button" class="muNoW${wVal === 0 ? ' on' : ''}" data-k="w" data-v="${wVal === 0 ? 3 : 0}" aria-pressed="${wVal === 0}" title="Toggle outline">None</button>` : ''}${wide('w', wVal, wMin, 12, .5, wOut, isShape ? 'Outline' : 'Thickness')}`)}
     ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill'))}
     ${row(realK === 'blur' ? 'Strength' : 'Size', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]))}
+    ${tblBtns}
     ${more ? `<button type="button" class="muMore${moreOpen ? ' on' : ''}" data-x="more" aria-expanded="${moreOpen}">More</button>` : ''}
   </div>${more && moreOpen ? `<div class="muPop">${more}</div>` : ''}`;
   styleEl.style.setProperty('--m', m.c);
@@ -127,6 +131,40 @@ const railHtml = () => `<div class="muTools">${RAIL.map(k => {
   const n = NAME[k] || k;
   return `<button type="button" data-t="${k}" title="${n}" aria-label="${n}">${svg(k)}</button>`;
 }).join('')}</div><div class="muFly" hidden></div>`;
+
+const DEFAULT_TABLE = () => [['Header 1', 'Header 2', 'Header 3'], ['', '', ''], ['', '', '']];
+function openTableEditor(m, onSave) {
+  if (document.getElementById('fpTblEd')) return;
+  const rows = (m.rows || DEFAULT_TABLE()).map(r => [...r]);
+  const dlg = document.createElement('div'); dlg.id = 'fpTblEd'; dlg.className = 'fgMod'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Edit table cells');
+  const shut = () => { removeEventListener('keydown', key_, true); dlg.remove(); onSave(rows); };
+  const key_ = e => { if (e.key === 'Escape') { e.preventDefault(); shut(); e.stopImmediatePropagation(); } };
+  addEventListener('keydown', key_, true);
+  const render = () => {
+    const cn = Math.max(1, ...rows.map(r => r.length));
+    dlg.innerHTML = `<div class="fgModCard fpTblCard"><div class="hd"><b>Edit Table</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
+      <div class="fpTblWrap"><table>${rows.map((row, ri) => `<tr>${Array.from({ length: cn }, (_, ci) => `<td><input type="text" data-r="${ri}" data-c="${ci}" value="${String(row[ci] ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}" placeholder="${ri === 0 ? 'Header' : ''}"></td>`).join('')}</tr>`).join('')}</table></div>
+      <div class="ft"><div class="fpTblBtns"><button type="button" class="gb" data-a="r+">+ Row</button><button type="button" class="gb" data-a="r-">− Row</button><button type="button" class="gb" data-a="c+">+ Col</button><button type="button" class="gb" data-a="c-">− Col</button></div><button type="button" class="gb pri" data-a="x">Done</button></div></div>`;
+  };
+  document.body.appendChild(dlg);
+  render();
+  dlg.addEventListener('input', e => {
+    const { r, c } = e.target.dataset; if (r === undefined) return;
+    rows[+r][+c] = e.target.value.slice(0, 60);
+    onSave(rows);
+  });
+  dlg.addEventListener('click', e => {
+    if (e.target === dlg) return shut();
+    const a = e.target.closest('button')?.dataset.a; if (!a) return;
+    const cn = Math.max(1, ...rows.map(r => r.length));
+    if (a === 'x') return shut();
+    if (a === 'r+' && rows.length < 12) rows.push(Array(cn).fill(''));
+    else if (a === 'r-' && rows.length > 1) rows.pop();
+    else if (a === 'c+' && cn < 8) rows.forEach((r, i) => r.push(i === 0 ? `Header ${cn + 1}` : ''));
+    else if (a === 'c-' && cn > 1) rows.forEach(r => r.pop());
+    render(); onSave(rows);
+  });
+}
 
 // ======================================================================
 //  STANDALONE MARK-UP MODAL (used for individual photos & 4-up grid slots)
@@ -235,7 +273,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (realT === 'text') { add({ ...base, text: '', pts: [a] }); return; }
     if (draft?.corners) { const c = draft.corners; if (draft.t === 'area' && c.length > 2 && far(a, c[0]) < grip) { finish(); return; } tap = { a, next: true }; c.push(a); draft.pts = [...c, a]; paint(); return; }
     if (realT === 'area') { tap = { a, next: true }; draft = { ...base, corners: [a], pts: [a, a] }; paint(); return; }
-    tap = { a }; draft = realT === 'call' ? { ...base, text: 'Label', pts: [a, a] } : { ...base, pts: [a, a] }; paint();
+    tap = { a }; draft = realT === 'call' ? { ...base, text: 'Label', pts: [a, a] } : realT === 'table' ? { ...base, rows: DEFAULT_TABLE(), pts: [a, a] } : { ...base, pts: [a, a] }; paint();
   });
   const onLabel = (m, x, y) => { const b = labelBox(m); return !!b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3; };
   const spread = () => { const [a, b] = [...fingers.values()], r = stage.getBoundingClientRect(); return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2 - r.left, y: (a[1] + b[1]) / 2 - r.top, z: V.z }; };
@@ -274,7 +312,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
   ink.addEventListener('pointerup', release); ink.addEventListener('pointercancel', release);
   ink.addEventListener('dblclick', e => {
-    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && NAMED.has(m.t)) ask(m);
+    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && NAMED.has(m.t)) ask(m); else if (tool === 'select' && m?.t === 'table') { sel = m; openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); }
   });
   ink.addEventListener('contextmenu', e => e.preventDefault());
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); view(V.z * Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * .002), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
@@ -408,11 +446,12 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   }
   function commit() {
     const t = curTarget(); if (!t?.editable) return;
+    const selIdx = sel ? t.marks.indexOf(sel) : -1;
     const cleaned = clean(t.marks), all = JSON.stringify(cleaned);
     if (all !== last) {
       undo.push(last); if (undo.length > 150) undo.shift(); redo = []; last = all;
       t.marks.splice(0, t.marks.length, ...JSON.parse(all));
-      if (sel) sel = t.marks.find(m => JSON.stringify(m) === JSON.stringify(sel)) || null;
+      sel = selIdx >= 0 && selIdx < t.marks.length ? t.marks[selIdx] : null;
       onMarksChange(t.id, JSON.parse(all));
     }
     bar();
@@ -504,7 +543,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
         tap = { a, next: true }; c.push(a); draft.pts = [...c, a]; drawOverlay(); return true;
       }
       if (realT === 'area') { tap = { a, next: true }; draft = { ...base, corners: [a], pts: [a, a] }; drawOverlay(); return true; }
-      tap = { a }; draft = { ...base, pts: [a, a] }; drawOverlay(); return true;
+      tap = { a }; draft = realT === 'table' ? { ...base, rows: DEFAULT_TABLE(), pts: [a, a] } : { ...base, pts: [a, a] }; drawOverlay(); return true;
     } finally { unit.k = wasK; }
   }
   function onMove(e) {
@@ -552,6 +591,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     let m = null;
     try { const i = hit(t.marks, X, Y, t.w, t.h); m = t.marks[i]; } finally { unit.k = wasK; }
     if (m && NAMED.has(m.t)) { ask(m); return true; }
+    if (m && m.t === 'table') { sel = m; openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); return true; }
     return false;
   }
 
@@ -565,7 +605,17 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   });
   styleHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const { k, v, x } = b.dataset;
+    const { k, v, x, tx } = b.dataset;
+    if (tx && sel?.t === 'table') {
+      sel.rows ||= DEFAULT_TABLE();
+      const cn = Math.max(1, ...sel.rows.map(r => r.length));
+      if (tx === 'edit') { openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); return; }
+      if (tx === 'r+' && sel.rows.length < 12) sel.rows.push(Array(cn).fill(''));
+      else if (tx === 'r-' && sel.rows.length > 1) sel.rows.pop();
+      else if (tx === 'c+' && cn < 8) sel.rows.forEach((r, i) => r.push(i === 0 ? `Header ${cn + 1}` : ''));
+      else if (tx === 'c-' && cn > 1) sel.rows.forEach(r => r.pop());
+      commit(); return;
+    }
     if (k) set(k, read(k, v));
     else if (x === 'more') { P.more = !P.more; savePrefs(P); bar(); }
     else if (x === 'all') { const t = curTarget(); if (!t?.editable) return; const { c, fc, ...rest } = look(now()); for (const m of t.marks) if (m.t !== 'blur' && m.t !== 'pho') Object.assign(m, rest); commit(); toast?.('Applied to all marks.', 2200); }

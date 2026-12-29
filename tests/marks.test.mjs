@@ -42,3 +42,10 @@ test('Shapes allow outline None (w: 0) while lines keep a minimum width', () => 
   assert.ok(calls.some(c => c[0] === 'fill'));
   assert.ok(!calls.some(c => c[0] === 'stroke'));
 });
+test('Table marks clean rows and draw grid with cells', () => {
+  const tb = clean([mark('table', [[.1, .1], [.6, .5]], { rows: [['Site', 'Depth'], ['BH-1', '12 m']] })])[0];
+  assert.deepEqual(tb.rows, [['Site', 'Depth'], ['BH-1', '12 m']]);
+  const { g, calls } = pen();
+  draw(g, [tb], 1000, 500);
+  assert.ok(calls.some(c => c[0] === 'fillText' && c[1] === 'BH-1'));
+});
