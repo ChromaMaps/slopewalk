@@ -117,7 +117,7 @@ const PACK = (() => {
     let done = 0, line = Promise.resolve();
     await runPool(jobs, pool?.size || poolN, async j => {
       halt(); step(`LiDAR tile ${Math.min(done + 1, jobs.length).toLocaleString()} of ${jobs.length.toLocaleString()}`, done / Math.max(1, jobs.length) * .92);
-      const file = await j.entry.getFile(), asc = DEM_ASCII.isAsciiDem(j.entry.name), t = await tile({ file: asc ? null : file, raster: asc ? await DEM_ASCII.readRaster(file, j.entry.name) : null, rings: j.rings, small: o.small, epsg: j.epsg });
+      const file = await j.entry.getFile(), asc = DEM_ASCII.isAsciiDem(j.entry.name), t = await tile({ file: asc ? null : file, raster: asc ? await DEM_ASCII.readRaster(file, j.entry.name, j.entry.path) : null, rings: j.rings, small: o.small, epsg: j.epsg });
       halt(); done++; if (!t) return;
       // One part at a time goes into the file, whichever tile is ready first
       line = line.then(async () => { j.set.tiles.push(await w.add(`LiDAR/${j.set.dir}/${safe(j.entry.name.replace(/\.[^.]+$/, ''), 'tile')}.tif`, t.blob, { crc: t.crc })); }); await line;
@@ -163,7 +163,7 @@ const PACK = (() => {
     });
     let n = 0;
     await runPool(jobs, pool?.size || poolN, async ({ e, k, r, code }) => {
-      const file = await e.getFile(), asc = DEM_ASCII.isAsciiDem(e.name), t = await tile({ file: asc ? null : file, raster: asc ? await DEM_ASCII.readRaster(file, e.name) : null, rings: r, small: false, epsg: code });
+      const file = await e.getFile(), asc = DEM_ASCII.isAsciiDem(e.name), t = await tile({ file: asc ? null : file, raster: asc ? await DEM_ASCII.readRaster(file, e.name, e.path) : null, rings: r, small: false, epsg: code });
       step?.(++n, jobs.length); if (!t) return; const name = e.name.replace(/\.[^.]+$/, '') + '.tif', f = new File([t.blob], name, { type: 'image/tiff', lastModified: now });
       out[k] = { name, path: tag + (e.path || e.name), getFile: async () => f };
     });

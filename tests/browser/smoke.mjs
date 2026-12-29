@@ -1,6 +1,8 @@
 // Browser smoke test in headless Chrome. Setup and use: tests/browser/README.md
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { start, AREA, syntheticFiles } from './harness.mjs';
 import { namesIn, sectionOf, shardOf } from './sections.mjs';
 
@@ -1198,6 +1200,68 @@ await check('Package: LiDAR inside a polygon, sites and photos go into one file,
   const b = await p.evaluate(() => window.__slopeWalk.EPOCHS.list[0].index.bounds); assert.ok(b.x1 - b.x0 < 215 && b.y1 - b.y0 < 215, 'Only the LiDAR around the polygon is in the file');
   await drop(bytes.toString('base64')); await said('already open'); assert.equal(await p.evaluate(() => window.__slopeWalk.SITES.length), 2);
   assert.deepEqual(next.errors, []); await next.context.close();
+});
+
+// Two made-up flights of 400 m x 200 m in folders with the same tile names, sizes and times; box = metres added in a 20 m x 20 m square
+function twoFlights(names, box = 2) {
+  const root = mkdtempSync(join(tmpdir(), 'sw-flights-'));
+  names.forEach((name, k) => {
+    const dir = join(root, name, 'tiles'); mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < 2; i++) {
+      const rows = Array.from({ length: 200 }, (_, r) => Array.from({ length: 200 }, (_, c) => (1000 + 5 * Math.sin((i * 200 + c) / 30) + 4 * Math.cos(r / 25) + (!k && !i && r >= 90 && r < 110 && c >= 140 && c < 160 ? box : 0)).toFixed(2)).join(' '));
+      const f = join(dir, `t_${i}.asc`); writeFileSync(f, `ncols 200\nnrows 200\nxllcorner ${AREA.x0 + i * 200}\nyllcorner ${AREA.y0}\ncellsize 1\nNODATA_value -9999\n${rows.join('\n')}\n`); utimesSync(f, 1e9, 1e9);
+    }
+    writeFileSync(join(dir, 't_0.prj'), 'PROJCS["NAD_1983_UTM_Zone_12N",AUTHORITY["EPSG","26912"]]');
+  });
+  return { dirs: names.map(n => join(root, n)), done: () => rmSync(root, { recursive: true, force: true }) };
+}
+async function openFlights(page, dirs) {
+  for (const dir of dirs) { const n = await page.evaluate(() => window.__slopeWalk.EPOCHS.list.length); await page.setInputFiles('#dirIn', dir); await page.waitForFunction(n => window.__slopeWalk.EPOCHS.list.length > n, n); await page.waitForTimeout(500); }
+}
+const changeNow = page => page.evaluate(() => { const s = window.__slopeWalk, v = s.CHG.stats(); return [Math.round(v.fill), Math.round(v.cut)]; });
+const changeReady = page => page.waitForFunction(() => window.__slopeWalk.T?.CH?.V && window.__slopeWalk.mesh?.material.map?.userData.kind?.startsWith('chg'), null, { timeout: 60000 });
+
+await check('Change detection: the volume is right with equal tile names, settings repaint the ground, and choices stay', {}, async ({ page }) => {
+  const f = twoFlights(['Flight 2025', 'Flight 2022']);
+  try {
+    await openFlights(page, f.dirs); await page.evaluate(([e, n]) => window.__slopeWalk.loadArea(e, n, 60), [AREA.x0 + 160, AREA.y0 + 100]); await app.colour(page, 'chg'); await changeReady(page); await page.waitForTimeout(500);
+    assert.deepEqual(await changeNow(page), [800, 0], 'A box of 20 m x 20 m x 2 m is 800 m³ gained');
+    const pic = () => page.evaluate(() => window.__slopeWalk.mesh.material.map.uuid), set = (id, v) => page.evaluate(([id, v]) => { const e = document.getElementById(id); if (typeof v === 'boolean') e.checked = v; else e.value = v; e.dispatchEvent(new Event('change')); }, [id, v]);
+    await page.evaluate(() => document.querySelectorAll('#legend details').forEach(d => { d.open = true; }));
+    for (const [id, v] of [['chSty', 'smooth'], ['chSl', false], ['chMa', '100'], ['chCo', false], ['chLim', '5']]) { const was = await pic(); await set(id, v); await page.waitForFunction(u => window.__slopeWalk.mesh.material.map.uuid !== u, was, { timeout: 20000 }).catch(() => assert.fail(`${id} did not change the ground`)); }
+    // The colour range that was chosen, and a swap, stay on the next area
+    await page.evaluate(() => { const s = window.__slopeWalk; s.CHG.sign = -s.CHG.sign; return s.applyColour('chg'); });
+    assert.match(await page.textContent('#legend'), /2022 vs 2025/); assert.match((await page.innerText('#legend')).replace(/\s+/g, ' '), /2022 Flight 2022/);
+    await page.evaluate(([e, n]) => window.__slopeWalk.loadArea(e, n, 60), [AREA.x0 + 170, AREA.y0 + 100]); await changeReady(page); await page.waitForTimeout(500);
+    assert.deepEqual([await page.evaluate(() => window.__slopeWalk.CHG.lim), await changeNow(page)], [5, [0, 800]]);
+  } finally { f.done(); }
+});
+
+await check('Change detection: Info works on the 2D map before any 3D area is open', {}, async ({ page }) => {
+  const f = twoFlights(['Flight 2025', 'Flight 2022']);
+  try {
+    await openFlights(page, f.dirs); await app.lidarMap(page); await page.evaluate(([e, n]) => { const s = window.__slopeWalk; s.map.setView(s.ll(e, n), 18, { animate: false }); }, [AREA.x0 + 150, AREA.y0 + 100]);
+    await app.colour(page, 'chg'); await page.waitForSelector('#chPr'); await page.evaluate(() => document.getElementById('chPr').click()); assert.equal(await page.evaluate(() => !window.__slopeWalk.T && window.__slopeWalk.CHG.armed), true);
+    const at = await page.evaluate(([e, n]) => { const s = window.__slopeWalk, p = s.map.latLngToContainerPoint(s.ll(e, n)), r = s.map.getContainer().getBoundingClientRect(); return [p.x + r.x, p.y + r.y]; }, [AREA.x0 + 150, AREA.y0 + 100]);
+    await page.mouse.click(...at); await page.waitForSelector('#chProbe'); assert.match(await page.innerText('#chProbe'), /2025 − 2022\): 2\.000 m/);
+  } finally { f.done(); }
+});
+
+await check('LiDAR sets: switching or removing the main one changes the ground too, also while an area loads, and gain stays gain', {}, async ({ page }) => {
+  const f = twoFlights(['North side', 'South side']);
+  try {
+    await openFlights(page, f.dirs); const load = r => page.evaluate(([e, n, r]) => { window.__slopeWalk.loadArea(e, n, r); }, [AREA.x0 + 160, AREA.y0 + 100, r]); await load(60); await app.colour(page, 'chg'); await changeReady(page); await page.waitForTimeout(500);
+    const state = () => page.evaluate(([e, n]) => { const s = window.__slopeWalk, E = s.EPOCHS; return [E.byId(E.primaryId)?.label, Math.round(s.heightAt(e + 150.5, n + 100.5) - 1000 - 5 * Math.sin(150 / 30) - 4 * Math.cos(100 / 25)) + 0]; }, [AREA.x0, AREA.y0]);
+    assert.deepEqual([await state(), await changeNow(page)], [['North side', 2], [800, 0]]);
+    await load(80); await page.evaluate(() => { const E = window.__slopeWalk.EPOCHS; return E.activatePrimary(E.byId(E.compareId)); }); await changeReady(page); await page.waitForTimeout(800);
+    assert.deepEqual([await state(), await changeNow(page)], [['South side', 0], [800, 0]], 'The names have no years, so what was gained must stay gained');
+    await page.evaluate(() => { const E = window.__slopeWalk.EPOCHS; return E.remove(E.primaryId); }); assert.deepEqual(await state(), ['North side', 2]);
+  } finally { f.done(); }
+});
+
+await check('LiDAR sets: one unreadable file does not stop the others', {}, async ({ page }) => {
+  const files = [...syntheticFiles().slice(0, 4), { name: 'broken.asc', mimeType: 'text/plain', buffer: Buffer.from('ncols 5\nnrows') }];
+  await page.setInputFiles('#fileIn', files); await page.waitForFunction(() => window.__slopeWalk.T && /Skipped 1 unreadable tile: broken\.asc/.test(document.getElementById('toast').textContent), null, { timeout: 30000 });
 });
 
 await check('Crop LiDAR: only the ground inside a polygon stays, on the map and in 3D, and Undo brings the rest back', {}, async ({ page }) => {

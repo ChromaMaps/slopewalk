@@ -763,8 +763,9 @@ const LAYOUT = (() => {
     }
     const op = lidChgPop.querySelector('#lcOp'); op.value = String(CHG.opacity ?? 0.9); syncRangeFill(op);
     lidChgPop.querySelector('#lcOpV').textContent = Math.round((CHG.opacity ?? 0.9) * 100) + '%';
-    lidChgPop.querySelector('#lcThr').value = String(CHG.thr ?? 0.15);
-    lidChgPop.querySelector('#lcLim').value = String(CHG.lim ?? 2);
+    for (const [id, v, d] of [['#lcThr', CHG.thr ?? 0.15, 2], ['#lcLim', CHG.lim ?? 2, 0]]) {          // a value of its own, such as one worked out from the data, is added to the list
+      const s = lidChgPop.querySelector(id), k = String(v); if (![...s.options].some(o => o.value === k)) { const o = new Option(`±${d ? v.toFixed(d) : v} m`, k); s.add(o, [...s.options].find(x => +x.value > v) || null); } s.value = k;
+    }
   }
   const applyChgSettings = () => {
     if (mesh) applyColour('chg');
@@ -795,8 +796,8 @@ const LAYOUT = (() => {
     clearTimeout(opT);
     opT = setTimeout(() => applyChgSettings(), 45);
   };
-  lidChgPop.querySelector('#lcThr').onchange = e => { CHG.thr = +e.target.value; applyChgSettings(); };
-  lidChgPop.querySelector('#lcLim').onchange = e => { CHG.lim = +e.target.value; applyChgSettings(); };
+  lidChgPop.querySelector('#lcThr').onchange = e => { CHG.thrBy = true; CHG.thr = +e.target.value; applyChgSettings(); };
+  lidChgPop.querySelector('#lcLim').onchange = e => { CHG.limBy = true; CHG.lim = +e.target.value; applyChgSettings(); };
   addEventListener('pointerdown', e => {
     if (!lidChgPop.classList.contains('hidden') && !e.target.closest('#lidChgPop,#lidTools .lseg button[data-c="chg"]')) lidChgPop.classList.add('hidden');
   });

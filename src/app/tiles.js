@@ -1,6 +1,6 @@
 import 'sw/core';   // keeps the start-up order: this file runs right after core.js
 import { $, PHONE, TILE_CONCURRENCY, defineEPSG, WORK_EPSG, isBusy, busy, tick, toast, esc, kv, T, mesh } from 'sw/core';
-import { TILECACHE, loadArea } from 'sw/load-terrain';
+import { TILECACHE, loadArea, loading } from 'sw/load-terrain';
 import { renderLegend } from 'sw/terrain-mesh';
 import { CHG, applyColour } from 'sw/change';
 import { setWorkCRS, markCoverage } from 'sw/sites-3d';
@@ -52,18 +52,19 @@ function workerPool(url, size) {
   return { ask, size, get ok() { return ok; } };
 }
 // Decodes one image or compact overview of a GeoTIFF in a worker, or here if that fails
-const TIFF_POOL = workerPool('./src/tiff-worker.js?v=3', TILE_CONCURRENCY);
-async function readRastersFast(file, level, img, opts) {
+const TIFF_POOL = workerPool('./src/tiff-worker.js?v=4', TILE_CONCURRENCY);
+// path tells apart two folders with the same tile names
+async function readRastersFast(file, level, img, opts, path) {
   if (TIFF_POOL.ok) {
-    try { return [await TIFF_POOL.ask({ file, level, opts })]; }
+    try { return [await TIFF_POOL.ask({ file, level, opts, path })]; }
     catch (err) { console.warn('LiDAR worker, reading on the page instead:', err); }
   }
   const target = img || await (await GeoTIFF.fromBlob(file)).getImage(level);
   return target.readRasters(opts);
 }
-async function readOverviewFast(file, w, h) {
+async function readOverviewFast(file, w, h, path) {
   if (!TIFF_POOL.ok) return null;
-  try { return await TIFF_POOL.ask({ file, overview: true, w, h }); }
+  try { return await TIFF_POOL.ask({ file, overview: true, w, h, path }); }
   catch (err) { return null; }
 }
 
@@ -73,7 +74,7 @@ async function readHeader(e) {
   const file = await e.getFile();
   const nm = e.name || file.name || '';
   if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(nm)) {
-    const h = await DEM_ASCII.readHeader(file, nm);
+    const h = await DEM_ASCII.readHeader(file, nm, e.path);
     if (h.scattered) toast(`Gridded scattered XYZ “${nm}” at ${h.cell} m cells`, 3200);
     return h;
   }
@@ -151,7 +152,7 @@ async function verifiedHeaders(entries, label) {
       const hit = prev && file.lastModified && file.size === prev.size &&
         file.lastModified === prev.modified && valid(prev.header);
       if (!hit) { anyMiss = true; if (!useWorkerCheck) await isElevation(file); }
-      const h = hit ? prev.header : await readHeader({name: entry.name, getFile: async () => file});
+      const h = hit ? prev.header : await readHeader({name: entry.name, path: entry.path, getFile: async () => file});
       if (!valid(h)) throw Error('Invalid bounds');
       headers[i] = h;
       saved.push([name, {size:file.size, modified:file.lastModified, header:h}]);
@@ -211,6 +212,9 @@ const EPOCHS = (() => {
     e.id !== exclude && (e.src ?? e.label) === label &&
     ((handle && e.dirHandle === handle) || e.entries.length === count)) || null;
 
+  // The main and the compared set trade places: turn the sign as well, so that the newer one stays the newer one
+  const flip = (alt, was) => alt.id === was ? { signOverride: -CHG.sign } : {};
+
   function registerPrimary(idx, entries, dirHandle) {
     let ep = findSame(idx.label, entries.length, dirHandle);
     if (!ep) {
@@ -225,7 +229,7 @@ const EPOCHS = (() => {
       const alt = byId(prevPriId) || list.find(e => e.id !== primaryId) || null;
       if (alt) {
         compareId = alt.id;
-        CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true, epoch: alt, keepColour: true });
+        CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true, epoch: alt, keepColour: true, ...flip(alt, prevPriId) });
       } else {
         compareId = null;
         CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
@@ -252,8 +256,15 @@ const EPOCHS = (() => {
   // One more set in the list, without changing what is shown
   function add(entries, label) { const ep = { id: nextId++, label, year: parseYear(label), entries, index: null, dirHandle: null }; list.push(ep); return ep; }
 
-  async function activatePrimary(ep, reloadTerrain = true) {
-    if (!ep) return;
+  // One change of the sets after the other, and never a switch while an area is loading: otherwise the ground of one set gets the name of another
+  let turn = Promise.resolve();
+  const inTurn = f => { const p = turn.then(f); turn = p.catch(() => {}); return p; };
+  const activatePrimary = (ep, reloadTerrain = true) => inTurn(() => activateNow(ep, reloadTerrain));
+  const setPair = (newerId, baseId, opts) => inTurn(() => pairNow(newerId, baseId, opts));
+  const remove = id => inTurn(() => removeNow(id));
+  async function activateNow(ep, reloadTerrain) {
+    if (!ep || !list.includes(ep)) return;                       // removed while it waited
+    for (let i = 0; loading && i < 600; i++) await new Promise(r => setTimeout(r, 100));
     const prevT = T ? { center: proj4('EPSG:' + T.epsg, 'EPSG:4326', [T.cx,T.cy]).reverse(), r: T.radius } : null;
     // Re-list live directory handles on activation to detect additions and deletions.
     // File inputs are snapshots. Recheck their entries without using an old epoch index.
@@ -277,7 +288,7 @@ const EPOCHS = (() => {
       const alt = byId(prevPriId) || list.find(e => e.id !== primaryId) || null;
       if (alt) {
         compareId = alt.id;
-        await CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true, epoch: alt, keepColour: true });
+        await CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true, epoch: alt, keepColour: true, reloads: !!(reloadTerrain && prevT), ...flip(alt, prevPriId) });
       } else {
         compareId = null;
         CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
@@ -290,7 +301,7 @@ const EPOCHS = (() => {
     return true;
   }
 
-  async function setPair(newerId, baseId, opts) {
+  async function pairNow(newerId, baseId, opts) {
     const keepColour = !!(opts && opts.keepColour);
     if (newerId === baseId) return toast('Pick two different LiDAR sets to compare', 1800);
     const epN = byId(newerId), epB = byId(baseId);
@@ -321,11 +332,11 @@ const EPOCHS = (() => {
       return;
     }
     // Neither is currently Primary: promote Newer to Primary, load Baseline into CHG
-    if (!await activatePrimary(epN, true)) return;
+    if (!await activateNow(epN, true)) return;
     if (await CHG.takeEntries(epB.entries, epB.label, { fromEpochs: true, epoch: epB, signOverride: 1, keepColour })) compareId = epB.id;
   }
 
-  async function remove(id) {
+  async function removeNow(id) {
     const idx = list.findIndex(e => e.id === id);
     if (idx < 0) return;
     const [removed] = list.splice(idx, 1);
@@ -334,7 +345,7 @@ const EPOCHS = (() => {
       const alt = list.find(e => e.id !== primaryId);
       if (alt) {
         compareId = alt.id;
-        CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true });
+        await CHG.takeEntries(alt.entries, alt.label, { fromEpochs: true, keepColour: true });
       } else {
         CHG.files = []; CHG.name = ''; if (CHG.hdr) CHG.hdr.length = 0;
         if (T) T.CH = null;
@@ -352,9 +363,9 @@ const EPOCHS = (() => {
           if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
           if ($('colour').value === 'chg') { $('colour').value = 'hill'; $('colour').dispatchEvent(new Event('change')); }
         }
-        await activatePrimary(nextPri, false);
+        await activateNow(nextPri, true);                    // its own ground, not the one of the set that was removed
       } else {
-        INDEX = null;
+        INDEX = null; TILECACHE.clear();
         try { kv.del('dir'); } catch (e) {}
         $('reopen').classList.add('hidden');
         $('idxStat').textContent = 'No local folder · Public HRDEM ready (click map)';
@@ -371,7 +382,7 @@ const EPOCHS = (() => {
     list.splice(Math.min(at, list.length), 0, ep);
     const isMain = was.primary === ep.id, other = byId(was.compare), col = $('colour').value;
     if (isMain) {
-      if (!await activatePrimary(ep, false)) return;
+      if (!await activatePrimary(ep, true)) return;
       if (ep.dirHandle) kv.set('dir', ep.dirHandle).catch(() => {});
       if (compareId === ep.id) compareId = null;
     }

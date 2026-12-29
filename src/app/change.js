@@ -62,12 +62,14 @@ const CHG = (() => {
     const yr = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
     const yA = yr(INDEX && INDEX.label), yB = yr(C.name) || yr(entries.slice(0, 8).map(pathOf).join(' '));
     C.years = yA && yB && yA !== yB ? [yA, yB] : null;
-    if (opts && (opts.signOverride === 1 || opts.signOverride === -1)) C.sign = opts.signOverride;
+    const told = !!opts && (opts.signOverride === 1 || opts.signOverride === -1);
+    if (told) C.sign = opts.signOverride;
     else if (C.years) C.sign = yA > yB ? 1 : -1;
+    C.signFor = told || C.years ? pairKey() : null; C.thrBy = false;
     if (T) T.CH = null;
     if (typeof CHG2D !== 'undefined' && CHG2D) CHG2D.clear();
-    if (!(opts && opts.keepColour)) {
-      $('colour').value = 'chg';
+    if (!(opts && opts.keepColour)) $('colour').value = 'chg';
+    if ($('colour').value === 'chg' && !opts?.reloads && !(opts?.keepColour && SWIPE?.on)) {        // reloads: a new area, with its own colouring, follows
       if (mesh) applyColour('chg');
       else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); }
     } else if (typeof LMAP !== 'undefined' && LMAP.on) {
@@ -75,6 +77,8 @@ const CHG = (() => {
     }
     return true;
   }
+  // The pair that the sign was settled for. A pair keeps its sign, also when the person swapped it, until one of the two changes.
+  const pairKey = () => `${INDEX?.label}|${C.revision || 0}`;
   function take(list, opts) {
     const fs = [...list].filter(f => DEM_RE.test(f.name));
     if (!fs.length) return toast('No GeoTIFFs in that selection', 2000);
@@ -461,8 +465,14 @@ const CHG = (() => {
   }
   // Both epochs are read at native resolution (not the overview the 3D mesh may use) and averaged into each grid cell
   // the same way, so decimation and overview resampling never show up as false striped change.
-  async function compute() {
+  let job = null;
+  function compute() {                                                         // the same comparison is not made twice at once
+    if (job && job.T === T && job.files === C.files && job.rev === C.revision) return job.p;
+    const j = job = { T, files: C.files, rev: C.revision }; j.p = computeNow().finally(() => { if (job === j) job = null; }); return j.p;
+  }
+  async function computeNow() {
     if (!T || !C.files.length) return;
+    const myF = C.files, myR = C.revision, stale = () => T !== myT || C.files !== myF || C.revision !== myR;      // another area or another second set by now
     const myT = T, win = [T.x0, T.y0, T.x1, T.y1], { nx, ny, cell } = T, N = nx * ny;
     const span = Math.max(win[2] - win[0], win[3] - win[1]);
     const want = (span / 0.25) ** 2 > 4e7 ? cell : 1e-6;          // native resolution so both years average identically
@@ -514,7 +524,7 @@ const CHG = (() => {
     const winIn = fwd => { const P = [[win[0], win[1]], [win[2], win[1]], [win[0], win[3]], [win[2], win[3]]].map(p => fwd.forward(p)); return [Math.min(...P.map(p => p[0])) - 5, Math.min(...P.map(p => p[1])) - 5, Math.max(...P.map(p => p[0])) + 5, Math.max(...P.map(p => p[1])) + 5]; };
     try {
       if (await indexCmpFiles() === false) return;
-      if (T !== myT) return;
+      if (stale()) return;
       const cur = tilesIn(win[0], win[1], win[2], win[3]);
       const hitsB = [];
       for (const i of hitsIn(win[0], win[1], win[2], win[3])) {
@@ -533,16 +543,16 @@ const CHG = (() => {
       if (jobs.length) {
         busy(`Comparing tiles (0/${jobs.length})…`); await tick();
         await runPool(jobs, 6, async job => {
-          if (T !== myT) return;
+          if (stale()) return;
           if (job.side === 'A') {
             try {
               const t = await readTileWindow(await job.tile.getFile(), job.tile.name, win, want, job.tile.path);
-              if (t && T === myT) { acc(t, SA, CA); usedA++; }
+              if (t && !stale()) { acc(t, SA, CA); usedA++; }
             } catch (e) { console.warn('compare: current', e); }
           } else {
             try {
               const t = await readTileWindow(await fileOf(job.f), job.f.name, job.wnd, want, 'cmp/' + pathOf(job.f));
-              if (t && T === myT) {
+              if (t && !stale()) {
                 usedB++; if (t.epsg) epsgs.add(t.epsg);
                 const fwd = job.fwd || fwdFor(t.epsg);
                 if (fwd) accProj(t, fwd, SB, CB); else acc(t, SB, CB);
@@ -554,7 +564,7 @@ const CHG = (() => {
         });
       }
     } finally { busy(null); }
-    if (T !== myT) return;
+    if (stale()) return;
     if (!usedB) { toast('The comparison set does not cover this area', 3000); return; }
     const D = new Float32Array(N).fill(NaN), A = new Float32Array(N).fill(NaN), B = new Float32Array(N).fill(NaN), smp = []; let n = 0;
     for (let i = 0; i < N; i++) {
@@ -568,16 +578,16 @@ const CHG = (() => {
     const ep = [...epsgs].join(', '), mism = !!ep && [...epsgs].some(e => !sameCrs(e, WORK_EPSG) && !defineEPSG(e));   // only a CRS we can't reproject is a problem now
     T.CH = { D, D0: D, B, med, med0: med, id: ++C.id, cover: n / N, ep, mism, S: null };
     busy('Lining up the two flights…'); await tick();
-    if (T !== myT) { busy(null); return; }
-    try { const cr = await coregAsync(A, B, D, nx, ny, cell); if (cr && T === myT) { Object.assign(T.CH, { DA: cr.D, shift: cr, medA: cr.med }); if (C.coreg) { T.CH.D = cr.D; T.CH.med = cr.med; } } } catch (e) { console.warn('coreg', e); } finally { busy(null); }
-    if (T !== myT) return;
+    if (stale() || !T.CH) { busy(null); return; }
+    try { const cr = await coregAsync(A, B, D, nx, ny, cell); if (cr && !stale() && T.CH) { Object.assign(T.CH, { DA: cr.D, shift: cr, medA: cr.med }); if (C.coreg) { T.CH.D = cr.D; T.CH.med = cr.med; } } } catch (e) { console.warn('coreg', e); } finally { busy(null); }
+    if (stale() || !T.CH) return;
     const ab = smp.map(d => Math.abs(d - (C.align ? med : 0))).sort((x, y) => x - y), p98 = ab[Math.floor(ab.length * 0.98)] || 1;
-    C.lim = 2;                                                    // default range ±2 m (p98 of the change was shown in the console)
+    if (!C.limBy) C.lim = 2;                                      // default range ±2 m, unless the person chose one
     // noise floor (level of detection): robust spread of the differences on gentle ground (MAD, real change mostly falls
     // outside it), 95% two-sided; kept between 5 and 50 cm. The user can still move the slider.
     { const fl = [], Dd = T.CH.D, med = T.CH.med; for (let i = 0; i < N; i += 7) { const d = Dd[i]; if (!(d === d)) continue; const gx = T.GX[i], gy = T.GY[i]; if (gx * gx + gy * gy < 0.04) fl.push(Math.abs(d - med)); }
       fl.sort((x, y) => x - y); const mad = fl.length > 50 ? fl[fl.length >> 1] : 0.1, lod = 1.96 * 1.4826 * mad;
-      C.thr = Math.min(0.5, Math.max(0.05, Math.round(lod * 20) / 20)); T.CH.lod = lod; T.CH.sig = 1.4826 * mad; }
+      if (!C.thrBy) C.thr = Math.min(0.5, Math.max(0.05, Math.round(lod * 20) / 20)); T.CH.lod = lod; T.CH.sig = 1.4826 * mad; }
     console.info('change: 98th percentile |Δ|', p98.toFixed(2), 'm');
     if (mism) toast(`Comparison CRS (EPSG ${ep}) is unknown here, so it can't be lined up — differences will be wrong`, 6000);
     else if (reproj.size) toast(`Comparison is in EPSG ${[...reproj.keys()].join(', ')}: reprojected to EPSG ${WORK_EPSG}`, 3000);
@@ -585,7 +595,8 @@ const CHG = (() => {
     const yr = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
     const yA = yr(INDEX && INDEX.label) || yr((T.tiles || []).join(' ')), yB = yr(C.name) || yr(C.files.map(pathOf).join(' '));
     C.years = yA && yB && yA !== yB ? [yA, yB] : null;
-    if (C.years) C.sign = yA > yB ? 1 : -1;
+    if (C.years && C.signFor !== pairKey()) C.sign = yA > yB ? 1 : -1;
+    C.signFor = pairKey();
     const mOff = T.CH.med;
     if (Math.abs(mOff) > 0.08) toast(C.align
       ? `Auto-removed ${mOff >= 0 ? '+' : '−'}${Math.abs(mOff).toFixed(2)} m vertical flight offset (toggle under Noise filters)`
@@ -707,8 +718,8 @@ const CHG = (() => {
     const hasT = !!(T && T.CH);
     const st = hasT ? stats() : null, H = hasT ? T.CH : null, L = C.lim, grad = [...[1, .66, .33].map(t => CHG_LOSS(t)), [235, 235, 230], ...[.33, .66, 1].map(t => CHG_GAIN(t))].map(c => `rgb(${c.map(Math.round)})`).join(',');
     const curN = esc((INDEX && INDEX.label) || 'Loaded LiDAR'), cmpN = esc(C.name);
-    // which is newer: from the years in the names, else the swap button decides (sign > 0: loaded is newer)
-    const yL = C.years ? (C.sign > 0 ? Math.max(...C.years) : Math.min(...C.years)) : null, yC = C.years ? (C.sign > 0 ? Math.min(...C.years) : Math.max(...C.years)) : null;
+    // the first minus the second (sign > 0: loaded minus comparison): from the years in the names, unless they were swapped
+    const [yL, yC] = C.years || [null, null];
     const newer = C.sign > 0 ? { y: yL, n: curN, w: 'loaded' } : { y: yC, n: cmpN, w: 'comparison' }, older = C.sign > 0 ? { y: yC, n: cmpN, w: 'comparison' } : { y: yL, n: curN, w: 'loaded' };
     const nm = o => o.y ? `<b>${o.y}</b>` : `<b>${o.n}</b>`, sub = o => `<span class="k">${o.y ? o.n + ' · ' : ''}${o.w}</span>`;
     const filtOn = C.thr > 0 || C.slopeAware || C.smooth || C.minA || C.align;
@@ -750,7 +761,7 @@ const CHG = (() => {
     return { near, bil: bil === bil ? bil : near, res: t.rx, epsg: t.epsg };
   }
   async function probe(E, N) {
-    if (!T || await indexCmpFiles() === false) return null;
+    if (await indexCmpFiles() === false) return null;
     const box = [E - 3, N - 3, E + 3, N + 3], out = { E, N, A: null, B: null };
     for (const e of tilesIn(...box)) { try { const t = await readTileWindow(await e.getFile(), e.name, box, 1e-6, e.path); if (!t) continue; const s = samp(t, E, N); if (s.near === s.near) { out.A = { ...s, file: e.name }; break; } } catch (err) { console.warn(err); } }
     for (let i = 0; i < C.files.length; i++) {
@@ -759,10 +770,10 @@ const CHG = (() => {
       if (X < h.x0 || X > h.x1 || Y < h.y0 || Y > h.y1) continue;
       try { const t = await readTileWindow(await fileOf(f), f.name, [X - 3, Y - 3, X + 3, Y + 3], 1e-6, 'cmp/' + pathOf(f)); if (!t) continue; const s = samp(t, X, Y); if (s.near === s.near) { out.B = { ...s, file: f.name, X, Y }; break; } } catch (err) { console.warn(err); }
     }
-    const c = Math.floor((E - T.x0) / T.cell), r = Math.floor((T.y1 - N) / T.cell), i = r * T.nx + c, ok = T.CH && c >= 0 && r >= 0 && c < T.nx && r < T.ny;
-    out.cellRaw = ok ? T.CH.D[i] * C.sign : NaN; out.cellShown = ok ? view()[i] * C.sign : NaN; out.cell = T.cell;
+    const c = T ? Math.floor((E - T.x0) / T.cell) : -1, r = T ? Math.floor((T.y1 - N) / T.cell) : -1, i = T ? r * T.nx + c : -1, ok = !!T?.CH && c >= 0 && r >= 0 && c < T.nx && r < T.ny, on2D = ok ? null : CHG2D?.sampleAtXY?.(E, N);      // outside the 3D area: what the 2D map shows
+    out.cellRaw = ok ? T.CH.D[i] * C.sign : NaN; out.cellShown = ok ? view()[i] * C.sign : on2D ? on2D.shown : NaN; out.cell = ok ? T.cell : on2D ? on2D.cell : null;
     out.dNear = out.A && out.B ? (out.A.near - out.B.near) * C.sign : NaN; out.dBil = out.A && out.B ? (out.A.bil - out.B.bil) * C.sign : NaN;
-    out.corr = [C.align && T.CH ? `offset ${T.CH.med >= 0 ? '−' : '+'}${Math.abs(T.CH.med).toFixed(3)} m removed` : null, C.smooth ? (C.smooth === 2 ? '5×5' : '3×3') + ' median' : null, 'noise floor ±' + C.thr.toFixed(2) + ' m' + (C.slopeAware ? ' (higher on slopes)' : ''), C.minA ? 'patches < ' + C.minA + ' m² hidden' : null].filter(Boolean).join(', ') || 'none (raw)';
+    out.corr = [C.align && ok ? `offset ${T.CH.med >= 0 ? '−' : '+'}${Math.abs(T.CH.med).toFixed(3)} m removed` : null, C.smooth ? (C.smooth === 2 ? '5×5' : '3×3') + ' median' : null, 'noise floor ±' + C.thr.toFixed(2) + ' m' + (C.slopeAware ? ' (higher on slopes)' : ''), C.minA ? 'patches < ' + C.minA + ' m² hidden' : null].filter(Boolean).join(', ') || 'none (raw)';
     console.info('change probe', out); return out;
   }
   let armed = false, probeMk = null;
@@ -774,13 +785,13 @@ const CHG = (() => {
     if (typeof map !== 'undefined' && typeof ll === 'function') {
       probeMk = L.circleMarker(ll(o.E, o.N), { radius: 6, color: '#ffffff', weight: 2, fillColor: '#4fd1c5', fillOpacity: 1, interactive: false }).addTo(map);
     }
-    const f = v => v === v && v != null ? v.toFixed(3) : '–', yr = C.years ? [Math.max(...C.years), Math.min(...C.years)] : null;
-    const nA = yr ? (C.sign > 0 ? yr[0] : yr[1]) : 'Loaded', nB = yr ? (C.sign > 0 ? yr[1] : yr[0]) : esc(C.name);
+    const f = v => v === v && v != null ? v.toFixed(3) : '–', yr = C.years ? (C.sign > 0 ? C.years : [C.years[1], C.years[0]]) : null;      // the first minus the second
+    const nA = C.years ? C.years[0] : 'Loaded', nB = C.years ? C.years[1] : esc(C.name);
     const row = (n, s) => s ? `<div><b>${n}</b> ${f(s.bil)} m <span style="opacity:.6">(nearest ${f(s.near)} · ${s.res.toFixed(2)} m px · EPSG ${s.epsg || '?'} · ${esc(s.file)})</span></div>` : `<div><b>${n}</b> no data here</div>`;
     el.innerHTML = `<div style="display:flex;justify-content:space-between"><b>Probe · E ${o.E.toFixed(2)} N ${o.N.toFixed(2)}</b><span id="chPx" style="cursor:pointer;opacity:.7">✕</span></div>
       ${row(nA, o.A)}${row(nB, o.B)}
       <div style="margin-top:4px">Δ point (${yr ? yr[0] + ' − ' + yr[1] : 'sign as legend'}): <b>${f(o.dBil)} m</b> bilinear · ${f(o.dNear)} nearest</div>
-      <div>Map cell (${o.cell.toFixed(2)} m, averaged): ${f(o.cellRaw)} raw · ${f(o.cellShown)} shown</div>
+      ${o.cell ? `<div>Map cell (${o.cell.toFixed(2)} m, averaged): ${o.cellRaw === o.cellRaw ? `${f(o.cellRaw)} raw · ` : ''}${f(o.cellShown)} shown</div>` : ''}
       <div style="opacity:.7">Correction: ${o.corr}</div>`;
     el.querySelector('#chPx').onclick = () => { clearProbeMk(); el.remove(); };
   }
@@ -838,8 +849,9 @@ const CHG = (() => {
     if (b('chVol')) b('chVol').ontoggle = e => { C.openV = e.target.open; };
     if (b('chFil')) b('chFil').ontoggle = e => { C.openF = e.target.open; };
     if (b('chSw')) b('chSw').onclick = () => { C.sign = -C.sign; if (mesh) applyColour('chg'); else { renderLegend('chg'); if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.refresh(); } };
-    if (b('chThr')) b('chThr').oninput = e => { C.thr = +e.target.value; b('chThrV').textContent = C.thr.toFixed(2); clearTimeout(thrT); thrT = setTimeout(() => applyColour('chg'), 120); };
-    if (b('chLim')) b('chLim').onchange = e => { C.lim = +e.target.value; applyColour('chg'); };
+    if (b('chThr')) b('chThr').onpointerdown = () => { C.hold = true; const up = () => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up); C.hold = false; clearTimeout(thrT); thrT = setTimeout(() => applyColour('chg'), 60); }; addEventListener('pointerup', up); addEventListener('pointercancel', up); };
+    if (b('chThr')) b('chThr').oninput = e => { C.thrBy = true; C.thr = +e.target.value; b('chThrV').textContent = C.thr.toFixed(2); clearTimeout(thrT); thrT = setTimeout(() => applyColour('chg'), 120); };
+    if (b('chLim')) b('chLim').onchange = e => { C.limBy = true; C.lim = +e.target.value; applyColour('chg'); };
     if (b('chAl')) b('chAl').onchange = e => { C.align = e.target.checked; applyColour('chg'); };
     if (b('chSty')) b('chSty').onchange = e => { C.style = e.target.value; applyColour('chg'); };
     if (b('chCo')) b('chCo').onchange = e => { C.coreg = e.target.checked; applyColour('chg'); };
@@ -851,7 +863,8 @@ const CHG = (() => {
   // the crosshair / cursor readout: change at that spot
   function at(E, N) { if (!T || !T.CH || $('colour').value !== 'chg') return NaN; const c = Math.floor((E - T.x0) / T.cell), r = Math.floor((T.y1 - N) / T.cell); if (c < 0 || r < 0 || c >= T.nx || r >= T.ny) return NaN; return view()[r * T.nx + c] * C.sign; }
   Object.defineProperty(C, 'savedName', { get: () => savedDir?.name || '' });      // the second set of last time, to reopen
-  return Object.assign(C, { reopen: reopenSaved, compute, ensureIndexed: indexCmpFiles, hitsIn, prepareView, coregAsync, runViewAsync, runViewRgbaAsync, fileOf, pathOf, legend, wire, at, stats, view, probe, probeAt, arm, clearProbe, get armed() { return armed; }, pick: k => (k === 'dir' ? pickDir() : inF.click()), reopenSaved, openHandle: openCmpHandle, loadFiles: take, takeEntries });
+  Object.defineProperty(C, 'armed', { get: () => armed });                     // Object.assign would copy the value of now, not the getter
+  return Object.assign(C, { reopen: reopenSaved, compute, ensureIndexed: indexCmpFiles, hitsIn, prepareView, coregAsync, runViewAsync, runViewRgbaAsync, fileOf, pathOf, legend, wire, at, stats, view, probe, probeAt, arm, clearProbe, pick: k => (k === 'dir' ? pickDir() : inF.click()), reopenSaved, openHandle: openCmpHandle, loadFiles: take, takeEntries });
 })();
 // snow cover on the terrain: settles where the ground is gentle (from the true, unexaggerated normal), thins out on
 // steep faces, with a broken edge; it covers the colour map but the lighting still shows the relief

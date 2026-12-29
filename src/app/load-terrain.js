@@ -89,7 +89,7 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
              w: fastHit.w, h: fastHit.h, data: fastHit.data, cached: true, x0: fastHit.x0, x1: fastHit.x1, y1: fastHit.y1, y0: fastHit.y0 };
   }
   if (typeof DEM_ASCII !== 'undefined' && DEM_ASCII.isAsciiDem(name || file.name)) {
-    const rec = await DEM_ASCII.readRaster(file, name || file.name);
+    const rec = await DEM_ASCII.readRaster(file, name || file.name, path);
     if (win && (rec.x1 <= win[0] || rec.x0 >= win[2] || rec.y1 <= win[1] || rec.y0 >= win[3])) return null;
     if (!skipCache && TILECACHE.fits(rec.data.byteLength)) {
       TILECACHE.put(`${baseKey}|0`, { data: rec.data, bytes: rec.data.byteLength, w: rec.w, h: rec.h, x0: rec.x0, x1: rec.x1, y1: rec.y1, y0: rec.y0, rx: rec.rx, ry: rec.ry, nd: null, epsg: rec.epsg, native: rec.native });
@@ -152,7 +152,7 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
   // Only decode + cache the full tile when allowed and covering >=35% (or small <=8 MB overview);
   // 2D streaming passes noCache:true so it reads only the needed window without evicting active 3D tiles from TILECACHE.
   if (!skipCache && TILECACHE.fits(fullBytes) && (!win || winFrac >= 0.35 || fullBytes <= 8 * 2 ** 20)) {
-    const [data] = await readRastersFast(file, lvl, img, { interleave: false });
+    const [data] = await readRastersFast(file, lvl, img, { interleave: false }, path);
     TILECACHE.put(key, { data, bytes: data.byteLength, w: W, h: H, x0: ox, x1: ox + W * res, y1: oy, y0: oy - H * res, rx: res, ry: res, nd, epsg, native: baseRes });
     return whole(data, false);
   }
@@ -160,11 +160,11 @@ async function readTileWindow(file, name, win, wantCell, path, opts) {
   if (skipCache && !win && maxSide && (W > maxSide || H > maxSide)) {
     const sc = Math.min(maxSide / W, maxSide / H);
     const sw = Math.max(8, Math.round(W * sc)), sh = Math.max(8, Math.round(H * sc));
-    const [data] = await readRastersFast(file, lvl, img, { width: sw, height: sh, interleave: false });
+    const [data] = await readRastersFast(file, lvl, img, { width: sw, height: sh, interleave: false }, path);
     return { ...meta, rx: (W * res) / sw, ry: (H * res) / sh, w: sw, h: sh, data, cached: false,
              x0: ox, x1: ox + W * res, y1: oy, y0: oy - H * res };
   }
-  const [data] = await readRastersFast(file, lvl, img, { window: [c0, r0, c1, r1], interleave: false });
+  const [data] = await readRastersFast(file, lvl, img, { window: [c0, r0, c1, r1], interleave: false }, path);
   return { ...meta, w: c1 - c0, h: r1 - r0, data, cached: false,
            x0: ox + c0 * res, x1: ox + c1 * res, y1: oy - r0 * res, y0: oy - r1 * res };
 }
@@ -544,10 +544,11 @@ async function loadFiles(files) {
     catch (err) { busy(null); toast(err.message, 8500); }
     return;
   }
+  if (loading) return toast('Still loading — one moment.', 1500);
   const t0 = performance.now();
   loading = true;
   try {
-    const parts = [];
+    const parts = [], bad = [];
     let box = null;
     const codes = await prjCodes({_prjs: projections});
     let hb = [Infinity, Infinity, -Infinity, -Infinity];
@@ -560,20 +561,19 @@ async function loadFiles(files) {
     busy(`Reading LiDAR (0/${files.length})…`); await tick();
     const tileConc = TILE_CONCURRENCY;
     await runPool(files, tileConc, async f => {
-      const p = await readTileWindow(f, f.name, null, wantCell);
-      if (p) parts.push(p);
+      try { const p = await readTileWindow(f, f.name, null, wantCell); if (p) { p.file = f; parts.push(p); } }
+      catch (err) { console.warn('Skipped', f.name, err); bad.push([f.name, err]); }
       done++;
       busy(`Reading LiDAR (${done}/${files.length})…`);
     });
-    if (!parts.length) throw Error('No readable LiDAR tiles.');
+    if (!parts.length) throw bad[0]?.[1] || Error('No readable LiDAR tiles.');
     const epsg = elevationCrs([...codes, ...parts.map(p => p.epsg)]);
     if (epsg) setWorkCRS(epsg, true);
     else toast('No CRS found. Assuming EPSG:' + WORK_EPSG + '. Verify the coordinates before use.', 7000);
     box = [Math.min(...parts.map(p => p.x0)), Math.min(...parts.map(p => p.y0)), Math.max(...parts.map(p => p.x1)), Math.max(...parts.map(p => p.y1))];
     // Register single/multi-file loads into INDEX + EPOCHS so Layers & Multi-Epoch Change work identically to folder drops
-    const fileByName = new Map(files.map(f => [f.name, f]));
     const idxTiles = parts.map(p => {
-      const f = fileByName.get(p.name) || files[0];
+      const f = p.file;
       return { name: p.name, path: f.webkitRelativePath || p.name, getFile: async () => f, x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1 };
     });
     const grid = new Map();
@@ -596,6 +596,7 @@ async function loadFiles(files) {
     T.center = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]; T.radius = Math.max(box[2] - box[0], box[3] - box[1]) / 2;
     renderInfo(); showTerrainUI();
     frameOn(T.center[0], T.center[1], T.radius);
+    if (bad.length) toast(`Skipped ${bad.length} unreadable tile${bad.length > 1 ? 's' : ''}: ${bad.slice(0, 3).map(b => b[0]).join(', ')}${bad.length > 3 ? '…' : ''}`, 7000);
     buildOverlay(); buildContours(); drawMini(); showLoadedOnMap(); TOD.refresh(); WATER.refresh(); MP.onTerrain();
     try { AB_INFRA.onTerrain(); } catch (e) {}
     if (typeof STREAM !== 'undefined') STREAM.onTerrainLoaded();

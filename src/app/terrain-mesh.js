@@ -180,7 +180,7 @@ function ramp(t, R) {
 }
 const ELEV_LUT = Array.from({ length: 256 }, (_, i) => ramp(i / 255, ELEV_RAMP));
 let texture = null;
-const texKey = kind => `${kind}|${SUN.az}|${SUN.alt}|${SUN.multi}` + (kind === 'curv' ? '|' + $('curvScale').value : '') + (kind === 'chg' && T && T.CH ? `|${CHG.thr}|${CHG.sign}|${CHG.lim}|${CHG.align}|${CHG.smooth}|${CHG.opacity}|${T.CH.id}` : '');
+const texKey = kind => `${kind}|${SUN.az}|${SUN.alt}|${SUN.multi}` + (kind === 'curv' ? '|' + $('curvScale').value : '') + (kind === 'chg' && T && T.CH ? `|${CHG.thr}|${CHG.sign}|${CHG.lim}|${CHG.align}|${CHG.smooth}|${CHG.opacity}|${CHG.style}|${CHG.coreg}|${CHG.slopeAware}|${CHG.hErr}|${CHG.minA}|${T.CH.id}` : '');
 
 // ---------- drainage (v12a) ----------
 // Runs in a background worker: Priority-Flood pit fill → D8 flow direction → flow accumulation.
@@ -413,7 +413,10 @@ function renderLegend(kind) {
   } else if (kind === 'chg' && !CHG.files.length && !PHONE) {
     L.innerHTML = ''; L.style.display = 'none';
   } else if (kind === 'chg') {
+    if (CHG.hold && L.querySelector('#chThr')) return;      // its slider is being dragged: a new panel would take it away
+    const had = L.contains(document.activeElement) && document.activeElement.id;
     L.innerHTML = CHG.legend(); L.style.display = 'block'; CHG.wire();
+    if (had) $(had)?.focus({ preventScroll: true });
   } else if (kind === 'img') {
     L.innerHTML = '<div class="k">Imagery © Esri, Maxar, Earthstar Geographics</div>';
     L.style.display = 'block';
@@ -536,7 +539,8 @@ function installMesh(res, kind) {
   mesh.scale.y = vex;
   scene.add(mesh);
   if (imgFor === T && T.imgMeta) setMeshUv1(new THREE.BufferAttribute(imageryUVs(T.imgMeta), 2).onUpload(dropCPU));
-  applyColour(kind);
+  T.meshDeferred = false;
+  applyColour($('colour').value);                               // it may have been changed while the mesh was built
 }
 
 async function buildMeshAsync() {
@@ -595,6 +599,7 @@ function buildMesh() {
   scene.add(mesh);
   // mesh rebuilt on the same terrain (Detail change): re-project imagery UVs
   if (imgFor === T && T.imgMeta) setMeshUv1(new THREE.BufferAttribute(imageryUVs(T.imgMeta), 2).onUpload(dropCPU));
+  T.meshDeferred = false;
   applyColour(kind);
 }
 

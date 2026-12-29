@@ -13,8 +13,9 @@
   const R_MAX_BYTES = 64 * 1024 * 1024;
   let rBytes = 0;
 
-  function cacheKey(file, name) {
-    return `${name || file.name || ''}|${file.size}|${file.lastModified || 0}`;
+  // path: the folder counts too, because two flights often use the same tile names, sizes and times
+  function cacheKey(file, name, path) {
+    return `${path || name || file.name || ''}|${file.size}|${file.lastModified || 0}`;
   }
   function cacheGet(k) {
     const v = R_CACHE.get(k);
@@ -37,19 +38,21 @@
     }
   }
 
-  // Optional WKT .prj EPSG detector (common UTM NAD83 / CSRS / WGS84 + explicit AUTHORITY tags)
+  // Optional WKT .prj EPSG detector (common UTM NAD83 / CSRS / WGS84, Alberta 10TM, and explicit AUTHORITY or ID tags)
   function parsePrjEpsg(txt) {
     if (!txt) return null;
     const auth = txt.match(/AUTHORITY\s*\[\s*"EPSG"\s*,\s*"(\d+)"\s*\](?![\s\S]*PROJCS)/i);
     // Prefer top-level PROJCS trailing AUTHORITY if present
-    const allAuth = [...txt.matchAll(/AUTHORITY\s*\[\s*"EPSG"\s*,\s*"(\d+)"\s*\]/gi)].map(m => +m[1]);
+    const allAuth = [...txt.matchAll(/(?:AUTHORITY|ID)\s*\[\s*"EPSG"\s*,\s*"?(\d+)"?\s*\]/gi)].map(m => +m[1]);
     if (allAuth.length) {
       const last = allAuth[allAuth.length - 1];
-      if ((last >= 26901 && last <= 26923) || (last >= 32601 && last <= 32660) || (last >= 32701 && last <= 32760) || (last >= 2950 && last <= 2962) || (last >= 3154 && last <= 3162)) {
+      if ((last >= 26901 && last <= 26923) || (last >= 32601 && last <= 32660) || (last >= 32701 && last <= 32760) || (last >= 2950 && last <= 2962) || (last >= 3154 && last <= 3162) || (last >= 3400 && last <= 3403) || (last >= 22807 && last <= 22822)) {
         return last;
       }
     }
-    const utm = txt.match(/(NAD[_ ]?1983(?:[_ ]?CSRS)?|WGS[_ ]?1984)[^"]*UTM[_ ]?Zone[_ ]?(\d{1,2})([NS])/i);
+    const ab = txt.match(/^\s*PROJ(?:CS|CRS)\s*\[\s*"([^"]*10[_ ]?TM[^"]*)"/i);
+    if (ab) return (/CSRS/i.test(ab[1]) ? 3402 : 3400) + (/resource/i.test(ab[1]) ? 1 : 0);
+    const utm = txt.match(/(NAD[_ ]?(?:19)?83(?:[_ ]?\(?CSRS\)?)?|WGS[_ ]?(?:19)?84)[^"]*UTM[_ ]?Zone[_ ]?(\d{1,2})([NS])/i);
     if (utm) {
       const datum = utm[1].toUpperCase(), zone = +utm[2], hemi = utm[3].toUpperCase();
       if (datum.includes('NAD') && hemi === 'N' && zone >= 1 && zone <= 23) return 26900 + zone;
@@ -303,9 +306,9 @@
     };
   }
 
-  async function readRaster(file, name) {
+  async function readRaster(file, name, path) {
     const nm = name || file.name || '';
-    const k = cacheKey(file, nm);
+    const k = cacheKey(file, nm, path);
     const hit = cacheGet(k);
     if (hit) return hit;
     const rec = isAsc(nm) ? await parseAscRaster(file, nm) : await parseXyzRaster(file, nm);
@@ -313,10 +316,10 @@
     return rec;
   }
 
-  async function readHeader(file, name) {
+  async function readHeader(file, name, path) {
     const nm = name || file.name || '';
     if (isAsc(nm)) return readAscHeader(file);
-    const rec = await readRaster(file, nm);
+    const rec = await readRaster(file, nm, path);
     return { x0: rec.x0, y0: rec.y0, x1: rec.x1, y1: rec.y1, epsg: rec.epsg, scattered: rec.scattered, cell: rec.rx };
   }
 
