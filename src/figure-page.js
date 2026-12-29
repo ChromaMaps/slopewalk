@@ -1,5 +1,5 @@
-import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=7';
-import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=5';
+import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=8';
+import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=6';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 
@@ -266,7 +266,9 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const st = state[i], card = cards[i]; if (gone || !st?.o || !card) return;
     if (st.o.slots && !st.flat) return;
     const cv = card.querySelector('.fpPageCv'), v = valFor(st), S = parts(withMargin(st.o), v, st.small, logos, st.flat), { W, H } = S.sheet;
-    const k = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
+    const base = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
+    // As many pixels as the screen shows, so that text and lines are sharp on a large screen
+    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) : Math.min(860, room.clientWidth - 86) / W, k = Math.min(3200 / Math.max(W, H), Math.max(base, fit * Math.min(2, devicePixelRatio)));
     cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.aspectRatio = `${W}/${H}`;
     const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high';
     const from = { flat: st.o.slots ? null : st.o.image, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
@@ -313,7 +315,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
 
   function syncActive(scrollInto = false) {
     q('.fpDeck').dataset.view = view;
-    for (const b of el.querySelectorAll('[data-v]')) { const on = b.dataset.v === view; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
+    for (const b of el.querySelectorAll('.fpSeg [data-v]')) { const on = b.dataset.v === view; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     q('.fpCount').textContent = `${idx + 1} / ${items.length}`;
     for (const b of el.querySelectorAll('[data-nav="-1"]')) b.disabled = idx <= 0;
     for (const b of el.querySelectorAll('[data-nav="1"]')) b.disabled = idx >= items.length - 1;
@@ -343,6 +345,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     el.remove(); if (!skipBack) back?.();
   };
   const key_ = e => {
+    if (canva.editing && e.target.matches?.('.fpSay')) return;            // the text being typed takes its own keys
     if (canva.onKey(e)) { e.stopImmediatePropagation(); return; }
     if (e.key === 'Escape') { e.preventDefault(); shut(); e.stopImmediatePropagation(); return; }
     if (e.target.matches?.('#figPreview :is(input[type=text],textarea)')) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); el.focus({ preventScroll: true }); } e.stopImmediatePropagation(); return; }
@@ -379,7 +382,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     }
     if (view === 'swipe' && !canva.busy && !e.target.closest('button,.muRail,.muFly')) swX = e.clientX;
   });
-  q('.fpDeckBody').addEventListener('pointermove', e => { if (drawing) canva.onMove(e); });
+  q('.fpDeckBody').addEventListener('pointermove', e => { if (drawing) canva.onMove(e); else canva.onHover(e); });
   const endDraw = e => {
     if (drawing) { drawing = false; canva.onUp(e); return; }
     if (swX !== null) { const dx = e.clientX - swX; swX = null; if (Math.abs(dx) > 48) goTo(idx + (dx < 0 ? 1 : -1)); }
@@ -421,7 +424,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       if (x === 'newfig') { shut(true); onNewFigure?.(); return; }
       if (x === 'photos') { shut(true); onAddPhotos?.(); return; }
       if (x === 'pptx') { onPptx?.(); return; }
-      if (v) { view = v; syncActive(false); paintAll(); return; }
+      if (v && b.closest('.fpSeg')) { view = v; syncActive(false); paintAll(); return; }
       if (nav) { goTo(idx + +nav); return; }
       if (nologo) { logos[+nologo] = null; b.hidden = true; kv.del('sheetLogo' + nologo); paintAll(); return; }
     }
@@ -448,7 +451,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     finally { busy = false; b.disabled = false; el.focus({ preventScroll: true }); }
   };
 
-  const ro = new ResizeObserver(() => { if (!gone) canva.drawOverlay(); });
+  let sharp = 0; const ro = new ResizeObserver(() => { if (gone) return; canva.drawOverlay(); clearTimeout(sharp); sharp = setTimeout(() => { if (!gone) paintAll(); }, 200); });
   ro.observe(q('.fpPages'));
   syncActive(false); el.focus({ preventScroll: true });
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});

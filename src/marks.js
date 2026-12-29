@@ -5,6 +5,7 @@
 //  w: thickness. d: 0 solid, 1 dashed, 2 dotted. f: how solid the fill is, 0 to 1; fc: its colour, '' for the colour of the line.
 //  tip: end of an arrow. e: what sets a line off from the picture. b: label. s: size of the text, and of the cells of a blur. r: round corners.
 //  call: tip, then the middle of the label. arrow: tail, tip. box, oval, blur: two opposite corners. line, area, pen: every corner.
+//  z: a text made larger or smaller by its corners, times its size. Only a text has more than one line.
 //  lk: locked, so it cannot be moved, changed or deleted by accident.
 //  pho: where a photo was taken, a badge with its number, and an arrow to where it looks. id: which photo it is.
 //  sta: a station with the borehole symbol: where it is, then the middle of its name. id: which station it is.
@@ -25,6 +26,9 @@ export function look(m) {
   const minW = !m.t || SHAPES.has(m.t) ? 0 : 1;
   return { w: within(m.w, minW, 12, LOOK.w), d: one(m.d, [0, 1, 2], 0), f: within(m.f, 0, 1, LOOK.f), fc: isColour(m.fc) ? m.fc : '', tip: one(m.tip, TIPS, LOOK.tip), e: one(m.e, EDGES, LOOK.e), b: one(m.b, LABELS, LOOK.b), s: one(m.s, [0, 1, 2], 1), r: m.r !== false, op: within(m.op, .05, 1, m.t === 'hl' ? .38 : 1) };
 }
+export const Z = [.4, 8];
+// What was typed, as it is kept: a text can have six lines, a name has one
+export const tidy = (t, v) => (t === 'text' ? String(v ?? '').split('\n').map(l => l.replace(/\s+/g, ' ').trim()).join('\n').trim().split('\n').slice(0, 6).join('\n').slice(0, 240) : String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)).trim();
 // Marks from a file or from storage: only what is understood comes through
 export function clean(list) {
   const out = [];
@@ -32,10 +36,10 @@ export function clean(list) {
     if (!m || !Object.hasOwn(KINDS, m.t) || !Array.isArray(m.pts)) continue;
     const pts = m.pts.slice(0, MOST_POINTS).map(p => Array.isArray(p) ? [num(p[0]), num(p[1])] : [NaN]);
     if (pts.length < KINDS[m.t] || pts.some(p => p.length < 2 || p.some(Number.isNaN))) continue;
-    const text = String(m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const text = tidy(m.t, m.text);
     if (NAMED.has(m.t) && !text) continue;
     const rows = m.t === 'table' && Array.isArray(m.rows) && m.rows.length ? m.rows.slice(0, 12).map(r => Array.isArray(r) ? r.slice(0, 8).map(v => String(v ?? '').slice(0, 60)) : ['']) : null;
-    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(m.lk === true && { lk: true }), ...(text && { text }), ...(rows && { rows }), ...((m.t === 'sta' || m.t === 'pho') && m.id && { id: String(m.id).slice(0, 160) }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
+    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(m.t === 'text' && typeof m.z === 'number' && m.z >= Z[0] && m.z <= Z[1] && m.z !== 1 && { z: Math.round(m.z * 1000) / 1000 }), ...(m.lk === true && { lk: true }), ...(text && { text }), ...(rows && { rows }), ...((m.t === 'sta' || m.t === 'pho') && m.id && { id: String(m.id).slice(0, 160) }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
   }
   return out;
 }
@@ -135,21 +139,26 @@ function strokes(g, m, X, p, w, u, colour, more) {
   else if (m.tip === 'dot') { g.beginPath(); g.arc(...b, w * .9 + 3 * u + more, 0, Math.PI * 2); g.fill(); }
 }
 // The label stays inside the picture, however close to its edge it was put
+const FONT = '"Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif', LINE = 1.22;
+// Size of the letters of a name, its font and the height of a line, for typing on the picture itself
+export function letters(m, W, H) { const size = (m.t === 'sta' ? HOLE : TEXT)[m.s] * Math.max(W, H) / 1000 * unit.k * (m.t === 'text' && m.z || 1); return { size, font: `600 ${size}px ${FONT}`, line: size * LINE, ink: inkOf(m) }; }
+const backOf = m => m.b === 'dark' ? '#1b2126' : m.b === 'colour' ? m.c : '#ffffff', inkOf = m => m.b === 'plain' ? m.c : pale(backOf(m)) ? '#14191d' : '#ffffff';
 function place(g, m, [x, y], W, H, u) {
-  const size = (m.t === 'sta' ? HOLE : TEXT)[m.s] * u; g.font = `600 ${size}px "Segoe UI", system-ui, Roboto, Helvetica, Arial, sans-serif`;
-  const t = m.text || ' ', w = g.measureText(t).width, pad = size * (m.b === 'boxed' ? .4 : .58), hw = w / 2 + pad, hh = size * (m.b === 'boxed' ? .74 : .84), e = 4 * u;
-  x = W < 2 * (hw + e) ? W / 2 : Math.max(hw + e, Math.min(W - hw - e, x)); y = Math.max(hh + e, Math.min(H - hh - e, y));
+  const size = (m.t === 'sta' ? HOLE : TEXT)[m.s] * u * (m.t === 'text' && m.z || 1); g.font = `600 ${size}px ${FONT}`;
+  const t = (m.text || ' ').split('\n'), w = Math.max(...t.map(l => g.measureText(l).width)), pad = size * (m.b === 'boxed' ? .4 : .58), hw = w / 2 + pad, hh = size * (m.b === 'boxed' ? .74 : .84) + (t.length - 1) * size * LINE / 2, e = 4 * u;
+  x = W < 2 * (hw + e) ? W / 2 : Math.max(hw + e, Math.min(W - hw - e, x)); y = H < 2 * (hh + e) ? H / 2 : Math.max(hh + e, Math.min(H - hh - e, y));
   labels.set(m, [x - hw, y - hh, 2 * hw, 2 * hh]); return { x, y, w, size, t, font: g.font };
 }
-function write(g, m, { x, y, w, size, t, font }, u) {
-  const [a, b, c, d] = labels.get(m); g.font = font; g.textBaseline = 'middle'; g.textAlign = 'left'; let ink = '#14191d';
-  if (m.b === 'plain') { ink = m.c; if (m.e === 'white') { g.strokeStyle = pale(m.c) ? '#1b2126' : '#ffffff'; g.lineWidth = size * .2; g.strokeText(t, x - w / 2, y + size * .04); } else if (m.e === 'shadow') { g.fillStyle = ink; shade(g, u, .8); g.fillText(t, x - w / 2, y + size * .04); } }
-  else {
-    const back = m.b === 'dark' ? '#1b2126' : m.b === 'colour' ? m.c : '#ffffff'; ink = pale(back) ? '#14191d' : '#ffffff';
-    if (m.e === 'shadow' && m.b !== 'boxed') shade(g, u); g.fillStyle = back; g.beginPath(); if (m.b === 'boxed' || !g.roundRect) g.rect(a, b, c, d); else g.roundRect(a, b, c, d, size * .36); g.fill(); flat(g);
+function write(g, m, { x, y, size, t, font }, u) {
+  const [a, b, c, d] = labels.get(m), rows = f => t.forEach((l, i) => f(l, x, y + size * .04 + (i - (t.length - 1) / 2) * size * LINE)); g.font = font; g.textBaseline = 'middle'; g.textAlign = 'center';
+  if (m.b === 'plain') {
+    if (m.e === 'white') { g.strokeStyle = pale(m.c) ? '#1b2126' : '#ffffff'; g.lineWidth = size * .2; rows((l, p, q) => g.strokeText(l, p, q)); }
+    else if (m.e === 'shadow') { g.fillStyle = m.c; shade(g, u, .5); rows((l, p, q) => g.fillText(l, p, q)); }
+  } else {
+    if (m.e === 'shadow' && m.b !== 'boxed') shade(g, u); g.fillStyle = backOf(m); g.beginPath(); if (m.b === 'boxed' || !g.roundRect) g.rect(a, b, c, d); else g.roundRect(a, b, c, d, size * .36); g.fill(); flat(g);
     if (m.b === 'boxed') { g.strokeStyle = '#14191d'; g.lineWidth = Math.max(1, 1.2 * u); g.stroke(); }
   }
-  flat(g); g.fillStyle = ink; g.fillText(t, x - w / 2, y + size * .04);
+  flat(g); g.fillStyle = inkOf(m); rows((l, p, q) => g.fillText(l, p, q));
 }
 // Blur keeps one colour per cell, so the letters of a sign or a plate are gone from the saved picture, not only hidden
 function blur(g, m, W, H, u, pic) {

@@ -14,7 +14,10 @@ test('Only marks that are understood come in from a file', () => {
   assert.deepEqual(clean([null, 5, { t: 'constructor', pts: [[0, 0]] }, mark('line', [[0, 0]]), mark('arrow', [[0, 0], [NaN, 1]]), mark('arrow', [[0, 0], ['1', 1]]), mark('area', [[0, 0], [1, 1]]), mark('text', [[0, 0]]), mark('box', 'x'), mark('box', [5, 6])]), []);
   const odd = clean([{ t: 'arrow', c: 'url(x)', s: 9, w: 1e9, f: NaN, fc: 'red', tip: 'x', d: '1', pts: [[0, 0], [1e9, .123456789], [.5, .5]], other: 1 }])[0];
   assert.deepEqual(odd, { t: 'arrow', c: '#ffc53d', ...LOOK, pts: [[0, 0], [2, .12346]] });
-  assert.equal(clean([mark('text', [[0, 0]], { text: 'a\n b' + 'x'.repeat(200) })])[0].text.length, 80);
+  assert.equal(clean([mark('call', [[0, 0], [.1, .1]], { text: 'a\n b' + 'x'.repeat(200) })])[0].text.length, 80);
+  assert.equal(clean([mark('text', [[0, 0]], { text: ' a \n  b  c \n' })])[0].text, 'a\nb c');            // a text keeps its lines
+  const long = clean([mark('text', [[0, 0]], { text: 'x\n'.repeat(20) + 'y'.repeat(400) })])[0].text; assert.equal(long.split('\n').length, 6); assert.ok(long.length <= 240);
+  assert.equal(clean([mark('text', [[0, 0]], { text: 'a', z: 2.5 })])[0].z, 2.5); assert.equal(clean([mark('text', [[0, 0]], { text: 'a', z: 99 })])[0].z, undefined); assert.equal(clean([mark('box', [[0, 0], [1, 1]], { z: 2 })])[0].z, undefined);
   assert.equal(clean(Array(900).fill(good)).length, 500);
 });
 test('A label stays inside the picture, and is what the pointer meets first', () => {

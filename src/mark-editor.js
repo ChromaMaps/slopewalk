@@ -1,4 +1,4 @@
-import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, unit } from './marks.js?v=5';
+import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, unit, letters, tidy, Z } from './marks.js?v=6';
 
 // ======================================================================
 //  MARK UP & CANVA-STYLE ANNOTATOR (src/mark-editor.js):
@@ -42,7 +42,7 @@ const RAIL = ['select', 'draw', 'shape', 'lineGrp', 'text', 'table', 'blur'];
 const groupOf = t => Object.keys(FLYOUT).find(g => FLYOUT[g].some(([k]) => k === t));
 const KEY = { v: 'select', p: 'pen', m: 'marker', h: 'hl', e: 'eraser', r: 'box', o: 'oval', g: 'area', l: 'line', a: 'arrow', t: 'text', b: 'blur', c: 'call' };
 const HINT = {
-  select: 'Click to select or drag. Double-click text or table to edit.',
+  select: 'Click a mark to pick it. Click a picked text again to type in it.',
   pen: 'Draw freehand with fine pen.',
   marker: 'Draw freehand with bold marker.',
   hl: 'Highlight over the figure.',
@@ -55,7 +55,7 @@ const HINT = {
   line: 'Drag a straight line.',
   arrow: 'Drag from tail to tip.',
   pline: 'Click each point to draw a polyline. Double-click or press Enter to finish.',
-  text: 'Click anywhere on the figure to type text.',
+  text: 'Click where the text goes, then type. Shift+Enter: a new line.',
   table: 'Drag to place a table. Double-click a table to edit cells.',
   blur: 'Drag over an area to blur.',
   call: 'Drag from feature to label.',
@@ -257,9 +257,25 @@ function align(m, side, w, h) {
   m.pts = m.pts.map(p => [p[0] + dx / w, p[1] + dy / h]);
 }
 const shifted = (m, d = .025) => { const c = JSON.parse(JSON.stringify(m)); delete c.lk; const X = c.pts.map(p => p[0]), Y = c.pts.map(p => p[1]), dx = Math.max(...X) + d > 1 ? -d : d, dy = Math.max(...Y) + d > 1 ? -d : d; c.pts = c.pts.map(([x, y]) => [x + dx, y + dy]); return c; };
-const restyle = (m, from) => { const { r, ...rest } = look(from); Object.assign(m, rest, { c: from.c }); if (m.t === 'box') m.r = r; };
+const restyle = (m, from) => { const { r, ...rest } = look(from); Object.assign(m, rest, { c: from.c }); if (m.t === 'box') m.r = r; if (m.t === 'text' && from.t === 'text') { if (from.z) m.z = from.z; else delete m.z; } };
 
-function drawSelection(g, sel, w, h, image) {
+// The handles of a mark. A text has its four corners: they make it larger or smaller, from the corner across
+function grips(m, w, h) {
+  const b = m.t === 'text' && labelBox(m); if (!b) return handles(m);
+  const [x, y, a, c] = b, z = m.z || 1;
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => { const ox = x + (i < 0 ? a : 0), oy = y + (j < 0 ? c : 0); return [(x + (i > 0 ? a + 4 : -4)) / w, (y + (j > 0 ? c + 4 : -4)) / h, (px, py) => {
+    const k = Math.max(Z[0] / z, Math.min(Z[1] / z, (w - 8) / a, (h - 8) / c, Math.max(((px * w - ox) * i - 4) / a, ((py * h - oy) * j - 4) / c))); m.z = z * k; return [[(ox + i * a * k / 2) / w, (oy + j * c * k / 2) / h]];
+  }, i * j > 0 ? 'nwse-resize' : 'nesw-resize']; });
+}
+// Typing on the picture: a field without a look of its own lies on the mark, which is drawn as it will be
+const GHOST = 'Add text';
+function sitOn(say, m, w, h, x0, y0) {
+  const b = labelBox(m); if (!b) return; const { size, font, line, ink } = letters(m, w, h), n = m.text.split('\n').length;
+  Object.assign(say.style, { left: x0 + b[0] - 6 + 'px', top: y0 + b[1] + (b[3] - n * line) / 2 + size * .02 + 'px', width: b[2] + 12 + 'px', height: n * line + 2 + 'px', font, lineHeight: line + 'px', caretColor: ink });
+}
+const typed = (say, m) => { m.text = say.value.replace(/[^\S\n]+/g, ' ') || (m.t === 'text' ? GHOST : ' '); };
+const sayKey = (e, m, stop) => { e.stopPropagation(); if (e.isComposing) return; if (e.key === 'Enter' && !(e.shiftKey && m?.t === 'text')) { e.preventDefault(); stop(); } else if (e.key === 'Escape') { e.preventDefault(); stop(); } };
+function drawSelection(g, sel, w, h, image, frameOnly) {
   const X = sel.pts.map(p => [p[0] * w, p[1] * h]), isLinear = sel.t === 'line' || sel.t === 'arrow' || sel.t === 'call';
   if (!isLinear) {
     const r = boundsOf(sel, w, h);
@@ -268,7 +284,7 @@ function drawSelection(g, sel, w, h, image) {
     g.strokeRect(r[0] - 4, r[1] - 4, r[2] + 8, r[3] + 8);
     g.restore();
   }
-  if (!sel.lk) for (const [x, y] of handles(sel)) {
+  if (!sel.lk && !frameOnly) for (const [x, y] of grips(sel, w, h)) {
     g.beginPath(); g.arc(x * w, y * h, 5.5, 0, 7);
     g.fillStyle = '#ffffff'; g.fill();
     g.lineWidth = 1.8; g.strokeStyle = '#4fd1c5'; g.stroke();
@@ -287,7 +303,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
       <div class="muAct">${extra.map((b, i) => `<button type="button" class="gb" data-go="${i}" title="${esc(b.title || '')}">${esc(b.text)}</button>`).join('')}<button type="button" class="gb" data-x="copy">Copy</button><button type="button" class="gb" data-x="file">Save picture</button><button type="button" class="gb muDone" data-x="done">Done</button></div></div>
     <div class="muRail" role="toolbar" aria-label="Marking tools">${railHtml()}</div>
     <p class="muHint" role="status"></p>
-    <div class="muStage"><canvas class="muPic"></canvas><canvas class="muInk"></canvas><input type="text" class="muSay" maxlength="80" aria-label="Label text" hidden></div>`;
+    <div class="muStage"><canvas class="muPic"></canvas><canvas class="muInk"></canvas><textarea class="muSay" rows="1" maxlength="240" spellcheck="false" autocomplete="off" aria-label="Text" hidden></textarea></div>`;
   document.body.appendChild(el);
   const q = s => el.querySelector(s), stage = q('.muStage'), style = q('.muStyle'), flyEl = q('.muFly'), pic = q('.muPic'), ink = q('.muInk'), say = q('.muSay'), back = document.activeElement;
 
@@ -303,7 +319,8 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const at = [V.x, V.y, V.w, V.h].map(v => v.toFixed(2)).join();
     if (at !== picAt) { picAt = at; const g = pic.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, pic.width, pic.height); g.imageSmoothingQuality = 'high'; g.drawImage(im, V.x * dpr, V.y * dpr, V.w * dpr, V.h * dpr); }
     const g = ink.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ink.width, ink.height); g.setTransform(dpr, 0, 0, dpr, V.x * dpr, V.y * dpr);
-    g.save(); g.beginPath(); g.rect(0, 0, V.w, V.h); g.clip(); draw(g, [...marks, ...(draft ? [draft] : [])].filter(m => m !== saying || m.t !== 'text'), V.w, V.h, im); g.restore();
+    g.save(); g.beginPath(); g.rect(0, 0, V.w, V.h); g.clip(); draw(g, [...marks.filter(m => m !== saying), ...(draft ? [draft] : [])], V.w, V.h, im); g.restore();
+    if (saying) { g.save(); if (!say.value) g.globalAlpha = .55; draw(g, [saying], V.w, V.h, im); g.restore(); drawSelection(g, saying, V.w, V.h, im, true); sit(); }
     if (sel && !draft && !saying) drawSelection(g, sel, V.w, V.h, im);
     picked.draw();
   }
@@ -331,11 +348,13 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (sel) sel[k] = v;
     const realK = kind() === 'rbox' ? 'box' : kind();
     if (k === 'w' && v === 0 && SHAPES.includes(realK) && (now().f || 0) === 0) { if (sel) sel.f = .25; else P.f = .25; }
+    if (k === 's' && sel) delete sel.z;
+    if (saying) { savePrefs(P); if (last) bar(); show(); return; }
     if (last) { savePrefs(P); if (sel) commit(); else bar(); } else paint();
   }
   const read = (k, v) => ['w', 'f', 'd', 's'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
   style.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : k === 'w' && +e.target.value === 0 ? 'None' : e.target.value; });
-  style.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); el.focus({ preventScroll: true }); } });
+  style.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); (saying ? say : el).focus({ preventScroll: true }); } });
   function commit() { const all = JSON.stringify(clean(marks)); if (all !== last) { undo.push(last); if (undo.length > 200) undo.shift(); redo = []; last = all; save(JSON.parse(all)); } bar(); }
   function turn(from, to) { if (!from.length) return; stopSay(); draft = null; to.push(last); last = from.pop(); marks = JSON.parse(last); sel = null; save(JSON.parse(last)); bar(); }
   function pickTool(t) {
@@ -361,15 +380,17 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
   const picked = pickedBar(el, { get: () => sel, act, at: () => { if (saying || draft || drag) return null; const r = stage.getBoundingClientRect(), [x, y, w, h] = boundsOf(sel, V.w, V.h), a = r.left + V.x + x, b = r.top + V.y + y; return a > r.right || b > r.bottom || a + w < r.left || b + h < r.top ? null : [a, b, a + w, b + h]; } });
 
-  function sit() { const b = labelBox(saying) || [saying.pts.at(-1)[0] * V.w, saying.pts.at(-1)[1] * V.h, 0, 0], w = 230; say.style.left = Math.max(4, Math.min(sw - w - 4, V.x + b[0] + b[2] / 2 - w / 2)) + 'px'; say.style.top = Math.max(4, Math.min(sh - 40, V.y + b[1] + b[3] / 2 - 18)) + 'px'; }
-  function ask(m) { saying = m; sel = m; say.value = m.text || ''; say.hidden = false; bar(); show(); sit(); say.focus(); say.select(); }
+  function sit() { sitOn(say, saying, V.w, V.h, V.x, V.y); }
+  function ask(m) { saying = m; sel = m; say.value = m.text || ''; say.hidden = false; typed(say, m); bar(); show(); say.focus({ preventScroll: true }); say.select(); }
   function stopSay() {
-    if (!saying) return; const m = saying; saying = null; say.hidden = true; m.text = say.value.replace(/\s+/g, ' ').trim();
+    if (!saying) return; const m = saying; saying = null; say.hidden = true; m.text = tidy(m.t, say.value);
     if (!m.text) { marks = marks.filter(x => x !== m); sel = null; }
     commit(); el.focus({ preventScroll: true });
   }
-  say.addEventListener('keydown', e => { e.stopPropagation(); if (e.isComposing) return; if (e.key === 'Enter') stopSay(); else if (e.key === 'Escape') { say.value = saying?.text || ''; stopSay(); } });
-  say.addEventListener('blur', () => stopSay());
+  say.addEventListener('input', () => { if (saying) { typed(say, saying); show(); } });
+  say.addEventListener('keydown', e => sayKey(e, saying, stopSay));
+  say.addEventListener('blur', e => { if (!e.relatedTarget?.closest?.('.muStyle')) stopSay(); });
+  style.addEventListener('pointerdown', e => { if (saying && e.target.closest('button')) e.preventDefault(); });      // restyle while typing
 
   const at = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left - V.x) / V.w, (e.clientY - r.top - V.y) / V.h]; }, inside = p => p.map(v => Math.max(0, Math.min(1, v))), far = (a, b) => Math.hypot((a[0] - b[0]) * V.w, (a[1] - b[1]) * V.h);
   // A pen goes on drawing. After anything else the new mark is picked, ready to move or restyle
@@ -388,8 +409,8 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (e.button === 1 || e.button === 2) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); return; } if (e.button) return;
     const p = at(e), X = p[0] * V.w, Y = p[1] * V.h, grip = e.pointerType === 'touch' ? 18 : 10;
     if (tool === 'eraser') { const i = hit(marks, X, Y, V.w, V.h, grip); if (i >= 0 && !marks[i].lk) { marks.splice(i, 1); sel = null; commit(); } return; }
-    if (sel && !draft && !sel.lk) { const h = handles(sel).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= grip); if (h) { drag = { move: h[2], was: sel.pts }; return; } }
-    if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2); sel = marks[i] || null; if (painted(sel)) return; if (sel?.lk) {} else if (sel) drag = { from: p, was: sel.pts, label: sel.t === 'sta' || sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
+    if (sel && !draft && !sel.lk) { const h = grips(sel, V.w, V.h).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= grip); if (h) { drag = { move: h[2], was: sel.pts, z: sel.z }; return; } }
+    if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2), again = !!sel && sel === marks[i] && sel.t === 'text'; sel = marks[i] || null; if (painted(sel)) return; if (sel?.lk) {} else if (sel) drag = { from: p, was: sel.pts, again, label: sel.t === 'sta' || sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
     if (p.some(v => v < 0 || v > 1) && !draft) return;
     const a = inside(p), realT = tool === 'rbox' ? 'box' : tool === 'marker' ? 'pen' : tool === 'pline' ? 'line' : tool, base = { t: realT, c: now().c, ...look({ ...now(), t: realT }), ...(tool === 'rbox' ? { r: true } : tool === 'box' ? { r: false } : {}) }; sel = null;
     if (realT === 'text') { add({ ...base, text: '', pts: [a] }); return; }
@@ -417,7 +438,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
       else draft.pts = [draft.pts[0], e.shiftKey ? square(draft.pts[0], a) : a];
       paint(); return;
     }
-    if (tool === 'select' || sel) { const X = p[0] * V.w, Y = p[1] * V.h, h = sel && handles(sel).some(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= 10), on = h || tool === 'select' && hit(marks, X, Y, V.w, V.h) >= 0; if (on !== over) { over = on; stage.classList.toggle('grab', on); } }
+    if (tool === 'select' || sel) { const X = p[0] * V.w, Y = p[1] * V.h, h = sel && !sel.lk && grips(sel, V.w, V.h).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= 10), on = !!h || tool === 'select' && hit(marks, X, Y, V.w, V.h) >= 0; if (on !== over) { over = on; stage.classList.toggle('grab', on); } ink.style.cursor = h?.[3] || ''; }
   });
   function square(a, b) {
     const dx = (b[0] - a[0]) * V.w, dy = (b[1] - a[1]) * V.h; if (['box', 'oval', 'tri', 'blur'].includes(draft.t)) { const s = Math.min(Math.abs(dx), Math.abs(dy)); return inside([a[0] + Math.sign(dx) * s / V.w, a[1] + Math.sign(dy) * s / V.h]); }
@@ -425,7 +446,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
   function release(e) {
     fingers.delete(e.pointerId); if (pinch) { if (!fingers.size) pinch = null; return; }
-    if (drag) { const d = drag; drag = null; stage.classList.remove('pan'); if (e.type === 'pointercancel' && d.was) sel.pts = d.was; if (!d.pan) commit(); return; }
+    if (drag) { const d = drag; drag = null; stage.classList.remove('pan'); if (e.type === 'pointercancel' && d.was) { sel.pts = d.was; if (d.move) sel.z = d.z; } if (!d.pan) commit(); if (d.again && !d.on && e.type === 'pointerup' && sel) ask(sel); return; }
     if (!draft || !tap) return; const t = tap; tap = null; if (e.type === 'pointercancel') { if (!t.next) draft = null; paint(); return; } if (t.next) return;
     const m = draft, b = inside(at(e)), moved = m.t === 'pen' || m.t === 'hl' ? m.pts.length > 3 : far(t.a, b) > 5;
     if (m.t === 'line' && !moved) { m.corners = [t.a]; m.pts = [t.a, t.a]; paint(); return; }
@@ -508,8 +529,8 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
 
   railHost.innerHTML = railHtml();
   const flyEl = railHost.querySelector('.muFly');
-  const say = document.createElement('input');
-  say.type = 'text'; say.className = 'muSay fpSay'; say.maxLength = 80; say.hidden = true; say.setAttribute('aria-label', 'Label text');
+  const say = document.createElement('textarea');
+  say.className = 'muSay fpSay'; say.rows = 1; say.maxLength = 240; say.spellcheck = false; say.hidden = true; say.setAttribute('aria-label', 'Text');
   root.appendChild(say);
 
   const curTarget = () => getTarget();
@@ -549,10 +570,10 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     if (rBtn) rBtn.disabled = !redo.length;
     const html = t?.editable ? renderStyleBar(styleHost, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), marksCount: marksOf().length, moreOpen: P.more }) : '';
     if (html !== drawn) styleHost.innerHTML = drawn = html;
-    if (hintEl) hintEl.textContent = t?.editable ? (HINT[tool] || '') : '';
+    if (hintEl) hintEl.textContent = t?.editable && tool !== 'select' ? (HINT[tool] || '') : '';
     drawOverlay();
   }
-  function drawOverlay() { names(); paintInk(); picked.draw(); }
+  function drawOverlay() { names(); paintInk(); if (saying) sit(); picked.draw(); }
   function paintInk() {
     const t = curTarget();
     if (!t?.ink) return;
@@ -571,6 +592,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
         draw(g, [draft], w, h, image);
         g.restore();
       }
+      if (saying) { g.save(); if (!say.value) g.globalAlpha = .55; draw(g, [saying], w, h, image); g.restore(); drawSelection(g, saying, w, h, image, true); }
       if (sel && !draft && !saying) drawSelection(g, sel, w, h, image);
     } finally { unit.k = wasK; }
   }
@@ -599,11 +621,13 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     if (sel) sel[k] = v;
     const realK = kind() === 'rbox' ? 'box' : kind();
     if (k === 'w' && v === 0 && SHAPES.includes(realK) && (now().f || 0) === 0) { if (sel) sel.f = .25; else P.f = .25; }
+    if (k === 's' && sel) delete sel.z;
+    if (saying) { savePrefs(P); if (lastVal) bar(); else drawOverlay(); return; }
     if (lastVal) { savePrefs(P); if (sel) commit(); else bar(); } else { const t = curTarget(); if (sel && t) onMarksChange(t.id, clean(t.marks), true); drawOverlay(); }
   }
   const read = (k, v) => ['w', 'f', 'd', 's'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
   styleHost.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : k === 'w' && +e.target.value === 0 ? 'None' : e.target.value; });
-  styleHost.addEventListener('change', e => { const { k } = e.target.dataset; if (k) set(k, read(k, e.target.value)); });
+  styleHost.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); if (saying) say.focus({ preventScroll: true }); } });
 
   function pickTool(t) {
     stopSay(); finish();
@@ -626,25 +650,22 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     else if (k.startsWith('al-')) { if (!sel.lk) { const t = curTarget(), was = unit.k; names(t); unit.k = t.sizeK || 1; align(sel, k.slice(3), t.w, t.h); unit.k = was; commit(); } }
   }
   const picked = pickedBar(root, { get: () => sel, act, at: () => { const t = curTarget(); if (saying || draft || drag || !t?.editable) return null; const [x, y, w, h] = boundsOf(sel, t.w, t.h), r = t.rect; return [r.left + x, r.top + y, r.left + x + w, r.top + y + h]; } });
-  function sit() {
-    const t = curTarget(); if (!t || !saying) return; names(t);
-    const b = labelBox(saying) || [saying.pts.at(-1)[0] * t.w, saying.pts.at(-1)[1] * t.h, 0, 0], rr = t.ink.getBoundingClientRect();
-    say.style.left = Math.max(8, Math.min(innerWidth - 238, rr.left + b[0] + b[2] / 2 - 115)) + 'px';
-    say.style.top = Math.max(8, Math.min(innerHeight - 44, rr.top + b[1] + b[3] / 2 - 18)) + 'px';
-  }
+  function sit() { const t = curTarget(); if (!t?.ink || !saying) return; const was = unit.k; unit.k = t.sizeK || 1; try { sitOn(say, saying, t.w, t.h, t.rect.left, t.rect.top); } finally { unit.k = was; } }
   function ask(m) {
-    saying = m; sel = m; say.value = m.text || ''; say.hidden = false;
-    const t = curTarget(); if (t) onMarksChange(t.id, clean(t.marks), true);
-    bar(); sit(); say.focus(); say.select();
+    saying = m; sel = m; say.value = m.text || ''; say.hidden = false; typed(say, m);
+    const t = curTarget(); if (t) onMarksChange(t.id, clean(t.marks), true);            // the page is drawn without it: it is on top while it is typed
+    bar(); say.focus({ preventScroll: true }); say.select();
   }
   function stopSay() {
-    if (!saying) return; const t = curTarget(), m = saying; saying = null; say.hidden = true; m.text = say.value.replace(/\s+/g, ' ').trim();
+    if (!saying) return; const t = curTarget(), m = saying; saying = null; say.hidden = true; m.text = tidy(m.t, say.value);
     if (!m.text && t) { const i = t.marks.indexOf(m); if (i >= 0) t.marks.splice(i, 1); sel = null; }
     commit();
     if (t) onMarksChange(t.id, clean(t.marks), true);
   }
-  say.addEventListener('keydown', e => { e.stopPropagation(); if (e.isComposing) return; if (e.key === 'Enter') stopSay(); else if (e.key === 'Escape') { say.value = saying?.text || ''; stopSay(); } });
-  say.addEventListener('blur', () => stopSay());
+  say.addEventListener('input', () => { if (saying) { typed(say, saying); drawOverlay(); } });
+  say.addEventListener('keydown', e => sayKey(e, saying, stopSay));
+  say.addEventListener('blur', e => { if (!e.relatedTarget?.closest?.('.muStyle')) stopSay(); });
+  styleHost.addEventListener('pointerdown', e => { if (saying && e.target.closest('button')) e.preventDefault(); });      // restyle while typing
 
   const inside = p => p.map(v => Math.max(0, Math.min(1, v)));
   const far = (a, b, t) => Math.hypot((a[0] - b[0]) * t.w, (a[1] - b[1]) * t.h);
@@ -674,15 +695,15 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
         return true;
       }
       if (sel && !draft && !sel.lk) {
-        const h = handles(sel).find(([x, y]) => Math.hypot(x * t.w - X, y * t.h - Y) <= grip);
-        if (h) { drag = { move: h[2], was: sel.pts }; e.preventDefault(); return true; }
+        const h = grips(sel, t.w, t.h).find(([x, y]) => Math.hypot(x * t.w - X, y * t.h - Y) <= grip);
+        if (h) { drag = { move: h[2], was: sel.pts, z: sel.z }; e.preventDefault(); return true; }
       }
       if (tool === 'select') {
-        const i = hit(t.marks, X, Y, t.w, t.h, grip - 2);
+        const i = hit(t.marks, X, Y, t.w, t.h, grip - 2), again = !!sel && sel === t.marks[i] && sel.t === 'text';
         sel = t.marks[i] || null;
         if (painted(sel)) return true;
         if (sel?.lk) { bar(); return true; }
-        if (sel) { drag = { from: p, was: sel.pts }; e.preventDefault(); bar(); return true; }
+        if (sel) { drag = { from: p, was: sel.pts, again }; e.preventDefault(); bar(); return true; }
         bar(); return false;
       }
       e.preventDefault();
@@ -720,9 +741,19 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
       drawOverlay();
     }
   }
+  // The pointer says what a press would do: draw, type, move or resize
+  function onHover(e) {
+    const t = curTarget(); if (!t?.ink || e.target !== t.ink) return; let c = 'default';
+    if (tool === 'text') c = 'text'; else if (tool !== 'select') c = 'crosshair';
+    if (t.editable && !saying && (tool === 'select' || sel)) {
+      const X = e.clientX - t.rect.left, Y = e.clientY - t.rect.top, was = unit.k; names(t); unit.k = t.sizeK || 1;
+      try { const h = sel && !sel.lk && grips(sel, t.w, t.h).find(([x, y]) => Math.hypot(x * t.w - X, y * t.h - Y) <= 9); if (h) c = h[3] || 'move'; else if (tool === 'select') { const m = t.marks[hit(t.marks, X, Y, t.w, t.h, 7)]; if (m) c = m === sel && m.t === 'text' && !m.lk ? 'text' : m.lk ? 'default' : 'move'; } } finally { unit.k = was; }
+    }
+    if (t.ink.style.cursor !== c) t.ink.style.cursor = c;
+  }
   function onUp(e) {
     const t = curTarget();
-    if (drag) { const d = drag; drag = null; if (e.type === 'pointercancel' && d.was) sel.pts = d.was; commit(); return; }
+    if (drag) { const d = drag; drag = null; if (e.type === 'pointercancel' && d.was) { sel.pts = d.was; if (d.move) sel.z = d.z; } commit(); if (d.again && !d.on && e.type === 'pointerup' && sel) ask(sel); return; }
     if (!draft || !tap || !t) return;
     const tp = tap; tap = null;
     if (e.type === 'pointercancel') { if (!tp.next) draft = null; drawOverlay(); return; }
@@ -828,7 +859,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   return {
     get tool() { return tool; },
     get editing() { return saying; },
-    syncTarget, drawOverlay, onDown, onMove, onUp, onDbl, onMenu, onKey,
+    syncTarget, drawOverlay, onDown, onMove, onHover, onUp, onDbl, onMenu, onKey,
     get busy() { return !!(draft || drag || saying || tool !== 'select'); },
     destroy() { stopSay(); finish(); picked.destroy(); say.remove(); },
   };
