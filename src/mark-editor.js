@@ -98,7 +98,32 @@ const tipIcon = {
   dia: '<path d="M3 6h20"/><path d="M27 2l4 4-4 4-4-4z" fill="currentColor"/>',
 };
 const capSvg = (cap, flip = false) => `<svg viewBox="0 0 34 12" aria-hidden="true"${flip ? ' style="transform:scaleX(-1)"' : ''}>${tipIcon[cap] || tipIcon.none}</svg>`;
-const fontSizeOf = m => m.fs >= 8 ? m.fs : [14, 18, 26][m.s ?? 1] || 18;
+const fontSizeOf = m => Math.max(8, Math.min(96, Math.round((m.fs >= 8 ? m.fs : [14, 18, 26][m.s ?? 1] || 18) * (m.t === 'text' && m.z ? m.z : 1))));
+// Shared style-bar button handler for both standalone open() and Preview createCanvaAnnotator()
+function handleStyleClick(b, ctx) {
+  const { k, v, x, tx, pop, fs } = b.dataset;
+  if (pop) { ctx.setPop(ctx.getPop() === pop ? '' : pop); ctx.bar(); return true; }
+  if (fs) { ctx.set('fs', Math.max(8, Math.min(96, fontSizeOf(ctx.now()) + +fs))); return true; }
+  if (tx && ctx.sel?.t === 'table') {
+    ctx.sel.rows ||= DEFAULT_TABLE();
+    const cn = Math.max(1, ...ctx.sel.rows.map(r => r.length));
+    if (tx === 'edit') { ctx.openTable(); return true; }
+    if (tx === 'r+' && ctx.sel.rows.length < 12) ctx.sel.rows.push(Array(cn).fill(''));
+    else if (tx === 'r-' && ctx.sel.rows.length > 1) ctx.sel.rows.pop();
+    else if (tx === 'c+' && cn < 8) ctx.sel.rows.forEach((r, i) => r.push(i === 0 ? `Header ${cn + 1}` : ''));
+    else if (tx === 'c-' && cn > 1) ctx.sel.rows.forEach(r => r.pop());
+    ctx.commit(); return true;
+  }
+  if (k) { if (k === 'stip' || k === 'tip') ctx.setPop(''); ctx.set(k, ctx.read(k, v)); return true; }
+  if (x === 'swap') {
+    const m = ctx.now(), oldSt = m.stip || 'none', oldTi = m.tip || (ctx.kind() === 'arrow' ? 'arrow' : 'none');
+    ctx.P.stip = oldTi; ctx.P.tip = oldSt;
+    if (ctx.sel) { ctx.sel.stip = oldTi; ctx.sel.tip = oldSt; if (ctx.sel.pts?.length > 1) ctx.sel.pts = [...ctx.sel.pts].reverse(); ctx.commit(); } else { savePrefs(ctx.P); ctx.bar(); }
+    return true;
+  }
+  if (x === 'more') { ctx.P.more = !ctx.P.more; savePrefs(ctx.P); ctx.bar(); return true; }
+  return false;
+}
 const STORE = 'sw.marks';
 const svg = k => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${ICON[k] || ICON.box}"/></svg>`;
 
@@ -379,7 +404,8 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
 
   const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || withPen(P, tool);
-  let penCard = '';
+  let penCard = '', popOpen = '', tblDock = null;
+  const closeTblDock = () => { if (tblDock) { tblDock.close(); tblDock = null; } };
   function paintFly() {
     if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = ''; return; }
     flyEl.hidden = false;
@@ -391,17 +417,17 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const activeRail = groupOf(tool) || tool;
     for (const b of el.querySelectorAll('.muTools [data-t]')) { const on = b.dataset.t === activeRail; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     paintFly();
-    const html = renderStyleBar(style, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), marksCount: marks.length, moreOpen: P.more });
+    const html = renderStyleBar(style, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), moreOpen: P.more, popOpen });
     if (html !== drawn) style.innerHTML = drawn = html;
     q('[data-x=undo]').disabled = !undo.length; q('[data-x=redo]').disabled = !redo.length;
-    q('.muHint').textContent = HINT[tool] || ''; stage.dataset.t = tool; paint();
+    q('.muHint').textContent = brush ? 'Click any mark to paste copied style (Esc to cancel).' : (HINT[tool] || ''); stage.dataset.t = tool; paint();
   }
   function set(k, v, last = true) {
     if (!sel && penOf(P, tool) && k in penOf(P, tool)) penOf(P, tool)[k] = v; else if (sel?.t !== 'sta' && sel?.t !== 'pho' && !FREE.has(sel?.t)) P[k] = v;
     if (sel) sel[k] = v;
     const realK = kind() === 'rbox' ? 'box' : kind();
     if (k === 'w' && v === 0 && SHAPES.includes(realK) && (now().f || 0) === 0) { if (sel) sel.f = .25; else P.f = .25; }
-    if (k === 's' && sel) delete sel.z;
+    if ((k === 's' || k === 'fs') && sel) delete sel.z;
     if (saying) { savePrefs(P); if (last) bar(); show(); return; }
     if (last) { savePrefs(P); if (sel) commit(); else bar(); } else paint();
   }
@@ -411,7 +437,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   function commit() { const all = JSON.stringify(clean(marks)); if (all !== last) { undo.push(last); if (undo.length > 200) undo.shift(); redo = []; last = all; save(JSON.parse(all)); } bar(); }
   function turn(from, to) { if (!from.length) return; stopSay(); draft = null; to.push(last); last = from.pop(); marks = JSON.parse(last); sel = null; save(JSON.parse(last)); bar(); }
   function pickTool(t) {
-    stopSay(); finish();
+    stopSay(); finish(); popOpen = '';
     if (t === 'rbox') { P.r = true; savePrefs(P); } else if (t === 'box') { P.r = false; savePrefs(P); }
     tool = t; const g = groupOf(t); if (g) { P[g] = t; savePrefs(P); }
     if (t !== 'select') sel = null;
@@ -456,7 +482,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
   const fingers = new Map(); let pinch = null, tap = null, panned = false;
   ink.addEventListener('pointerdown', e => {
-    e.preventDefault(); penCard = ''; if (fly !== 'draw') fly = ''; paintFly(); if (saying) { stopSay(); return; } el.focus({ preventScroll: true });
+    e.preventDefault(); penCard = ''; popOpen = ''; if (fly !== 'draw') fly = ''; paintFly(); if (saying) { stopSay(); return; } el.focus({ preventScroll: true });
     fingers.set(e.pointerId, [e.clientX, e.clientY]); try { ink.setPointerCapture(e.pointerId); } catch (err) {}
     if (e.pointerType === 'touch' && fingers.size === 2) { if (drag?.was) sel.pts = drag.was; drag = null; if (!draft?.corners) draft = null; pinch = spread(); paint(); return; }
     if (fingers.size > 1) return; panned = false;
@@ -509,7 +535,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
   ink.addEventListener('pointerup', release); ink.addEventListener('pointercancel', release);
   ink.addEventListener('dblclick', e => {
-    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && !m.lk && NAMED.has(m.t)) ask(m); else if (tool === 'select' && m?.t === 'table' && !m.lk) { sel = m; openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); }
+    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && !m.lk && NAMED.has(m.t)) ask(m); else if (tool === 'select' && m?.t === 'table' && !m.lk) { sel = m; tblDock = openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, el, () => { tblDock = null; }); }
   });
   ink.addEventListener('contextmenu', e => {
     e.preventDefault(); if (saying || draft || panned) return; const p = at(e), m = marks[hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h, 8)] || null;
@@ -525,7 +551,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;      // the slider stays: painting it again would stop the drag
   });
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, k, v, x, kind: kindTo, go, pen, pc } = b.dataset;
+    const b = e.target.closest('button'); if (!b) return; const { t, x, kind: kindTo, go, pen, pc } = b.dataset;
     if (pen) { penCard = penCard === pen ? '' : pen; paintFly(); return; }
     if (pc) { penCard = ''; penOf(P, tool).c = pc; savePrefs(P); bar(); return; }
     if (go) { stopSay(); finish(); Promise.resolve(extra[+go].go(im, JSON.parse(last))).catch(err => { console.warn('Mark up', err); toast('Could not open that. Check the connection and try again.', 4000); }); return; }
@@ -533,9 +559,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
       if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(t === 'draw' && !fly ? 'select' : P[t] || FLYOUT[t][0][0]); }
       else { fly = ''; pickTool(t); }
     } else if (kindTo) { if (fly !== 'draw') fly = ''; penCard = ''; pickTool(kindTo); }
-    else if (k) set(k, read(k, v));
-    else if (x === 'more') { P.more = !P.more; savePrefs(P); bar(); }
-    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (!m.lk && m.t !== 'blur' && m.t !== 'pho' && (m.t === 'sta') === (sel?.t === 'sta')) Object.assign(m, rest); commit(); toast('Applied to all marks.', 2200); }
+    else if (handleStyleClick(b, { P, sel, now, kind, set, read, commit, bar, getPop: () => popOpen, setPop: v => { popOpen = v; }, openTable: () => { tblDock = openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, el, () => { tblDock = null; }); } })) {}
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'done') close(); else if (x) await give(x, b);
     if (el.isConnected && !saying) el.focus({ preventScroll: true });
   });
@@ -557,7 +581,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const pk = pickedKey(e, sel); if (pk) { e.preventDefault(); act(pk); return; }
     if (e.ctrlKey || e.metaKey) { if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) turn(redo, undo); else turn(undo, redo); } else if (k === 'd' && sel) { e.preventDefault(); dup(); } return; }
     if (e.altKey) return;
-    if (k === 'escape') { e.preventDefault(); if (picked.shut()) {} else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); } else if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
+    if (k === 'escape') { e.preventDefault(); if (picked.shut()) {} else if (popOpen) { popOpen = ''; bar(); } else if (tblDock) { closeTblDock(); } else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); } else if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
     else if (k === 'enter') { if (draft?.corners) finish(); else if (sel && !sel.lk && NAMED.has(sel.t)) { e.preventDefault(); ask(sel); } }
     else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (draft?.corners) { draft.corners.pop(); if (draft.corners.length) draft.pts = [...draft.corners, draft.pts.at(-1)]; else draft = null; paint(); } else remove(); }
     else if (k === '0') view(1); else if (k === '+' || k === '=') view(V.z * 1.4); else if (k === '-') view(V.z / 1.4);
@@ -567,7 +591,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   el.addEventListener('keydown', e => { e.stopPropagation(); key(e); }); el.addEventListener('keyup', e => e.stopPropagation());
   const size = new ResizeObserver(measure); size.observe(stage); measure(); bar(); el.focus({ preventScroll: true });
   let shut = false;
-  function close() { if (shut) return; stopSay(); finish(); shut = true; unit.k = 1; size.disconnect(); picked.destroy(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
+  function close() { if (shut) return; stopSay(); finish(); closeTblDock(); shut = true; unit.k = 1; size.disconnect(); picked.destroy(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
   return { key, close, get marks() { return JSON.parse(last); } };
 }
 
@@ -600,8 +624,8 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     const t = curTarget();
     const id = t?.id || '';
     if (id !== activeId) {
-      stopSay(); finish(); picked.shut();
-      activeId = id; sel = null; draft = null; drag = null;
+      stopSay(); finish(); picked.shut(); closeTblDock();
+      activeId = id; sel = null; draft = null; drag = null; popOpen = '';
       undo = []; redo = [];
       last = JSON.stringify(clean(marksOf()));
     }
@@ -615,6 +639,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     flyEl.innerHTML = FLYOUT[fly].map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('');
   }
   let popOpen = '', tblDock = null;
+  const closeTblDock = () => { if (tblDock) { tblDock.close(); tblDock = null; } };
   const uBtnOf = () => root.querySelector('[data-cx=undo]');
   function bar() {
     const activeRail = groupOf(tool) || tool;
@@ -680,7 +705,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     if (sel) sel[k] = v;
     const realK = kind() === 'rbox' ? 'box' : kind();
     if (k === 'w' && v === 0 && SHAPES.includes(realK) && (now().f || 0) === 0) { if (sel) sel.f = .25; else P.f = .25; }
-    if (k === 's' && sel) delete sel.z;
+    if ((k === 's' || k === 'fs') && sel) delete sel.z;
     if (saying) { savePrefs(P); if (lastVal) bar(); else drawOverlay(); return; }
     if (lastVal) { savePrefs(P); if (sel) commit(); else bar(); } else { const t = curTarget(); if (sel && t) onMarksChange(t.id, clean(t.marks), true); drawOverlay(); }
   }
@@ -689,7 +714,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   styleHost.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); if (saying) say.focus({ preventScroll: true }); } });
 
   function pickTool(t) {
-    stopSay(); finish();
+    stopSay(); finish(); popOpen = '';
     if (t === 'rbox') { P.r = true; savePrefs(P); } else if (t === 'box') { P.r = false; savePrefs(P); }
     tool = t; const g = groupOf(t); if (g) { P[g] = t; savePrefs(P); }
     if (t !== 'select') sel = null;
@@ -744,7 +769,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     const t = curTarget(); if (!t?.editable || e.button) return false;
     const rr = t.ink.getBoundingClientRect(), p = [(e.clientX - rr.left) / t.w, (e.clientY - rr.top) / t.h];
     if (p[0] < 0 || p[0] > 1 || p[1] < 0 || p[1] > 1) return false;
-    penCard = ''; if (fly !== 'draw') fly = ''; paintFly();
+    penCard = ''; popOpen = ''; if (fly !== 'draw') fly = ''; paintFly();
     if (saying) { stopSay(); return true; } names(t);
     const X = p[0] * t.w, Y = p[1] * t.h, grip = e.pointerType === 'touch' ? 16 : 9;
     const wasK = unit.k; unit.k = t.sizeK || 1;
@@ -862,26 +887,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   });
   styleHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const { k, v, x, tx, pop, fs } = b.dataset;
-    if (pop) { popOpen = popOpen === pop ? '' : pop; bar(); return; }
-    if (fs) { set('fs', Math.max(8, Math.min(96, fontSizeOf(now()) + +fs))); return; }
-    if (tx && sel?.t === 'table') {
-      sel.rows ||= DEFAULT_TABLE();
-      const cn = Math.max(1, ...sel.rows.map(r => r.length));
-      if (tx === 'edit') { tblDock = openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, root.querySelector('.fpDeck'), () => { tblDock = null; }); return; }
-      if (tx === 'r+' && sel.rows.length < 12) sel.rows.push(Array(cn).fill(''));
-      else if (tx === 'r-' && sel.rows.length > 1) sel.rows.pop();
-      else if (tx === 'c+' && cn < 8) sel.rows.forEach((r, i) => r.push(i === 0 ? `Header ${cn + 1}` : ''));
-      else if (tx === 'c-' && cn > 1) sel.rows.forEach(r => r.pop());
-      commit(); return;
-    }
-    if (k) { if (k === 'stip' || k === 'tip') popOpen = ''; set(k, read(k, v)); }
-    else if (x === 'swap') {
-      const m = now(), oldSt = m.stip || 'none', oldTi = m.tip || (kind() === 'arrow' ? 'arrow' : 'none');
-      P.stip = oldTi; P.tip = oldSt;
-      if (sel) { sel.stip = oldTi; sel.tip = oldSt; if (sel.pts?.length > 1) sel.pts = [...sel.pts].reverse(); commit(); } else { savePrefs(P); bar(); }
-    }
-    else if (x === 'more') { P.more = !P.more; savePrefs(P); bar(); }
+    handleStyleClick(b, { P, sel, now, kind, set, read, commit, bar, getPop: () => popOpen, setPop: v => { popOpen = v; }, openTable: () => { tblDock = openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, root.querySelector('.fpDeck'), () => { tblDock = null; }); } });
   });
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-cx]'); if (!b) return;
@@ -905,7 +911,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     }
     if (e.altKey) return false;
     if (k === 'escape') {
-      if (picked.shut()) {} else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); return true; }
+      if (picked.shut()) {} else if (popOpen) { popOpen = ''; bar(); return true; } else if (tblDock) { closeTblDock(); return true; } else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); return true; }
       if (draft) { draft = null; tap = null; drawOverlay(); return true; }
       if (sel) { sel = null; bar(); return true; }
       return false;
@@ -928,8 +934,9 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   return {
     get tool() { return tool; },
     get editing() { return saying; },
+    resetSelection() { stopSay(); closeTblDock(); sel = null; popOpen = ''; last = JSON.stringify(clean(marksOf())); bar(); },
     syncTarget, drawOverlay, onDown, onMove, onHover, onUp, onDbl, onMenu, onKey,
     get busy() { return !!(draft || drag || saying || tool !== 'select'); },
-    destroy() { stopSay(); finish(); picked.destroy(); say.remove(); },
+    destroy() { stopSay(); finish(); closeTblDock(); picked.destroy(); say.remove(); },
   };
 }

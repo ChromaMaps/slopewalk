@@ -150,7 +150,7 @@ const FIG = (() => {
   }
   // Immediately build a section / pipe profile figure and jump straight to Preview (skip intermediate Make figure page)
   async function makeSecNow(s) {
-    if (busy) return; busy = true;
+    if (busy) return; busy = true; toast('Building section figure…', 3500);
     try {
       PEN ||= await import('./geopdf.js?v=5');
       sec = s; P = paper(); cur = idle(); L = []; stripImg = null; stripKey = stripBad = '';
@@ -317,8 +317,8 @@ const FIG = (() => {
   async function freeze() {
     if (busy || !sec && !flat && !T) return; busy = true; let frozenId = ''; const b = q('[data-x=freeze]'); b.disabled = true; b.textContent = 'Freezing…'; await new Promise(ok => setTimeout(ok, 30));
     try {
-      unit.k = big(); const { shot, blob, W, H, g, at, busy: secBusy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], secBusy); st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } else if (cur.kind === 'blank') delete cur.kind; if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
-      cur.shot = shot; cur.away = r.away; cur.marks = [...r.marks, ...st.marks];
+      unit.k = big(); const keptBlank = cur.kind === 'blank' ? clean(cur.marks).filter(m => !auto(m)) : []; const { shot, blob, W, H, g, at, busy: secBusy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], secBusy); st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } else if (cur.kind === 'blank') delete cur.kind; if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
+      cur.shot = shot; cur.away = r.away; cur.marks = [...keptBlank, ...r.marks, ...st.marks];
       if (at) cur.at = at; else { const E = lookFrom(shot), z = heightAt(E[0], E[1]), [lat, lon] = ll(E[0], E[1]);
       const mid = aim(shot), c = $('colour'), img = c.value === 'img';
       cur.at = { E: E[0], N: E[1], z: E[2], lat, lon, dir: bearing(shot), up: Number.isFinite(z) ? E[2] - z : null, vex, epsg: +(T.epsg || WORK_EPSG), target: mid, land: INDEX?.label || (T.isPublic ? 'Canada HRDEM' : ''), colour: c.selectedOptions[0]?.textContent || '', img }; }
@@ -447,6 +447,30 @@ const FIG = (() => {
     list.push(f); await keepOne(f); notify();
     return { id: f.id, num: number(f), title: '', sub: 'Blank page', kind: 'blank', load: () => loadPayload(f, E) };
   }
+  async function duplicateFigure(id, E) {
+    const src = list.find(l => l.id === id); if (!src) return null;
+    const copy = JSON.parse(JSON.stringify(src));
+    copy.id = newId(); copy.no = ''; copy.t = Date.now();
+    if (copy.title) copy.title = copy.title + ' (copy)';
+    if (copy.kind === 'grid4' && Array.isArray(copy.slots)) {
+      for (const sl of copy.slots) {
+        const b = await kv.get(PIC + sl.picId).catch(() => null);
+        sl.id = newId(); sl.picId = 'g_' + newId();
+        if (b instanceof Blob) await kv.keep(PIC + sl.picId, b).catch(() => {});
+      }
+    } else if (copy.kind !== 'blank') {
+      const b = await kv.get(PIC + src.id).catch(() => null);
+      if (b instanceof Blob) await kv.keep(PIC + copy.id, b).catch(() => {});
+    }
+    const at = list.indexOf(src) + 1;
+    list.splice(at, 0, copy);
+    list.forEach((l, j) => { l.n = j + 1; keepOne(l); });
+    notify();
+    return {
+      at,
+      item: { id: copy.id, num: number(copy), title: copy.title || '', sub: titled(copy), kind: copy.kind || (copy.at?.flat ? 'map' : '3d'), secMeta: copy.kind === 'sec' ? secMetaOf(copy) : null, load: () => loadPayload(copy, E) },
+    };
+  }
   async function previewAll(startId = '', { initialView = '' } = {}) {
     if (busy) return; if (on) close(); await ready;
     const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=10'), import('./mark-editor.js?v=8')]);
@@ -474,6 +498,9 @@ const FIG = (() => {
       onSecUpdate: (id, patch) => updateSecInPreview(id, patch, E),
       onEditSlots: id => openId(id),
       onAddBlank: () => addBlank(E),
+      onDuplicate: id => duplicateFigure(id, E),
+      onDelete: id => dropId(id),
+      onReorder: (id, to) => orderId(id, to),
       onAddPhotos: PHOTOS.list.length ? () => pickPhotos({ reopenPreview: true }) : null,
       onPptx: () => toSlides(),
       onMargin: m => { P = { ...P, m }; paper(P); for (const f of list) { f.page = { ...(f.page || { paper: 'letter-l' }), m }; keepOne(f); } },
@@ -560,16 +587,16 @@ const FIG = (() => {
     q('.fgPaper').innerHTML = '';
     q('.fgList').innerHTML = list.length ? `<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button>` : '';
   }
-  function setStage(s) { stage = s; shutMenu(); el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = []; show(); fit(); } seenAt = ''; kick(); }
+  function setStage(s) { stage = s; el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = []; show(); fit(); } seenAt = ''; kick(); }
   let opening = false;                                                         // a double click opens it once
   async function toggle(line = null) {
     if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; } finally { opening = false; } on = true; sec = line; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
     cur = idle(); ties = []; const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
     hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; }; setStage('move'); if (!raf) tick(); $('tFigure').classList.add('open');
   }
-  function close() { if (!on || busy) return; on = false; shutMenu(); unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
+  function close() { if (!on || busy) return; on = false; unit.k = 1; cancelAnimationFrame(raf); raf = 0; hook?.(); hook = null; sec = null; stripImg = null; stripKey = stripBad = ''; setStage(''); turn(false); cur = null; ties = []; $('tFigure').classList.remove('open'); kick(); }
   el.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, m, vm } = b.dataset; if (vm) { b.blur(); return switchView(vm); } if (m) return menu(list.find(l => l.id === m), b); b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'pickpho') pickPhotos(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') shape({ ...P, w: null, h: null });
+    const b = e.target.closest('button'); if (!b || busy) return; const { x, f, vm } = b.dataset; if (vm) { b.blur(); return switchView(vm); } b.blur(); if (x === 'close') close(); else if (x === 'freeze') freeze(); else if (x === 'preview') previewAll(cur?.id || ''); else if (x === 'all') allPages(); else if (x === 'pptx') toSlides(); else if (x === 'pickpho') pickPhotos(); else if (x === 'cut') { close(); PROF2D.toggle(true); } else if (x === 'pipe') pipe(); else if (x === 'full') shape({ ...P, w: null, h: null });
     else if (f) { close(); previewAll(f, { initialView: 'swipe' }); }
   });
   // A change of the paper or the frame keeps the scale of a map
@@ -584,17 +611,7 @@ const FIG = (() => {
   });
   frame.addEventListener('dblclick', () => shape({ ...P, w: null, h: null }));
 
-  // ---- the list: menu, names, order ----
-  let pop = null; const shutMenu = () => { pop?.remove(); pop = null; };
-  function menu(f, from, x, y) {
-    shutMenu(); const k = list.indexOf(f), can = !sec && !f.kind && f !== cur, m = pop = document.createElement('div'); m.className = 'lyCtx fgCtx'; m.setAttribute('role', 'menu');
-    m.innerHTML = [['open', 'Open'], ['name', 'Rename', '<kbd>F2</kbd>'], ...(can ? [['marks', 'Copy its marks into this view']] : []), ['up', 'Move up', '', k < 1], ['down', 'Move down', '', k > list.length - 2], ['del', 'Delete']].map(([a, t, key = '', off]) => `<button type="button" role="menuitem" data-a="${a}"${off ? ' disabled' : ''}${a === 'del' ? ' class="red"' : ''}><span>${t}</span>${key}</button>`).join('');
-    document.body.appendChild(m); const b = from.getBoundingClientRect(), r = m.getBoundingClientRect(); m.style.left = Math.min(innerWidth - r.width - 8, x ?? b.right + 6) + 'px'; m.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y ?? b.top)) + 'px'; m.querySelector('button').focus();
-    m.onclick = e => { const a = e.target.closest('button'); if (!a) return; const w = a.dataset.a; if (w === 'del' && !a.dataset.sure) { a.dataset.sure = '1'; a.firstChild.textContent = 'Delete it for good?'; return; } shutMenu(); if (w === 'open') openOne(f); else if (w === 'name') rename(f); else if (w === 'marks') borrow(f); else if (w === 'del') drop(f); else order(f, k + (w === 'up' ? -1 : 1)); };
-    m.onkeydown = e => { const all = [...m.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement), d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; e.stopPropagation(); if (d) { e.preventDefault(); all[(i + d + all.length) % all.length].focus(); } };
-  }
-  addEventListener('pointerdown', e => { if (pop && !pop.contains(e.target)) shutMenu(); }, true);
-  function openOne(f) { if (!f) return; if (f.kind === 'grid4') return openGrid4(f); sec = null; cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
+  function openOne(f) { if (!f) return; if (f.kind === 'grid4') return openGrid4(f); if (f.kind === 'blank') return previewAll(f.id, { initialView: 'swipe' }); sec = null; cur = f; cur.gone ||= []; cur.names ||= {}; edit(); }
   // ---- 4-up (2×2) photo grid editor + loaded SlopeWalk photo picker ----
   async function openGrid4(f) {
     if (document.getElementById('figGridEd')) return;
@@ -745,24 +762,13 @@ const FIG = (() => {
   function drop(f) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); kv.del(KEY + f.id); kv.del(PIC + f.id); if (f.kind === 'grid4') for (const sl of f.slots || []) kv.del(PIC + sl.picId); if (f === cur) { cur = idle(); ties = []; seenAt = ''; } if (stage === 'move') { show(); fit(); } notify(); }
   function dropId(id) { const f = list.find(l => l.id === id); if (f) drop(f); }
   async function restoreOne(id, meta) { await ready; if (list.some(l => l.id === id)) return; list.push({ id, ...meta }); list.sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); if (stage === 'move') { show(); fit(); } notify(); }
-  function order(f, to) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); list.splice(Math.max(0, Math.min(list.length, to)), 0, f); list.forEach((l, j) => { if (l.n !== j + 1) { l.n = j + 1; keepOne(l); } }); if (stage === 'move') { show(); fit(); q(`[data-f="${f.id}"]`)?.focus(); } notify(); }
+  function order(f, to) { const i = list.indexOf(f); if (i < 0) return; list.splice(i, 1); list.splice(Math.max(0, Math.min(list.length, to)), 0, f); list.forEach((l, j) => { if (l.n !== j + 1) { l.n = j + 1; keepOne(l); } }); if (stage === 'move') { show(); fit(); } notify(); }
   function orderId(id, to) { const f = list.find(l => l.id === id); if (f) order(f, to); }
   function renameId(id, title) { const f = list.find(l => l.id === id); if (!f) return; f.title = title; keepOne(f); if (stage === 'move') show(); notify(); }
-  function rename(f) {
-    const b = q(`[data-f="${f.id}"]`), i = document.createElement('input'); if (!b) return; i.type = 'text'; i.className = 'fgName'; i.maxLength = 160; i.value = f.title; i.placeholder = titled(f); i.setAttribute('aria-label', `Name of figure ${number(f)}`); b.replaceWith(i); i.parentNode.draggable = false; i.focus(); i.select(); let done = false;
-    const end = keep => { if (done) return; done = true; if (keep && i.value.trim() !== f.title) { f.title = i.value.trim(); keepOne(f); notify(); } const had = document.activeElement === i; b.lastElementChild.textContent = titled(f); if (i.isConnected) { i.parentNode.draggable = true; i.replaceWith(b); } if (had) b.focus(); }; i.onblur = () => end(true); i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); } }; i.end = end;
-  }
-  const rows = q('.fgList'), rowOf = e => e.target.closest?.('[data-r]'); let drag = null;
-  rows.addEventListener('contextmenu', e => { const r = rowOf(e); if (!r || busy) return; e.preventDefault(); menu(list.find(l => l.id === r.dataset.r), r, e.clientX, e.clientY); });
-  rows.addEventListener('dblclick', e => e.preventDefault()); rows.addEventListener('dragstart', e => { const r = rowOf(e); if (!r) return; drag = r.dataset.r; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); });
-  const mark = (r, low) => { for (const o of rows.querySelectorAll('.above,.below')) o.classList.remove('above', 'below'); r?.classList.add(low ? 'below' : 'above'); }, low = (e, r) => { const b = r.getBoundingClientRect(); return e.clientY > b.top + b.height / 2; };
-  rows.addEventListener('dragover', e => { const r = rowOf(e); if (!drag || !r) return; e.preventDefault(); e.stopPropagation(); mark(r, low(e, r)); });
-  rows.addEventListener('drop', e => { const r = rowOf(e); if (!drag || !r) return; e.preventDefault(); e.stopPropagation(); const f = list.find(l => l.id === drag), t = list.findIndex(l => l.id === r.dataset.r) + (low(e, r) ? 1 : 0), k = list.indexOf(f); drag = null; order(f, t > k ? t - 1 : t); });
-  rows.addEventListener('dragend', () => { drag = null; mark(); });
   addEventListener('sw:figures', async () => { await ready; await read(); if (stage === 'move') { show(); fit(); } notify(); });            // a package brought some
   addEventListener('resize', () => { if (stage === 'move') setTimeout(() => shape(P), 60); });
   const OWN = /^(arrow|[wasdqe]$|shift|control|alt|meta|f\d)/i;                  // keys that move the view or belong to the browser. The other shortcuts of the app would change what is behind the frame
-  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg') || document.getElementById('figPreview') || document.getElementById('figPhoPick') || document.getElementById('figGridEd')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { const i = q('.fgName'); if (pop) shutMenu(); else if (i) i.end(false); else close(); e.stopImmediatePropagation(); } else if (stage === 'move' && e.key === 'F2' && !e.target.matches?.('input') && (e.target.closest?.('[data-r]') || cur?.id)) { e.preventDefault(); e.stopImmediatePropagation(); rename(list.find(l => l.id === (e.target.closest?.('[data-r]')?.dataset.r || cur.id))); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  addEventListener('keydown', e => { if (!on || slides || document.getElementById('packDlg') || document.getElementById('figPreview') || document.getElementById('figPhoPick') || document.getElementById('figGridEd')) return; if (e.key === 'Escape' && (busy || stage === 'edit' && !editor)) { e.stopImmediatePropagation(); return; } if (stage === 'move' && e.key === 'Escape') { close(); e.stopImmediatePropagation(); } else if (document.getElementById('figPage')) return; else if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } else if (!editor && !OWN.test(e.key) && !e.target.closest?.('#figBar, .fgCtx')) { if (!e.ctrlKey && !e.metaKey) e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   el.addEventListener('keydown', e => { if (!OWN.test(e.key) || e.target.matches('input,select')) e.stopPropagation(); });
 
   // ---- a location map around a place, also for photos ----

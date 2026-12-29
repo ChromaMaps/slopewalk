@@ -219,13 +219,13 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
-export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onSecUpdate, onEditSlots, onAddPhotos, onAddBlank, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
+export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onSecUpdate, onEditSlots, onAddPhotos, onAddBlank, onDuplicate, onDelete, onReorder, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
   if (document.getElementById('figPreview') || !items?.length) return;
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   let marginPt = 24; try { const sp = JSON.parse(localStorage.getItem('sw.figPaper')); if (MARGINS.includes(sp?.m)) marginPt = sp.m; } catch (e) {}
-  let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), gone = false, busy = false;
+  let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), zoom = 1, gone = false, busy = false;
   const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
-  const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
+  const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}" draggable="true"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span><div class="fpGridActs">${onDuplicate ? '<button type="button" data-gact="dup" title="Duplicate figure" aria-label="Duplicate figure">⧉</button>' : ''}${onDelete ? '<button type="button" data-gact="del" title="Delete figure" aria-label="Delete figure">✕</button>' : ''}</div></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
   const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
       <div class="fpForm"><div class="wide fpCurRow"><label for="fpCurTitle">Title <span class="fpCurTag"></span></label><input type="text" id="fpCurTitle" data-cur="title" maxlength="160" autocomplete="off" placeholder="Enter figure title"></div>
@@ -238,6 +238,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label></div>
       ${onAddBlank ? '<button type="button" class="gb fpPptx" data-x="newfig">+ Add figure</button>' : ''}
       ${onAddPhotos ? '<button type="button" class="gb fpPptx" data-x="photos">+ Add photos (4-up)</button>' : ''}
+      <div class="fpSideRow"><button type="button" class="gb" data-x="png" title="Save current figure as PNG">Export PNG</button>${onDuplicate ? '<button type="button" class="gb" data-x="dupfig" title="Duplicate current figure">Duplicate</button>' : ''}</div>
       ${onPptx ? '<button type="button" class="gb fpPptx" data-x="pptx">Export PowerPoint</button>' : ''}
       <p class="muHint" role="status"></p></form>
     <div class="fpDeck" data-view="${view}">
@@ -251,6 +252,11 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         </div>
         <div class="muStyle fpStyle" role="group" aria-label="Drawing style"></div>
         <div class="fpDeckRight">
+          <div class="fpZoom" role="group" aria-label="Zoom">
+            <button type="button" data-z="-0.25" title="Zoom out" aria-label="Zoom out">−</button>
+            <button type="button" data-z="0" class="fpZoomPct" title="Reset zoom">100%</button>
+            <button type="button" data-z="0.25" title="Zoom in" aria-label="Zoom in">+</button>
+          </div>
           <div class="fpSeg" role="group" aria-label="Preview layout">
             <button type="button" data-v="scroll" class="${view === 'scroll' ? 'on' : ''}" aria-pressed="${view === 'scroll'}">Scroll</button>
             <button type="button" data-v="swipe" class="${view === 'swipe' ? 'on' : ''}" aria-pressed="${view === 'swipe'}">Swipe</button>
@@ -286,7 +292,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (st.o.slots && !st.flat) return;
     const cv = card.querySelector('.fpPageCv'), v = valFor(st), S = parts(withMargin(st.o), v, st.small, logos, st.flat), { W, H } = S.sheet;
     const base = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : view === 'grid' ? Math.min(1.0, Math.max(.75, devicePixelRatio * .65)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
-    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) : view === 'grid' ? 0 : Math.min(860, room.clientWidth - 86) / W, k = Math.min(3200 / Math.max(W, H), Math.max(base, fit * Math.min(2, devicePixelRatio)));
+    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) * zoom : view === 'grid' ? 0 : Math.min(860, room.clientWidth - 86) / W, k = Math.min(3200 / Math.max(W, H), Math.max(base, fit * Math.min(2, devicePixelRatio)));
     cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.aspectRatio = `${W}/${H}`;
     const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high';
     const from = { flat: st.o.slots || st.o.blank ? null : st.o.image, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
@@ -348,8 +354,25 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     },
   });
 
+  function setZoom(z) {
+    zoom = Math.max(.5, Math.min(3, Math.round(z * 100) / 100));
+    const deck = q('.fpDeck');
+    deck.style.setProperty('--z', zoom);
+    deck.classList.toggle('zoomed', zoom > 1.01);
+    const pct = q('.fpZoomPct'); if (pct) pct.textContent = Math.round(zoom * 100) + '%';
+    if (view === 'swipe' && state[idx]?.o) { paintOne(idx); canva.drawOverlay(); }
+  }
+  function reindexCards() {
+    cards.forEach((c, i) => {
+      c.dataset.i = String(i);
+      const v = state[i]?.o ? valFor(state[i]) : { fig: items[i]?.num || String(i + 1), title: items[i]?.title || '' };
+      c.querySelector('figcaption b').textContent = `Figure ${v.fig || i + 1}`;
+      c.querySelector('figcaption span').textContent = v.title || '';
+    });
+  }
   function syncActive(scrollInto = false) {
     q('.fpDeck').dataset.view = view;
+    if (view !== 'swipe' && zoom !== 1) { zoom = 1; q('.fpDeck').style.setProperty('--z', 1); q('.fpDeck').classList.remove('zoomed'); const pct = q('.fpZoomPct'); if (pct) pct.textContent = '100%'; }
     for (const b of el.querySelectorAll('.fpSeg [data-v]')) { const on = b.dataset.v === view; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     q('.fpCount').textContent = `${idx + 1} / ${items.length}`;
     for (const b of el.querySelectorAll('[data-nav="-1"]')) b.disabled = idx <= 0;
@@ -412,15 +435,15 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   };
   addEventListener('keydown', key_, true); el.addEventListener('keyup', e => e.stopPropagation());
 
-  // Mouse wheel scrolling: scrolls pages smoothly in Scroll & Grid views; flips pages in Swipe view; never leaks to map/3D behind!
+  // Mouse wheel scrolling: Ctrl+Wheel zooms in Swipe; wheel scrolls in Scroll/Grid or flips pages in Swipe when unzoomed
   let wheelAt = 0;
   q('.fpDeck').addEventListener('wheel', e => {
     if (e.target.closest('.fpTblDock')) return;
     e.stopPropagation();
     const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    if (view === 'scroll' || view === 'grid') {
-      e.preventDefault();
-      q('.fpPages').scrollTop += dy;
+    if (view === 'swipe' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); setZoom(zoom + (dy < 0 ? .2 : -.2)); return; }
+    if (view === 'scroll' || view === 'grid' || (view === 'swipe' && zoom > 1.01)) {
+      if (view !== 'swipe') { e.preventDefault(); q('.fpPages').scrollTop += dy; }
       return;
     }
     e.preventDefault();
@@ -430,6 +453,35 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     goTo(idx + (dy > 0 ? 1 : -1));
   }, { passive: false });
 
+  // Grid view drag-to-reorder (Slide Sorter)
+  let dragFrom = -1;
+  q('.fpPages').addEventListener('dragstart', e => {
+    if (view !== 'grid') { e.preventDefault(); return; }
+    const card = e.target.closest('.fpCard'); if (!card) return;
+    dragFrom = +card.dataset.i; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(dragFrom));
+  });
+  q('.fpPages').addEventListener('dragover', e => {
+    if (view !== 'grid' || dragFrom < 0) return;
+    const card = e.target.closest('.fpCard'); if (!card) return;
+    e.preventDefault();
+    cards.forEach(c => c.classList.toggle('over', c === card && +c.dataset.i !== dragFrom));
+  });
+  q('.fpPages').addEventListener('drop', e => {
+    if (view !== 'grid' || dragFrom < 0) return;
+    const card = e.target.closest('.fpCard'); cards.forEach(c => c.classList.remove('over'));
+    if (!card) { dragFrom = -1; return; }
+    e.preventDefault();
+    const to = +card.dataset.i, from = dragFrom; dragFrom = -1;
+    if (from === to || from < 0 || to < 0) return;
+    const [it] = items.splice(from, 1); items.splice(to, 0, it);
+    const [st] = state.splice(from, 1); state.splice(to, 0, st);
+    const [cd] = cards.splice(from, 1); cards.splice(to, 0, cd);
+    const pagesEl = q('.fpPages'); cards.forEach(c => pagesEl.appendChild(c));
+    onReorder?.(st.id, to);
+    idx = to; reindexCards(); syncActive(false);
+  });
+  q('.fpPages').addEventListener('dragend', () => { dragFrom = -1; cards.forEach(c => c.classList.remove('over')); });
+
   // Pointer events for in-place Canva annotation on the active figure's .fpInk canvas
   let drawing = false, swX = null;
   q('.fpDeckBody').addEventListener('pointerdown', e => {
@@ -437,6 +489,11 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (card) { const ci = +card.dataset.i; if (ci !== idx) goTo(ci, false); }
     if (view === 'grid') return;
     if (e.target.classList.contains('fpInk')) {
+      const st = state[idx];
+      // Clicking an unmarked blank slide in Select mode opens Move view directly
+      if (st?.kind === 'blank' && !st.o?.marks?.length && canva.tool === 'select' && onReframe && !e.button) {
+        shut(true); onReframe(st.id); return;
+      }
       if (canva.onDown(e)) { drawing = true; try { e.target.setPointerCapture(e.pointerId); } catch (err) {} }
       return;
     }
@@ -478,7 +535,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       say('Updating section…');
       try {
         const res = await onSecUpdate(st.id, { [sk]: val });
-        if (res && !gone) { st.o?.free?.(); st.o = res.o; st.secMeta = res.secMeta; paintOne(idx); syncActive(false); }
+        if (res && !gone) { st.o?.free?.(); st.o = res.o; st.secMeta = res.secMeta; paintOne(idx); canva.resetSelection(); syncActive(false); }
         say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
       } catch (err) { console.warn('Section update', err); toast('Could not update section: ' + err.message, 4000); }
       return;
@@ -487,23 +544,72 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = '';
     try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); }
   });
+  async function doDuplicate(atIdx) {
+    if (!onDuplicate || !state[atIdx]) return;
+    const res = await onDuplicate(state[atIdx].id); if (!res || gone) return;
+    const { item: it, at } = res, ins = Math.min(items.length, at);
+    items.splice(ins, 0, it);
+    const st = { id: it.id, kind: it.kind || '', secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
+    state.splice(ins, 0, st);
+    const tmp = document.createElement('div'); tmp.innerHTML = cardHtml(it, ins);
+    const cd = tmp.firstElementChild;
+    const pagesEl = q('.fpPages');
+    if (cards[ins]) pagesEl.insertBefore(cd, cards[ins]); else pagesEl.appendChild(cd);
+    cards.splice(ins, 0, cd);
+    st.o = await st.load();
+    if (st.o.slots) st.flat = await flatOf(st.o);
+    idx = ins; reindexCards(); paintOne(ins); syncActive(true);
+    toast?.('Duplicated figure.', 2000);
+  }
+  function doDelete(atIdx) {
+    if (!onDelete || !state[atIdx]) return;
+    const [st] = state.splice(atIdx, 1);
+    items.splice(atIdx, 1);
+    const [cd] = cards.splice(atIdx, 1);
+    cd.remove(); freeFlat(st.flat); st.o?.free?.();
+    onDelete(st.id);
+    if (!items.length) { shut(); return; }
+    idx = Math.min(idx, items.length - 1);
+    reindexCards(); syncActive(false);
+    toast?.('Deleted figure.', 2000);
+  }
+  async function exportPng() {
+    const st = state[idx], card = cards[idx]; if (!st?.o || !card) return;
+    const cv = card.querySelector('.fpPageCv'); if (!cv) return;
+    const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));
+    if (!blob) return toast?.('Could not export PNG.', 3000);
+    const name = fileName(`Figure ${st.o.no || idx + 1}${st.o.title ? ' ' + st.o.title : ''}`).replace(/\.pdf$/i, '.png');
+    (await import('./export-run.js?v=2')).saveBlob(blob, name);
+    toast?.(`Saved ${name}`, 2800);
+  }
   el.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (b) {
-      const { x, v, nav, nologo } = b.dataset;
+      const { x, v, nav, nologo, z, gact } = b.dataset;
+      if (gact) {
+        e.stopPropagation();
+        const card = b.closest('.fpCard'); if (!card) return;
+        const ci = +card.dataset.i;
+        if (gact === 'dup') return doDuplicate(ci);
+        if (gact === 'del') return doDelete(ci);
+      }
+      if (z !== undefined) { setZoom(+z === 0 ? 1 : zoom + +z); return; }
       if (x === 'back') return shut();
       if (x === 'reframe') { const st = state[idx]; shut(true); if (st.kind === 'grid4') onEditSlots?.(st.id); else onReframe?.(st.id); return; }
+      if (x === 'png') return exportPng();
+      if (x === 'dupfig') return doDuplicate(idx);
       if (x === 'newfig' && onAddBlank) {
         const it = await onAddBlank(); if (!it) return;
         const ni = items.length;
         items.push(it);
-        const st = { id: it.id, kind: it.kind || 'blank', load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
+        const st = { id: it.id, kind: it.kind || 'blank', secMeta: null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
         state.push(st);
         q('.fpPages').insertAdjacentHTML('beforeend', cardHtml(it, ni));
         cards.push(q(`.fpCard[data-i="${ni}"]`));
         st.o = await st.load();
+        if (view === 'grid') view = 'swipe';
         idx = ni; syncActive(true); paintOne(ni);
-        say(`Added blank Figure ${it.num}. Click Add view to capture a map or 3D scene.`);
+        say(`Added blank Figure ${it.num}. Click the page or Add view to capture a map or 3D scene.`);
         return;
       }
       if (x === 'photos') { shut(true); onAddPhotos?.(); return; }
