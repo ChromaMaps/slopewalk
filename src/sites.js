@@ -1,7 +1,8 @@
 // ======================================================================
 //  Universal CSV / Excel / KML / KMZ Site Importer, Editor & Exporter
 // ======================================================================
-import { numOf, angleOf, detectColumns } from './table.js?v=2';
+import { numOf, angleOf, detectColumns } from './table.js?v=3';
+import { isOwn, outName } from './own-data.js?v=1';
 import { readText, utf8Kml } from './read-text.js?v=3';
 import { readKml, packGeom, unpackGeom, validGeom } from './site-geom.js?v=6';
 
@@ -12,7 +13,7 @@ export function createSitesTool(ctx) {
     getWORK_EPSG, getT, getINDEX, getMode, getOrbit, getCamera, getTruck, getHeli,
     getLMAP, heightAt, ll, utm,
     projectSites, markCoverage, renderSites, buildOverlay, drawMini, miniFit, sitesChanged, goSite,
-    toggleBig, parseKml, JSZip, SETS, addSet, pruneSets, freeName, siteColor, targetSet, linkFile = () => {}, relink = () => {},
+    toggleBig, parseKml, JSZip, SETS, addSet, pruneSets, freeName, siteColor, targetSet, dropSites, linkFile = () => {}, relink = () => {},
   } = ctx;
 
   const COLORS = [
@@ -84,7 +85,7 @@ export function createSitesTool(ctx) {
   // Serialize writes, coalescing edits made while the transaction is pending.
   // Only the newest successfully committed revision can display "Saved".
   async function flushSites() {
-    if (writing) return;
+    if (writing || reading) return;
     writing = true;
     try {
       while (committed !== revision) {
@@ -199,11 +200,12 @@ export function createSitesTool(ctx) {
     saveSites(dirtySetIds);
   }
 
-  async function restoreSaved() {
+  // While the saved sites are being read, files wait and nothing is written. A site placed meanwhile joins them.
+  let reading = null;
+  const restoreSaved = () => reading = readSaved().finally(() => { reading = null; if (revision !== committed) flushSites(); });
+  async function readSaved() {
     const ticket = ++restoreId;
-    const initial = getSITES();
-    const current = () => ticket === restoreId && revision === 0 && getSITES() === initial;
-    if (!current() || initial.length) return false;
+    const current = () => ticket === restoreId;
     showStorage('Checking saved sites…');
     try {
       const bundle = kv.readSitesBundle ? await kv.readSitesBundle() : { v1: await kv.readSites('sites_v1'), kmz: await kv.readSites('kmz'), chunks: new Map() };
@@ -232,17 +234,20 @@ export function createSitesTool(ctx) {
         if (list.length !== saved.items.length || list.some(s => s.geoms.some(g => !validGeom(g))))
           throw Error('Invalid saved site coordinates');
         if (list.length) {
-          setSITES(list); pruneSets();
+          const placed = getSITES(), early = placed.length && SETS.find(k => k.name === 'My sites'); if (early) early.name = '';      // the saved layers keep their names
+          setSITES([...list, ...placed]);
           // Older saves have one list and no layers
           const had = new Map((Array.isArray(saved.sets) ? saved.sets : []).map(k => [k.id, { ...k, items: [] }])), rest = [];
           saved.items.forEach((o, i) => (had.get(o.set)?.items || rest).push(list[i]));
           for (const k of had.values()) if (k.items.length) addSet(String(k.name), k.items, { color: /^#[0-9a-f]{6}$/i.test(k.color) ? k.color : '', fade: k.fade >= .1 && k.fade <= 1 ? k.fade : 1, by: k.by, dir: k.dir, file: k.file, labels: k.labels, lineWidth: k.lineWidth, fillOpacity: k.fillOpacity, groupOrder: k.groupOrder, last: true });
           if (rest.length) addSet(saved.name || 'Sites', rest, { color: '', last: true });
-          setSelected(null);
+          if (early) { const home = SETS.find(k => k.name === 'My sites'); early.name = 'My sites'; if (home) for (const s of placed) if (s.set === early.id) s.set = home.id; }
+          pruneSets(); getSITES().forEach((s, i) => { s.i = i; });
+          if (!placed.length) setSelected(null);
           const sameIds = fromV2 && SETS.length === saved.sets.length && SETS.every((s, idx) => s.id === saved.sets[idx]?.id);
           storedMode = sameIds ? 'v2' : fromV2 ? '' : 'v1';
           storedSetIds = new Set((saved.sets || []).map(k => k.id));
-          dirtyAll = !sameIds && fromV2;
+          dirtyAll = placed.length > 0 || !sameIds && fromV2;
           projectSites();
           markCoverage();
           syncStat();
@@ -250,7 +255,7 @@ export function createSitesTool(ctx) {
           buildOverlay();
           miniFit();
           sitesChanged();
-          showStorage('Saved on this device'); relink();
+          if (revision === committed) showStorage('Saved on this device'); relink();
           // Long lines saved by an earlier version: store them again in the faster form
           if (saved.items.some((o, i) => o.geoms.some((g, j) => !g.flat && list[i].geoms[j].flat))) saveSites();
           return true;
@@ -258,7 +263,7 @@ export function createSitesTool(ctx) {
       }
       const k = bundle.kmz;
       if (!current()) return false;
-      if (k && k.text) {
+      if (k && k.text && !getSITES().length) {
         parseKml(k.text, k.name);
         syncStat();
         showStorage('Saved on this device');
@@ -266,7 +271,7 @@ export function createSitesTool(ctx) {
       }
       showStorage('');
     } catch (e) {
-      if (ticket === restoreId && !revision) {
+      if (current()) {
         const message = 'Could not read saved sites. Retry before editing.';
         showStorage(message, restoreSaved);
         toast(message, 6500);
@@ -367,7 +372,7 @@ export function createSitesTool(ctx) {
   const COLS = ['xCol', 'yCol', 'nameCol', 'folderCol', 'descCol', 'colorCol', 'epsgCol'];
   const pickOf = (parsed, cfg) => ({ crsMode: cfg.crsMode, utmEpsg: cfg.utmEpsg, west: !!cfg.west, requireCode: !!cfg.requireCode, cols: Object.fromEntries(COLS.map(k => [k, parsed.headers[cfg[k]] ?? null])) });
   async function readSiteTable(file, pick) {
-    const { openTable } = await import('./site-file.js?v=3');
+    const { openTable } = await import('./site-file.js?v=4');
     const doc = await openTable(file, JSZip), parsed = doc.rows.length > 1 && detectColumns(doc.rows); if (!parsed) throw new Error('it no longer has a table with coordinates');
     let cfg = { ...parsed, utmEpsg: getWORK_EPSG(), requireCode: true };
     if (pick) { cfg = { ...cfg, ...pick }; for (const k of COLS) cfg[k] = pick.cols[k] === null ? -1 : parsed.headers.indexOf(pick.cols[k]); if (cfg.xCol < 0 || cfg.yCol < 0) throw new Error(`the column “${pick.cols[cfg.xCol < 0 ? 'xCol' : 'yCol']}” is gone`); }
@@ -509,7 +514,7 @@ export function createSitesTool(ctx) {
     return code ? { to: toLonLat('EPSG:' + code) } : null;
   }
   async function loadVectors(files, opts = {}) {
-    let append = opts.append ?? appendNext, n = 0; appendNext = false; const say = [];
+    let append = opts.append ?? appendNext, n = 0; appendNext = false; await reading; const say = [];
     const bad = (name, e) => { console.error(name, e); say.push(`Could not read ${name}: ${e.message}`); };
     try {
       const { readShp, readDbf, shpFeatures, readDxf, groups } = await import('./vector-files.js?v=2');
@@ -550,13 +555,13 @@ export function createSitesTool(ctx) {
   // ---- Unified file entry point (.csv, .tsv, .txt, .xlsx, .kml, .kmz) ----
   async function loadFile(file, opts = {}) {
     const append = opts.append ?? appendNext;
-    appendNext = false;
+    appendNext = false; await reading;
     try {
       busy('Reading ' + file.name + '…'); await tick();
       if (/\.xls$/i.test(file.name)) throw new Error('the old .xls format is not supported. In Excel, use Save As and pick .xlsx.');
       const excel = /\.xls[xm]$/i.test(file.name);
       if (excel || /\.(csv|tsv|txt)$/i.test(file.name)) {
-        const doc = opts.doc || await (await import('./site-file.js?v=3')).openTable(file, JSZip), { rows, others } = doc, link = opts.handle && { handle: opts.handle, doc, stamp: file.size + ':' + file.lastModified };
+        const doc = opts.doc || await (await import('./site-file.js?v=4')).openTable(file, JSZip), { rows, others } = doc, link = opts.handle && { handle: opts.handle, doc, stamp: file.size + ':' + file.lastModified };
         busy(null);
         if (rows.length < 2) { toast('The table needs a header row and at least 1 row of data.', 3500); return; }
         const parsed = detectColumns(rows);
@@ -710,9 +715,9 @@ export function createSitesTool(ctx) {
     }).addTo(map);
     moveMk.on('drag', ev => {
       const ll0 = ev.target.getLatLng();
-      updatePointLonLat(cur, ll0.lng, ll0.lat);
+      if (getSITES().length < 2000) updatePointLonLat(cur, ll0.lng, ll0.lat);      // a long list would make the drag stutter
     });
-    moveMk.on('dragend', () => { toast('Site moved', 1400); });
+    moveMk.on('dragend', ev => { const p = ev.target.getLatLng(); updatePointLonLat(cur, p.lng, p.lat); toast('Site moved', 1400); });
     toast('Drag the pulsing target or click anywhere on the map to move this site', 2800);
   }
 
@@ -739,24 +744,26 @@ export function createSitesTool(ctx) {
     cur.color = b.dataset.c || '';
     fillEditor(); renderSites(); buildOverlay(); drawMini(); saveSoon(cur.set);
   });
+  // A box shows a rounded number: while its text is the same, the exact one counts
+  const one = (id, read, now, dp) => { const t = ed.querySelector(id).value.trim(); return Number.isFinite(now) && t === now.toFixed(dp) ? now : read(t); };
+  const wrong = () => { toast('That is not a valid position', 2200); document.activeElement?.blur?.(); fillEditor(); };
   const applyLLInputs = () => {
     if (!cur || cur.kind !== 'point') return;
-    const lat = numOf(ed.querySelector('#seLat').value), lon = numOf(ed.querySelector('#seLon').value);
+    const [lon0, lat0] = cur.geoms[0].lonlat[0], lat = one('#seLat', angleOf, lat0, 6), lon = one('#seLon', angleOf, lon0, 6);
     if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      if (lat === lat0 && lon === lon0) return;
       updatePointLonLat(cur, lon, lat);
       if (moveMk) moveMk.setLatLng([lat, lon]);
-    }
+    } else wrong();
   };
   const applyENInputs = () => {
     if (!cur || cur.kind !== 'point') return;
-    const E = numOf(ed.querySelector('#seE').value), N = numOf(ed.querySelector('#seN').value);
-    if (Number.isFinite(E) && Number.isFinite(N)) {
-      const [lat, lon] = ll(E, N);
-      if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        updatePointLonLat(cur, lon, lat);
-        if (moveMk) moveMk.setLatLng([lat, lon]);
-      }
-    }
+    const E = one('#seE', numOf, cur.E, 1), N = one('#seN', numOf, cur.N, 1); if (E === cur.E && N === cur.N) return;
+    const [lat, lon] = Number.isFinite(E) && Number.isFinite(N) ? ll(E, N) : [NaN, NaN];
+    if (Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) {
+      updatePointLonLat(cur, lon, lat);
+      if (moveMk) moveMk.setLatLng([lat, lon]);
+    } else wrong();
   };
   ed.querySelector('#seLat').addEventListener('change', applyLLInputs);
   ed.querySelector('#seLon').addEventListener('change', applyLLInputs);
@@ -781,10 +788,9 @@ export function createSitesTool(ctx) {
     const s = cur, list = getSITES(), idx = list.indexOf(s);
     closeEditor();
     if (idx >= 0) {
-      list.splice(idx, 1);
       if (getSelected() === s) setSelected(null);
-      commitAll(false);
-      toast(`Deleted "${s.name}"`, 1600);
+      dropSites([s], s.name);
+      toast(`Deleted “${s.name}”. Undo is in the Layers panel.`, 2600);
     }
   };
   ed.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') closeEditor(); });
@@ -874,18 +880,17 @@ export function createSitesTool(ctx) {
     const core = hasFolder
       ? ['Name', 'Folder', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color']
       : ['Name', 'Kind', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation_m', 'Color'];
-    const coreLow = new Set([...core.map(k => k.toLowerCase()), 'folder']);
     const extraKeys = [], extraSet = new Set();
     for (let i = 0; i < list.length; i++) {
       const d = list[i].data;
       if (!d) continue;
       for (const k in d) {
-        if (!extraSet.has(k) && !coreLow.has(k.toLowerCase())) { extraSet.add(k); extraKeys.push(k); }
+        if (!extraSet.has(k) && isOwn(k, d)) { extraSet.add(k); extraKeys.push(k); }
       }
     }
     defineEPSG(epsg);
     const plane = proj4.defs('EPSG:' + epsg)?.projName !== 'longlat', to = plane && +epsg !== +getWORK_EPSG() ? proj4('EPSG:4326', 'EPSG:' + epsg) : null;
-    const rows = [[...core, ...extraKeys]];
+    const rows = [[...core, ...extraKeys.map(outName)]];
     for (const s of list) {
       const [lat, lon] = s.kind === 'point' && s.geoms[0]?.lonlat?.[0]
         ? [s.geoms[0].lonlat[0][1], s.geoms[0].lonlat[0][0]]
@@ -946,7 +951,7 @@ export function createSitesTool(ctx) {
   }
   async function writeKmlBlob(list, name, kind) {
     const job = exportJob('kmz', getWORK_EPSG(), list, name.replace(/\.km[lz]$/i, ''));
-    const { kml } = await import('./export-core.js?v=6');
+    const { kml } = await import('./export-core.js?v=7');
     const xml = kml(job.feats, { title: job.title, epsg: job.epsg });
     if (kind === 'kml') return new Blob([xml], { type: 'application/vnd.google-earth.kml+xml' });
     const { Zip } = await import('./zip.js');
@@ -968,7 +973,7 @@ export function createSitesTool(ctx) {
   function unpack(sets) {                                      // returns how many layers were new
     const fresh = [];
     for (const k of sets) {
-      if (!Array.isArray(k.items)) throw Error('its sites are damaged');
+      if (!Array.isArray(k?.items) || !k.items.every(o => Array.isArray(o?.geoms))) throw Error('its sites are damaged');
       const same = SETS.some(x => { const mine = getSITES().filter(s => s.set === x.id); return mine.length === k.items.length && JSON.stringify(mine.map(plainSite)) === JSON.stringify(k.items); }); if (same) continue;
       const items = k.items.map(o => ({ ...plainSite(o), geoms: o.geoms.map(unpackGeom) })); if (items.some(s => !s.geoms.length || s.geoms.some(g => !validGeom(g)))) throw Error('its sites are damaged');
       fresh.push([k, items]);
@@ -1005,6 +1010,7 @@ export function createSitesTool(ctx) {
     exportKmz,
     exporter: { list: getSITES, job: exportJob },
     restoreSaved,
+    get ready() { return reading; },
     saveSites,
     saveSoon,
     saveMeta,

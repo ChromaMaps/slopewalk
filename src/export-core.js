@@ -5,6 +5,7 @@
 //  Runs in export-worker.js. No access to the page.
 // ======================================================================
 import { Zip } from './zip.js';
+import { isOwn, outName } from './own-data.js?v=1';
 const ND = -9999;
 
 // ---- coordinate systems ----
@@ -265,9 +266,7 @@ const signed = p => { let a = 0; for (let i = 0; i + 3 < p.length; i += 2) a += 
 const turned = p => { const q = new Float64Array(p.length); for (let i = 0; i < p.length; i += 2) { q[i] = p[p.length - 2 - i]; q[i + 1] = p[p.length - 1 - i]; } return q; };
 const ring = (p, clockwise) => { p = closed(p); return signed(p) > 0 === clockwise ? p : turned(p); };
 const plain = v => /^-?(0|[1-9]\d{0,11})(\.\d{1,10})?$/.test(v);     // a number, not a code such as 007
-// Fields that every export writes fresh. A file exported earlier carries old copies of them.
-export const FRESH = /^(easting|northing|epsg|elevation_m|color)$/i;
-const own = data => Object.entries(data || {}).filter(([k, v]) => !FRESH.test(k) && v != null && v !== '');
+const own = data => Object.entries(data || {}).filter(([k, v]) => isOwn(k, data) && v != null && v !== '');
 
 export function shapefile(type, recs, fields) {
   const code = { point: 1, line: 3, poly: 5 }[type], box = [Infinity, Infinity, -Infinity, -Infinity], shx = new DataView(new ArrayBuffer(recs.length * 8));
@@ -409,9 +408,9 @@ export function geojson(feats) {
     if (f.data) {
       for (const dk in f.data) {
         const dv = f.data[dk];
-        if (dv == null || dv === '' || FRESH.test(dk)) continue;
+        if (dv == null || dv === '' || !isOwn(dk, f.data)) continue;
         if (sep) t.byte(44); sep = true;
-        jstr(dk); t.byte(58);
+        jstr(outName(dk)); t.byte(58);
         if (typeof dv === 'string') jstr(dv);
         else if (typeof dv === 'number' && Number.isFinite(dv)) t.str(String(dv));
         else if (typeof dv === 'boolean') t.str(dv ? 'true' : 'false');
@@ -466,8 +465,8 @@ export function kml(feats, { title, epsg }) {
       if (f.data) {
         for (const k in f.data) {
           const v = f.data[k];
-          if (v == null || v === '' || FRESH.test(k)) continue;
-          t.str('<Data name="').str(xml(k)).str('"><value>').str(xml(v)).str('</value></Data>');
+          if (v == null || v === '' || !isOwn(k, f.data)) continue;
+          t.str('<Data name="').str(xml(outName(k))).str('"><value>').str(xml(v)).str('</value></Data>');
         }
       }
       t.str('</ExtendedData>');

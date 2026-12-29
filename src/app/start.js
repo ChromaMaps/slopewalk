@@ -91,7 +91,7 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => {
 });
 // Convert & export: LiDAR and sites to other formats and coordinate systems -> src/convert.js (lazy-loaded on first use)
 let _conv = null, _convP = null;
-const loadConv = () => _convP ||= import('../convert.js?v=5').then(({ createConverter }) => _conv = createConverter({
+const loadConv = () => _convP ||= import('../convert.js?v=6').then(({ createConverter }) => _conv = createConverter({
   getT: () => T, getEPSG: () => WORK_EPSG, getSun: () => ({ az: SUN.az, alt: SUN.alt }), sites: SITES_UI.exporter,
   proj4, defineEPSG, JSZip, esc, toast, busy, tick,
   readDem: async (file, all) => {

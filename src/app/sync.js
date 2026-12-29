@@ -15,12 +15,12 @@ const SYNC = (() => {
   const none = { rev: 0, link() {}, restore() {}, state: () => null, press() {}, hint() {} };
   if (PHONE || typeof FileSystemFileHandle === 'undefined') return none;
   let sf = null, sfP = null, syncRev = 0;
-  const loadSf = () => sfP ||= import('../site-file.js?v=3').then(m => sf = m);
+  const loadSf = () => sfP ||= import('../site-file.js?v=4').then(m => sf = m);
   const L = new Map();                                         // set → { handle, pick, stamp, on, now: what the file held when it was last read, say, tone, ask }
   const sitesOf = k => SITES.filter(s => s.set === k.id), stampOf = f => f.size + ':' + f.lastModified, name = l => l.handle.name;
   const rowsOf = k => new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, s]));      // which site stood for which row
   const tell = (l, say, tone = '') => { if (l.say === say && l.tone === tone) return; l.say = say; l.tone = tone; syncRev++; ATTR.refresh(); LAYERS.refresh?.(); };
-  const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k]) => SETS.includes(k)).map(([k, l]) => [k.file, { kind: l.kind || 'table', handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending }])));
+  const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k, l]) => SETS.includes(k) && !l.differ).map(([k, l]) => [k.file, { kind: l.kind || 'table', handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending, plain: !!l.plain }])));
 
   const JSZIP_LIB = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
   let sfWorker = null, sfBroken = false, sfSeq = 0;
@@ -29,7 +29,7 @@ const SYNC = (() => {
     if (doc.kind !== 'xlsx' || !(doc.bytes?.byteLength > 5e5) || sfBroken || typeof Worker === 'undefined') return sf.writeTable(doc, edits, JSZip);
     try {
       if (!sfWorker) {
-        sfWorker = new Worker(new URL('../site-file-worker.js?v=1', import.meta.url));
+        sfWorker = new Worker(new URL('../site-file-worker.js?v=2', import.meta.url));
         sfWorker.onmessage = ({ data }) => { const j = sfJobs.get(data.id); sfJobs.delete(data.id); if (j) data.retry ? j.done(null) : data.error ? j.fail(new Error(data.error)) : j.done(data.out); };
         sfWorker.onerror = () => { sfBroken = true; sfWorker = null; for (const j of sfJobs.values()) j.done(null); sfJobs.clear(); };
       }
@@ -95,7 +95,7 @@ const SYNC = (() => {
     const saved = await kv.get('siteFiles'); if (!saved) return;
     for (const k of SETS) {
       const s = k.file && saved[k.file]; if (!s?.handle?.getFile || L.has(k)) continue;
-      const l = { kind: s.kind || 'table', handle: s.handle, pick: s.pick, stamp: s.stamp, on: s.on, pending: s.pending, now: null, nowSig: '', lastCount: sitesOf(k).length, say: '', tone: '' }; L.set(k, l);
+      const l = { kind: s.kind || 'table', handle: s.handle, pick: s.pick, stamp: s.stamp, on: s.on, pending: s.pending, plain: s.plain, now: null, nowSig: '', lastCount: sitesOf(k).length, say: '', tone: '' }; L.set(k, l);
       if (!l.on) continue;
       let p = 'prompt'; try { p = await l.handle.queryPermission({ mode: 'readwrite' }); } catch (e) { /* asked again on the click */ }
       if (p !== 'granted') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); } else await step(k, l);
@@ -103,11 +103,18 @@ const SYNC = (() => {
     ATTR.refresh();
   }
 
+  // What a KML from Google Earth or a GIS can hold and SlopeWalk does not keep. Its own files hold none of it.
+  async function holdsMore(f) {
+    let text = '', extra = false;
+    if (/\.kmz$/i.test(f.name)) { const z = await JSZip.loadAsync(f), all = Object.values(z.files).filter(e => !e.dir), doc = all.find(e => /\.kml$/i.test(e.name)); extra = all.length > 1; text = doc ? await doc.async('string') : ''; } else text = await f.text();
+    if (/<Data name="epsg">/.test(text) && /<Style id="s0">/.test(text)) return false;
+    return extra || /<(?:\w+:)?(?:Style|StyleMap|\w*Overlay|NetworkLink|Model|Track|LookAt|Camera|Region|TimeSpan|TimeStamp)[\s>]/.test(text);
+  }
   async function stepKml(k, l, force = false) {
     if (l.busy || !l.on || l.wait || l.ask && !force) return; l.busy = true;
     try {
       const f = await l.handle.getFile(), stamp = stampOf(f);
-      if (stamp === l.stamp && l.rev === SITES_UI.rev && l.nowSig) return;
+      if (stamp === l.stamp && l.sigRev === SITES_UI.rev && l.nowSig) return;      // looked at already
       const mine = () => sitesOf(k);
       const list0 = mine(), cur0 = kmlSig(list0);
       if (!l.nowSig) {
@@ -120,20 +127,22 @@ const SYNC = (() => {
         if (cur0 !== l.nowSig && !force) { l.next = { fresh, stamp }; l.ask = 'both'; return tell(l, `${name(l)} was changed, and so was this layer`, 'ask'); }
         for (const s of fresh) s.set = k.id;
         SITES_UI.replaceAll([...SITES.filter(s => s.set !== k.id), ...fresh]);
-        l.stamp = stamp; l.nowSig = kmlSig(fresh); l.lastCount = fresh.length; l.pending = false; l.rev = SITES_UI.rev; keep();
+        l.stamp = stamp; l.nowSig = kmlSig(fresh); l.lastCount = fresh.length; l.pending = false; l.rev = l.sigRev = SITES_UI.rev; keep();
         toast(`Updated from ${name(l)}`, 1800);
         return tell(l, `Synced with ${name(l)}`, 'ok');
       }
-      const list = mine(), curSig = kmlSig(list);
-      if (curSig === l.nowSig) { if (l.pending) { l.pending = false; keep(); } return tell(l, `Synced with ${name(l)}`, 'ok'); }
+      const list = mine(), curSig = kmlSig(list), rev = SITES_UI.rev;
+      if (curSig === l.nowSig) { l.sigRev = rev; if (l.pending) { l.pending = false; keep(); } return tell(l, `Synced with ${name(l)}`, 'ok'); }
       const gone = Math.max(0, (l.lastCount || 0) - list.length); l.pending = true; keep();
       if (gone > Math.max(5, (l.lastCount || 0) * .2) && !force) { l.ask = 'rows'; l.gone = gone; return tell(l, `Also delete ${gone.toLocaleString()} features in the file?`, 'ask'); }
-      tell(l, 'Saving…');
+      if (!l.plain && await holdsMore(f)) { l.ask = 'plain'; return tell(l, `Save in ${name(l)}?`, 'ask'); }
+      l.plain = true; tell(l, 'Saving…');
       const blob = await SITES_UI.writeKmlBlob(list, name(l), l.kind);
       if (stampOf(await l.handle.getFile()) !== l.stamp) { l.again = true; return; }
       l.first ||= { blob: new Blob([await f.arrayBuffer()]) };
       let w; try { w = await l.handle.createWritable(); await w.write(blob); await w.close(); } catch (e) { await w?.abort?.().catch(() => {}); if (!/NotAllowed|Quota|NotFound|Security/.test(e.name)) l.shut = true; throw e; }
-      l.stamp = stampOf(await l.handle.getFile()); l.nowSig = curSig; l.lastCount = list.length; l.pending = false; l.rev = SITES_UI.rev; keep();
+      l.stamp = stampOf(await l.handle.getFile()); l.nowSig = curSig; l.lastCount = list.length; l.pending = false; l.sigRev = rev;      // edits made while it was writing are still to come
+      keep();
       tell(l, `Synced with ${name(l)}`, 'ok');
     } catch (e) {
       const open = l.shut; l.shut = false; l.late = Date.now() + (open ? 4000 : 15000);
@@ -212,18 +221,21 @@ const SYNC = (() => {
     try {
       const f = await handle.getFile(), stamp = stampOf(f);
       if (/\.km[lz]$/i.test(f.name)) {
+        const fresh = await SITES_UI.readKmlFile(f), same = kmlSig(fresh) === kmlSig(sitesOf(k));
         link(k, { kind: /\.kmz$/i.test(f.name) ? 'kmz' : 'kml', handle, stamp });
+        if (!same) { const l = L.get(k); l.next = { fresh, stamp }; l.ask = 'both'; l.differ = true; tell(l, `${name(l)} and this layer differ`, 'ask'); }
       } else {
-        const now = await SITES_UI.readSiteTable(f, null), mine = sitesOf(k), used = new Set();
-        const baseArr = [...now.base.values()];
+        const now = await SITES_UI.readSiteTable(f, null), mine = sitesOf(k), used = new Set(), named = new Map();
+        for (const b of now.base.values()) { const a = named.get(b.name); if (a) a.push(b); else named.set(b.name, [b]); }
         // Match existing unlinked sites to rows in the picked file so edits update rows instead of duplicating them
         for (const s of mine) {
           if (s.row && now.base.has(s.row) && !used.has(s.row)) { used.add(s.row); continue; }
           const p = s.geoms?.[0]?.lonlat?.[0];
-          const hit = baseArr.find(b => !used.has(b.row) && b.name === s.name && (!p || !b.geoms?.[0]?.lonlat?.[0] || Math.hypot(p[0] - b.geoms[0].lonlat[0][0], p[1] - b.geoms[0].lonlat[0][1]) < 1e-4));
+          const hit = named.get(s.name)?.find(b => !used.has(b.row) && (!p || !b.geoms?.[0]?.lonlat?.[0] || Math.hypot(p[0] - b.geoms[0].lonlat[0][0], p[1] - b.geoms[0].lonlat[0][1]) < 1e-4));
           if (hit) { s.row = hit.row; used.add(hit.row); }
         }
         link(k, { kind: 'table', handle, doc: now.doc, parsed: now.parsed, cfg: now.cfg, base: now.base, pick: now.pick, stamp });
+        if (used.size < now.base.size) { const l = L.get(k); l.next = { now, stamp }; l.ask = 'both'; l.differ = true; tell(l, `${name(l)} and this layer differ`, 'ask'); }      // never delete the rows of a file that was only just picked
       }
       const l = L.get(k); if (l) await allow(k, l);
     } catch (e) { toast('Could not link file: ' + e.message, 5000); }
@@ -236,13 +248,14 @@ const SYNC = (() => {
   function press(k, at) {
     const l = L.get(k); if (!l) return void attach(k);
     if (!l.on || l.wait) return void allow(k, l);
-    const off = () => { l.on = false; l.ask = ''; syncRev++; tell(l, ''); keep(); }, go = (now, base) => { l.ask = ''; l.now = base ? { ...now, base } : now; l.stamp = l.next.stamp; return now; };
+    const off = () => { if (l.differ) { L.delete(k); syncRev++; keep(); ATTR.refresh(); return LAYERS.refresh?.(); } l.on = false; l.ask = ''; syncRev++; tell(l, ''); keep(); }, go = (now, base) => { l.ask = ''; l.differ = false; l.now = base ? { ...now, base } : now; l.stamp = l.next.stamp; return now; };
     if (l.ask === 'rows') return LAYERS.menu([{ note: `${l.gone.toLocaleString()} rows are gone here` }, { t: 'Delete them in the file too', red: 1, go: () => { l.ask = ''; step(k, l, true); } }, { t: 'Stop syncing', go: off }], at, true);
-    if (l.ask === 'both') return LAYERS.menu([{ note: 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: async () => {
-      if (isKml(l)) { const { fresh, stamp } = l.next; for (const s of fresh) s.set = k.id; l.ask = ''; SITES_UI.replaceAll([...SITES.filter(s => s.set !== k.id), ...fresh]); l.stamp = stamp; l.nowSig = kmlSig(fresh); l.lastCount = fresh.length; l.pending = false; l.rev = SITES_UI.rev; keep(); tell(l, `Synced with ${name(l)}`, 'ok'); return; }
+    if (l.ask === 'plain') return LAYERS.menu([{ note: 'Icons, line styles and pictures in this file would be lost' }, { t: 'Save, and lose them', red: 1, go: () => { l.ask = ''; l.plain = true; stepKml(k, l); } }, { t: 'Stop syncing', go: off }], at, true);
+    if (l.ask === 'both') return LAYERS.menu([{ note: l.differ ? 'The file and this layer are not the same' : 'Both were changed while SlopeWalk was closed' }, { t: 'Use the file', go: async () => {
+      if (isKml(l)) { const { fresh, stamp } = l.next; for (const s of fresh) s.set = k.id; l.ask = ''; l.differ = false; SITES_UI.replaceAll([...SITES.filter(s => s.set !== k.id), ...fresh]); l.stamp = stamp; l.nowSig = kmlSig(fresh); l.lastCount = fresh.length; l.pending = false; l.rev = SITES_UI.rev; keep(); tell(l, `Synced with ${name(l)}`, 'ok'); return; }
       await loadSf(); const { now } = l.next, was = new Map(sitesOf(k).filter(s => s.row).map(s => [s.row, copy(s)])); go(now, was); news(k, l, now); l.now = now; step(k, l);
     } }, { t: 'Use this table', go: () => {
-      if (isKml(l)) { l.ask = ''; l.stamp = l.next.stamp; l.nowSig = '\u0000'; stepKml(k, l, true); return; }
+      if (isKml(l)) { l.ask = ''; l.differ = false; l.stamp = l.next.stamp; l.nowSig = '\u0000'; stepKml(k, l, true); return; }
       go(l.next.now); step(k, l);
     } }, { t: 'Stop syncing', go: off }], at, true);
     LAYERS.menu([{ note: l.say }, { t: 'Sync now', go: () => { l.late = 0; step(k, l); } }, ...(l.first ? [{ t: 'Put the original file back', go: () => back(k, l) }] : []), { t: 'Stop syncing', go: off }], at, true);

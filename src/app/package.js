@@ -34,7 +34,7 @@ const PACK = (() => {
       if (m.version > VERSION) throw new Error('a newer SlopeWalk saved it. Refresh this page, then try again.');
       const did = [], key = `${file.name}|${file.size}|${file.lastModified}`;
       const n = await lidar(m, z, file, key); if (n) did.push(plural(n, 'LiDAR layer'));
-      if (Array.isArray(m.sites) && m.sites.length) { const k = SITES_UI.unpack(m.sites); if (k) did.push(plural(k, 'sites layer')); }
+      if (Array.isArray(m.sites) && m.sites.length) { await SITES_UI.ready; const k = SITES_UI.unpack(m.sites); if (k) did.push(plural(k, 'sites layer')); }
       if (Array.isArray(m.photos) && m.photos.length) { const k = await photos(m.photos, z); if (k) did.push(plural(k, 'photo')); }
       if (Array.isArray(m.figures) && m.figures.length) { const k = await figures(m.figures, z); if (k) did.push(plural(k, 'figure')); }
       if (!INDEX) miniFit();
@@ -49,6 +49,7 @@ const PACK = (() => {
     let n = 0;
     for (const s of [...m.lidar].sort((a, b) => !!b.main - !!a.main)) {
       const id = `${key}|${s.dir}`, name = String(s.name || 'LiDAR'); if (EPOCHS.list.some(e => e.pack === id)) continue;
+      if (!Array.isArray(s?.tiles)) throw new Error('its list of LiDAR tiles is damaged');
       const entries = s.tiles.map(t => { if (!z.files.has(t)) throw new Error(`“${t}” is missing in it`); return { name: t.split('/').pop(), path: `${key}/${t}`, getFile: async () => new File([await z.get(t)], t, { lastModified: file.lastModified || 1 }) }; });
       if (!entries.length) continue;
       const before = new Set(EPOCHS.list), col = $('colour').value;
@@ -191,7 +192,7 @@ const PACK = (() => {
     dlg = document.createElement('div'); dlg.id = 'packDlg'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Save as package');
     dlg.innerHTML = `<form class="card"><div class="hd"><b>Save as package</b><button type="button" data-a="x" aria-label="Close">✕</button></div>
       <p>One file you can drop back onto SlopeWalk. No folder to pick.</p>
-      <div class="pkForm"><label for="pkName">Name</label><input type="text" id="pkName" value="${esc(safeName(defName, 'SlopeWalk'))}" autocomplete="off">
+      <div class="pkForm"><label for="pkName">Name</label><input type="text" id="pkName" value="${esc(safeName(String(defName || '').replace(/\.(csv|tsv|txt|xls[xm]?|km[lz]|shp|dxf)$/i, ''), 'SlopeWalk'))}" autocomplete="off">
         <span>Include</span><div class="pkList">${EPOCHS.list.map(e => row(e.id, e.label, plural(e.entries.length, 'tile'), !siteSetId)).join('')}${siteCount ? row('sites', siteLabel, siteCount.toLocaleString(), true) : ''}${PHOTOS.list.length ? row('photos', 'Photos', `${PHOTOS.list.length.toLocaleString()}, ${mb(photo)}`, !siteSetId) : ''}</div>
         <label for="pkArea">Area</label><select id="pkArea"><option value="all">Everything</option>${big ? '<option value="view">What the map shows now</option>' : ''}${T ? '<option value="box">The loaded area</option>' : ''}${list.map((s, i) => `<option value="${i}"${s === pick ? ' selected' : ''}>Inside “${esc(s.name.slice(0, 40))}”</option>`).join('')}</select>
         ${EPOCHS.list.length ? '<label for="pkZ">Heights</label><select id="pkZ"><option value="exact">Exact</option><option value="small">Rounded to 1 cm, smaller file</option></select>' : ''}</div>

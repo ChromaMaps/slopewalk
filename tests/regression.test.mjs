@@ -97,7 +97,7 @@ test('raw and gzip area round trips preserve elevations and NoData',async () => 
   }
 });
 
-test('site save confirms the last edit, tolerates late restore, retries failed writes and clears',async () => {
+test('site save waits for the saved sites, confirms the last edit, retries failed writes and clears',async () => {
   let list = [], fail = false, dirty = false;
   const record = [], status = {style:{}}, retry = {classList:{toggle(){}}};
   const read = Promise.withResolvers(), first = Promise.withResolvers();
@@ -110,19 +110,20 @@ test('site save confirms the last edit, tolerates late restore, retries failed w
     }
   };
   const api = fixture(section(sites,'  function serializeSites()', '  function syncStat(')+
-    section(sites,'  async function restoreSaved()', '  function resolveEpsgVal('),
+    section(sites,'  // While the saved sites are being read', '  function resolveEpsgVal('),
     'saveSites,restoreSaved',{kv,packGeom,unpackGeom,validGeom,sourceName:()=>'fixture',SETS:[],addSet(){},pruneSets(){}, getSITES:()=>list,
       $:id=>id==='siteSaveStatus'?status:retry,toast(){},console:{warn(){}},
       addEventListener(){dirty=true},removeEventListener(){dirty=false}});
   const restoring = api.restoreSaved();
   list = [{name:'one'}];
-  const writing = api.saveSites();
-  list[0].name='two'; api.saveSites();
-  list[0].name='three'; api.saveSites();
+  api.saveSites();
+  assert.equal(record.length,0,'nothing is written over the saved sites before they are read');
   read.resolve({items:[]});
   assert.equal(await restoring,false);
   assert.equal(dirty,true);
-  first.resolve(); await writing;
+  list[0].name='two'; api.saveSites();
+  list[0].name='three'; api.saveSites();
+  first.resolve(); while(dirty) await new Promise(r=>setTimeout(r));
   assert.deepEqual(record.map(r=>r.items[0].name),['one','three']);
   assert.equal(dirty,false);
   fail=true; await api.saveSites();

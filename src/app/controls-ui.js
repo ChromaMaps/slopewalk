@@ -5,7 +5,7 @@ import { createLidar2DHi } from '../lidar2d-hi.js?v=4';
 import { createPublicLidar2D } from '../public-lidar2d.js?mobile=12';
 import { createChg2D } from '../chg2d.js?v=7';
 import { createSwipe } from '../swipe.js?v=8';
-import { createSitesTool } from '../sites.js?table=17';
+import { createSitesTool } from '../sites.js?table=18';
 import { lineDistance, sitesAt } from '../site-pick.js';
 import {
   CTRL, $, PHONE, defineEPSG, sameCrs, WORK_EPSG, busy, tick, toast, esc, kv, renderer, scene, camera, overlay, orbit, plc, vw, vh,
@@ -367,7 +367,7 @@ var SITES_UI = createSitesTool({
   heightAt, ll, utm,
   projectSites, markCoverage, renderSites, buildOverlay, drawMini, miniFit, sitesChanged, goSite,
   toggleBig, parseKml, JSZip,
-  SETS, addSet, pruneSets, freeName, siteColor, targetSet: () => LAYERS.target, linkFile: (k, l) => SYNC.link(k, l), relink: () => SYNC.restore(),
+  SETS, addSet, pruneSets, freeName, siteColor, targetSet: () => LAYERS.target, dropSites: (gone, what) => LAYERS.dropSites(gone, what), linkFile: (k, l) => SYNC.link(k, l), relink: () => SYNC.restore(),
 });
 SITES_UI.restoreSaved();
 

@@ -7,7 +7,8 @@ import { LAYOUT } from 'sw/layout';
 import { SITES_UI } from 'sw/controls-ui';
 import { LAYERS } from 'sw/layers';
 import { SYNC } from 'sw/sync';
-import { numOf, angleOf } from '../table.js?v=2';
+import { numOf, angleOf } from '../table.js?v=3';
+import { isOwn } from '../own-data.js?v=1';
 
 // ======================================================================
 //  ATTR: the attribute table of a layer of sites, along the bottom of the screen. One row for each site, one column for
@@ -92,15 +93,15 @@ const ATTR = (() => {
   }
 
   // ---- rows and columns in view ----
-  const layer = () => SETS.find(k => k.id === id);
+  const layer = () => SETS.find(k => k.id === id), every = () => SITES.filter(s => s.set === id);
   const order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   function build(keep) {
     rev = SITES_UI.rev;
     list = SITES.filter(s => s.set === id && (folder === null || groupOf(s) === folder));
     const keys = []; let pts = false; const seen = new Set();
-    for (const s of list) { pts ||= point(s); for (const k in s.data) if (!seen.has(k)) { seen.add(k); if (!CORE.test(k)) keys.push(k); } }
+    for (const s of list) { pts ||= point(s); for (const k in s.data) if (!seen.has(k) && isOwn(k, s.data)) { seen.add(k); keys.push(k); } }
     const dirs = layer()?.by === 'folder' || SITES.some(s => s.set === id && s.folder);      // no empty Folder column
-    const allCols = [...BASE.filter(c => c.k === 'folder' ? dirs : c.k !== 'kind' || list.some(s => s.kind !== 'point')), ...keys.map(k => ({ k: 'd:' + k, t: k, data: k })), ...(pts ? POS : [])];
+    const allCols = [...BASE.filter(c => c.k === 'folder' ? dirs : c.k !== 'kind' || list.some(s => s.kind !== 'point')), ...keys.map(k => ({ k: 'd:' + k, t: /^(name|folder|notes)$/i.test(k) ? k + ' (file)' : k, data: k })), ...(pts ? POS : [])];
     const hid = hiddenCols.get(id);
     cols = hid?.size ? allCols.filter(c => !hid.has(c.k)) : allCols;
     if (!cols.length && allCols.length) cols = [allCols[0]];
@@ -176,7 +177,7 @@ const ATTR = (() => {
     syncBar();
     H.style.width = R.style.width = wide() + 'px'; R.style.height = n * RH + 'px'; G.setAttribute('aria-rowcount', n + 1);
     H.innerHTML = `<div class="atC num" style="width:${NUM}px"></div>` + cols.map((c, i) => `<div class="atC${pin0 && i === 0 ? ' pin' : ''}${cf?.has(c.k) ? ' flt' : ''}" role="columnheader" data-c="${i}" style="width:${width(c)}px" aria-sort="${sort?.k === c.k ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="${esc(c.t)}">` +
-      (naming === c.k ? `<input id="atNew" value="${esc(c.t)}" aria-label="Column name" autocomplete="off">` : `<span>${esc(c.t)}</span>${sort?.k === c.k ? `<em>${sort.dir > 0 ? '▲' : '▼'}</em>` : ''}`) + '<i></i></div>').join('') +
+      (naming === c.k ? `<input id="atNew" value="${esc(c.data)}" aria-label="Column name" autocomplete="off">` : `<span>${esc(c.t)}</span>${sort?.k === c.k ? `<em>${sort.dir > 0 ? '▲' : '▼'}</em>` : ''}`) + '<i></i></div>').join('') +
       (naming === '+' ? '<div class="atC" style="width:170px"><input id="atNew" placeholder="Column name" aria-label="Column name" autocomplete="off"></div>' : '');
     if (naming) nameBox();
   }
@@ -198,7 +199,7 @@ const ATTR = (() => {
       if (!hasDesc && s.desc) hasDesc = true;
       const d = s.data;
       if (!d) continue;
-      for (const c in d) if (!seen.has(c) && !CORE.test(c)) { seen.add(c); out.push('d:' + c); }
+      for (const c in d) if (!seen.has(c) && isOwn(c, d)) { seen.add(c); out.push('d:' + c); }
     }
     if (hasFolder) out.unshift('folder');
     if (hasDesc) out.push('desc');
@@ -226,13 +227,14 @@ const ATTR = (() => {
       const d = s.data;
       if (!d) continue;
       for (const c in d) {
+        if (!isOwn(c, d)) continue;
         let m = seen.get(c); if (!m) seen.set(c, m = new Set());
         if (m.size <= 200) { const raw = d[c]; const v = typeof raw === 'string' ? raw.trim() : String(raw ?? '').trim(); if (v) m.add(v); }
       }
     }
     const most = Math.max(2, count * .7);
     if (hasFolder) out.push('folder');
-    const few = [...seen].filter(([c, m]) => !CORE.test(c) && m.size && m.size <= 200 && m.size < most && ![...m].every(v => Number.isFinite(numOf(v)) && v.includes('.'))).map(e => e[0]);
+    const few = [...seen].filter(([c, m]) => m.size && m.size <= 200 && m.size < most && ![...m].every(v => Number.isFinite(numOf(v)) && v.includes('.'))).map(e => e[0]);
     const first = c => /type|categor|class|hazard|status|priority|group|region|area|rank/i.test(c) ? 0 : 1; out.push(...few.sort((a, b) => first(a) - first(b)).slice(0, 40).map(c => 'd:' + c));
     if (k.by && !out.includes(k.by)) out.push(k.by); return out;
   }
@@ -453,7 +455,7 @@ const ATTR = (() => {
   function openColFilter(c, at) {
     const counts = new Map();
     for (const s of list) { const v = read(s, c); counts.set(v, (counts.get(v) || 0) + 1); }
-    const vals = [...counts.entries()].sort((a, b) => !a[0] - !b[0] || order.compare(a[0], b[0])).slice(0, 400);
+    const vals = [...counts.entries()].sort((a, b) => !a[0] - !b[0] || order.compare(a[0], b[0])), MANY = 400;
     const cf = colFilters.get(id), cur = cf?.get(c.k);
     const checked = new Set(cur ? [...cur] : vals.map(x => x[0]));
     filtPop.innerHTML = `<div class="afHd"><b>Filter: ${esc(c.t)}</b></div>` +
@@ -464,11 +466,12 @@ const ATTR = (() => {
     const listEl = filtPop.querySelector('.afList'), qEl = filtPop.querySelector('.afQ');
     const renderVals = () => {
       const f = qEl.value.trim().toLowerCase();
+      let n = 0;
       listEl.innerHTML = vals.map(([v, cnt], idx) =>
-        (!f || v.toLowerCase().includes(f))
+        (!f || v.toLowerCase().includes(f)) && ++n <= MANY
           ? `<label><input type="checkbox" data-i="${idx}"${checked.has(v) ? ' checked' : ''}><span>${esc(v || '(Blank)')}</span><em>${cnt}</em></label>`
           : ''
-      ).join('');
+      ).join('') + (n > MANY ? `<p class="atNone">${(n - MANY).toLocaleString()} more. Search to find them.</p>` : '');
     };
     renderVals();
     qEl.oninput = renderVals;
@@ -553,8 +556,8 @@ const ATTR = (() => {
     const end = keep => {
       if (naming !== was) return; const v = inp.value.trim(), old = was === '+' ? '' : was.slice(2); naming = '';
       if (keep && v && v !== old) {
-        if (CORE.test(v) || list.some(s => s.data && v in s.data)) toast(`There is already a column called “${v}”`, 2400);
-        else if (was === '+') { const L = [...list]; for (const s of L) (s.data ||= {})[v] = ''; remember(() => { for (const s of L) delete s.data[v]; return 0; }); store(0); build(true); act[1] = cols.findIndex(c => c.data === v); show1(); }
+        if (CORE.test(v) || every().some(s => s.data && v in s.data)) toast(`There is already a column called “${v}”`, 2400);
+        else if (was === '+') { const L = every(); for (const s of L) (s.data ||= {})[v] = ''; remember(() => { for (const s of L) delete s.data[v]; return 0; }); store(0); build(true); act[1] = cols.findIndex(c => c.data === v); show1(); }
         else { swap(old, v); widths.set(id + 'd:' + v, widths.get(id + was)); if (sort?.k === was) sort.k = 'd:' + v; }
       }
       build(true); G.focus({ preventScroll: true });
@@ -562,14 +565,14 @@ const ATTR = (() => {
     inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); };
     inp.onblur = () => end(true);
   }
-  // Rename or delete a column. The order of the columns stays.
+  // Rename or delete a column: in the whole layer, also while one group of it is shown. The order of the columns stays.
   function swap(old, now) {
-    const was = list.map(s => [s, s.data]);
-    for (const s of list) if (s.data) s.data = Object.fromEntries(Object.entries(s.data).flatMap(([k, v]) => k !== old ? [[k, v]] : now ? [[now, v]] : []));
+    const L = every(), was = L.map(s => [s, s.data]), cf = colFilters.get(id), f = cf?.get('d:' + old); if (f) { cf.delete('d:' + old); if (now) cf.set('d:' + now, f); }
+    for (const s of L) if (s.data) s.data = Object.fromEntries(Object.entries(s.data).flatMap(([k, v]) => k !== old ? [[k, v]] : now ? [[now, v]] : []));
     const k = layer(), by = k.by, lbl = k.labels;
-    if (now && by === 'd:' + old) groupBy(k, 'd:' + now);
+    if (now && by === 'd:' + old) k.by = 'd:' + now;      // the same groups: their order, and which are hidden, stay
     if (lbl === 'd:' + old) { k.labels = now ? 'd:' + now : ''; refreshSiteLabelsOnMap(k.id); }
-    hay = new WeakMap(); remember(() => { for (const [s, d] of was) s.data = d; if (k.by !== by) groupBy(k, by); if (k.labels !== lbl) { k.labels = lbl; refreshSiteLabelsOnMap(k.id); } return 0; }); store(0);
+    hay = new WeakMap(); remember(() => { for (const [s, d] of was) s.data = d; k.by = by; if (f) { if (now) cf.delete('d:' + now); cf.set('d:' + old, f); } if (k.labels !== lbl) { k.labels = lbl; refreshSiteLabelsOnMap(k.id); } return 0; }); store(0);
   }
   function order1(k, dir) { sort = dir ? { k, dir } : null; view(); }
 
@@ -582,7 +585,7 @@ const ATTR = (() => {
     const s = { i: SITES.length, name: `Site ${list.length + 1}`, id: '', desc: '', data: Object.fromEntries(cols.filter(c => c.data).map(c => [c.data, ''])), folder: layer().by === 'folder' && folder || '', color: '', set: id, kind: 'point', geoms: [{ type: 'point', lonlat: [[at[1], at[0]]] }] };
     const by = k.by; if (folder && by.startsWith('d:')) s.data[by.slice(2)] = folder;
     SITES.push(s); SITES_UI.moved(id); remember(() => { LAYERS.takeOut([s]); });
-    q = $('atQ').value = ''; build(true); const i = rows.indexOf(s); if (i >= 0) { move(i, 0); G.focus({ preventScroll: true }); }
+    q = $('atQ').value = ''; selOnly = false; colFilters.delete(id); build(true); const i = rows.indexOf(s); if (i >= 0) { move(i, 0); G.focus({ preventScroll: true }); }
     toast('Added in the middle of the view', 1800);
   }
   function delRows() {
@@ -608,7 +611,7 @@ const ATTR = (() => {
     else if (k === 'col') { naming = '+'; head(); G.scrollLeft = 1e6; $('atNew')?.focus(); }
     else if (k === 'out') { const L = chosen(), some = L.length < list.length; LAYERS.exportMenu({ list: L, name: (layer()?.name || 'Sites') + (folder ? ' ' + folder : '') }, b.getBoundingClientRect(), some ? `${L.length.toLocaleString()} ${SEL.size > 1 ? 'selected' : 'filtered'} rows` : ''); }
   });
-  $('atBy').onchange = e => { const k = layer(), was = [...SEL]; if (!k) return; groupBy(k, e.target.value); folder = null; e.target.blur(); SITES_UI.metaChanged(false); build(); for (const s of was) SEL.add(s); light(); syncBar(); draw(true); };
+  $('atBy').onchange = e => { const k = layer(), was = [...SEL]; if (!k) return; groupBy(k, e.target.value); folder = null; e.target.blur(); SITES_UI.metaChanged(false); build(); LAYERS.refresh(); for (const s of was) SEL.add(s); light(); syncBar(); draw(true); };
   $('atIn').onchange = e => { const v = e.target.value; e.target.blur(); show(id, v === '*' ? null : v.slice(1)); };
   function setLayerLabel(mode) {
     const k = layer(); if (!k) return;
@@ -804,11 +807,11 @@ const ATTR = (() => {
     open = v; el.classList.toggle('hidden', !v); document.body.classList.toggle('atOpen', v); size();
     if (!v) { SEL.clear(); rng = null; selOnly = false; light(); list = rows = []; clearPool(); R.innerHTML = ''; }
   }
-  function show(k, f = null) {                                 // a layer, or one folder of it
+  function show(k, f = null, focus = true) {                                 // a layer, or one folder of it
     if (SITES_UI?.editing) SITES_UI.closeEditor();
     finish(true); const same = open && k === id && f === folder; id = k; folder = f;
     if (!same) { SEL.clear(); rng = null; selOnly = false; sort = null; q = $('atQ').value = ''; act = [0, 0]; G.scrollLeft = 0; }
-    if (!open) toggle(true); build(same); G.focus({ preventScroll: true });
+    if (!open) toggle(true); build(same); if (focus) G.focus({ preventScroll: true });
   }
   // Poly Select sync: select a batch of sites in the Attribute Table (switches to primary hit layer & opens table if needed)
   function selectSites(sites) {
@@ -836,7 +839,7 @@ const ATTR = (() => {
     if (!open || document.hidden || editing || naming || SITES_UI.rev === rev) return;
     hay = new WeakMap(); if (!layer()) return toggle(false); build(true);
   }, 400);
-  return { get open() { return open; }, choices, labelChoices, title, refresh: () => { if (open) groupBar(layer()); }, find: s => { show(s.set); take(s); }, get id() { return id; }, show, take, selectSites, follow: (k, f) => { if (open && (k !== id || f !== folder)) { show(k, f); return true; } }, close: () => toggle(false) };
+  return { get open() { return open; }, choices, labelChoices, title, refresh: () => { if (open) groupBar(layer()); }, find: (s, focus) => { show(s.set, null, focus); take(s); }, get id() { return id; }, show, take, selectSites, follow: (k, f) => { if (open && (k !== id || f !== folder)) { show(k, f, false); return true; } }, close: () => toggle(false) };
 })();
 
 export { ATTR };

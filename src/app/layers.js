@@ -62,7 +62,7 @@ const LAYERS = (() => {
   // ---- rows ----
   const KIND = { point: '#3aa0e0', line: '#e8603c', area: '#4fd1c5', poly: '#4fd1c5' }, order = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const uids = new WeakMap(), byUid = new Map(); let uidN = 0;
-  const uid = s => { let n = uids.get(s); if (!n) { n = ++uidN; uids.set(s, n); byUid.set(n, s); } return n; };
+  const uid = s => { let n = uids.get(s); if (!n) uids.set(s, n = ++uidN); if (!byUid.has(n)) byUid.set(n, s); return n; };      // a site that Undo brings back is known again
   let gsRev = -1, gsLen = -1, gsRef = null, gsMap = new Map(), gsSym = new Map(), gsAll = new Set(), gsGroups = new Map();
   function siteCache() {
     const rev = SITES_UI.rev, len = SITES.length;
@@ -344,8 +344,8 @@ const LAYERS = (() => {
     else if (k.startsWith('n:')) {                             // the second click of a double-click opens a photo, or goes to a site
       if (sel === id && e.timeStamp - clicked < 450) { if (photoOf(id)) run(id, 'show'); else if (siteOf(id)) run(id, 'zoom'); }
       sel = id; clicked = e.timeStamp;
-      if (siteOf(id) && ATTR.open) ATTR.find(siteOf(id));
-      else if (isSites(id) && ATTR.follow(...(fold(id) ? parts(id) : [id.slice(2), null]))) live = true;      // an open table shows the layer you pick
+      if (siteOf(id) && ATTR.open) ATTR.find(siteOf(id), false);
+      else if (isSites(id)) ATTR.follow(...(fold(id) ? parts(id) : [id.slice(2), null]));      // an open table shows the layer you pick. The keys stay with the panel: Delete removes the layer
     }
     else if (k.startsWith('e:')) { const was = b.getAttribute('aria-pressed') === 'true'; setEye(id, !was, was); }
     else if (k.startsWith('s:')) { const x = SITES[+id]; if (siteHidden(x)) { setEye('k:' + x.set, true); hideFolder(x.set, groupOf(x), false); } goSite(x); }
@@ -718,7 +718,7 @@ else if (id.startsWith('ep_')) {
   }
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
   setInterval(() => { if (open && !document.hidden) paint(false, true); }, 500);
-  return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut, refresh: () => { if (open) paint(true); },
+  return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut, dropSites, refresh: () => { if (open) paint(true); },
     exportMenu: (some, at, note) => popup([...(note ? [{ note }] : []), ...VEC.map(([fmt, t]) => ({ t, go: () => save('', fmt, some) }))], at, true),
     get target() { return !open ? '' : sel.startsWith('k:') ? sel.slice(2) : fold(sel) ? parts(sel)[0] : ''; } };       // the layer new sites go to
 })();

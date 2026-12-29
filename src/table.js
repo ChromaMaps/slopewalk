@@ -123,7 +123,7 @@ export function detectColumns(input) {
     // For writing back (src/site-file.js): the real columns of the file, its header row, and a second pair of coordinates beside the one used
     width, headRow: hasHeader ? rows[0].n : 0, pairCol, pairLonFirst, eastCol: eR && nR ? eIdx : -1, northCol: eR && nR ? nIdx : -1,
     descCol: find([/^(description|desc|notes|note|comment|comments|remarks)$/]),
-    colorCol: find([/^(color|colour)$/]),
+    colorCol: find([/^(color|colour)$/], i => sampleOf().every(r => /^(#[0-9a-f]{6})?$/i.test(String(r[i] ?? '').trim()))),      // “Red” is an attribute, not a colour for the map
   };
 }
 

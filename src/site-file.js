@@ -3,7 +3,7 @@
 //    Only the cells that changed are written. Everything else in the file stays as it was: other sheets, colours, widths,
 //    formulas, macros, the way a CSV is quoted. Plain data in and out, no page and no map in here.
 // ======================================================================
-import { readWorkbook, bestSheet } from './table.js?v=2';
+import { readWorkbook, bestSheet } from './table.js?v=3';
 import { readText, readDelimited } from './read-text.js?v=3';
 
 const text = v => String(v ?? '').trim();
