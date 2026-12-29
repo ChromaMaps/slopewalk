@@ -390,6 +390,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   say.addEventListener('input', () => { if (saying) { typed(say, saying); show(); } });
   say.addEventListener('keydown', e => sayKey(e, saying, stopSay));
   say.addEventListener('blur', e => { if (!e.relatedTarget?.closest?.('.muStyle')) stopSay(); });
+  el.addEventListener('pointerdown', e => { if (saying && !e.target.closest('.muSay,.muStyle,.muInk')) stopSay(); }, true);      // the focus can be on a colour then, so no blur tells it
   style.addEventListener('pointerdown', e => { if (saying && e.target.closest('button')) e.preventDefault(); });      // restyle while typing
 
   const at = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left - V.x) / V.w, (e.clientY - r.top - V.y) / V.h]; }, inside = p => p.map(v => Math.max(0, Math.min(1, v))), far = (a, b) => Math.hypot((a[0] - b[0]) * V.w, (a[1] - b[1]) * V.h);
@@ -665,6 +666,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   say.addEventListener('input', () => { if (saying) { typed(say, saying); drawOverlay(); } });
   say.addEventListener('keydown', e => sayKey(e, saying, stopSay));
   say.addEventListener('blur', e => { if (!e.relatedTarget?.closest?.('.muStyle')) stopSay(); });
+  root.addEventListener('pointerdown', e => { if (saying && !e.target.closest('.muSay,.muStyle,.fpInk')) stopSay(); }, true);      // the focus can be on a colour then, so no blur tells it
   styleHost.addEventListener('pointerdown', e => { if (saying && e.target.closest('button')) e.preventDefault(); });      // restyle while typing
 
   const inside = p => p.map(v => Math.max(0, Math.min(1, v)));
