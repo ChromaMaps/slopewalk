@@ -1530,6 +1530,31 @@ await check('Photos add up, one without a location can be dragged onto the groun
   await page.waitForFunction(() => !window.__slopeWalk.PHOTOS.list.find(p => p.id === 1).sp);
 });
 
+await check('Figure: in the preview a drawn mark is picked, pens keep their own colour, and clicks never change Swipe to Scroll', {}, async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.evaluate(async () => {
+    const { openPreview } = await import('/src/figure-page.js?v=9'), c = document.createElement('canvas'); c.width = 1200; c.height = 750; c.getContext('2d').fillRect(0, 0, 1200, 750); const image = new Image(); image.src = c.toDataURL(); await image.decode(); window.kept = {};
+    openPreview([1, 2].map(i => ({ id: 'f' + i, kind: '3d', num: String(i), title: 'Made up ' + i, load: async () => ({ image, marks: [], title: 'Made up ' + i, no: String(i), page: { paper: 'letter-l' }, pic: [744, 465] }) })), { kv: { get: async () => null, keep: async () => {}, del() {} }, toast() {}, esc: String, initialView: 'swipe', onMarks: (id, m) => { window.kept[id] = m; } });
+  });
+  await page.waitForFunction(() => /Draw directly/.test(document.querySelector('#figPreview .muHint')?.textContent));
+  const at = async (x, y) => { const b = await page.locator('.fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; }, drag = async (a, b) => { await page.mouse.move(...await at(...a)); await page.mouse.down(); await page.mouse.move(...await at((a[0] + b[0]) / 2, b[1]), { steps: 4 }); await page.mouse.move(...await at(...b), { steps: 4 }); await page.mouse.up(); };
+  const kept = () => page.evaluate(() => window.kept.f1 || []), now = () => page.evaluate(() => [document.querySelector('.fpDeck').dataset.view, document.querySelector('.fpCount').textContent, document.querySelector('.muTools .on').dataset.t, !document.querySelector('.muPick').hidden]), tool = async (t, k) => { await page.click(`.muTools [data-t=${t}]`); if (k) await page.click(`.muFly [data-kind=${k}]`); };
+  // The tray does not cover the arrows. A pen goes on drawing, in its own colour, and shapes keep theirs
+  await tool('draw', 'marker'); const [tray, prev] = await Promise.all(['.muFly', '.fpArrow.prev'].map(q => page.locator(q).boundingBox())); assert.ok(tray.y + tray.height < prev.y, 'The arrow is under the pens');
+  await page.click('.penCol'); assert.equal(await page.locator('.muColCard .pcDots').first().locator('button').count(), 6); await page.click('.muColCard [title=Green]'); await drag([.4, .2], [.6, .3]); await drag([.4, .4], [.6, .5]); assert.deepEqual((await kept()).map(m => [m.t, m.c, m.w]), [['pen', '#30c48d', 6.5], ['pen', '#30c48d', 6.5]]); assert.deepEqual((await now()).slice(2), ['draw', false]);
+  await page.click('.penCol'); assert.equal(await page.locator('.muColCard .pcDots').last().locator('button[title=Green]').count(), 1, 'Colours of this design');
+  for (const [t, k, n] of [['lineGrp', 'arrow', 3], ['shape', 'oval', 4], ['table', '', 5]]) { await tool(t, k); await drag([.7, .1 * n], [.85, .1 * n + .08]); assert.equal((await kept()).length, n); assert.deepEqual(await now(), ['swipe', '1 / 2', 'select', true]); }
+  assert.ok((await kept())[3].c !== '#30c48d' && (await kept())[3].w < 5, 'The shape has the look of a pen');
+  await tool('text'); await page.mouse.click(...await at(.3, .7)); await page.keyboard.type('Scarp'); await page.keyboard.press('Enter'); assert.deepEqual((await now()).slice(2), ['select', true]);
+  // Double clicks on an arrow and on nothing, and the arrow keys with a mark picked: the same figure in the same view
+  for (const p of [[.775, .34], [.5, .9]]) { await page.mouse.dblclick(...await at(...p)); assert.deepEqual((await now()).slice(0, 2), ['swipe', '1 / 2']); }
+  await page.mouse.click(...await at(.3, .7)); const x = (await kept())[5].pts[0][0]; await page.keyboard.press('Shift+ArrowRight'); assert.ok((await kept())[5].pts[0][0] > x && (await now())[1] === '1 / 2');
+  // Its menu: lock, copy, paste, align
+  await page.mouse.click(...await at(.3, .7), { button: 'right' }); await page.click('.muMenu [data-pa=lock]'); await page.keyboard.press('Delete'); assert.equal((await kept()).length, 6); assert.equal((await kept())[5].lk, true); await page.click('.muPick [data-pa=lock]');
+  await page.keyboard.press('Control+c'); await page.keyboard.press('Control+v'); assert.equal((await kept()).length, 7); await page.click('.muPick [data-pa=menu]'); await page.click('.muMenu [data-pa=al-c]'); assert.ok(Math.abs((await kept())[6].pts[0][0] - .5) < .02); await page.click('.muPick [data-pa=del]'); assert.equal((await kept()).length, 6);
+  await page.click('.fpArrow.next'); assert.equal((await now())[1], '2 / 2');
+});
+
 await check('Mark up: marks on a photo are kept, can be undone, are in the saved picture and the package, and never in the photo', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   // Left half striped, so that blur can be told from the picture below it
@@ -1543,7 +1568,7 @@ await check('Mark up: marks on a photo are kept, can be undone, are in the saved
   // Where a spot of the photo is on the screen
   const s = await page.locator('#markUp .muStage').boundingBox(), k = Math.min(s.width / 1200, s.height / 800), at = (x, y) => [s.x + (s.width - 1200 * k) / 2 + x * k, s.y + (s.height - 800 * k) / 2 + y * k];
   const drag = async (a, b) => { await page.mouse.move(...at(...a)); await page.mouse.down(); await page.mouse.move(...at(...b), { steps: 4 }); await page.mouse.up(); };
-  await drag([900, 500], [1000, 300]); await page.keyboard.type('Head scarp'); await page.keyboard.press('Enter');
+  await page.keyboard.press('c'); await drag([900, 500], [1000, 300]); await page.keyboard.type('Head scarp'); await page.keyboard.press('Enter');
   await page.keyboard.press('g'); for (const p of [[700, 600], [1000, 600], [1000, 720]]) await page.mouse.click(...at(...p)); await page.keyboard.press('Enter');
   await page.keyboard.press('b'); await drag([100, 100], [400, 300]);
   let m = await marks(page); assert.deepEqual(m.map(x => [x.t, x.pts.length, x.text]), [['call', 2, 'Head scarp'], ['area', 3, undefined], ['blur', 2, undefined]]);

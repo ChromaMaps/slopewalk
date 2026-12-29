@@ -1,4 +1,4 @@
-import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, unit } from './marks.js?v=4';
+import { KINDS, LOOK, NAMED, pale, look, clean, draw, hit, handles, labelBox, unit } from './marks.js?v=5';
 
 // ======================================================================
 //  MARK UP & CANVA-STYLE ANNOTATOR (src/mark-editor.js):
@@ -60,14 +60,15 @@ const HINT = {
   blur: 'Drag over an area to blur.',
   call: 'Drag from feature to label.',
 };
-// Canva-style illustrated pen nibs for the Draw flyout tray
-const PEN_SVG = {
-  pen: `<svg viewBox="0 0 46 22" class="penArt" aria-hidden="true"><path d="M2 5h24l14 6-14 6H2z" fill="#eef2f4" stroke="#9aa8b2" stroke-width="1"/><rect x="20" y="5" width="3" height="12" fill="#2f9bff"/><path d="M36 9.3L43 11l-7 1.7z" fill="#2f9bff"/><path d="M6 12c2-3 4 2 6-1" fill="none" stroke="#2f9bff" stroke-width="1.3" stroke-linecap="round"/></svg>`,
-  marker: `<svg viewBox="0 0 46 22" class="penArt" aria-hidden="true"><path d="M2 4h22l12 3.5v7L24 18H2z" fill="#eef2f4" stroke="#9aa8b2" stroke-width="1"/><rect x="12" y="4" width="3.5" height="14" fill="#e5484d"/><path d="M36 7.5c4.5 0 6 1.5 6 3.5s-1.5 3.5-6 3.5z" fill="#e5484d"/></svg>`,
-  hl: `<svg viewBox="0 0 46 22" class="penArt" aria-hidden="true"><path d="M2 5h22l12 2.5v7L24 17H2z" fill="#eef2f4" stroke="#9aa8b2" stroke-width="1"/><rect x="12" y="5" width="3.5" height="12" fill="#ffc53d"/><path d="M36 7.5l6-1.2v9.4l-6-1.2z" fill="#ffc53d"/></svg>`,
-  eraser: `<svg viewBox="0 0 46 22" class="penArt" aria-hidden="true"><rect x="2" y="4" width="34" height="14" rx="4" fill="#f06d85"/><rect x="24" y="4" width="3" height="14" fill="#fff" opacity=".7"/></svg>`,
-};
-const PEN_PRESET = { pen: { w: 2.5, op: 1 }, marker: { w: 6.5, op: 1 }, hl: { w: 10, op: .38 } };
+// Canva-style illustrated pen nibs for the Draw flyout tray, each in the colour that it draws with
+const penArt = (k, c) => `<svg viewBox="0 0 46 22" class="penArt" aria-hidden="true">${{
+  pen: `<path d="M2 5h24l14 6-14 6H2z" fill="#eef2f4" stroke="#9aa8b2" stroke-width="1"/><rect x="20" y="5" width="3" height="12" fill="${c}"/><path d="M36 9.3L43 11l-7 1.7z" fill="${c}"/><path d="M6 12c2-3 4 2 6-1" fill="none" stroke="${c}" stroke-width="1.3" stroke-linecap="round"/>`,
+  marker: `<path d="M2 4h22l12 3.5v7L24 18H2z" fill="#eef2f4" stroke="#9aa8b2" stroke-width="1"/><rect x="12" y="4" width="3.5" height="14" fill="${c}"/><path d="M36 7.5c4.5 0 6 1.5 6 3.5s-1.5 3.5-6 3.5z" fill="${c}"/>`,
+  hl: `<path d="M2 5h22l12 2.5v7L24 17H2z" fill="#eef2f4" stroke="#9aa8b2" stroke-width="1"/><rect x="12" y="5" width="3.5" height="12" fill="${c}"/><path d="M36 7.5l6-1.2v9.4l-6-1.2z" fill="${c}"/>`,
+  eraser: '<rect x="2" y="4" width="34" height="14" rx="4" fill="#f06d85"/><rect x="24" y="4" width="3" height="14" fill="#fff" opacity=".7"/>',
+}[k]}</svg>`;
+const PEN_PRESET = { pen: { c: '#2f9bff', w: 2.5, op: 1 }, marker: { c: '#e5484d', w: 6.5, op: 1 }, hl: { c: '#ffc53d', w: 10, op: .38 } };
+const PEN_COLOURS = { '#1b2126': 'Black', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#30c48d': 'Green', '#a56bff': 'Purple', '#2f9bff': 'Blue' }, HL_COLOURS = { '#ffc53d': 'Yellow', '#ff8b3e': 'Orange', '#ff7ab8': 'Pink', '#30c48d': 'Green', '#a56bff': 'Purple', '#2f9bff': 'Blue' };
 const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#2f9bff': 'Blue', '#30c48d': 'Green', '#1b2126': 'Black' };
 const SHAPES = ['area', 'box', 'oval', 'tri'];
 const USES = {
@@ -94,16 +95,20 @@ export async function flatten(im, marks, { most = 8000, type = 'image/jpeg', qua
 }
 
 function loadPrefs() {
-  const P = { c: '#ffc53d', ...LOOK, draw: 'pen', shape: 'box', lineGrp: 'arrow', more: false };
+  const P = { c: '#ffc53d', ...LOOK, draw: 'pen', shape: 'box', lineGrp: 'arrow', more: false, pens: structuredClone(PEN_PRESET) };
   try {
     const s = JSON.parse(localStorage.getItem(STORE)) || {};
     if (/^#[0-9a-f]{6}$/i.test(s.c)) P.c = s.c;
     Object.assign(P, look(s));
     for (const g in FLYOUT) if (FLYOUT[g].some(([k]) => k === s[g])) P[g] = s[g];
     P.more = s.more === true;
+    for (const k in P.pens) { const p = s.pens?.[k]; if (p && /^#[0-9a-f]{6}$/i.test(p.c) && p.w >= 1 && p.w <= 12 && p.op >= .05 && p.op <= 1) P.pens[k] = { c: p.c, w: p.w, op: p.op }; }
   } catch (e) {}
   return P;
 }
+// What the tool draws with: a pen has its own colour, weight and transparency, and leaves those of shapes and lines alone
+const penOf = (P, tool) => PEN_PRESET[tool] ? P.pens[tool] : null, withPen = (P, tool) => ({ ...P, ...penOf(P, tool) });
+const FREE = new Set(['pen', 'hl']);
 function savePrefs(P) { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} }
 
 function renderStyleBar(styleEl, { k, m, marksCount, moreOpen }) {
@@ -177,31 +182,93 @@ function openTableEditor(m, onSave) {
   });
 }
 
-function renderPenFlyout(flyEl, { tool, P, penCard }) {
-  const opPct = Math.round((P.op ?? (tool === 'hl' ? .38 : 1)) * 100);
+const coloursIn = (marks, own) => { const n = new Map(); for (const m of marks) if (m.t !== 'blur') for (const c of [m.c, m.fc]) if (c) n.set(c.toLowerCase(), (n.get(c.toLowerCase()) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 11).concat(own && !n.has(own) ? [own] : []); };
+const colName = c => PEN_COLOURS[c] || HL_COLOURS[c] || COLOURS[c] || c;
+// card: '' | 'col' | 'wt'. used: the marks of this design, for its colours
+function renderPenFlyout(flyEl, { tool, P, card, used }) {
+  const pen = penOf(P, tool), preset = tool === 'hl' ? HL_COLOURS : PEN_COLOURS, now = pen?.c.toLowerCase(), pct = Math.round((pen?.op ?? 1) * 100);
+  const dot = c => `<button type="button" class="pcDot${c === now ? ' on' : ''}" data-pc="${c}" style="--c:${c}" title="${colName(c)}" aria-label="${colName(c)}" aria-pressed="${c === now}"></button>`;
   flyEl.className = 'muFly muPenTray';
-  flyEl.innerHTML = `${['pen', 'marker', 'hl', 'eraser'].map(k => `<button type="button" class="penBtn${k === tool ? ' on' : ''}" data-kind="${k}" title="${NAME[k]}" aria-label="${NAME[k]}">${PEN_SVG[k]}</button>`).join('')}
-    <hr class="penDiv">
-    <label class="penCol" style="--c:${P.c}" title="Pen colour"><input type="color" data-pk="c" value="${P.c}" aria-label="Pen colour"></label>
-    <button type="button" class="penWtBtn${penCard ? ' on' : ''}" data-pen="card" title="Weight & Transparency" aria-label="Weight and Transparency" aria-expanded="${penCard}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14" stroke-width="1.4"/><path d="M3 10h14" stroke-width="2.4"/><path d="M3 15.5h14" stroke-width="3.6"/></svg></button>
-    ${penCard ? `<div class="muPenCard">
-      <label class="pcRow"><span>Weight</span><div class="pcCtrl"><input type="range" data-pk="w" min="1" max="12" step="0.5" value="${P.w}"><output>${P.w}</output></div></label>
-      <label class="pcRow"><span>Transparency</span><div class="pcCtrl"><input type="range" data-pk="op" min="10" max="100" step="5" value="${opPct}"><output>${opPct}</output></div></label>
+  flyEl.innerHTML = `${['pen', 'marker', 'hl', 'eraser'].map(k => `<button type="button" class="penBtn${k === tool ? ' on' : ''}" data-kind="${k}" title="${NAME[k]}" aria-label="${NAME[k]}">${penArt(k, P.pens[k]?.c)}</button>`).join('')}
+    ${pen ? `<hr class="penDiv">
+    <button type="button" class="penCol${card === 'col' ? ' on' : ''}" data-pen="col" style="--c:${pen.c}" title="${NAME[tool]} colour" aria-label="${NAME[tool]} colour" aria-expanded="${card === 'col'}"></button>
+    <button type="button" class="penWtBtn${card === 'wt' ? ' on' : ''}" data-pen="wt" title="Weight and transparency" aria-label="Weight and transparency" aria-expanded="${card === 'wt'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14" stroke-width="1.4"/><path d="M3 10h14" stroke-width="2.4"/><path d="M3 15.5h14" stroke-width="3.6"/></svg></button>` : ''}
+    ${pen && card === 'col' ? `<div class="muPenCard muColCard" role="group" aria-label="${NAME[tool]} colours">
+      <h5><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3a7 7 0 1 0 0 14c1.300 0 1.700-.8 1.400-1.700-.4-1.200.2-2.300 1.600-2.300H15a2 2 0 0 0 2-2.200C16.600 6.200 13.700 3 10 3z M6.600 10h.01 M8 6.800h.01 M12 6.800h.01"/></svg>${NAME[tool]} colours</h5>
+      <div class="pcDots">${Object.keys(preset).map(dot).join('')}</div>
+      <h5><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M11.500 3H5v14h10V6.500z M11.500 3v3.500H15 M8 12.500h.01 M10 9.800h.01 M12 12.500h.01"/></svg>Colours in this design</h5>
+      <div class="pcDots"><label class="pcDot pcAny" title="Any colour">+<input type="color" data-pk="c" value="${pen.c}" aria-label="Any colour"></label>${coloursIn(used, now in preset ? '' : now).map(dot).join('')}</div>
+    </div>` : ''}
+    ${pen && card === 'wt' ? `<div class="muPenCard">
+      <label class="pcRow"><span>Weight</span><div class="pcCtrl"><input type="range" data-pk="w" min="1" max="12" step="0.5" value="${pen.w}"><output>${pen.w}</output></div></label>
+      <label class="pcRow"><span>Transparency</span><div class="pcCtrl"><input type="range" data-pk="op" min="10" max="100" step="5" value="${pct}"><output>${pct}</output></div></label>
     </div>` : ''}`;
 }
+// The place of a mark on the picture, in pixels: [x, y, w, h]
+function boundsOf(m, w, h) {
+  const b = NAMED.has(m.t) && m.t !== 'call' && m.t !== 'sta' && labelBox(m); if (b) return [...b];
+  const X = m.pts.map(p => p[0] * w), Y = m.pts.map(p => p[1] * h), l = NAMED.has(m.t) && labelBox(m); if (l) { X.push(l[0], l[0] + l[2]); Y.push(l[1], l[1] + l[3]); }
+  const x = Math.min(...X), y = Math.min(...Y); return [x, y, Math.max(...X) - x, Math.max(...Y) - y];
+}
+// ---- the small bar beside the picked mark, and its menu (also a right click). act: what each does; at(): where the mark is on the screen
+let clip = null;                                                               // copied mark: one for all figures and photos
+const svg2 = d => `<svg viewBox="0 0 20 20" aria-hidden="true"><path d="${d}"/></svg>`, LOCK = 'M5 9h10v8H5z M7 9V6.500a3 3 0 0 1 6 0V9 M10 12v2', OPENED = 'M5 9h10v8H5z M7 9V6a3 3 0 0 1 5.800-1 M10 12v2';
+const ALIGN = [['l', 'Left'], ['c', 'Centre'], ['r', 'Right'], 0, ['t', 'Top'], ['m', 'Middle'], ['b', 'Bottom']];
+function pickedBar(root, { get, at, act }) {
+  const bar = document.createElement('div'); bar.className = 'muPick'; bar.hidden = true; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', 'Picked mark');
+  const menu = document.createElement('div'); menu.className = 'muMenu'; menu.hidden = true; menu.setAttribute('role', 'menu'); root.append(bar, menu);
+  let html = '';
+  const shut = () => { if (menu.hidden) return false; menu.hidden = true; bar.querySelector('[data-pa=menu]')?.setAttribute('aria-expanded', false); return true; };
+  function draw() {
+    const m = get(), b = m && at(); if (!b) { bar.hidden = true; return; }
+    const h = m.lk ? `<button type="button" data-pa="lock" title="Unlock" aria-label="Unlock">${svg2(LOCK)}</button>` : `<button type="button" data-pa="lock" title="Lock" aria-label="Lock">${svg2(OPENED)}</button><button type="button" data-pa="dup" title="Duplicate (Ctrl+D)" aria-label="Duplicate">${svg('dup')}</button><button type="button" data-pa="del" title="Delete (Del)" aria-label="Delete">${svg('del')}</button><button type="button" data-pa="menu" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="${!menu.hidden}">${svg2('M4.500 10h.01 M10 10h.01 M15.500 10h.01')}</button>`;
+    if (h !== html) bar.innerHTML = html = h; bar.hidden = false;
+    const w = bar.offsetWidth, t = bar.offsetHeight, [L, T, R, B] = b, over = T - t - 16, y = over >= 72 ? over : Math.min(innerHeight - t - 8, B + 16);
+    bar.style.left = Math.max(8, Math.min(innerWidth - w - 8, (L + R) / 2 - w / 2)) + 'px'; bar.style.top = Math.max(8, y) + 'px';
+  }
+  function open(x, y) {
+    const m = get(), row = (k, t, key = '', d = '', off = false) => `<button type="button" role="menuitem" data-pa="${k}"${off ? ' disabled' : ''}>${svg2(d)}<span>${t}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`, lk = !!m?.lk;
+    menu.innerHTML = (m ? row('copy', 'Copy', 'Ctrl+C', ICON.dup) + row('style', 'Copy style', 'Ctrl+Alt+C', 'M4 4h11v4H4z M15 6h2v4h-7v3 M8.500 13h3v4h-3z') : '') + row('paste', 'Paste', 'Ctrl+V', 'M5 5h10v12H5z M8 3.500h4v3H8z', !clip)
+      + (m ? row('dup', 'Duplicate', 'Ctrl+D', 'M7 7h9v9H7z M4 13V4h9 M11.500 9.500v4 M9.500 11.500h4', lk) + row('del', 'Delete', 'Delete', ICON.del, lk) + `<hr><div class="muAl"><span>Align to page</span><div>${ALIGN.map(a => a ? `<button type="button" role="menuitem" data-pa="al-${a[0]}" title="${a[1]}" aria-label="Align ${a[1].toLowerCase()}"${lk ? ' disabled' : ''}>${svg2({ l: 'M4 3v14 M7 6h9v3H7z M7 12h5v3H7z', c: 'M10 3v14 M5 6h10v3H5z M7 12h6v3H7z', r: 'M16 3v14 M4 6h9v3H4z M8 12h5v3H8z', t: 'M3 4h14 M6 7h3v9H6z M12 7h3v5h-3z', m: 'M3 10h14 M6 5h3v10H6z M12 7h3v6h-3z', b: 'M3 16h14 M6 4h3v9H6z M12 8h3v5h-3z' }[a[0]])}</button>` : '<i></i>').join('')}</div></div><hr>` + row('lock', lk ? 'Unlock' : 'Lock', 'Alt+Shift+L', lk ? LOCK : OPENED) : '');
+    menu.hidden = false; const w = menu.offsetWidth, h = menu.offsetHeight; menu.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px'; menu.style.top = Math.max(8, Math.min(innerHeight - h - 8, y)) + 'px';
+    bar.querySelector('[data-pa=menu]')?.setAttribute('aria-expanded', true);
+  }
+  const press = e => {
+    const b = e.target.closest('[data-pa]'); if (!b) return; e.stopPropagation(); const k = b.dataset.pa;
+    if (k === 'menu') { if (!shut()) { const r = b.getBoundingClientRect(); open(r.left, r.bottom + 8); } return; }
+    shut(); act(k); root.focus({ preventScroll: true });
+  };
+  bar.addEventListener('click', press); menu.addEventListener('click', press);
+  for (const x of [bar, menu]) for (const n of ['pointerdown', 'dblclick']) x.addEventListener(n, e => e.stopPropagation());
+  for (const x of [bar, menu]) x.addEventListener('contextmenu', e => e.preventDefault());
+  const away = e => { if (!menu.contains(e.target) && !bar.contains(e.target)) shut(); }; root.addEventListener('pointerdown', away, true);
+  return { draw, open, shut, hide() { bar.hidden = true; }, destroy() { root.removeEventListener('pointerdown', away, true); bar.remove(); menu.remove(); } };
+}
+// The keys of that menu. Gives what to do, or ''
+function pickedKey(e, sel) {
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (mod && e.code === 'KeyC' && sel) return e.altKey ? 'style' : 'copy';
+  if (mod && !e.altKey && k === 'v' && clip) return 'paste';
+  return e.altKey && e.shiftKey && e.code === 'KeyL' && sel ? 'lock' : '';
+}
+// Moves a mark so that one side, or its middle, is on that of the page
+function align(m, side, w, h) {
+  const [x, y, a, b] = boundsOf(m, w, h), g = Math.max(w, h) * .012, dx = { l: g - x, c: (w - a) / 2 - x, r: w - g - a - x }[side] || 0, dy = { t: g - y, m: (h - b) / 2 - y, b: h - g - b - y }[side] || 0;
+  m.pts = m.pts.map(p => [p[0] + dx / w, p[1] + dy / h]);
+}
+const shifted = (m, d = .025) => { const c = JSON.parse(JSON.stringify(m)); delete c.lk; const X = c.pts.map(p => p[0]), Y = c.pts.map(p => p[1]), dx = Math.max(...X) + d > 1 ? -d : d, dy = Math.max(...Y) + d > 1 ? -d : d; c.pts = c.pts.map(([x, y]) => [x + dx, y + dy]); return c; };
+const restyle = (m, from) => { const { r, ...rest } = look(from); Object.assign(m, rest, { c: from.c }); if (m.t === 'box') m.r = r; };
+
 function drawSelection(g, sel, w, h, image) {
   const X = sel.pts.map(p => [p[0] * w, p[1] * h]), isLinear = sel.t === 'line' || sel.t === 'arrow' || sel.t === 'call';
   if (!isLinear) {
-    if (NAMED.has(sel.t) && !labelBox(sel)) { g.save(); g.globalAlpha = 0; draw(g, [sel], w, h, image); g.restore(); }
-    const b = labelBox(sel);
-    const r = NAMED.has(sel.t) && b ? b : [Math.min(...X.map(p => p[0])), Math.min(...X.map(p => p[1])), 0, 0];
-    if (!r[2]) { r[2] = Math.max(...X.map(p => p[0])) - r[0]; r[3] = Math.max(...X.map(p => p[1])) - r[1]; }
+    const r = boundsOf(sel, w, h);
     g.save();
     g.strokeStyle = '#4fd1c5'; g.lineWidth = 1.5; g.setLineDash([]);
     g.strokeRect(r[0] - 4, r[1] - 4, r[2] + 8, r[3] + 8);
     g.restore();
   }
-  for (const [x, y] of handles(sel)) {
+  if (!sel.lk) for (const [x, y] of handles(sel)) {
     g.beginPath(); g.arc(x * w, y * h, 5.5, 0, 7);
     g.fillStyle = '#ffffff'; g.fill();
     g.lineWidth = 1.8; g.strokeStyle = '#4fd1c5'; g.stroke();
@@ -215,7 +282,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   const im = await loadImage(src); unit.k = k; const P = loadPrefs();
   let marks = clean(given), last = JSON.stringify(marks), undo = [], redo = [], tool = 'select', fly = '', sel = null, draft = null, drag = null, saying = null, over = false, raf = 0;
   const el = document.createElement('div'); el.id = 'markUp'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Mark up ' + name);
-  el.innerHTML = `<div class="muHead"><div class="muTop"><button type="button" data-x="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('undo')}</button><button type="button" data-x="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${svg('redo')}</button><button type="button" data-x="dup" title="Duplicate (Ctrl+D)" aria-label="Duplicate" hidden>${svg('dup')}</button><button type="button" data-x="del" title="Delete (Del)" aria-label="Delete" hidden>${svg('del')}</button></div>
+  el.innerHTML = `<div class="muHead"><div class="muTop"><button type="button" data-x="undo" title="Undo (Ctrl+Z)" aria-label="Undo">${svg('undo')}</button><button type="button" data-x="redo" title="Redo (Ctrl+Y)" aria-label="Redo">${svg('redo')}</button></div>
       <div class="muStyle" role="group" aria-label="Style"></div>
       <div class="muAct">${extra.map((b, i) => `<button type="button" class="gb" data-go="${i}" title="${esc(b.title || '')}">${esc(b.text)}</button>`).join('')}<button type="button" class="gb" data-x="copy">Copy</button><button type="button" class="gb" data-x="file">Save picture</button><button type="button" class="gb muDone" data-x="done">Done</button></div></div>
     <div class="muRail" role="toolbar" aria-label="Marking tools">${railHtml()}</div>
@@ -238,14 +305,15 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const g = ink.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ink.width, ink.height); g.setTransform(dpr, 0, 0, dpr, V.x * dpr, V.y * dpr);
     g.save(); g.beginPath(); g.rect(0, 0, V.w, V.h); g.clip(); draw(g, [...marks, ...(draft ? [draft] : [])].filter(m => m !== saying || m.t !== 'text'), V.w, V.h, im); g.restore();
     if (sel && !draft && !saying) drawSelection(g, sel, V.w, V.h, im);
+    picked.draw();
   }
 
-  const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || P;
-  let penCard = false;
+  const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || withPen(P, tool);
+  let penCard = '';
   function paintFly() {
-    if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = false; return; }
+    if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = ''; return; }
     flyEl.hidden = false;
-    if (fly === 'draw') { renderPenFlyout(flyEl, { tool, P, penCard }); return; }
+    if (fly === 'draw') { renderPenFlyout(flyEl, { tool, P, card: penCard, used: marks }); return; }
     flyEl.className = 'muFly';
     flyEl.innerHTML = FLYOUT[fly].map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('');
   }
@@ -253,14 +321,13 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const activeRail = groupOf(tool) || tool;
     for (const b of el.querySelectorAll('.muTools [data-t]')) { const on = b.dataset.t === activeRail; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     paintFly();
-    const html = renderStyleBar(style, { k: kind(), m: now(), marksCount: marks.length, moreOpen: P.more });
+    const html = renderStyleBar(style, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), marksCount: marks.length, moreOpen: P.more });
     if (html !== drawn) style.innerHTML = drawn = html;
     q('[data-x=undo]').disabled = !undo.length; q('[data-x=redo]').disabled = !redo.length;
-    q('[data-x=del]').hidden = !sel; q('[data-x=dup]').hidden = !sel;
     q('.muHint').textContent = HINT[tool] || ''; stage.dataset.t = tool; paint();
   }
   function set(k, v, last = true) {
-    if (sel?.t !== 'sta' && sel?.t !== 'pho') P[k] = v;
+    if (!sel && penOf(P, tool) && k in penOf(P, tool)) penOf(P, tool)[k] = v; else if (sel?.t !== 'sta' && sel?.t !== 'pho' && !FREE.has(sel?.t)) P[k] = v;
     if (sel) sel[k] = v;
     const realK = kind() === 'rbox' ? 'box' : kind();
     if (k === 'w' && v === 0 && SHAPES.includes(realK) && (now().f || 0) === 0) { if (sel) sel.f = .25; else P.f = .25; }
@@ -274,13 +341,25 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   function pickTool(t) {
     stopSay(); finish();
     if (t === 'rbox') { P.r = true; savePrefs(P); } else if (t === 'box') { P.r = false; savePrefs(P); }
-    if (PEN_PRESET[t]) { Object.assign(P, PEN_PRESET[t]); savePrefs(P); }
     tool = t; const g = groupOf(t); if (g) { P[g] = t; savePrefs(P); }
     if (t !== 'select') sel = null;
     bar();
   }
-  function remove() { if (!sel) return; marks = marks.filter(m => m !== sel); sel = null; commit(); }
-  function dup() { if (!sel) return; const copy = JSON.parse(JSON.stringify(sel)); copy.pts = copy.pts.map(([x, y]) => [Math.min(.98, x + .025), Math.min(.98, y + .025)]); marks.push(copy); sel = copy; commit(); }
+  function remove() { if (!sel || sel.lk) return; marks = marks.filter(m => m !== sel); sel = null; commit(); }
+  function dup() { if (!sel) return; const copy = shifted(sel); marks.push(copy); sel = copy; commit(); }
+
+  // Copy style: the next mark that is clicked gets it
+  let brush = null;
+  const painted = m => { if (!brush) return false; const from = brush; brush = null; if (!m || m.lk) { bar(); return !!m; } restyle(m, from); commit(); return true; };
+  function act(k) {
+    if (k === 'copy') { clip = JSON.parse(JSON.stringify(sel)); toast?.('Copied.', 1600); }
+    else if (k === 'style') { brush = JSON.parse(JSON.stringify(sel)); toast?.('Now click the mark that gets this style.', 2600); bar(); }
+    else if (k === 'paste') { sel = shifted(clip); marks.push(sel); tool = 'select'; fly = ''; commit(); }
+    else if (k === 'dup') dup(); else if (k === 'del') remove();
+    else if (k === 'lock') { if (sel.lk) delete sel.lk; else sel.lk = true; commit(); }
+    else if (k.startsWith('al-')) { if (!sel.lk) { align(sel, k.slice(3), V.w, V.h); commit(); } }
+  }
+  const picked = pickedBar(el, { get: () => sel, act, at: () => { if (saying || draft || drag) return null; const r = stage.getBoundingClientRect(), [x, y, w, h] = boundsOf(sel, V.w, V.h), a = r.left + V.x + x, b = r.top + V.y + y; return a > r.right || b > r.bottom || a + w < r.left || b + h < r.top ? null : [a, b, a + w, b + h]; } });
 
   function sit() { const b = labelBox(saying) || [saying.pts.at(-1)[0] * V.w, saying.pts.at(-1)[1] * V.h, 0, 0], w = 230; say.style.left = Math.max(4, Math.min(sw - w - 4, V.x + b[0] + b[2] / 2 - w / 2)) + 'px'; say.style.top = Math.max(4, Math.min(sh - 40, V.y + b[1] + b[3] / 2 - 18)) + 'px'; }
   function ask(m) { saying = m; sel = m; say.value = m.text || ''; say.hidden = false; bar(); show(); sit(); say.focus(); say.select(); }
@@ -293,24 +372,26 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   say.addEventListener('blur', () => stopSay());
 
   const at = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left - V.x) / V.w, (e.clientY - r.top - V.y) / V.h]; }, inside = p => p.map(v => Math.max(0, Math.min(1, v))), far = (a, b) => Math.hypot((a[0] - b[0]) * V.w, (a[1] - b[1]) * V.h);
-  function add(m) { marks.push(m); sel = m; if (m.t === 'call' || m.t === 'text') { if (m.text) commit(); else ask(m); } else commit(); }
+  // A pen goes on drawing. After anything else the new mark is picked, ready to move or restyle
+  const settle = m => { if (FREE.has(m.t)) { sel = null; return; } sel = m; tool = 'select'; fly = ''; };
+  function add(m) { marks.push(m); settle(m); if (m.t === 'call' || m.t === 'text') { if (m.text) commit(); else ask(m); } else commit(); }
   function finish() {
     if (!draft?.corners) { draft = null; return; }
     const { corners, ...m } = draft; draft = null; m.pts = corners.filter((p, i) => !i || far(p, corners[i - 1]) > 4); if (m.pts.length >= KINDS[m.t]) add(m); else paint();
   }
-  const fingers = new Map(); let pinch = null, tap = null;
+  const fingers = new Map(); let pinch = null, tap = null, panned = false;
   ink.addEventListener('pointerdown', e => {
-    e.preventDefault(); fly = ''; paintFly(); if (saying) { stopSay(); return; } el.focus({ preventScroll: true });
+    e.preventDefault(); penCard = ''; if (fly !== 'draw') fly = ''; paintFly(); if (saying) { stopSay(); return; } el.focus({ preventScroll: true });
     fingers.set(e.pointerId, [e.clientX, e.clientY]); try { ink.setPointerCapture(e.pointerId); } catch (err) {}
     if (e.pointerType === 'touch' && fingers.size === 2) { if (drag?.was) sel.pts = drag.was; drag = null; if (!draft?.corners) draft = null; pinch = spread(); paint(); return; }
-    if (fingers.size > 1) return;
+    if (fingers.size > 1) return; panned = false;
     if (e.button === 1 || e.button === 2) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); return; } if (e.button) return;
     const p = at(e), X = p[0] * V.w, Y = p[1] * V.h, grip = e.pointerType === 'touch' ? 18 : 10;
-    if (tool === 'eraser') { const i = hit(marks, X, Y, V.w, V.h, grip); if (i >= 0) { marks.splice(i, 1); sel = null; commit(); } return; }
-    if (sel && !draft) { const h = handles(sel).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= grip); if (h) { drag = { move: h[2], was: sel.pts }; return; } }
-    if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2); sel = marks[i] || null; if (sel) drag = { from: p, was: sel.pts, label: sel.t === 'sta' || sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
+    if (tool === 'eraser') { const i = hit(marks, X, Y, V.w, V.h, grip); if (i >= 0 && !marks[i].lk) { marks.splice(i, 1); sel = null; commit(); } return; }
+    if (sel && !draft && !sel.lk) { const h = handles(sel).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= grip); if (h) { drag = { move: h[2], was: sel.pts }; return; } }
+    if (tool === 'select') { const i = hit(marks, X, Y, V.w, V.h, grip - 2); sel = marks[i] || null; if (painted(sel)) return; if (sel?.lk) {} else if (sel) drag = { from: p, was: sel.pts, label: sel.t === 'sta' || sel.t === 'call' && onLabel(sel, X, Y) }; else if (V.z > 1) { drag = { pan: [e.clientX - V.x, e.clientY - V.y] }; stage.classList.add('pan'); } bar(); return; }
     if (p.some(v => v < 0 || v > 1) && !draft) return;
-    const a = inside(p), realT = tool === 'rbox' ? 'box' : tool === 'marker' ? 'pen' : tool === 'pline' ? 'line' : tool, base = { t: realT, c: P.c, ...look({ ...P, t: realT }), ...(tool === 'rbox' ? { r: true } : tool === 'box' ? { r: false } : {}) }; sel = null;
+    const a = inside(p), realT = tool === 'rbox' ? 'box' : tool === 'marker' ? 'pen' : tool === 'pline' ? 'line' : tool, base = { t: realT, c: now().c, ...look({ ...now(), t: realT }), ...(tool === 'rbox' ? { r: true } : tool === 'box' ? { r: false } : {}) }; sel = null;
     if (realT === 'text') { add({ ...base, text: '', pts: [a] }); return; }
     if (draft?.corners) { const c = draft.corners; if (draft.t === 'area' && c.length > 2 && far(a, c[0]) < grip) { finish(); return; } tap = { a, next: true }; c.push(a); draft.pts = [...c, a]; paint(); return; }
     if (realT === 'area' || tool === 'pline') { tap = { a, next: true }; draft = { ...base, corners: [a], pts: [a, a] }; paint(); return; }
@@ -321,7 +402,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   ink.addEventListener('pointermove', e => {
     if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
     if (pinch) { if (fingers.size < 2) return; const n = spread(); V.x += n.x - pinch.x; V.y += n.y - pinch.y; pinch.x = n.x; pinch.y = n.y; view(pinch.z * n.d / Math.max(1, pinch.d), n.x, n.y); return; }
-    if (drag?.pan) { V.x = e.clientX - drag.pan[0]; V.y = e.clientY - drag.pan[1]; hold(); return; }
+    if (drag?.pan) { panned ||= Math.hypot(e.clientX - V.x - drag.pan[0], e.clientY - V.y - drag.pan[1]) > 4; if (!panned) return; V.x = e.clientX - drag.pan[0]; V.y = e.clientY - drag.pan[1]; hold(); return; }
     const p = at(e);
     if (drag?.move) { sel.pts = drag.move(...inside(p)); paint(); return; }
     if (drag?.from) {
@@ -353,31 +434,34 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
   ink.addEventListener('pointerup', release); ink.addEventListener('pointercancel', release);
   ink.addEventListener('dblclick', e => {
-    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && NAMED.has(m.t)) ask(m); else if (tool === 'select' && m?.t === 'table') { sel = m; openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); }
+    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && !m.lk && NAMED.has(m.t)) ask(m); else if (tool === 'select' && m?.t === 'table' && !m.lk) { sel = m; openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); }
   });
-  ink.addEventListener('contextmenu', e => e.preventDefault());
+  ink.addEventListener('contextmenu', e => {
+    e.preventDefault(); if (saying || draft || panned) return; const p = at(e), m = marks[hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h, 8)] || null;
+    if (!m && !clip) return; drag = null; stage.classList.remove('pan'); tool = 'select'; fly = ''; sel = m; bar(); picked.open(e.clientX, e.clientY);
+  });
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); view(V.z * Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * .002), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
 
   el.addEventListener('input', e => {
     const pk = e.target.dataset.pk; if (!pk) return;
     const v = pk === 'op' ? (+e.target.value) / 100 : pk === 'w' ? +e.target.value : e.target.value;
-    P[pk] = v; savePrefs(P);
-    if (pk === 'c') { const lbl = flyEl.querySelector('.penCol'); if (lbl) lbl.style.setProperty('--c', v); }
-    const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;
-    bar();
+    const p = penOf(P, tool); if (!p) return; p[pk] = v; savePrefs(P);
+    if (pk === 'c') flyEl.querySelector('.penCol')?.style.setProperty('--c', v);
+    const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;      // the slider stays: painting it again would stop the drag
   });
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, k, v, x, kind: kindTo, go, pen } = b.dataset;
-    if (pen === 'card') { penCard = !penCard; paintFly(); return; }
+    const b = e.target.closest('button'); if (!b) return; const { t, k, v, x, kind: kindTo, go, pen, pc } = b.dataset;
+    if (pen) { penCard = penCard === pen ? '' : pen; paintFly(); return; }
+    if (pc) { penCard = ''; penOf(P, tool).c = pc; savePrefs(P); bar(); return; }
     if (go) { stopSay(); finish(); Promise.resolve(extra[+go].go(im, JSON.parse(last))).catch(err => { console.warn('Mark up', err); toast('Could not open that. Check the connection and try again.', 4000); }); return; }
     if (t) {
-      if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(P[t] || FLYOUT[t][0][0]); }
+      if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(t === 'draw' && !fly ? 'select' : P[t] || FLYOUT[t][0][0]); }
       else { fly = ''; pickTool(t); }
-    } else if (kindTo) { if (fly !== 'draw') fly = ''; pickTool(kindTo); }
+    } else if (kindTo) { if (fly !== 'draw') fly = ''; penCard = ''; pickTool(kindTo); }
     else if (k) set(k, read(k, v));
     else if (x === 'more') { P.more = !P.more; savePrefs(P); bar(); }
-    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (m.t !== 'blur' && m.t !== 'pho' && (m.t === 'sta') === (sel?.t === 'sta')) Object.assign(m, rest); commit(); toast('Applied to all marks.', 2200); }
-    else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'dup') dup(); else if (x === 'del') remove(); else if (x === 'done') close(); else if (x) await give(x, b);
+    else if (x === 'all') { const { c, fc, ...rest } = look(now()); for (const m of marks) if (!m.lk && m.t !== 'blur' && m.t !== 'pho' && (m.t === 'sta') === (sel?.t === 'sta')) Object.assign(m, rest); commit(); toast('Applied to all marks.', 2200); }
+    else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'done') close(); else if (x) await give(x, b);
     if (el.isConnected && !saying) el.focus({ preventScroll: true });
   });
   async function give(x, b) {
@@ -395,19 +479,20 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (e.target.closest?.('#markUp select, #markUp input') && !['Escape'].includes(e.key) && !(e.ctrlKey || e.metaKey)) return;
     if (e.target.closest?.('#markUp button') && (e.key === 'Enter' && !draft?.corners || e.key === ' ')) return;
     const k = e.key.toLowerCase();
+    const pk = pickedKey(e, sel); if (pk) { e.preventDefault(); act(pk); return; }
     if (e.ctrlKey || e.metaKey) { if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) turn(redo, undo); else turn(undo, redo); } else if (k === 'd' && sel) { e.preventDefault(); dup(); } return; }
     if (e.altKey) return;
-    if (k === 'escape') { e.preventDefault(); if (fly) { fly = ''; paintFly(); } else if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
-    else if (k === 'enter') { if (draft?.corners) finish(); else if (sel && NAMED.has(sel.t)) { e.preventDefault(); ask(sel); } }
+    if (k === 'escape') { e.preventDefault(); if (picked.shut()) {} else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); } else if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
+    else if (k === 'enter') { if (draft?.corners) finish(); else if (sel && !sel.lk && NAMED.has(sel.t)) { e.preventDefault(); ask(sel); } }
     else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (draft?.corners) { draft.corners.pop(); if (draft.corners.length) draft.pts = [...draft.corners, draft.pts.at(-1)]; else draft = null; paint(); } else remove(); }
     else if (k === '0') view(1); else if (k === '+' || k === '=') view(V.z * 1.4); else if (k === '-') view(V.z / 1.4);
-    else if (k.startsWith('arrow') && sel) { e.preventDefault(); const d = (e.shiftKey ? 10 : 1), dx = (k === 'arrowright') - (k === 'arrowleft'), dy = (k === 'arrowdown') - (k === 'arrowup'); sel.pts = sel.pts.map((p, i) => (sel.t === 'call' || sel.t === 'sta') && !i ? p : inside([p[0] + dx * d / V.w, p[1] + dy * d / V.h])); commit(); }
-    else if (KEY[k] && !e.repeat) { fly = ''; pickTool(KEY[k]); }
+    else if (k.startsWith('arrow') && sel) { if (sel.lk) return; e.preventDefault(); const d = (e.shiftKey ? 10 : 1), dx = (k === 'arrowright') - (k === 'arrowleft'), dy = (k === 'arrowdown') - (k === 'arrowup'); sel.pts = sel.pts.map((p, i) => (sel.t === 'call' || sel.t === 'sta') && !i ? p : inside([p[0] + dx * d / V.w, p[1] + dy * d / V.h])); commit(); }
+    else if (KEY[k] && !e.repeat) { fly = groupOf(KEY[k]) === 'draw' ? 'draw' : ''; pickTool(KEY[k]); }
   }
   el.addEventListener('keydown', e => { e.stopPropagation(); key(e); }); el.addEventListener('keyup', e => e.stopPropagation());
   const size = new ResizeObserver(measure); size.observe(stage); measure(); bar(); el.focus({ preventScroll: true });
   let shut = false;
-  function close() { if (shut) return; stopSay(); finish(); shut = true; unit.k = 1; size.disconnect(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
+  function close() { if (shut) return; stopSay(); finish(); shut = true; unit.k = 1; size.disconnect(); picked.destroy(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
   return { key, close, get marks() { return JSON.parse(last); } };
 }
 
@@ -416,9 +501,9 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
 //  Mounts the floating left Canva rail + flyout + contextual top style bar directly onto #figPreview.
 //  Draws live on the active figure's picture area without leaving Preview!
 // ======================================================================
-export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTarget, onMarksChange, toast }) {
+export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTarget, usedMarks, onMarksChange, toast }) {
   const P = loadPrefs();
-  let tool = 'select', fly = '', penCard = false, sel = null, draft = null, drag = null, saying = null, tap = null, drawn = null;
+  let tool = 'select', fly = '', penCard = '', sel = null, draft = null, drag = null, saying = null, tap = null, drawn = null;
   let undo = [], redo = [], activeId = '', last = '[]';
 
   railHost.innerHTML = railHtml();
@@ -429,13 +514,18 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
 
   const curTarget = () => getTarget();
   const marksOf = () => curTarget()?.marks || [];
-  const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || P;
+  // The page is drawn at another size than the screen: places the names again at screen size, unseen, before anything looks for them
+  function names(t = curTarget()) {
+    if (!t?.ink || !t.w) return; const L = t.marks.filter(m => NAMED.has(m.t)); if (!L.length) return;
+    const g = t.ink.getContext('2d'), was = unit.k; unit.k = t.sizeK || 1; g.save(); g.globalAlpha = 0; g.beginPath(); g.rect(0, 0, 0, 0); g.clip(); try { draw(g, L, t.w, t.h, t.image); } finally { g.restore(); unit.k = was; }
+  }
+  const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || withPen(P, tool);
 
   function syncTarget() {
     const t = curTarget();
     const id = t?.id || '';
     if (id !== activeId) {
-      stopSay(); finish();
+      stopSay(); finish(); picked.shut();
       activeId = id; sel = null; draft = null; drag = null;
       undo = []; redo = [];
       last = JSON.stringify(clean(marksOf()));
@@ -443,9 +533,9 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     bar();
   }
   function paintFly() {
-    if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = false; return; }
+    if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = ''; return; }
     flyEl.hidden = false;
-    if (fly === 'draw') { renderPenFlyout(flyEl, { tool, P, penCard }); return; }
+    if (fly === 'draw') { renderPenFlyout(flyEl, { tool, P, card: penCard, used: usedMarks?.() || marksOf() }); return; }
     flyEl.className = 'muFly';
     flyEl.innerHTML = FLYOUT[fly].map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('');
   }
@@ -454,17 +544,16 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     for (const b of railHost.querySelectorAll('.muTools [data-t]')) { const on = b.dataset.t === activeRail; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     paintFly();
     const t = curTarget();
-    const uBtn = root.querySelector('[data-cx=undo]'), rBtn = root.querySelector('[data-cx=redo]'), dBtn = root.querySelector('[data-cx=del]'), pBtn = root.querySelector('[data-cx=dup]');
+    const uBtn = root.querySelector('[data-cx=undo]'), rBtn = root.querySelector('[data-cx=redo]');
     if (uBtn) uBtn.disabled = !undo.length;
     if (rBtn) rBtn.disabled = !redo.length;
-    if (dBtn) dBtn.hidden = !sel;
-    if (pBtn) pBtn.hidden = !sel;
-    const html = t?.editable ? renderStyleBar(styleHost, { k: kind(), m: now(), marksCount: marksOf().length, moreOpen: P.more }) : '';
+    const html = t?.editable ? renderStyleBar(styleHost, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), marksCount: marksOf().length, moreOpen: P.more }) : '';
     if (html !== drawn) styleHost.innerHTML = drawn = html;
     if (hintEl) hintEl.textContent = t?.editable ? (HINT[tool] || '') : '';
     drawOverlay();
   }
-  function drawOverlay() {
+  function drawOverlay() { names(); paintInk(); picked.draw(); }
+  function paintInk() {
     const t = curTarget();
     if (!t?.ink) return;
     const { ink, rect, w, h, marks, image, sizeK = 1 } = t;
@@ -506,7 +595,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     bar();
   }
   function set(k, v, lastVal = true) {
-    if (sel?.t !== 'sta' && sel?.t !== 'pho') P[k] = v;
+    if (!sel && penOf(P, tool) && k in penOf(P, tool)) penOf(P, tool)[k] = v; else if (sel?.t !== 'sta' && sel?.t !== 'pho' && !FREE.has(sel?.t)) P[k] = v;
     if (sel) sel[k] = v;
     const realK = kind() === 'rbox' ? 'box' : kind();
     if (k === 'w' && v === 0 && SHAPES.includes(realK) && (now().f || 0) === 0) { if (sel) sel.f = .25; else P.f = .25; }
@@ -519,15 +608,26 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   function pickTool(t) {
     stopSay(); finish();
     if (t === 'rbox') { P.r = true; savePrefs(P); } else if (t === 'box') { P.r = false; savePrefs(P); }
-    if (PEN_PRESET[t]) { Object.assign(P, PEN_PRESET[t]); savePrefs(P); }
     tool = t; const g = groupOf(t); if (g) { P[g] = t; savePrefs(P); }
     if (t !== 'select') sel = null;
     bar();
   }
-  function remove() { const t = curTarget(); if (!sel || !t?.editable) return; const i = t.marks.indexOf(sel); if (i >= 0) t.marks.splice(i, 1); sel = null; commit(); }
-  function dup() { const t = curTarget(); if (!sel || !t?.editable) return; const copy = JSON.parse(JSON.stringify(sel)); copy.pts = copy.pts.map(([x, y]) => [Math.min(.98, x + .025), Math.min(.98, y + .025)]); t.marks.push(copy); sel = copy; commit(); }
+  function remove() { const t = curTarget(); if (!sel || sel.lk || !t?.editable) return; const i = t.marks.indexOf(sel); if (i >= 0) t.marks.splice(i, 1); sel = null; commit(); }
+  function dup() { const t = curTarget(); if (!sel || !t?.editable) return; const copy = shifted(sel); t.marks.push(copy); sel = copy; commit(); }
+  // Copy style: the next mark that is clicked gets it
+  let brush = null;
+  const painted = m => { if (!brush) return false; const from = brush; brush = null; if (!m || m.lk) { bar(); return !!m; } restyle(m, from); commit(); return true; };
+  function act(k) {
+    if (k === 'copy') { clip = JSON.parse(JSON.stringify(sel)); toast?.('Copied.', 1600); }
+    else if (k === 'style') { brush = JSON.parse(JSON.stringify(sel)); toast?.('Now click the mark that gets this style.', 2600); bar(); }
+    else if (k === 'paste') { const t = curTarget(); if (!t?.editable) return; sel = shifted(clip); t.marks.push(sel); tool = 'select'; fly = ''; commit(); }
+    else if (k === 'dup') dup(); else if (k === 'del') remove();
+    else if (k === 'lock') { if (sel.lk) delete sel.lk; else sel.lk = true; commit(); }
+    else if (k.startsWith('al-')) { if (!sel.lk) { const t = curTarget(), was = unit.k; names(t); unit.k = t.sizeK || 1; align(sel, k.slice(3), t.w, t.h); unit.k = was; commit(); } }
+  }
+  const picked = pickedBar(root, { get: () => sel, act, at: () => { const t = curTarget(); if (saying || draft || drag || !t?.editable) return null; const [x, y, w, h] = boundsOf(sel, t.w, t.h), r = t.rect; return [r.left + x, r.top + y, r.left + x + w, r.top + y + h]; } });
   function sit() {
-    const t = curTarget(); if (!t || !saying) return;
+    const t = curTarget(); if (!t || !saying) return; names(t);
     const b = labelBox(saying) || [saying.pts.at(-1)[0] * t.w, saying.pts.at(-1)[1] * t.h, 0, 0], rr = t.ink.getBoundingClientRect();
     say.style.left = Math.max(8, Math.min(innerWidth - 238, rr.left + b[0] + b[2] / 2 - 115)) + 'px';
     say.style.top = Math.max(8, Math.min(innerHeight - 44, rr.top + b[1] + b[3] / 2 - 18)) + 'px';
@@ -548,7 +648,9 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
 
   const inside = p => p.map(v => Math.max(0, Math.min(1, v)));
   const far = (a, b, t) => Math.hypot((a[0] - b[0]) * t.w, (a[1] - b[1]) * t.h);
-  function add(m) { const t = curTarget(); if (!t?.editable) return; t.marks.push(m); sel = m; if (m.t === 'text') ask(m); else commit(); }
+  // A pen goes on drawing. After anything else the new mark is picked, ready to move or restyle
+  const settle = m => { if (FREE.has(m.t)) { sel = null; return; } sel = m; tool = 'select'; fly = ''; };
+  function add(m) { const t = curTarget(); if (!t?.editable) return; t.marks.push(m); settle(m); if (m.t === 'text') ask(m); else commit(); }
   function finish() {
     const t = curTarget();
     if (!draft?.corners) { draft = null; return; }
@@ -561,28 +663,30 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     const t = curTarget(); if (!t?.editable || e.button) return false;
     const rr = t.ink.getBoundingClientRect(), p = [(e.clientX - rr.left) / t.w, (e.clientY - rr.top) / t.h];
     if (p[0] < 0 || p[0] > 1 || p[1] < 0 || p[1] > 1) return false;
-    fly = ''; paintFly();
-    if (saying) { stopSay(); return true; }
+    penCard = ''; if (fly !== 'draw') fly = ''; paintFly();
+    if (saying) { stopSay(); return true; } names(t);
     const X = p[0] * t.w, Y = p[1] * t.h, grip = e.pointerType === 'touch' ? 16 : 9;
     const wasK = unit.k; unit.k = t.sizeK || 1;
     try {
       if (tool === 'eraser') {
         const i = hit(t.marks, X, Y, t.w, t.h, grip);
-        if (i >= 0) { t.marks.splice(i, 1); sel = null; commit(); }
+        if (i >= 0 && !t.marks[i].lk) { t.marks.splice(i, 1); sel = null; commit(); }
         return true;
       }
-      if (sel && !draft) {
+      if (sel && !draft && !sel.lk) {
         const h = handles(sel).find(([x, y]) => Math.hypot(x * t.w - X, y * t.h - Y) <= grip);
         if (h) { drag = { move: h[2], was: sel.pts }; e.preventDefault(); return true; }
       }
       if (tool === 'select') {
         const i = hit(t.marks, X, Y, t.w, t.h, grip - 2);
         sel = t.marks[i] || null;
+        if (painted(sel)) return true;
+        if (sel?.lk) { bar(); return true; }
         if (sel) { drag = { from: p, was: sel.pts }; e.preventDefault(); bar(); return true; }
         bar(); return false;
       }
       e.preventDefault();
-      const a = inside(p), realT = tool === 'rbox' ? 'box' : tool === 'marker' ? 'pen' : tool === 'pline' ? 'line' : tool, base = { t: realT, c: P.c, ...look({ ...P, t: realT }), ...(tool === 'rbox' ? { r: true } : tool === 'box' ? { r: false } : {}) }; sel = null;
+      const a = inside(p), realT = tool === 'rbox' ? 'box' : tool === 'marker' ? 'pen' : tool === 'pline' ? 'line' : tool, base = { t: realT, c: now().c, ...look({ ...now(), t: realT }), ...(tool === 'rbox' ? { r: true } : tool === 'box' ? { r: false } : {}) }; sel = null;
       if (realT === 'text') { add({ ...base, text: '', pts: [a] }); return true; }
       if (draft?.corners) {
         const c = draft.corners;
@@ -629,14 +733,20 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     draft = null; if (!moved) { drawOverlay(); return; }
     add(m);
   }
+  function onMenu(e) {
+    const t = curTarget(); if (!t?.editable || saying || draft) return; names(t);
+    const X = e.clientX - t.rect.left, Y = e.clientY - t.rect.top, wasK = unit.k; let m; unit.k = t.sizeK || 1; try { m = t.marks[hit(t.marks, X, Y, t.w, t.h, 8)] || null; } finally { unit.k = wasK; }
+    if (!m && !clip) return; drag = null; tool = 'select'; fly = ''; sel = m; bar(); picked.open(e.clientX, e.clientY);
+  }
   function onDbl(e) {
     const t = curTarget(); if (!t?.editable) return false;
     if (draft?.corners) { finish(); return true; }
-    if (tool !== 'select') return false;
+    if (tool !== 'select') return false; names(t);
     const rr = t.ink.getBoundingClientRect(), X = e.clientX - rr.left, Y = e.clientY - rr.top;
     const wasK = unit.k; unit.k = t.sizeK || 1;
     let m = null;
     try { const i = hit(t.marks, X, Y, t.w, t.h); m = t.marks[i]; } finally { unit.k = wasK; }
+    if (m?.lk) return true;
     if (m && NAMED.has(m.t)) { ask(m); return true; }
     if (m && m.t === 'table') { sel = m; openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); return true; }
     return false;
@@ -645,19 +755,19 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
   railHost.addEventListener('input', e => {
     const pk = e.target.dataset.pk; if (!pk) return;
     const v = pk === 'op' ? (+e.target.value) / 100 : pk === 'w' ? +e.target.value : e.target.value;
-    P[pk] = v; savePrefs(P);
-    if (pk === 'c') { const lbl = flyEl.querySelector('.penCol'); if (lbl) lbl.style.setProperty('--c', v); }
-    const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;
-    bar();
+    const p = penOf(P, tool); if (!p) return; p[pk] = v; savePrefs(P);
+    if (pk === 'c') flyEl.querySelector('.penCol')?.style.setProperty('--c', v);
+    const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;      // the slider stays: painting it again would stop the drag
   });
   railHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const { t, kind: kindTo, pen } = b.dataset;
-    if (pen === 'card') { penCard = !penCard; paintFly(); return; }
+    const { t, kind: kindTo, pen, pc } = b.dataset;
+    if (pen) { penCard = penCard === pen ? '' : pen; paintFly(); return; }
+    if (pc) { penCard = ''; penOf(P, tool).c = pc; savePrefs(P); bar(); return; }
     if (t) {
-      if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(P[t] || FLYOUT[t][0][0]); }
+      if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(t === 'draw' && !fly ? 'select' : P[t] || FLYOUT[t][0][0]); }
       else { fly = ''; pickTool(t); }
-    } else if (kindTo) { if (fly !== 'draw') fly = ''; pickTool(kindTo); }
+    } else if (kindTo) { if (fly !== 'draw') fly = ''; penCard = ''; pickTool(kindTo); }
   });
   styleHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -674,20 +784,20 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     }
     if (k) set(k, read(k, v));
     else if (x === 'more') { P.more = !P.more; savePrefs(P); bar(); }
-    else if (x === 'all') { const t = curTarget(); if (!t?.editable) return; const { c, fc, ...rest } = look(now()); for (const m of t.marks) if (m.t !== 'blur' && m.t !== 'pho') Object.assign(m, rest); commit(); toast?.('Applied to all marks.', 2200); }
+    else if (x === 'all') { const t = curTarget(); if (!t?.editable) return; const { c, fc, ...rest } = look(now()); for (const m of t.marks) if (!m.lk && m.t !== 'blur' && m.t !== 'pho') Object.assign(m, rest); commit(); toast?.('Applied to all marks.', 2200); }
   });
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-cx]'); if (!b) return;
     const cx = b.dataset.cx;
     if (cx === 'undo') turn(undo, redo);
     else if (cx === 'redo') turn(redo, undo);
-    else if (cx === 'dup') dup();
-    else if (cx === 'del') remove();
   });
 
   function onKey(e) {
     if (e.target.matches?.('input,textarea,select')) return false;
+    if (e.target.closest?.('.muPick,.muMenu,.muRail') && ['Enter', ' '].includes(e.key)) return false;
     const k = e.key.toLowerCase();
+    const pk = pickedKey(e, sel); if (pk && curTarget()?.editable) { e.preventDefault(); act(pk); return true; }
     if (e.ctrlKey || e.metaKey) {
       if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) turn(redo, undo); else turn(undo, redo); return true; }
       if (k === 'd' && sel) { e.preventDefault(); dup(); return true; }
@@ -695,26 +805,31 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     }
     if (e.altKey) return false;
     if (k === 'escape') {
-      if (fly) { fly = ''; paintFly(); return true; }
+      if (picked.shut()) {} else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); return true; }
       if (draft) { draft = null; tap = null; drawOverlay(); return true; }
       if (sel) { sel = null; bar(); return true; }
       return false;
     }
-    if (k === 'enter') { if (draft?.corners) { finish(); return true; } if (sel && NAMED.has(sel.t)) { e.preventDefault(); ask(sel); return true; } return false; }
+    if (k === 'enter') { if (draft?.corners) { finish(); return true; } if (sel && !sel.lk && NAMED.has(sel.t)) { e.preventDefault(); ask(sel); return true; } return false; }
     if ((k === 'delete' || k === 'backspace') && (sel || draft?.corners)) {
       e.preventDefault();
       if (draft?.corners) { draft.corners.pop(); if (draft.corners.length) draft.pts = [...draft.corners, draft.pts.at(-1)]; else draft = null; drawOverlay(); }
       else remove();
       return true;
     }
-    if (KEY[k] && !e.repeat) { fly = ''; pickTool(KEY[k]); return true; }
+    if (k.startsWith('arrow') && sel) {                                       // moves the picked mark, not to another figure
+      e.preventDefault(); if (sel.lk) return true; const t = curTarget(), d = (e.shiftKey ? 10 : 1), dx = (k === 'arrowright') - (k === 'arrowleft'), dy = (k === 'arrowdown') - (k === 'arrowup');
+      sel.pts = sel.pts.map((p, i) => (sel.t === 'call' || sel.t === 'sta') && !i ? p : inside([p[0] + dx * d / t.w, p[1] + dy * d / t.h])); commit(); return true;
+    }
+    if (KEY[k] && !e.repeat) { fly = groupOf(KEY[k]) === 'draw' ? 'draw' : ''; pickTool(KEY[k]); return true; }
     return false;
   }
 
   return {
     get tool() { return tool; },
     get editing() { return saying; },
-    syncTarget, drawOverlay, onDown, onMove, onUp, onDbl, onKey,
-    destroy() { stopSay(); finish(); say.remove(); },
+    syncTarget, drawOverlay, onDown, onMove, onUp, onDbl, onMenu, onKey,
+    get busy() { return !!(draft || drag || saying || tool !== 'select'); },
+    destroy() { stopSay(); finish(); picked.destroy(); say.remove(); },
   };
 }

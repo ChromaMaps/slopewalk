@@ -5,6 +5,7 @@
 //  w: thickness. d: 0 solid, 1 dashed, 2 dotted. f: how solid the fill is, 0 to 1; fc: its colour, '' for the colour of the line.
 //  tip: end of an arrow. e: what sets a line off from the picture. b: label. s: size of the text, and of the cells of a blur. r: round corners.
 //  call: tip, then the middle of the label. arrow: tail, tip. box, oval, blur: two opposite corners. line, area, pen: every corner.
+//  lk: locked, so it cannot be moved, changed or deleted by accident.
 //  pho: where a photo was taken, a badge with its number, and an arrow to where it looks. id: which photo it is.
 //  sta: a station with the borehole symbol: where it is, then the middle of its name. id: which station it is.
 // ======================================================================
@@ -34,7 +35,7 @@ export function clean(list) {
     const text = String(m.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
     if (NAMED.has(m.t) && !text) continue;
     const rows = m.t === 'table' && Array.isArray(m.rows) && m.rows.length ? m.rows.slice(0, 12).map(r => Array.isArray(r) ? r.slice(0, 8).map(v => String(v ?? '').slice(0, 60)) : ['']) : null;
-    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(text && { text }), ...(rows && { rows }), ...((m.t === 'sta' || m.t === 'pho') && m.id && { id: String(m.id).slice(0, 160) }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
+    out.push({ t: m.t, c: isColour(m.c) ? m.c : '#ffc53d', ...look(m), ...(m.lk === true && { lk: true }), ...(text && { text }), ...(rows && { rows }), ...((m.t === 'sta' || m.t === 'pho') && m.id && { id: String(m.id).slice(0, 160) }), pts: OPEN.has(m.t) ? pts : pts.slice(0, KINDS[m.t]) });
   }
   return out;
 }

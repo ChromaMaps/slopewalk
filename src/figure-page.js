@@ -1,5 +1,5 @@
-import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=6';
-import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=4';
+import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=7';
+import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=5';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 
@@ -230,8 +230,6 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         <div class="fpCx">
           <button type="button" data-cx="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 5L3 9l4 4 M3 9h8a5 5 0 0 1 5 5v1"/></svg></button>
           <button type="button" data-cx="redo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5l4 4-4 4 M17 9H9a5 5 0 0 0-5 5v1"/></svg></button>
-          <button type="button" data-cx="dup" title="Duplicate (Ctrl+D)" aria-label="Duplicate" hidden><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h9v9H7z M4 13V4h9"/></svg></button>
-          <button type="button" data-cx="del" title="Delete (Del)" aria-label="Delete" hidden><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h12 M8 6V4h4v2 M6 6l1 11h6l1-11"/></svg></button>
         </div>
         <div class="muStyle fpStyle" role="group" aria-label="Drawing style"></div>
         <div class="fpDeckRight">
@@ -304,6 +302,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       const ink = card.querySelector('.fpInk'), r = ink.getBoundingClientRect();
       return { id: st.id, editable: true, ink, rect: r, w: r.width, h: r.height, marks: st.o.marks, image: st.o.image, sizeK: st.o.pic ? 744 / Math.max(...st.o.pic) : 1 };
     },
+    usedMarks: () => state.flatMap(s => s.o?.marks || []),
     onMarksChange(id, marks, liveOnly) {
       const i = state.findIndex(s => s.id === id);
       if (i < 0 || !state[i].o) return;
@@ -378,7 +377,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (e.target.classList.contains('fpInk')) {
       if (canva.onDown(e)) { drawing = true; try { e.target.setPointerCapture(e.pointerId); } catch (err) {} return; }
     }
-    if (view === 'swipe' && !e.target.closest('button,.muRail,.muFly')) swX = e.clientX;
+    if (view === 'swipe' && !canva.busy && !e.target.closest('button,.muRail,.muFly')) swX = e.clientX;
   });
   q('.fpDeckBody').addEventListener('pointermove', e => { if (drawing) canva.onMove(e); });
   const endDraw = e => {
@@ -388,11 +387,13 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   q('.fpDeckBody').addEventListener('pointerup', endDraw);
   q('.fpDeckBody').addEventListener('pointercancel', endDraw);
   q('.fpPages').addEventListener('dblclick', e => {
-    if (e.target.classList.contains('fpInk') && canva.onDbl(e)) return;
-    const card = e.target.closest('.fpCard'); if (!card) return;
-    if (canva.tool !== 'select') return;
-    idx = +card.dataset.i; view = view === 'scroll' ? 'swipe' : 'scroll'; syncActive(true); paintAll();
+    // On the picture a double click only edits marks. The view changes with Scroll and Swipe, or by a double click beside the picture in Scroll
+    if (e.target.classList.contains('fpInk')) { canva.onDbl(e); return; }
+    const card = e.target.closest('.fpCard'); if (!card || view !== 'scroll' || canva.busy) return;
+    idx = +card.dataset.i; view = 'swipe'; syncActive(true); paintAll();
   });
+  q('.fpPages').addEventListener('contextmenu', e => { if (e.target.classList.contains('fpInk')) { e.preventDefault(); canva.onMenu(e); } });
+  q('.fpPages').addEventListener('scroll', () => canva.drawOverlay(), { passive: true });
 
   el.addEventListener('input', e => {
     const { f, c, cur } = e.target.dataset;
