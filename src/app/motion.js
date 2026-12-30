@@ -219,11 +219,17 @@ const PANEL_TRIGGERS = {
 const panelAnims = new Map();
 let lastClickedBtn = null;
 let lastPointer = null;
+let lastLayersTap = 0;
 
 addEventListener('pointerdown', e => {
   lastPointer = { x: e.clientX, y: e.clientY };
   const b = e.target && e.target.closest && e.target.closest('#top button, #layers .lyTop button');
   if (b) lastClickedBtn = b;
+  if (e.target && e.target.closest && e.target.closest('#tLidar, #lyClose')) lastLayersTap = performance.now();
+}, { passive: true, capture: true });
+
+addEventListener('click', e => {
+  if (e.target && e.target.closest && e.target.closest('#tLidar, #lyClose')) lastLayersTap = performance.now();
 }, { passive: true, capture: true });
 
 addEventListener('contextmenu', e => {
@@ -377,6 +383,7 @@ function observeSurfaces(onDynamicChange) {
     prevOpen.set(el, isOpen);
     if (!hadState) return;
     if (isOpen !== wasOpen) {
+      if (el.id === 'layers' && performance.now() - lastLayersTap > 350) return;
       if (el.id === 'figBar') {
         const side = el.querySelector('.muSide');
         if (side && isOpen) startSurfaceTransition(side, true, 'drawer');
