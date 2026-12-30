@@ -1698,8 +1698,8 @@ await check('Figure: a profile becomes a section to scale with the holes near it
   await page.evaluate(([e, n]) => { const w = window.__slopeWalk; w.PROF2D.toggle(true); for (const [x, y] of [[300, 500], [700, 500]]) { const [a, b] = w.ll(e + x, n + y); w.PROF2D.onMapClick(L.latLng(a, b)); } }, [AREA.x0, AREA.y0]); await page.waitForFunction(() => window.__slopeWalk.PROF2D.points.length > 20); await page.waitForTimeout(800);
   // Section skips intermediate framing page and opens straight in Preview with live section controls
   await page.click('#profFig'); await page.waitForSelector('#figPreview .fpSecPanel [data-sec=S]', { timeout: 60000 });
-  await page.selectOption('#figPreview [data-sec=S]', '2500'); await page.waitForTimeout(400);
-  await page.selectOption('#figPreview [data-sec=vex]', '2'); await page.waitForTimeout(400);
+  await page.selectOption('#figPreview [data-sec=S]', '2500'); await page.waitForFunction(() => /ready/.test(document.querySelector('#figPreview .muHint')?.textContent || ''));
+  await page.selectOption('#figPreview [data-sec=vex]', '2'); await page.waitForFunction(() => /ready/.test(document.querySelector('#figPreview .muHint')?.textContent || ''));
   const one = await fig('({ at: F.list[0].at, X: F.list[0].shot.X, pic: F.list[0].pic, strip: !!F.list[0].sec.strip, letter: F.list[0].sec.letter })'); assert.deepEqual([one.at.S, one.at.vex, one.letter, one.strip], [2500, 2, 'A', true]);
   assert.ok(Math.abs((one.X.x[1] - one.X.x[0]) * one.pic[0] / 72 * .0254 * 2500 - 400) < .1, 'To scale along the line');
   assert.ok(Math.abs((one.X.y[1] - one.X.y[0]) * one.pic[1] / 72 * .0254 * 1250 - (one.X.z[0] - one.X.z[1])) < .1, 'and twice as high');

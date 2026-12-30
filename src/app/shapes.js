@@ -137,6 +137,7 @@ const SHAPES = (() => {
   for (const t of ['click', 'dblclick', 'wheel', 'pointerdown']) box.addEventListener(t, e => e.stopPropagation());
   // Another map tool takes over
   document.addEventListener('click', e => { if (on && tool && e.target.closest?.('#mapId,#lidProf,#lidMeas')) arm(''); }, true);
+  addEventListener('sw:bigmap', e => { if (!e.detail && on) toggle(false); });
 
   // ---- drawing ----
   const pair = at => [at.lng, at.lat];

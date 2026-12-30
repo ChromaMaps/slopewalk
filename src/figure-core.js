@@ -478,7 +478,7 @@ const FIG = (() => {
     if (!found.length) return toast('No figures with pictures yet', 3000);
     const startAt = Math.max(0, found.findIndex(f => f.id === startId));
     const items = found.map(f => ({
-      id: f.id, num: number(f), title: f.title || '', sub: titled(f), kind: f.kind || (f.at?.flat ? 'map' : '3d'),
+      id: f.id, num: number(f), customNo: !!f.no, title: f.title || '', sub: titled(f), kind: f.kind || (f.at?.flat ? 'map' : '3d'),
       secMeta: f.kind === 'sec' ? secMetaOf(f) : null,
       load: () => loadPayload(f, E),
     }));

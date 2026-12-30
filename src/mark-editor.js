@@ -220,7 +220,7 @@ function openTableEditor(m, onSave, host = null, onClose = null) {
   dock.className = 'fpTblDock';
   dock.setAttribute('role', 'region');
   dock.setAttribute('aria-label', 'Edit table');
-  const shut = () => { dock.remove(); onSave(rows); onClose?.(); };
+  const shut = (save = true) => { dock.remove(); if (save) onSave(rows); onClose?.(); };
   const escAttr = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const render = (focusAt = null) => {
     const cn = Math.max(1, ...rows.map(r => r.length));
@@ -561,7 +561,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     } else if (kindTo) { if (fly !== 'draw') fly = ''; penCard = ''; pickTool(kindTo); }
     else if (handleStyleClick(b, { P, sel, now, kind, set, read, commit, bar, getPop: () => popOpen, setPop: v => { popOpen = v; }, openTable: () => { tblDock = openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, el, () => { tblDock = null; }); } })) {}
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'done') close(); else if (x) await give(x, b);
-    if (el.isConnected && !saying) el.focus({ preventScroll: true });
+    if (el.isConnected && !saying && !tblDock && !e.target.closest?.('.fpTblDock')) el.focus({ preventScroll: true });
   });
   async function give(x, b) {
     stopSay(); finish(); b.disabled = true;
@@ -575,7 +575,8 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     b.disabled = false;
   }
   function key(e) {
-    if (e.target.closest?.('#markUp select, #markUp input') && !['Escape'].includes(e.key) && !(e.ctrlKey || e.metaKey)) return;
+    if (e.target.closest?.('.fpTblDock')) return;
+    if (e.target.closest?.('#markUp select, #markUp input, #markUp textarea') && !['Escape'].includes(e.key)) return;
     if (e.target.closest?.('#markUp button') && (e.key === 'Enter' && !draft?.corners || e.key === ' ')) return;
     const k = e.key.toLowerCase();
     const pk = pickedKey(e, sel); if (pk) { e.preventDefault(); act(pk); return; }
@@ -600,7 +601,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
 //  Mounts the floating left Canva rail + flyout + contextual top style bar directly onto #figPreview.
 //  Draws live on the active figure's picture area without leaving Preview!
 // ======================================================================
-export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTarget, usedMarks, onMarksChange, toast }) {
+export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hintEl, getTarget, usedMarks, onMarksChange, toast }) {
   const P = loadPrefs();
   let tool = 'select', fly = '', penCard = '', sel = null, draft = null, drag = null, saying = null, tap = null, drawn = null;
   let undo = [], redo = [], activeId = '', last = '[]';
@@ -624,7 +625,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     const t = curTarget();
     const id = t?.id || '';
     if (id !== activeId) {
-      stopSay(); finish(); picked.shut(); closeTblDock();
+      stopSay(); finish(); picked.shut(); if (tblDock) { tblDock.close(false); tblDock = null; }
       activeId = id; sel = null; draft = null; drag = null; popOpen = '';
       undo = []; redo = [];
       last = JSON.stringify(clean(marksOf()));
@@ -864,7 +865,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, hintEl, getTar
     try { const i = hit(t.marks, X, Y, t.w, t.h); m = t.marks[i]; } finally { unit.k = wasK; }
     if (m?.lk) return true;
     if (m && NAMED.has(m.t)) { ask(m); return true; }
-    if (m && m.t === 'table') { sel = m; openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }); return true; }
+    if (m && m.t === 'table') { sel = m; tblDock = openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, dockHost || root, () => { tblDock = null; }); return true; }
     return false;
   }
 

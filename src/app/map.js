@@ -701,6 +701,7 @@ try { const r0 = localStorage.getItem('sw.radius'); if (r0 && [...$('radius').op
 function toggleBig(on) {
   document.body.classList.toggle('bigmap', on ?? !document.body.classList.contains('bigmap'));
   const big = document.body.classList.contains('bigmap');
+  dispatchEvent(new CustomEvent('sw:bigmap', { detail: big }));
   if (!big) {
     if (typeof LMAP !== 'undefined' && LMAP.on) LMAP.setOn(false);
     if (typeof SHAPES !== 'undefined' && SHAPES.on) SHAPES.close();

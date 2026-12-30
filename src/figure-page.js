@@ -224,7 +224,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   let marginPt = 24; try { const sp = JSON.parse(localStorage.getItem('sw.figPaper')); if (MARGINS.includes(sp?.m)) marginPt = sp.m; } catch (e) {}
   let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), zoom = 1, gone = false, busy = false;
-  const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
+  const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', customNo: !!it.customNo, secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
   const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}" draggable="true"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span><div class="fpGridActs">${onDuplicate ? '<button type="button" data-gact="dup" title="Duplicate figure" aria-label="Duplicate figure">⧉</button>' : ''}${onDelete ? '<button type="button" data-gact="del" title="Delete figure" aria-label="Delete figure">✕</button>' : ''}</div></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
   const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
@@ -365,9 +365,17 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   function reindexCards() {
     cards.forEach((c, i) => {
       c.dataset.i = String(i);
-      const v = state[i]?.o ? valFor(state[i]) : { fig: items[i]?.num || String(i + 1), title: items[i]?.title || '' };
+      const st = state[i], it = items[i];
+      let numChanged = false;
+      if (st && !st.customNo) {
+        const nextNo = String(i + 1);
+        if (it) it.num = nextNo;
+        if (st.o && st.o.no !== nextNo) { st.o.no = nextNo; numChanged = true; }
+      }
+      const v = st?.o ? valFor(st) : { fig: it?.num || String(i + 1), title: it?.title || '' };
       c.querySelector('figcaption b').textContent = `Figure ${v.fig || i + 1}`;
       c.querySelector('figcaption span').textContent = v.title || '';
+      if (numChanged) paintOne(i);
     });
   }
   function syncActive(scrollInto = false) {
@@ -426,9 +434,10 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   };
   const key_ = e => {
     if (canva.editing && e.target.matches?.('.fpSay')) return;            // the text being typed takes its own keys
+    if (e.target.closest?.('.fpTblDock')) return;                          // table dock handles its own Esc/Enter/Arrows/Tab
     if (canva.onKey(e)) { e.stopImmediatePropagation(); return; }
     if (e.key === 'Escape') { e.preventDefault(); shut(); e.stopImmediatePropagation(); return; }
-    if (e.target.matches?.('#figPreview :is(input[type=text],textarea)')) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); el.focus({ preventScroll: true }); } e.stopImmediatePropagation(); return; }
+    if (e.target.matches?.('#figPreview :is(input,textarea,select)')) { if (e.key === 'Enter' && !e.isComposing && e.target.matches('input[type=text],textarea')) { e.preventDefault(); el.focus({ preventScroll: true }); } e.stopImmediatePropagation(); return; }
     if (e.key === 'ArrowLeft') { e.preventDefault(); goTo(idx - 1); e.stopImmediatePropagation(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); goTo(idx + 1); e.stopImmediatePropagation(); }
     else e.stopImmediatePropagation();
@@ -521,7 +530,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (cur) {
       const st = state[idx], v = e.target.value.replace(/\s*\n\s*/g, ' ');
       if (cur === 'title') { if (st.o) st.o.title = v; onTitle?.(st.id, v.trim()); paintOne(idx); }
-      else if (cur === 'no') { if (st.o) st.o.no = v.trim(); onNo?.(st.id, v.trim()); q('.fpCurTag').textContent = `(Figure ${v.trim() || idx + 1})`; paintOne(idx); }
+      else if (cur === 'no') { st.customNo = !!v.trim(); if (st.o) st.o.no = v.trim(); onNo?.(st.id, v.trim()); q('.fpCurTag').textContent = `(Figure ${v.trim() || idx + 1})`; paintOne(idx); }
       return;
     }
     if (f) { shared[f] = e.target.value.replace(/\s*\n\s*/g, ' '); keepShared(); paintAll(); }
@@ -549,7 +558,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const res = await onDuplicate(state[atIdx].id); if (!res || gone) return;
     const { item: it, at } = res, ins = Math.min(items.length, at);
     items.splice(ins, 0, it);
-    const st = { id: it.id, kind: it.kind || '', secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
+    const st = { id: it.id, kind: it.kind || '', customNo: !!it.customNo, secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
     state.splice(ins, 0, st);
     const tmp = document.createElement('div'); tmp.innerHTML = cardHtml(it, ins);
     const cd = tmp.firstElementChild;
@@ -602,7 +611,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         const it = await onAddBlank(); if (!it) return;
         const ni = items.length;
         items.push(it);
-        const st = { id: it.id, kind: it.kind || 'blank', secMeta: null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
+        const st = { id: it.id, kind: it.kind || 'blank', customNo: false, secMeta: null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
         state.push(st);
         q('.fpPages').insertAdjacentHTML('beforeend', cardHtml(it, ni));
         cards.push(q(`.fpCard[data-i="${ni}"]`));
