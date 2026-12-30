@@ -1,4 +1,4 @@
-import 'sw/figure';   // keeps the start-up order: this file runs right after figure.js
+import 'sw/motion';   // keeps the start-up order: this file runs right after motion.js
 import * as THREE from 'three';
 import { CREW } from '../crew.js';
 import { createPOV } from '../pov.js?v=2';

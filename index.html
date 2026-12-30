@@ -33,6 +33,26 @@
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
 <link rel="stylesheet" href="./src/styles.css?mobile=45">
+<link rel="stylesheet" href="./src/theme.css?v=485c4231">
+<script>
+(() => {
+  const valid = new Set(['slate','glacier','timber','badlands','cobalt','hivis','rose','mono','daylight','topo']);
+  const light = new Set(['daylight','topo']);
+  try {
+    const raw = JSON.parse(localStorage.getItem('sw.theme') || 'null');
+    if (raw && typeof raw === 'object') {
+      const p = valid.has(raw.palette) ? raw.palette : 'slate';
+      const s = raw.surface === 'frosted' ? 'frosted' : 'solid';
+      const m = raw.motion === 'reduced' ? 'reduced' : 'spring';
+      const el = document.documentElement;
+      el.dataset.palette = p;
+      el.dataset.surface = s;
+      el.dataset.motion = m;
+      if (light.has(p)) el.dataset.light = '1'; else delete el.dataset.light;
+    }
+  } catch (e) {}
+})();
+</script>
 <style>
 html.mp-guest-lock #mapWrap,
 html.mp-guest-lock #layers,
@@ -74,15 +94,15 @@ body.bigmap #tIdentify3 { display:none }
   "sw/gamepad-touch": "./src/app/gamepad-touch.js?v=579f4674",
   "sw/area-package": "./src/app/area-package.js?v=fdc243d4",
   "sw/honk": "./src/app/honk.js?v=4d1b6884",
-  "sw/multiplayer": "./src/app/multiplayer.js?v=4ab048c0",
+  "sw/multiplayer": "./src/app/multiplayer.js?v=9d716eaa",
   "sw/sky": "./src/app/sky.js?v=e09dd981",
   "sw/water": "./src/app/water.js?v=1f3fa710",
   "sw/weather": "./src/app/weather.js?v=2b8806b9",
-  "sw/loop": "./src/app/loop.js?v=cff418f5",
+  "sw/loop": "./src/app/loop.js?v=bd723491",
   "sw/layout": "./src/app/layout.js?v=6ce421cd",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9d915c6c",
-  "sw/pins": "./src/app/pins.js?v=6b4e342b",
-  "sw/photos": "./src/app/photos.js?v=ae09f033",
+  "sw/pins": "./src/app/pins.js?v=3ccf425c",
+  "sw/photos": "./src/app/photos.js?v=8b0d9d31",
   "sw/tape-walks": "./src/app/tape-walks.js?v=90bf5e74",
   "sw/instruments": "./src/app/instruments.js?v=c5c07bc8",
   "sw/map2d": "./src/app/map2d.js?v=a1399ee1",
@@ -95,7 +115,9 @@ body.bigmap #tIdentify3 { display:none }
   "sw/package": "./src/app/package.js?v=cc2d4365",
   "sw/mapmaker": "./src/app/mapmaker.js?v=e4e2de6e",
   "sw/figure": "./src/app/figure.js?v=b4961a99",
-  "sw/start": "./src/app/start.js?v=88c94946"
+  "sw/theme": "./src/app/theme.js?v=bd4ece0f",
+  "sw/motion": "./src/app/motion.js?v=08f63bb0",
+  "sw/start": "./src/app/start.js?v=99f96064"
 } }
 </script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">

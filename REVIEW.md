@@ -23,7 +23,7 @@ Basemaps, LiDAR map, public maps, measuring, drawing.
 
 ## 4. Moving around
 Walk, truck, helicopter, controller, phone, weather, top bar and start-up.
-`app/core.js` `app/view.js` `app/loop.js` `app/start.js` `app/layout.js` `app/controls-ui.js` `app/gamepad-touch.js` `app/truck.js` `app/tow-crew.js` `app/heli.js` `app/sim.js` `sim-core.js` `app/sky.js` `app/water.js` `app/weather.js` `app/tape-walks.js` `patrol.js` `crew.js` `crew-vox.js` `crew-actors.js` `crew-ground.js` `crew-heli.js` `pov.js` `pov-headtrack.js` `pov-mirrors.js` `pov-sling.js` `pov-radio.js` `swim.js`
+`app/core.js` `app/view.js` `app/loop.js` `app/theme.js` `app/motion.js` `app/start.js` `app/layout.js` `app/controls-ui.js` `app/gamepad-touch.js` `app/truck.js` `app/tow-crew.js` `app/heli.js` `app/sim.js` `sim-core.js` `app/sky.js` `app/water.js` `app/weather.js` `app/tape-walks.js` `patrol.js` `crew.js` `crew-vox.js` `crew-actors.js` `crew-ground.js` `crew-heli.js` `pov.js` `pov-headtrack.js` `pov-mirrors.js` `pov-sling.js` `pov-radio.js` `swim.js`
 
 ## 5. Multiplayer, photos and instruments
 `app/multiplayer.js` `app/area-package.js` `app/honk.js` `app/photos.js` `marks.js` `mark-editor.js` `app/figure.js` `figure-core.js` `figure-geom.js` `figure-page.js` `figure-pptx.js` `figure-section.js` `figure-pipe.js` `app/pins.js` `app/instruments.js`

@@ -6,7 +6,7 @@ const root = new URL('../', import.meta.url), page = new URL('index.html', root)
 const before = readFileSync(page, 'utf8');
 const hash = path => createHash('sha256').update(readFileSync(new URL(path, root), 'utf8').replace(/\r\n/g, '\n')).digest('hex').slice(0, 8);
 const changed = [];
-const after = before.replace(/"\.\/(src\/app\/[\w-]+\.js)\?v=(\w+)"/g, (all, path, old) => {
+const after = before.replace(/"\.\/(src\/app\/[\w-]+\.js|src\/theme\.css)\?v=(\w+)"/g, (all, path, old) => {
   const now = hash(path); if (now !== old) changed.push(path);
   return `"./${path}?v=${now}"`;
 });

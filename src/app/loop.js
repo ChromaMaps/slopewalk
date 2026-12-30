@@ -25,6 +25,7 @@ import { INSTR } from 'sw/instruments';
 import { SIM } from 'sw/sim';
 import { HEADTRACK, MIRRORS, RADIO } from 'sw/start';
 import { LAYERS } from 'sw/layers';
+import { MOTION } from 'sw/motion';
 
 // ---------- adaptive motion budget & 2-tier motion index (Performance Pack 1) ----------
 const RENDER_BUDGET = (() => {
@@ -94,6 +95,7 @@ let wUp = 0, walkDt = 0.016, lastMapCam = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   if (isBusy) { clock.getDelta(); return; }   // don't compete with tile decoding
+  MOTION.step(now || 0);
   const dt = Math.min(clock.getDelta(), 0.1);
   if (document.body.classList.contains('bigmap')) {
     const t2 = now || 0;

@@ -509,9 +509,9 @@ const PHOTOS = (() => {
     return { x, y, r: Math.max(8, Math.abs((bsE.x - bsV.x) / 2 * cw)) };
   }
   addEventListener('pagehide', () => { if (url) { URL.revokeObjectURL(url); url = null; } });
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const isReduced = () => document.documentElement.dataset.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches;
   function ring(b) {                                    // soap-film ring that pops outward from the bubble
-    if (!b || reduce) return; const el = $('phRing');
+    if (!b || isReduced()) return; const el = $('phRing');
     el.style.left = (b.x - b.r) + 'px'; el.style.top = (b.y - b.r) + 'px'; el.style.width = el.style.height = b.r * 2 + 'px';
     el.animate([{ opacity: 0.9, transform: 'scale(1)' }, { opacity: 0, transform: 'scale(2.6)' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
@@ -522,7 +522,7 @@ const PHOTOS = (() => {
     const big = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y)) + 20;
     const ir = img.getBoundingClientRect(), cx = x - ir.left, cy = y - ir.top;     // clip-path is in the image's own box
     const from = `circle(${r0}px at ${cx}px ${cy}px)`, to = `circle(${big}px at ${cx}px ${cy}px)`;
-    if (reduce) return Promise.resolve();
+    if (isReduced()) return Promise.resolve();
     anim = img.animate(out ? [{ clipPath: to, filter: 'blur(0)' }, { clipPath: from, filter: 'blur(2px)' }] : [{ clipPath: from, filter: 'blur(3px) saturate(1.4)' }, { clipPath: to, filter: 'blur(0) saturate(1)' }],
       { duration: out ? 420 : 640, easing: out ? 'cubic-bezier(.5,0,.75,0)' : 'cubic-bezier(.16,1,.3,1)', fill: 'forwards' });
     return anim.finished.catch(() => {});
@@ -565,7 +565,7 @@ const PHOTOS = (() => {
   function markReel() {
     const S = $('phReelS'), k = reelList.indexOf(list[cur]);
     let cb = null; for (const b of S.children) { const on = +b.dataset.i === cur; b.classList.toggle('cur', on); if (on) cb = b; }
-    if (cb) S.scrollTo({ left: cb.offsetLeft - S.clientWidth / 2 + 32, behavior: reduce ? 'auto' : 'smooth' });
+    if (cb) S.scrollTo({ left: cb.offsetLeft - S.clientWidth / 2 + 32, behavior: isReduced() ? 'auto' : 'smooth' });
     $('phReelC').textContent = reelList.length ? `${k + 1} / ${reelList.length}` : '';
     $('phReelH').textContent = PAD.idx != null ? 'D-pad ◀ ▶' : TOUCH ? 'swipe or ‹ ›' : '← → to step';
   }
@@ -583,7 +583,7 @@ const PHOTOS = (() => {
   }
   // ---------- flip: the bubble turns over like a card while it travels to the middle and grows into the photo ----------
   function flip(b, out) {
-    const img = $('phImg'); if (anim) anim.cancel(); if (reduce) return Promise.resolve();
+    const img = $('phImg'); if (anim) anim.cancel(); if (isReduced()) return Promise.resolve();
     const fr = img.getBoundingClientRect(), m = Math.min(fr.width, fr.height);
     const x = b ? b.x : innerWidth / 2, y = b ? b.y : innerHeight * 0.43, rr = b ? b.r : 30;
     const dx = x - (fr.left + fr.width / 2), dy = y - (fr.top + fr.height / 2), sc = (rr * 2) / m;

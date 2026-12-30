@@ -26,6 +26,7 @@ const PINS = (() => {
   const TI = k => Math.max(0, TYPES.findIndex(t => t[0] === k));
   const list = [], group = new THREE.Group(); scene.add(group);
   const stakeG = CREW.vox([[0.05, 1.3, 0.05, 0, 0.65, 0, '#d8dde0']]), flagG = CREW.plain([[0.02, 0.34, 0.52, 0, 1.12, 0.26]]);
+  const ripG = new THREE.RingGeometry(0.18, 0.34, 32); ripG.rotateX(-Math.PI / 2);
   let n = 0, mySeq = 0, lastMine = null, lastEdit = null, lastType = '';
   const sec = document.createElement('div'); sec.className = 'sec'; sec.id = 'pinsSec';
   sec.innerHTML = `<h3>Inspection pins <span class="k" id="pinN"></span></h3>
@@ -39,6 +40,11 @@ const PINS = (() => {
     const p = { n: ++n, key: o.key || 'me:' + n, mine: !o.key, seq: o.seq || 0, E: o.E, N: o.N, z: o.z, by: o.by, pc: o.color, type: o.type || '', note: o.note || '', photo: null, t: new Date().toISOString() };
     [p.lat, p.lon] = ll(p.E, p.N);
     const g = new THREE.Group(); g.add(new THREE.Mesh(stakeG, CREW.bodyMat), new THREE.Mesh(flagG, new THREE.MeshLambertMaterial({ color: colorOf(p) }))); group.add(g); p.obj = g;
+    if (o.animate && document.documentElement.dataset.motion !== 'reduced') {
+      p.dropT = performance.now();
+      const rip = new THREE.Mesh(ripG, new THREE.MeshBasicMaterial({ color: colorOf(p), transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
+      rip.visible = false; group.add(rip); p.rip = rip;
+    }
     p.mk = L.circleMarker([p.lat, p.lon], { radius: 5.5, color: '#0f1418', weight: 1.5, fillColor: colorOf(p), fillOpacity: 1 }).bindTooltip(() => esc(label(p) + ' · ' + p.by)).addTo(map);
     p.mk.on('click', e => { if (!toolTook(e)) openCard(p); });
     list.push(p); if (!shown) setVisible(true); render(); kick(); return p;
@@ -49,7 +55,7 @@ const PINS = (() => {
     for (const p of list) { if (shown) p.mk.addTo(map); else p.mk.remove(); }
     kick();
   }
-  function restyle(p) { const c = colorOf(p); p.obj.children[1].material.color.set(c); p.mk.setStyle({ fillColor: c }); }
+  function restyle(p) { const c = colorOf(p); p.obj.children[1].material.color.set(c); if (p.rip) p.rip.material.color.set(c); p.mk.setStyle({ fillColor: c }); }
   function dropMine() {
     if (!T) return;
     let x, zz;
@@ -60,7 +66,7 @@ const PINS = (() => {
     const E = x + T.cx, N = T.cy - zz, z = heightAt(E, N);
     if (!isFinite(z)) return toast('No ground here to pin', 1500);
     const me = $('mpName').value.trim() || 'Me';
-    const p = add({ E, N, z, by: MP.active ? me : 'Me', color: (MP.active && MP.color) || '#f2c300', type: lastType, seq: mySeq + 1 });
+    const p = add({ E, N, z, by: MP.active ? me : 'Me', color: (MP.active && MP.color) || '#f2c300', type: lastType, seq: mySeq + 1, animate: true });
     MYCREW.pinAnim(); mySeq++; p.seq = mySeq; lastMine = [mySeq, Math.round(E * 100) / 100, Math.round(N * 100) / 100, Math.round(z * 100) / 100]; share(p);
     navigator.vibrate?.(12); openCard(p, true);
   }
@@ -72,11 +78,11 @@ const PINS = (() => {
     if (p.type === type && p.note === nt) return;
     p.type = type; p.note = nt; restyle(p); render(); kick();
   }
-  function remove(p) { if (cur === p) closeCard(); setPhoto(p, null); group.remove(p.obj); p.obj.children[1].material.dispose(); map.removeLayer(p.mk); list.splice(list.indexOf(p), 1); render(); kick(); }
+  function remove(p) { if (cur === p) closeCard(); setPhoto(p, null); group.remove(p.obj); p.obj.children[1].material.dispose(); if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; } map.removeLayer(p.mk); list.splice(list.indexOf(p), 1); render(); kick(); }
   // Removes every pin and returns the way back (Layers panel). Pins keep their markers and photos until then.
   function removeAll() {
     closeCard(); const was = list.splice(0);
-    for (const p of was) { group.remove(p.obj); map.removeLayer(p.mk); }
+    for (const p of was) { group.remove(p.obj); if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; p.dropT = 0; } map.removeLayer(p.mk); }
     render(); kick();
     return () => {
       const back = was.filter(p => !list.some(q => q.key === p.key));
@@ -213,10 +219,36 @@ const PINS = (() => {
     if (!list.length || !T) { if (hot) hot = null; return; }
     hover();
     if (cur && mode === 'walk' && document.activeElement !== $('pcNote') && Math.hypot(camera.position.x - (cur.E - T.cx), camera.position.z - (T.cy - cur.N)) > 10) closeCard();   // walked on: put the card away
+    const now = performance.now(), reduced = document.documentElement.dataset.motion === 'reduced';
     for (const p of list) {
-      const inA = inTerrain(p.E, p.N); p.obj.visible = inA; if (!inA) continue;
-      p.obj.position.set(p.E - T.cx, (p.z - T.z0) * vex, T.cy - p.N);
-      p.obj.scale.setScalar(Math.max(1, camera.position.distanceTo(p.obj.position) / 40));   // stays visible from orbit height
+      const inA = inTerrain(p.E, p.N); p.obj.visible = inA; if (!inA) { if (p.rip) p.rip.visible = false; continue; }
+      const bx = p.E - T.cx, by = (p.z - T.z0) * vex, bz = T.cy - p.N;
+      const sc = Math.max(1, camera.position.distanceTo(p.obj.position.set(bx, by, bz)) / 40);   // stays visible from orbit height
+      if (p.dropT && !reduced) {
+        const age = (now - p.dropT) / 1000;
+        if (age < 0.72) {
+          // Underdamped spring drop + squash/rebound
+          const damp = Math.exp(-8.5 * age), bounce = Math.abs(Math.cos(13.5 * age)) * damp;
+          const lift = age < 0.12 ? (1 - age / 0.12) * 1.45 * sc : bounce * 0.42 * sc;
+          const sq = age > 0.10 ? 1 + Math.sin(18 * (age - 0.10)) * Math.exp(-9 * (age - 0.10)) * 0.14 : 1;
+          p.obj.position.y = by + lift;
+          p.obj.scale.set(sc * (2 - sq), sc * sq, sc * (2 - sq));
+          if (p.rip) {
+            const rt = Math.max(0, (age - 0.08) / 0.62);
+            p.rip.visible = rt > 0 && rt < 1;
+            p.rip.position.set(bx, by + 0.12, bz);
+            p.rip.scale.setScalar(sc * (0.6 + rt * 5.2));
+            p.rip.material.opacity = 0.85 * (1 - rt) * (1 - rt);
+          }
+          kick();
+        } else {
+          p.dropT = 0; p.obj.scale.setScalar(sc);
+          if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; }
+        }
+      } else {
+        if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; p.dropT = 0; }
+        p.obj.scale.setScalar(sc);
+      }
     }
   }
   return { get visible() { return shown; }, setVisible, removeAll, frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };

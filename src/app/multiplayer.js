@@ -855,15 +855,17 @@ const MP = (() => {
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.15;
+    const ring2 = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 40), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.65, depthWrite: false, side: THREE.DoubleSide }));
+    ring2.rotation.x = -Math.PI / 2; ring2.position.y = 0.16;
     for (let i = pings.length - 1; i >= 0; i--) if (pings[i].from === (m.from || m.name)) pings[i].t0 = performance.now() - PING_LIFE * 1000 - 1;   // retire their previous ping
     const el = document.createElement('div'); el.className = 'pingLbl'; el.style.background = (m.color || '#ff5a5a') + 'dd'; el.innerHTML = SVGI.pin + `<span>${esc(m.name)}</span>`;
     const lbl = new CSS2DObject(el); lbl.position.y = 8;
-    g.add(beam, ring, lbl);
+    g.add(beam, ring, ring2, lbl);
     g.position.set(m.E - T.cx, (m.z - T.z0) * vex, -(m.N - T.cy));
     pingGroup.add(g);
     const mk = L.circleMarker(ll(m.E, m.N), { radius: 9, color: '#fff', weight: 2, fillColor: m.color || '#ff5a5a', fillOpacity: 1 })
       .bindTooltip(esc(m.name), { className: 'sw', permanent: true, direction: 'top', offset: [0, -8] }).addTo(map);
-    pings.push({ g, el, mk, t0: performance.now(), ring, beam, from: m.from || m.name });
+    pings.push({ g, el, mk, t0: performance.now(), ring, ring2, beam, from: m.from || m.name });
     st.lastPing = m;
     if (m.from !== myId) toast(`${m.name} pinged`, 1600);
     kick();
@@ -877,9 +879,18 @@ const MP = (() => {
         pings.splice(i, 1); kick(); continue;
       }
       const d = camera.position.distanceTo(p.g.position);
-      p.g.scale.set(Math.max(1, d / 60), Math.max(1, d / 300), Math.max(1, d / 60));
-      p.ring.scale.setScalar(1 + (age * 1.5) % 3);
-      p.ring.material.opacity = 0.9 * (1 - ((age * 1.5) % 3) / 3);
+      const reduced = document.documentElement.dataset.motion === 'reduced';
+      const pop = (!reduced && age < 0.55) ? (1 - Math.exp(-9 * age) * Math.cos(14 * age)) : 1;
+      p.g.scale.set(Math.max(1, d / 60) * pop, Math.max(1, d / 300) * pop, Math.max(1, d / 60) * pop);
+      const phase1 = ((age * 1.5) % 3) / 3;
+      p.ring.scale.setScalar(1 + phase1 * 3.2);
+      p.ring.material.opacity = 0.9 * (1 - phase1) * (1 - phase1);
+      if (p.ring2) {
+        p.ring2.visible = !reduced;
+        const phase2 = (((age + 1.0) * 1.5) % 3) / 3;
+        p.ring2.scale.setScalar(1 + phase2 * 3.2);
+        p.ring2.material.opacity = 0.65 * (1 - phase2) * (1 - phase2);
+      }
       const fade = age > PING_LIFE - 3 ? Math.max(0, (PING_LIFE - age) / 3) : 1;
       p.beam.material.opacity = 0.5 * fade; p.el.style.opacity = fade;
     }
