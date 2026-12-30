@@ -31,7 +31,7 @@ const ATTR = (() => {
   const G = el.querySelector('.atG'), H = el.querySelector('.atH'), R = el.querySelector('.atR'), FBar = el.querySelector('.atFind'), btn = k => el.querySelector(`[data-b="${k}"]`);
   let open = false, id = '', folder = null, list = [], rows = [], cols = [], sort = null, q = '', rev = -1, editing = null, naming = '', anchor = 0, anchorC = 0, pickT = 0, last = [-1, -1, 0];
   let act = [0, 0], rng = null, selOnly = false, fillEnd = -1, freezeFirst = true; // rng: { r0, r1, c0, c1, rowsOnly }
-  const SEL = new Set(), stack = [], widths = new Map(), hiddenCols = new Map(), colFilters = new Map();
+  const SEL = new Set(), stack = [], widths = new Map(), hiddenCols = new Map(), colFilters = new Map(), colOrder = new Map();
   let hay = new WeakMap();                                     // the text of a row, for the filter
   const fillHandle = document.createElement('span'); fillHandle.className = 'atFill'; fillHandle.title = 'Drag down to fill (Alt+drag to number)';
   const filtPop = document.createElement('div'); filtPop.id = 'atFiltPop'; filtPop.className = 'hidden'; document.body.appendChild(filtPop);
@@ -105,6 +105,11 @@ const ATTR = (() => {
     const hid = hiddenCols.get(id);
     cols = hid?.size ? allCols.filter(c => !hid.has(c.k)) : allCols;
     if (!cols.length && allCols.length) cols = [allCols[0]];
+    const ord = colOrder.get(id);
+    if (ord?.length) {
+      const rank = new Map(ord.map((k, i) => [k, i]));
+      cols.sort((a, b) => (rank.has(a.k) ? rank.get(a.k) : 1e6) - (rank.has(b.k) ? rank.get(b.k) : 1e6));
+    }
     for (const c of cols) { const w = id + c.k; if (!widths.has(w)) { let n = c.t.length + 2; for (const s of list.slice(0, 60)) n = Math.max(n, read(s, c).length); widths.set(w, Math.max(76, Math.min(260, Math.round(n * 7.9 + 26)))); } }
     view(keep);
   }
@@ -706,7 +711,8 @@ const ATTR = (() => {
       { t: n > 1 ? `Delete ${n} rows` : 'Delete row', red: 1, go: delRows }
     ], { left: e.clientX, top: e.clientY });
   });
-  H.addEventListener('click', e => { const h = e.target.closest('[data-c]'); if (!h || e.target.closest('i,input')) return; finish(true); const k = cols[+h.dataset.c].k; order1(k, sort?.k !== k ? 1 : sort.dir > 0 ? -1 : 0); });
+  let colDragDid = false;
+  H.addEventListener('click', e => { if (colDragDid) { colDragDid = false; return; } const h = e.target.closest('[data-c]'); if (!h || e.target.closest('i,input')) return; finish(true); const k = cols[+h.dataset.c].k; order1(k, sort?.k !== k ? 1 : sort.dir > 0 ? -1 : 0); });
   H.addEventListener('contextmenu', e => {
     const h = e.target.closest('[data-c]'); if (!h || e.target.closest('input')) return; e.preventDefault(); finish(true); const c = cols[+h.dataset.c];
     const k = layer(), lblMode = c.k === 'name' || c.k === 'folder' || c.k === 'desc' || c.data ? c.k : '';
@@ -731,21 +737,57 @@ const ATTR = (() => {
   });
   const drag = (e, step, done) => { e.preventDefault(); const mv = x => step(x), up = () => { removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); done?.(); }; addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up); };
   H.addEventListener('pointerdown', e => {
-    if (e.target.tagName !== 'I') return;
-    const hdr = e.target.parentNode, ci = +hdr.dataset.c, c = cols[ci], x = e.clientX, w = width(c);
-    let raf = 0, pending = w;
-    const flushW = () => {
-      raf = 0;
-      const nw = pending, px = nw + 'px';
-      H.style.width = R.style.width = wide() + 'px';
-      hdr.style.width = px;
-      for (const node of poolMap.values()) node._cells[ci].style.width = px;
+    if (e.button !== 0 || e.target.closest('input')) return;
+    if (e.target.tagName === 'I') {
+      const hdr = e.target.parentNode, ci = +hdr.dataset.c, c = cols[ci], x = e.clientX, w = width(c);
+      let raf = 0, pending = w;
+      const flushW = () => {
+        raf = 0;
+        const nw = pending, px = nw + 'px';
+        H.style.width = R.style.width = wide() + 'px';
+        hdr.style.width = px;
+        for (const node of poolMap.values()) node._cells[ci].style.width = px;
+      };
+      drag(e, m => {
+        pending = Math.max(48, Math.min(700, w + m.clientX - x));
+        widths.set(id + c.k, pending);
+        if (!raf) raf = requestAnimationFrame(flushW);
+      }, () => { if (raf) { cancelAnimationFrame(raf); flushW(); } });
+      return;
+    }
+    const hdr = e.target.closest('[data-c]'); if (!hdr || cols.length < 2) return;
+    const fromCi = +hdr.dataset.c, startX = e.clientX;
+    let moving = false, dropIdx = -1, dropSide = '';
+    const clearDrop = () => { for (const n of H.querySelectorAll('.atDropL,.atDropR,.atDrag')) n.classList.remove('atDropL', 'atDropR', 'atDrag'); };
+    const onMv = m => {
+      if (!moving && Math.abs(m.clientX - startX) < 6) return;
+      if (!moving) { moving = true; colDragDid = true; hdr.classList.add('atDrag'); }
+      const hit = document.elementFromPoint(m.clientX, hdr.getBoundingClientRect().top + 10)?.closest?.('.atH [data-c]');
+      for (const n of H.querySelectorAll('.atDropL,.atDropR')) n.classList.remove('atDropL', 'atDropR');
+      if (!hit) { dropIdx = -1; return; }
+      const ti = +hit.dataset.c;
+      if (ti === fromCi) { dropIdx = -1; return; }
+      const r = hit.getBoundingClientRect();
+      dropSide = m.clientX < r.left + r.width * 0.5 ? 'L' : 'R';
+      dropIdx = ti;
+      hit.classList.add(dropSide === 'L' ? 'atDropL' : 'atDropR');
     };
-    drag(e, m => {
-      pending = Math.max(48, Math.min(700, w + m.clientX - x));
-      widths.set(id + c.k, pending);
-      if (!raf) raf = requestAnimationFrame(flushW);
-    }, () => { if (raf) { cancelAnimationFrame(raf); flushW(); } });
+    const onUp = () => {
+      removeEventListener('pointermove', onMv); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp);
+      clearDrop();
+      if (!moving) return;
+      setTimeout(() => { colDragDid = false; }, 0);
+      if (dropIdx < 0 || dropIdx === fromCi) return;
+      const actKey = cols[act[1]]?.k;
+      const [moved] = cols.splice(fromCi, 1);
+      let insertAt = dropSide === 'L' ? dropIdx : dropIdx + 1;
+      if (fromCi < insertAt) insertAt--;
+      cols.splice(Math.max(0, Math.min(cols.length, insertAt)), 0, moved);
+      colOrder.set(id, cols.map(c => c.k));
+      if (actKey) { const ni = cols.findIndex(c => c.k === actKey); if (ni >= 0) act[1] = ni; }
+      clearPool(); head(); draw(true);
+    };
+    addEventListener('pointermove', onMv); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);
   });
   let tall = 300; try { tall = +localStorage.getItem('sw.attrH') || 300; } catch (e) {}
   const size = () => { const h = Math.max(190, Math.min(innerHeight - 230, tall)); el.style.height = h + 'px'; document.body.style.setProperty('--at', open ? h + 10 + 'px' : '0px'); };

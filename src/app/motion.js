@@ -260,23 +260,26 @@ function measureMenuGeometry(el, btn) {
   const pr = el.getBoundingClientRect();
   el.style.transform = prevT;
   if (pr.width < 10 || pr.height < 10) return null;
-  let minSx = 0.28, minSy = 0.14, dx = 0, dy = -20, ox = pr.width * 0.5, oy = 0;
-  if (btn) {
+  const compact = el.id === 'vmenu' || el.id === 'lyMenu' || el.id === 'atFiltPop' || el.classList.contains('lyCtx');
+  let minSx = compact ? 0.90 : 0.78, minSy = compact ? 0.86 : 0.74, dx = 0, dy = compact ? -8 : -14, ox = pr.width * 0.5, oy = 0;
+  if (btn && !compact) {
     const br = btn.getBoundingClientRect();
     if (br.width > 4 && br.height > 4) {
       const bx = br.left + br.width * 0.5;
-      const by = br.top + br.height * 0.5;
-      ox = Math.max(16, Math.min(pr.width - 16, bx - pr.left));
+      ox = Math.max(18, Math.min(pr.width - 18, bx - pr.left));
       oy = 0;
-      minSx = Math.max(0.22, Math.min(0.68, br.width / pr.width));
-      minSy = Math.max(0.10, Math.min(0.45, br.height / pr.height));
-      dx = bx - (pr.left + ox);
-      dy = (by - pr.top) - br.height * 0.5;
+      minSx = Math.max(0.76, Math.min(0.90, br.width / pr.width));
+      minSy = Math.max(0.74, Math.min(0.88, br.height / pr.height));
+      dx = Math.max(-18, Math.min(18, (bx - (pr.left + ox)) * 0.35));
+      dy = -12;
     }
+  } else if (btn && compact) {
+    const br = btn.getBoundingClientRect();
+    if (br.width > 4) ox = Math.max(14, Math.min(pr.width - 14, (br.left + br.width * 0.5) - pr.left));
   } else if ((el.classList.contains('lyCtx') || el.id === 'atFiltPop') && lastPointer) {
     ox = Math.max(8, Math.min(pr.width - 8, lastPointer.x - pr.left));
     oy = Math.max(8, Math.min(pr.height - 8, lastPointer.y - pr.top));
-    minSx = 0.62; minSy = 0.48; dx = 0; dy = -6;
+    minSx = 0.90; minSy = 0.86; dx = 0; dy = -6;
   }
   return { minSx, minSy, dx, dy, ox, oy };
 }
@@ -290,9 +293,6 @@ function applyPanelFrame(el, a) {
     const tx = g.dx * (1 - p);
     const ty = g.dy * (1 - p);
     el.style.transform = `translate3d(${tx.toFixed(2)}px,${ty.toFixed(2)}px,0) scale(${sx.toFixed(4)},${sy.toFixed(4)})`;
-    const baseRad = el.classList.contains('lyCtx') ? 16 : 20;
-    const rad = baseRad + Math.max(0, 1 - p) * 20;
-    el.style.borderRadius = `${rad.toFixed(1)}px`;
     el.style.opacity = `${Math.max(0, Math.min(1, p * 1.85)).toFixed(3)}`;
   } else if (a.kind === 'drawer') {
     const tx = -34 * (1 - p);
@@ -311,7 +311,6 @@ function clearPanelStyle(el) {
   el.classList.remove('sw-closing');
   el.style.transform = '';
   el.style.opacity = '';
-  el.style.borderRadius = '';
 }
 
 function startSurfaceTransition(el, opening, kind) {
@@ -367,7 +366,6 @@ function stepPanelAnims(dt) {
     if (!moving) {
       el.style.transform = '';
       el.style.opacity = '';
-      el.style.borderRadius = '';
       if (!opening) el.classList.remove('sw-closing');
       panelAnims.delete(el);
     }
@@ -450,7 +448,6 @@ const ELASTIC_SEL = [
   '#lyMenu button',
   '.lyCtx button',
   '#attr .atTop button',
-  '#attr .atH .atC:not(.num)',
   '#attr .atL',
   '#atFiltPop button',
   '#swipeUI .swPill .swX',

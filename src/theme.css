@@ -178,32 +178,123 @@ html[data-palette]:not([data-palette="slate"]) #atFiltPop,
 html[data-surface="frosted"] #atFiltPop,
 html[data-palette]:not([data-palette="slate"]) #swipeUI .swPill,
 html[data-surface="frosted"] #swipeUI .swPill,
-html[data-palette]:not([data-palette="slate"]) #markUp .muHead,
-html[data-surface="frosted"] #markUp .muHead,
-html[data-palette]:not([data-palette="slate"]) #markUp .muRail,
-html[data-surface="frosted"] #markUp .muRail,
-html[data-palette]:not([data-palette="slate"]) #figPreview .fpRail,
-html[data-surface="frosted"] #figPreview .fpRail,
-html[data-palette]:not([data-palette="slate"]) :is(#markUp, #figPreview) :is(.muFly, .muPenCard, .muPick, .muMenu, .muPop, .fpTblDock),
-html[data-surface="frosted"] :is(#markUp, #figPreview) :is(.muFly, .muPenCard, .muPick, .muMenu, .muPop, .fpTblDock),
-html[data-palette]:not([data-palette="slate"]) :is(#markUp .muSug, #markUp .muHint, #figPreview .fpDrawHint),
-html[data-surface="frosted"] :is(#markUp .muSug, #markUp .muHint, #figPreview .fpDrawHint),
-html[data-palette]:not([data-palette="slate"]) :is(#figBar, #figPage, #figPreview) .muSide,
-html[data-surface="frosted"] :is(#figBar, #figPage, #figPreview) .muSide,
-html[data-palette]:not([data-palette="slate"]) #figPreview .fpDeckBar,
-html[data-surface="frosted"] #figPreview .fpDeckBar,
-html[data-palette]:not([data-palette="slate"]) .fgModCard,
-html[data-surface="frosted"] .fgModCard {
+html[data-palette]:not([data-palette="slate"]) #lidChgPop,
+html[data-surface="frosted"] #lidChgPop,
+html[data-palette]:not([data-palette="slate"]) #lidSunPop,
+html[data-surface="frosted"] #lidSunPop,
+html[data-palette]:not([data-palette="slate"]) #lidLblPop,
+html[data-surface="frosted"] #lidLblPop,
+html[data-palette]:not([data-palette="slate"]) #siteEdCard,
+html[data-surface="frosted"] #siteEdCard,
+html[data-palette]:not([data-palette="slate"]) #mapAct,
+html[data-surface="frosted"] #mapAct,
+html[data-palette]:not([data-palette="slate"]) #measBox,
+html[data-surface="frosted"] #measBox,
+html[data-palette]:not([data-palette="slate"]) #lidScale,
+html[data-surface="frosted"] #lidScale,
+html[data-palette]:not([data-palette="slate"]) #chgProg,
+html[data-surface="frosted"] #chgProg,
+html[data-palette]:not([data-palette="slate"]) #followBar,
+html[data-surface="frosted"] #followBar,
+html[data-palette]:not([data-palette="slate"]) #sayPop,
+html[data-surface="frosted"] #sayPop,
+html[data-palette]:not([data-palette="slate"]) #mpQR,
+html[data-surface="frosted"] #mpQR,
+html[data-palette]:not([data-palette="slate"]) #mapNav,
+html[data-surface="frosted"] #mapNav,
+html[data-palette]:not([data-palette="slate"]) .mkTip,
+html[data-surface="frosted"] .mkTip,
+html[data-palette]:not([data-palette="slate"]) #figBar .muSide,
+html[data-surface="frosted"] #figBar .muSide {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+/* Editor chrome & modal dialogs use opaque --panel-hi for crisp 60 fps canvas compositing */
+html[data-palette]:not([data-palette="slate"]) :is(
+  #markUp .muHead, #markUp .muRail, #figPreview .fpRail,
+  #markUp .muFly, #figPreview .muFly,
+  #markUp .muPenCard, #figPreview .muPenCard,
+  #markUp .muPick, #figPreview .muPick,
+  #markUp .muMenu, #figPreview .muMenu,
+  #markUp .muPop, #figPreview .muPop,
+  #markUp .fpTblDock, #figPreview .fpTblDock,
+  #markUp .muSug, #markUp .muHint, #figPreview .fpDrawHint,
+  #figPage .muSide, #figPreview .muSide, #figPreview .fpDeckBar, .fgModCard,
+  #ctrlDlg .cbox, #packDlg .card, #convDlg .card, #csvMapDlg .card, #mpDlg .card, #maker
+),
+html[data-surface="frosted"] :is(
+  #markUp .muHead, #markUp .muRail, #figPreview .fpRail,
+  #markUp .muFly, #figPreview .muFly,
+  #markUp .muPenCard, #figPreview .muPenCard,
+  #markUp .muPick, #figPreview .muPick,
+  #markUp .muMenu, #figPreview .muMenu,
+  #markUp .muPop, #figPreview .muPop,
+  #markUp .fpTblDock, #figPreview .fpTblDock,
+  #markUp .muSug, #markUp .muHint, #figPreview .fpDrawHint,
+  #figPage .muSide, #figPreview .muSide, #figPreview .fpDeckBar, .fgModCard
+) {
   background: var(--panel-hi);
   border-color: var(--line);
   color: var(--ink);
 }
+
+/* Match Attribute Table sticky Name (.atC.pin), row number (.atC.num), and header (.atH) across ALL non-slate palettes */
+html[data-palette]:not([data-palette="slate"]) #attr .atH,
+html[data-palette]:not([data-palette="slate"]) #attr .atH .atC.num,
+html[data-palette]:not([data-palette="slate"]) #attr .atH .atC.pin {
+  background: var(--panel-hi);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+html[data-palette]:not([data-palette="slate"]) #attr .atC.num {
+  background: var(--bg);
+  color: var(--mute);
+  border-right: 1px solid var(--line);
+}
+html[data-palette]:not([data-palette="slate"]) #attr .atC.pin {
+  background: var(--bg);
+  color: var(--ink);
+  border-right-color: var(--line);
+}
+html[data-palette]:not([data-palette="slate"]) #attr .atL.sel .atC.num,
+html[data-palette]:not([data-palette="slate"]) #attr .atL.sel .atC.pin {
+  background: color-mix(in srgb, var(--bg) 78%, var(--acc) 22%);
+  color: var(--ink);
+}
+html[data-palette]:not([data-palette="slate"]) #attr .atTop select,
+html[data-palette]:not([data-palette="slate"]) #attr .atFind select {
+  background: var(--panel-hi);
+  border-color: var(--line);
+  color: var(--ink);
+}
+html[data-palette]:not([data-palette="slate"]) #attr .atE,
+html[data-palette]:not([data-palette="slate"]) #attr #atNew {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+/* Attribute Table drag-to-reorder column indicators */
+#attr .atH .atC:not(.num) { cursor: grab; }
+#attr .atH .atC.atDrag { opacity: 0.45; cursor: grabbing; }
+#attr .atH .atC.atDropL { box-shadow: inset 3px 0 0 var(--acc); }
+#attr .atH .atC.atDropR { box-shadow: inset -3px 0 0 var(--acc); }
+
+/* Pixel-aligned floating Draw toolbar (#shapes.shFloat) */
+#shapes.shFloat { top: calc(128px + env(safe-area-inset-top)); }
+#shapes.vert .shBar { width: 34px; align-items: center; }
+#shapes.vert .shGrip { width: 34px; height: 18px; letter-spacing: 0; }
+#shapes.vert button { width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; }
+#shapes.vert .shBar i { width: 22px; }
 
 html[data-surface="frosted"] :is(
   #top, .pnl, #layers, #attr, #read, #info, #help, #legend,
   #mapHead .box, #mapHead #goRes, #lidTools, #vmenu, #lyMenu, .lyCtx,
   #pinCard, #profBox, #shapes.shFloat, #shapes.vert .shHint,
   #atFiltPop, #swipeUI .swPill, #figBar .muSide,
+  #lidChgPop, #lidSunPop, #lidLblPop, #siteEdCard, #mapAct, #measBox,
+  #lidScale, #chgProg, #followBar, #sayPop, #mpQR, #mapNav, .mkTip,
   #mapOv .mapBtns button, #mapOv .mapBtns select, #toast
 ) {
   backdrop-filter: blur(var(--panel-blur)) saturate(var(--panel-sat));
@@ -435,54 +526,44 @@ html[data-light="1"] #p_sites .stabs button.on .n { color: var(--acc-ink); opaci
 html[data-light="1"] #p_sites .listFold { color: var(--ink); }
 /* Light-mode 2D LiDAR toolbar opacity label & slider track */
 html[data-light="1"] #lidTools .lop { color: var(--ink); font-weight: 500; }
-html[data-light="1"] #lidTools .lop input[type="range"]::-webkit-slider-runnable-track {
-  background: rgba(15, 28, 38, 0.22);
-  height: 4px;
-  border-radius: 999px;
-}
-html[data-light="1"] #lidTools .lop input[type="range"]::-webkit-slider-thumb { margin-top: -5px; }
-html[data-light="1"] #lidTools .lop input[type="range"]::-moz-range-track {
-  background: rgba(15, 28, 38, 0.22);
-  height: 4px;
-  border-radius: 999px;
-}
 html[data-light="1"] #lidTools .lseg button:disabled { color: var(--mute); opacity: 0.55; }
 html[data-light="1"] #lidTools .lseg button[data-c="chg"].ready { color: var(--acc); }
 html[data-light="1"] #lidTools .lbtn.has { border-color: rgba(217, 119, 6, 0.55); color: #9a3412; }
 html[data-light="1"] #lySel { background: var(--panel-sub); border-top-color: var(--line); }
 /* Light-mode Attribute Table including sticky Name (.atC.pin) & row number (.atC.num) columns */
-html[data-light="1"] #attr .atH {
+html[data-light="1"][data-palette] #attr .atH {
   background: color-mix(in srgb, var(--panel-hi) 92%, var(--ink) 8%);
   color: var(--ink);
   border-bottom: 1px solid var(--line);
 }
-html[data-light="1"] #attr .atH .atC i { border-right-color: var(--line); }
-html[data-light="1"] #attr .atC.num {
+html[data-light="1"][data-palette] #attr .atH .atC i { border-right-color: var(--line); }
+html[data-light="1"][data-palette] #attr .atC.num {
   background: var(--panel-hi);
   color: var(--mute);
   border-right: 1px solid var(--line);
 }
-html[data-light="1"] #attr .atC.pin {
+html[data-light="1"][data-palette] #attr .atC.pin {
   background: var(--panel-hi);
   color: var(--ink);
   border-right-color: var(--line);
 }
-html[data-light="1"] #attr .atH .atC.num,
-html[data-light="1"] #attr .atH .atC.pin {
+html[data-light="1"][data-palette] #attr .atH .atC.num,
+html[data-light="1"][data-palette] #attr .atH .atC.pin {
   background: color-mix(in srgb, var(--panel-hi) 92%, var(--ink) 8%);
   color: var(--ink);
 }
-html[data-light="1"] #attr .atL.sel .atC.num,
-html[data-light="1"] #attr .atL.sel .atC.pin {
+html[data-light="1"][data-palette] #attr .atL.sel .atC.num,
+html[data-light="1"][data-palette] #attr .atL.sel .atC.pin {
   background: color-mix(in srgb, var(--panel-hi) 82%, var(--acc) 18%);
   color: var(--ink);
 }
-html[data-light="1"] #attr .atL.off,
-html[data-light="1"] #attr .atC.ro { color: var(--mute); }
-html[data-light="1"] #attr .atE,
-html[data-light="1"] #attr #atNew { background: #ffffff; color: var(--ink); }
-html[data-light="1"] #attr .atFind input,
-html[data-light="1"] #attr .atFind select { background: rgba(255, 255, 255, 0.84); color: var(--ink); border-color: var(--line); }
+html[data-light="1"][data-palette] #attr .atL.off,
+html[data-light="1"][data-palette] #attr .atC.ro { color: var(--mute); }
+html[data-light="1"][data-palette] #attr .atE,
+html[data-light="1"][data-palette] #attr #atNew { background: #ffffff; color: var(--ink); }
+html[data-light="1"][data-palette] #attr .atTop select,
+html[data-light="1"][data-palette] #attr .atFind input,
+html[data-light="1"][data-palette] #attr .atFind select { background: rgba(255, 255, 255, 0.84); color: var(--ink); border-color: var(--line); }
 html[data-light="1"] #attr .atFind button { background: var(--btn-bg); color: var(--ink); border-color: var(--line); }
 html[data-light="1"] #attr .atL { border-bottom-color: var(--line); }
 html[data-light="1"] #attr .atL:hover { background: var(--btn-bg); }
@@ -491,9 +572,61 @@ html[data-light="1"] #mapOv .mapBtns button,
 html[data-light="1"] #mapOv .mapBtns select,
 html[data-light="1"] #lidBgW { background: var(--panel); color: var(--ink); border: 1px solid var(--line); }
 html[data-light="1"] #lyMenu button,
-html[data-light="1"] .lyCtx button { background: transparent; border: 0; color: var(--ink); }
+html[data-light="1"] .lyCtx button,
+html[data-light="1"] #vmenu button { background: transparent; border: 0; color: var(--ink); }
 html[data-light="1"] #lyMenu button:hover,
-html[data-light="1"] .lyCtx button:hover { background: var(--btn-bg-hi); }
+html[data-light="1"] .lyCtx button:hover,
+html[data-light="1"] #vmenu button:hover,
+html[data-light="1"] #vmenu button.on { background: rgba(var(--acc-rgb), 0.16); color: var(--ink); }
+html[data-light="1"] #lidScale .scBar { border-color: var(--ink); }
+html[data-light="1"] #lidChgPop .shd,
+html[data-light="1"] #lidChgPop .srow .sv,
+html[data-light="1"] #lidSunPop .shd,
+html[data-light="1"] #lidSunPop .srow .sv,
+html[data-light="1"] #mapAct .maMeta,
+html[data-light="1"] #siteEdCard .hd b,
+html[data-light="1"] #mpQR .code,
+html[data-light="1"] #info td { color: var(--ink); }
+html[data-light="1"] #lidLblPop .lnote,
+html[data-light="1"] #lidSunPop .srow span:first-child,
+html[data-light="1"] #lidSunPop .snote,
+html[data-light="1"] #mapAct .maMeta small,
+html[data-light="1"] #maker .mkSet > :is(label, span),
+html[data-light="1"] #maker .stat { color: var(--mute); }
+html[data-light="1"] #lidChgPop .srow select,
+html[data-light="1"] #mapAct .maSz,
+html[data-light="1"] #siteEdCard :is(input[type=text], textarea),
+html[data-light="1"] #maker :is(select, input[type=text]) {
+  background: rgba(255, 255, 255, 0.84);
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-light="1"] #lidChgPop .srow select option,
+html[data-light="1"] #mapAct .maSz option,
+html[data-light="1"] #maker option { background: var(--panel-hi); color: var(--ink); }
+html[data-light="1"] #lidSunPop button:not(.on),
+html[data-light="1"] #lidChgPop button:not(.on),
+html[data-light="1"] #mapAct .maSec,
+html[data-light="1"] #measBox button,
+html[data-light="1"] #siteEdCard :is(.hd button, .seCoordRow button:not(.on), .ft button:not(.pri)),
+html[data-light="1"] #ctrlDlg button:not(.on),
+html[data-light="1"] #maker button:not(.pri),
+html[data-light="1"] .mkTip button {
+  background: var(--btn-bg);
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-light="1"] #lidSunPop button.on,
+html[data-light="1"] #lidChgPop button.on {
+  background: var(--acc);
+  color: var(--acc-ink);
+  border-color: var(--acc);
+}
+html[data-light="1"] #ctrlDlg .ctabs button.on { background: var(--acc); color: var(--acc-ink); border-color: var(--acc); }
+html[data-light="1"] #mapAct .maX { color: var(--mute); }
+html[data-light="1"] #mapAct .maX:hover { color: var(--ink); background: var(--btn-bg-hi); }
+html[data-light="1"] #followBar button,
+html[data-light="1"] #mpQR .mpCopyBtn { color: var(--acc); }
 html[data-light="1"] #pinCard button,
 html[data-light="1"] #profBox .phd button,
 html[data-light="1"] #shapes button:not(.on) { background: var(--btn-bg); color: var(--ink); border: 1px solid var(--line); }
@@ -510,10 +643,13 @@ html[data-light="1"] #profBox svg text[fill="#8f9ba2"] { fill: var(--mute); }
 html[data-light="1"] #profBox svg path[stroke="#4fd1c5"] { stroke: var(--acc); }
 html[data-light="1"] #profBox svg path[fill*="79,209,197"] { fill: rgba(var(--acc-rgb), 0.18); }
 html[data-light="1"] #profBox svg path[stroke*="220,232,240"] { stroke: rgba(15, 28, 38, 0.45); }
-/* Light-mode modal dialogs (Package, Convert, Controls) */
+/* Light-mode modal dialogs (Package, Convert, Controls, CSV Map, Multiplayer, MapMaker) */
 html[data-light="1"] #packDlg .card,
 html[data-light="1"] #convDlg .card,
-html[data-light="1"] #ctrlDlg .card {
+html[data-light="1"] #csvMapDlg .card,
+html[data-light="1"] #mpDlg .card,
+html[data-light="1"] #ctrlDlg .cbox,
+html[data-light="1"] #maker {
   background: var(--panel-hi);
   border-color: var(--line);
   color: var(--ink);
@@ -826,9 +962,9 @@ html[data-motion="reduced"] .sw-spring-pill { display: none !important; }
 
 /* Closing-animation helpers so menus, drawers & 2D map flow back cleanly without blocking clicks */
 .pnl.sw-closing { display: block; pointer-events: none !important; overflow: hidden; }
+#lyMenu.sw-closing { display: block !important; pointer-events: none !important; overflow: hidden; }
 #vmenu.sw-closing,
-#lyMenu.sw-closing,
-#atFiltPop.sw-closing { display: block !important; pointer-events: none !important; overflow: hidden; }
+#atFiltPop.sw-closing { display: flex !important; pointer-events: none !important; overflow: hidden; }
 #layers.sw-closing,
 #attr.sw-closing { display: flex !important; pointer-events: none !important; }
 #pinCard.sw-closing,
@@ -869,7 +1005,7 @@ html[data-motion="reduced"] .pingLbl { animation: none !important; }
 html:not([data-motion="reduced"]) :is(
   #layers .lyRow, #layers .lyTop .gb, #layers .lyEye, #layers .lyFold,
   #layers #lySel button, #lyMenu button, .lyCtx button,
-  #attr .atTop button, #attr .atH .atC:not(.num), #attr .atL, #atFiltPop button,
+  #attr .atTop button, #attr .atL, #atFiltPop button,
   #swipeUI .swPill .swX,
   #phReelS button, #phView .gb,
   #pinCard button, #profBox .phd button, #shapes button,
