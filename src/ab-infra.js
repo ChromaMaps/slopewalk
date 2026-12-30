@@ -50,23 +50,37 @@ function pipeColorInt(p) {
   return 0xe8793a;
 }
 
-// The pipeline archive is read in a worker. The page reads it itself only where module workers are missing.
+// The pipeline archive is read in a worker (lazy-spawned on first call, auto-terminated after 45 s idle).
 function pipeReader() {
-  let worker = null, here = null, n = 0;
+  let worker = null, broken = false, here = null, n = 0, idleT = 0;
   const jobs = new Map();
   const local = () => here ||= import('./pipe-tiles.js?v=5').then(m => m.pipeTiles(PIPELINES_MANIFEST));
-  try {
-    worker = new Worker(new URL('./pipe-worker.js?v=5', import.meta.url), { type: 'module' });
-    worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.error ? j.fail(Error(data.error)) : j.done(data.out); };
-    worker.onerror = () => {
-      worker = null;
-      for (const j of jobs.values()) local().then(t => t[j.call](...j.args)).then(j.done, j.fail);
-      jobs.clear();
-    };
-  } catch (err) { worker = null; }
+  const stopW = () => { clearTimeout(idleT); idleT = 0; if (worker) { worker.terminate(); worker = null; } };
+  if (typeof addEventListener === 'function') addEventListener('pagehide', e => { if (!e.persisted) stopW(); });
+  const ensureW = () => {
+    if (broken) return null;
+    if (!worker) {
+      try {
+        worker = new Worker(new URL('./pipe-worker.js?v=5', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }) => {
+          const j = jobs.get(data.id); jobs.delete(data.id);
+          if (j) data.error ? j.fail(Error(data.error)) : j.done(data.out);
+          if (!jobs.size) { clearTimeout(idleT); idleT = setTimeout(() => { if (!jobs.size) stopW(); }, 45000); }
+        };
+        worker.onerror = () => {
+          broken = true; stopW();
+          for (const j of jobs.values()) local().then(t => t[j.call](...j.args)).then(j.done, j.fail);
+          jobs.clear();
+        };
+      } catch (err) { broken = true; worker = null; }
+    }
+    return worker;
+  };
   return (call, ...args) => {
-    if (!worker) return local().then(t => t[call](...args));
-    return new Promise((done, fail) => { jobs.set(++n, { done, fail, call, args }); worker.postMessage({ id: n, manifest: PIPELINES_MANIFEST, call, args }); });
+    clearTimeout(idleT); idleT = 0;
+    const w = ensureW();
+    if (!w) return local().then(t => t[call](...args));
+    return new Promise((done, fail) => { jobs.set(++n, { done, fail, call, args }); w.postMessage({ id: n, manifest: PIPELINES_MANIFEST, call, args }); });
   };
 }
 // A line from a pipeline tile. Most are only drawn, so its coordinate pairs are made when something asks for them.
@@ -696,9 +710,13 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
     const [outer, ...holes] = t.sizes.map(n => pts.slice(k, k += n));
     t.faces = THREE.ShapeUtils.triangulateShape(outer, holes).flat();
   }
+  let triIdleT = 0;
+  const stopTriW = () => { clearTimeout(triIdleT); triIdleT = 0; if (triWorker && triWorker !== false) { triWorker.terminate(); triWorker = null; } };
+  addEventListener('pagehide', e => { if (!e.persisted) stopTriW(); });
   function sendTriangles(t) {
     if (triWorker === false) return false;
     const done = () => { dirty3D = true; retriangulated = true; sync3D(); };
+    clearTimeout(triIdleT); triIdleT = 0;
     try {
       if (!triWorker) {
         triWorker = new Worker(new URL('./tri-worker.js', import.meta.url), { type: 'module' });
@@ -708,9 +726,10 @@ export function createAlbertaInfra({ map, L, THREE, scene, utm, heightAt, pipeHe
           if (!job) return;
           if (data.error) triangulateHere(job); else job.faces = data.faces;
           done();
+          if (!triJobs.size) { clearTimeout(triIdleT); triIdleT = setTimeout(() => { if (!triJobs.size) stopTriW(); }, 45000); }
         };
         triWorker.onerror = () => {              // no worker here (offline, old browser): do it on the page
-          triWorker = false;
+          stopTriW(); triWorker = false;
           for (const job of triJobs.values()) triangulateHere(job);
           triJobs.clear();
           done();

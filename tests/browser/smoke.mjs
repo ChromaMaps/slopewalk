@@ -585,8 +585,8 @@ await check('The wheel glides the 2D map: no tick is lost, and the point under t
   await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
   await page.waitForTimeout(500);
   await page.evaluate(() => { __testMap.setView([50.55, -111], 10, { animate: false }); window.__z = new Set(); __testMap.on('zoom', () => window.__z.add(__testMap.getZoom())); });
-  const under = () => page.evaluate(() => { const p = __testMap.containerPointToLatLng([300, 400]); return [p.lat, p.lng]; });
-  await page.mouse.move(300, 400);
+  const under = () => page.evaluate(() => { const p = __testMap.containerPointToLatLng([600, 400]); return [p.lat, p.lng]; });
+  await page.mouse.move(600, 400);
   const before = await under();
   for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -100); await page.waitForTimeout(60); }
   await page.waitForFunction(() => !__testMap._wheelGliding, null, { timeout: 10000 });

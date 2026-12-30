@@ -84,11 +84,15 @@ const SHAPES = (() => {
     for (const t of [MEAS2D, PROF2D, ZBOX, BOX2D]) if (t.armed || t.open || t.hasBox) t.cancel();
     SITES_UI.cancelModes(); PIN.hide();
   }
+  let shPoll = 0;
   function toggle(v = !on) {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true);
     if (v && !document.body.classList.contains('bigmap')) return;            // a guest in a room has no map
     on = v; box.classList.toggle('on', v); document.body.classList.toggle('shOpen', v); openB.setAttribute('aria-pressed', v); bar.classList.toggle('hidden', !v); arm('');
-    if (v) { loadOps(); MAKER.close(); quiet(); requestAnimationFrame(clampBox); } else { clear(); goal = null; }
+    if (v) {
+      loadOps(); MAKER.close(); quiet(); requestAnimationFrame(clampBox);
+      if (!shPoll) shPoll = setInterval(() => { if (on && !document.hidden) { if (!document.body.classList.contains('bigmap')) toggle(false); else paint(); } }, 400);
+    } else { clearInterval(shPoll); shPoll = 0; clear(); goal = null; }
   }
   function arm(t) {
     tool = t; pts = []; cursor = null; if (t !== 'crop') crop = null;
@@ -494,7 +498,7 @@ const SHAPES = (() => {
     else return;
     e.preventDefault(); e.stopImmediatePropagation();
   }, true);
-  setInterval(() => { if (on && !document.hidden) { if (!document.body.classList.contains('bigmap')) toggle(false); else paint(); } }, 400);
+  // Periodic paint handled while Draw is open via shPoll in toggle()
 
   // From the menu of a layer in the Layers panel
   function start(t, id) {
