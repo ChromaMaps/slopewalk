@@ -1,6 +1,6 @@
 import 'sw/map';   // keeps the start-up order: this file runs right after map.js
 import * as THREE from 'three';
-import { $, PERF, toast, renderer, kick, T, mesh } from 'sw/core';
+import { $, PHONE, PERF, toast, renderer, kick, T, mesh } from 'sw/core';
 import { runPool } from 'sw/tiles';
 import { dropCPU, dropImage, setMeshUv1, setMap } from 'sw/terrain-mesh';
 import { renderInfo } from 'sw/change';
@@ -15,7 +15,7 @@ const mercPx = (lat, lon, z) => {
   return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n];
 };
 // Shared LRU cache + in-flight dedup for decoded Esri imagery tiles (reused across nearby 3D loads & streamed chunks)
-const IMG_TILE_CACHE = new Map(), IMG_INFLIGHT = new Map(), IMG_TILE_MAX = 240;
+const IMG_TILE_CACHE = new Map(), IMG_INFLIGHT = new Map(), IMG_TILE_MAX = PHONE ? 64 : 160;
 addEventListener('pagehide', () => { IMG_TILE_CACHE.clear(); IMG_INFLIGHT.clear(); });
 // 6.5 s timeout + async decoding so one stalled edge server never hangs the imagery drape
 const loadImg = url => {
@@ -40,7 +40,7 @@ const loadImg = url => {
   return p;
 };
 
-async function fetchImageryAtZoom(latN, latS, lonW, lonE, z, baseCv, baseMeta) {
+async function fetchImageryAtZoom(latN, latS, lonW, lonE, z, baseCv, baseMeta, stale = () => false) {
   const [px0, py0] = mercPx(latN, lonW, z), [px1, py1] = mercPx(latS, lonE, z);
   const tx0 = Math.floor(px0 / 256), ty0 = Math.floor(py0 / 256), tx1 = Math.floor(px1 / 256), ty1 = Math.floor(py1 / 256);
   const cv = document.createElement('canvas');
@@ -59,12 +59,14 @@ async function fetchImageryAtZoom(latN, latS, lonW, lonE, z, baseCv, baseMeta) {
   let failed = 0;
   const ESRI_CORS = 'https://services.arcgisonline.com/ArcGIS/rest/services/';
   await runPool(coords, 12, async ([x, y]) => {
+    if (stale()) return;
     try {
       const im = await loadImg(`${ESRI_CORS}World_Imagery/MapServer/tile/${z}/${y}/${x}`);
-      ctx.drawImage(im, (x - tx0) * 256, (y - ty0) * 256);
+      if (!stale()) ctx.drawImage(im, (x - tx0) * 256, (y - ty0) * 256);
     } catch (e) { failed++; }
   });
-  if (failed === coords.length) throw new Error('imagery tiles unavailable');
+  if (stale()) { cv.width = 0; cv.height = 0; return null; }
+  if (failed === coords.length) { cv.width = 0; cv.height = 0; throw new Error('imagery tiles unavailable'); }
   return { canvas: cv, z, ox: tx0 * 256, oy: ty0 * 256, failed, n: coords.length };
 }
 
@@ -88,13 +90,13 @@ async function fetchImagery(t, onPreview, stale = () => T !== t, maxZ = 19) {
   if (onPreview && z >= 14 && fullN > 12) {
     const zPrev = Math.max(12, z - 2);
     try {
-      prev = await fetchImageryAtZoom(latN, latS, lonW, lonE, zPrev);
-      if (stale()) return prev;
+      prev = await fetchImageryAtZoom(latN, latS, lonW, lonE, zPrev, null, null, stale);
+      if (!prev || stale()) { if (prev?.canvas) { prev.canvas.width = 0; prev.canvas.height = 0; } return null; }
       onPreview(prev);
     } catch (e) { prev = null; }
   }
-  if (stale()) return prev;
-  return fetchImageryAtZoom(latN, latS, lonW, lonE, z, prev && prev.canvas, prev);
+  if (stale()) return null;
+  return fetchImageryAtZoom(latN, latS, lonW, lonE, z, prev && prev.canvas, prev, stale);
 }
 
 // per-vertex UVs into the mercator mosaic, via a coarse projected lattice (bilinear) — fast and sub-pixel accurate.

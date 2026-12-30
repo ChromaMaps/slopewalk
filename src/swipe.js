@@ -283,10 +283,11 @@ export function createSwipe(ctx) {
       }
     }
     if (!ic) return null;
+    const dropCPU = function () { this.array = null; };
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(new THREE.BufferAttribute(ic === idx.length ? idx : idx.subarray(0, ic), 1));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3).onUpload(dropCPU));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2).onUpload(dropCPU));
+    geo.setIndex(new THREE.BufferAttribute(ic === idx.length ? idx : idx.subarray(0, ic), 1).onUpload(dropCPU));
     geo.computeVertexNormals();
 
     const mat = new THREE.MeshLambertMaterial({ map: buildMeshBTex(T, B), side: THREE.DoubleSide });

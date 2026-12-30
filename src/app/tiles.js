@@ -31,19 +31,28 @@ async function runPool(items, concurrency, fn) {
     while (next < items.length) { const idx = next++; await fn(items[idx], idx); }
   }));
 }
-// A few workers that take { id, ... } and answer { id, out } or { id, error }
-function workerPool(url, size) {
+// A few workers that take { id, ... } and answer { id, out } or { id, error }.
+// idleMs > 0 terminates idle workers after quiet periods and respawns them lazily on next ask().
+function workerPool(url, size, idleMs = 0) {
   const jobs = new Map(), pool = [], load = [];
-  let n = 0, ok = typeof Worker !== 'undefined';
-  const fail = () => { ok = false; for (const j of jobs.values()) j.rej(Error('Worker unavailable')); jobs.clear(); for (const w of pool) w?.terminate(); };
+  let n = 0, ok = typeof Worker !== 'undefined', idleT = 0;
+  const terminateAll = () => { clearTimeout(idleT); idleT = 0; for (const w of pool) w?.terminate(); pool.length = 0; load.length = 0; };
+  const armIdle = () => {
+    if (!idleMs || jobs.size) return;
+    clearTimeout(idleT);
+    idleT = setTimeout(() => { if (!jobs.size) terminateAll(); }, idleMs);
+  };
+  const fail = () => { ok = false; for (const j of jobs.values()) j.rej(Error('Worker unavailable')); jobs.clear(); terminateAll(); };
+  addEventListener('pagehide', e => { if (!e.persisted) terminateAll(); });
   function ask(message) {
     if (!ok) return Promise.reject(Error('Worker unavailable'));
+    clearTimeout(idleT); idleT = 0;
     let k = 0;
     for (let i = 0; i < size; i++) if ((load[i] || 0) < (load[k] || 0)) k = i;
     try {
       if (!pool[k]) {
         pool[k] = new Worker(new URL(url, location.href));
-        pool[k].onmessage = ({ data }) => { const j = jobs.get(data.id); if (!j) return; jobs.delete(data.id); load[j.k]--; if (data.error) j.rej(Error(data.error)); else j.res(data.out); };
+        pool[k].onmessage = ({ data }) => { const j = jobs.get(data.id); if (!j) return; jobs.delete(data.id); load[j.k]--; if (data.error) j.rej(Error(data.error)); else j.res(data.out); armIdle(); };
         pool[k].onerror = fail;
       }
       return new Promise((res, rej) => { const id = ++n; jobs.set(id, { res, rej, k }); load[k] = (load[k] || 0) + 1; pool[k].postMessage({ id, ...message }); });
@@ -52,7 +61,7 @@ function workerPool(url, size) {
   return { ask, size, get ok() { return ok; } };
 }
 // Decodes one image or compact overview of a GeoTIFF in a worker, or here if that fails
-const TIFF_POOL = workerPool('./src/tiff-worker.js?v=4', TILE_CONCURRENCY);
+const TIFF_POOL = workerPool('./src/tiff-worker.js?v=4', TILE_CONCURRENCY, 60000);
 // path tells apart two folders with the same tile names
 async function readRastersFast(file, level, img, opts, path) {
   if (TIFF_POOL.ok) {
@@ -68,8 +77,8 @@ async function readOverviewFast(file, w, h, path) {
   catch (err) { return null; }
 }
 
-// Tile headers and overview heights
-const LIDAR_FILES = workerPool('./src/overview-worker.js?v=2', PHONE ? 2 : Math.min(8, Math.max(2, (navigator.hardwareConcurrency || 4) - 1)));
+// Tile headers and overview heights (auto-terminates idle workers after 30 s to save ~40-80 MB RAM)
+const LIDAR_FILES = workerPool('./src/overview-worker.js?v=2', PHONE ? 2 : Math.min(8, Math.max(2, (navigator.hardwareConcurrency || 4) - 1)), 30000);
 async function readHeader(e) {
   const file = await e.getFile();
   const nm = e.name || file.name || '';

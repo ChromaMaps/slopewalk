@@ -144,10 +144,15 @@ export async function clearCache() {
 export class Cog {
   constructor(url) { this.url = url; this.blocks = new Map(); this.pending = new Map(); }
 
-  // Bytes [off, off + len) from cached 64 KB blocks (header, directories and tile index tables).
-  async bytes(off, len) {
+  // Bytes [off, off + len) from LRU-bounded 64 KB blocks (max 128 blocks = 8 MB/COG; disk Cache API keeps evicted blocks).
+  async bytes(off, len, signal = null) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const b0 = Math.floor(off / BLOCK), b1 = Math.floor((off + len - 1) / BLOCK);
-    const missing = []; for (let b = b0; b <= b1; b++) if (!this.blocks.has(b)) missing.push(b);
+    const missing = [];
+    for (let b = b0; b <= b1; b++) {
+      if (this.blocks.has(b)) { const v = this.blocks.get(b); this.blocks.delete(b); this.blocks.set(b, v); }
+      else missing.push(b);
+    }
     // fetch runs of consecutive missing blocks in one request
     for (let i = 0; i < missing.length;) {
       let j = i; while (j + 1 < missing.length && missing[j + 1] === missing[j] + 1) j++;
@@ -155,7 +160,7 @@ export class Cog {
       const p = (async () => {
         const cached = await Promise.all(Array.from({ length: n }, (_, k) => cacheGet(this.url, `b${s + k}`, BLOCK)));
         if (cached.every(Boolean)) return cached;
-        const a = new Uint8Array(await fetchRange(this.url, s * BLOCK, n * BLOCK));
+        const a = new Uint8Array(await fetchRange(this.url, s * BLOCK, n * BLOCK, null, 3, signal));
         const parts = Array.from({ length: n }, (_, k) => a.subarray(k * BLOCK, (k + 1) * BLOCK));
         parts.forEach((b, k) => { if (b.length === BLOCK) cachePut(this.url, `b${s + k}`, b.slice()); });
         return parts;
@@ -165,6 +170,7 @@ export class Cog {
         this.blocks.set(s + k, part);
         part.catch(() => { if (this.blocks.get(s + k) === part) this.blocks.delete(s + k); });
       }
+      while (this.blocks.size > 128) this.blocks.delete(this.blocks.keys().next().value);
       i = j + 1;
     }
     const parts = await Promise.all(Array.from({ length: b1 - b0 + 1 }, (_, k) => this.blocks.get(b0 + k)));
@@ -259,9 +265,9 @@ export class Cog {
     return out;
   }
   // Entries [first, first + n) of an index table (TileOffsets / TileByteCounts).
-  async entries(e, first, n) {
+  async entries(e, first, n, signal = null) {
     if (e.inline) return (await this.values(e)).slice(first, first + n);
-    const sz = TYPE_SIZE[e.type], dv = await this.bytes(e.offset + first * sz, n * sz), out = new Array(n);
+    const sz = TYPE_SIZE[e.type], dv = await this.bytes(e.offset + first * sz, n * sz, signal), out = new Array(n);
     for (let i = 0; i < n; i++) out[i] = this.num(dv, i * sz, e.type);
     return out;
   }
@@ -278,7 +284,7 @@ export class Cog {
     const tx0 = Math.floor(x0 / l.tw), tx1 = Math.floor((x1 - 1) / l.tw), ty0 = Math.floor(y0 / l.th), ty1 = Math.floor((y1 - 1) / l.th);
     if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 4096) throw new Error('Window too large');
     const first = ty0 * l.across + tx0, n = (ty1 - ty0) * l.across + (tx1 - tx0) + 1;
-    const [offs, cnts] = await Promise.all([this.entries(l.tags[T.TileOffsets], first, n), this.entries(l.tags[T.TileByteCounts], first, n)]);
+    const [offs, cnts] = await Promise.all([this.entries(l.tags[T.TileOffsets], first, n, signal), this.entries(l.tags[T.TileByteCounts], first, n, signal)]);
     const tiles = [];
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
       const k = (ty - ty0) * l.across + (tx - tx0);
@@ -295,8 +301,11 @@ export class Cog {
     tiles.forEach((t, i) => {
       if (t.pixels) return;
       if (hits[i]) t.bytes = hits[i];
-      else if (this.pending.has(t.off)) waits.push(this.pending.get(t.off).then(b => decodeInto(t, b)));   // another read is fetching it
-      else todo.push(t);
+      else if (this.pending.has(t.off)) {
+        const entry = this.pending.get(t.off);
+        entry.retain(signal);
+        waits.push(entry.p.then(b => decodeInto(t, b)));   // another read is fetching it
+      } else todo.push(t);
     });
     onTotal?.(todo.reduce((a, t) => a + t.len, 0), tiles.reduce((a, t) => a + t.len, 0));
     todo.sort((a, b) => a.off - b.off);
@@ -307,10 +316,22 @@ export class Cog {
       else runs.push({ start: t.off, end: t.off + t.len, tiles: [t] });
     }
     for (const r of runs) {
-      r.data = fetchRange(this.url, r.start, r.end - r.start, onBytes, 3, signal).then(b => new Uint8Array(b));
+      // Reference-counted abort: only cancel the shared range fetch when ALL waiters on this run have aborted.
+      const runCtrl = new AbortController();
+      let activeWaiters = 0;
+      const retain = sig => {
+        activeWaiters++;
+        if (sig) {
+          const onAb = () => { if (--activeWaiters <= 0) runCtrl.abort(); };
+          if (sig.aborted) onAb();
+          else sig.addEventListener('abort', onAb, { once: true });
+        }
+      };
+      retain(signal);
+      r.data = fetchRange(this.url, r.start, r.end - r.start, onBytes, 3, runCtrl.signal).then(b => new Uint8Array(b));
       for (const t of r.tiles) {
         const p = r.data.then(buf => buf.subarray(t.off - r.start, t.off - r.start + t.len));
-        this.pending.set(t.off, p); p.finally(() => this.pending.delete(t.off)).catch(() => {});
+        this.pending.set(t.off, { p, retain }); p.finally(() => this.pending.delete(t.off)).catch(() => {});
       }
     }
 
@@ -374,9 +395,13 @@ export async function decodeTile({ src, comp, size, pred, tw, th, bpp, le }) {
   return px;
 }
 
-// Pool of decode threads (decode-worker.js): up to 4, one fewer than the device's cores. Where a thread
-// cannot be made (no nested workers, one core) or fails, tiles decode on this thread.
-let pool = null;
+// Pool of decode threads (decode-worker.js): up to 4, one fewer than the device's cores. Auto-terminates after 45 s idle.
+let pool = null, poolIdleT = 0;
+function stopPool() {
+  clearTimeout(poolIdleT); poolIdleT = 0;
+  if (pool && pool.ws) { pool.ws.forEach(w => w.terminate()); pool = null; }
+}
+if (typeof addEventListener === 'function') addEventListener('pagehide', e => { if (!e.persisted) stopPool(); });
 function getPool() {
   if (pool !== null) return pool;
   try {
@@ -386,10 +411,16 @@ function getPool() {
     const active=pool = { ws: [], next: 0, jobs: new Map(), id: 0 };
     for (let i = 0; i < n; i++) {
       const w = new Worker(url, { type: 'module' });
-      w.onmessage = ({ data }) => { const j = active.jobs.get(data.id); if (!j) return; active.jobs.delete(data.id); data.ok ? j.resolve(data.px) : j.reject(new Error(data.error)); };
+      w.onmessage = ({ data }) => {
+        const j = active.jobs.get(data.id); if (!j) return;
+        active.jobs.delete(data.id);
+        data.ok ? j.resolve(data.px) : j.reject(new Error(data.error));
+        if (!active.jobs.size && pool === active) { clearTimeout(poolIdleT); poolIdleT = setTimeout(() => { if (pool === active && !active.jobs.size) stopPool(); }, 45000); }
+      };
       w.onerror=w.onmessageerror=e=>{
         e.preventDefault?.();
         if(pool!==active) return;
+        clearTimeout(poolIdleT); poolIdleT = 0;
         active.ws.forEach(worker=>worker.terminate());
         pool=false;
         for(const job of active.jobs.values()) job.reject(new Error('Decode thread failed'));
@@ -403,6 +434,7 @@ function getPool() {
 async function decodePooled(job) {
   const P = getPool();
   if (!P) return decodeTile(job);
+  clearTimeout(poolIdleT); poolIdleT = 0;
   try {
     const src = job.src.slice();                                    // own copy, transferred to the thread
     return await new Promise((resolve, reject) => {
