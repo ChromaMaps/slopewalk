@@ -80,9 +80,9 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
     pill = el.querySelector(':scope > .sw-spring-pill');
     init = false;
     dirty = true;
-    // Watch active-class changes inside this segmented bar so we never poll layout when idle
+    // Watch active-class and childList changes (e.g. .fgViewSeg innerHTML rebuilds) so we never poll when idle
     boxObs = new MutationObserver(markDirty);
-    boxObs.observe(el, { subtree: true, attributes: true, attributeFilter: ['class', 'disabled'] });
+    boxObs.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled'] });
     if (!allowScrub || el._swScrubBound) return;
     el._swScrubBound = true;
     let startX = 0, moved = false;
@@ -155,11 +155,13 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
       }
       if (curBox !== box) bindBox(curBox);
 
-      if (!pill) {
+      if (!pill || !pill.isConnected || pill.parentElement !== box) {
         pill = document.createElement('div');
         pill.className = `sw-spring-pill ${styleClass}`;
         pill.setAttribute('aria-hidden', 'true');
         box.insertBefore(pill, box.firstChild);
+        init = false;
+        dirty = true;
       }
 
       if (dirty || scrubbing) {
