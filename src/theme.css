@@ -601,13 +601,74 @@ html[data-light="1"] .fgPhoItem span { color: var(--mute); }
 html[data-light="1"] :is(#figBar, #figPage, #figPreview) :is(.fgViewSeg, .fpSeg, .fpZoom, .fpSecGrid),
 html[data-light="1"] .pxMode { background: var(--panel-sub); border-color: var(--line); }
 html[data-light="1"] .pxMode button:not(.on) { color: var(--ink); }
-html[data-light="1"] :is(#figBar, #figPage, #figPreview) :is(input[type=text], input[type=number], textarea, select),
+html[data-light="1"] :is(#figBar, #figPage, #figPreview) :is(input[type=text], input[type=number], textarea:not(.muSay), select),
 html[data-light="1"] .fgPickTop :is(input, select),
 html[data-light="1"] .fgSlotBar input {
   background: rgba(255, 255, 255, 0.80);
   color: var(--ink);
   border-color: var(--line);
 }
+/* Keep live canvas text input overlay completely transparent in both dark & light themes */
+:is(#markUp, #figPreview) .muSay {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: transparent !important;
+}
+:is(#markUp, #figPreview) .pcLineSeg { width: 100%; }
+:is(#markUp, #figPreview) .pcLineSeg button { flex: 1; height: 28px; }
+
+/* ---------- Sleek Modern Capsule Sliders (replaces chunky 3D circle knobs) ---------- */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+input[type="range"]::-moz-range-progress {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--acc);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 10px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 5px;
+  border: 1.5px solid var(--bg);
+  background: var(--acc);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 10px;
+  height: 18px;
+  border-radius: 5px;
+  border: 1.5px solid var(--bg);
+  background: var(--acc);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+  transition: transform 0.12s ease, filter 0.12s ease;
+}
+input[type="range"]:hover::-webkit-slider-thumb,
+input[type="range"]:active::-webkit-slider-thumb { transform: scaleY(1.12); filter: brightness(1.08); }
+input[type="range"]:hover::-moz-range-thumb,
+input[type="range"]:active::-moz-range-thumb { transform: scaleY(1.12); filter: brightness(1.08); }
+html[data-light="1"] input[type="range"]::-webkit-slider-runnable-track { background: rgba(15, 28, 38, 0.18); }
+html[data-light="1"] input[type="range"]::-moz-range-track { background: rgba(15, 28, 38, 0.18); }
+html[data-light="1"] input[type="range"]::-webkit-slider-thumb { border-color: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); }
+html[data-light="1"] input[type="range"]::-moz-range-thumb { border-color: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28); }
+html[data-light="1"] #lidTools .lop input[type="range"]::-webkit-slider-thumb { margin-top: -7px; }
 html[data-light="1"] :is(#figPage, #figPreview) .fpPick,
 html[data-light="1"] .fgSlotBar button { background: var(--btn-bg); color: var(--ink) !important; }
 html[data-light="1"] .fgSlot { background: var(--panel-sub); border-color: var(--line); }

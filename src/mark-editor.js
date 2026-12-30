@@ -67,14 +67,14 @@ const penArt = (k, c) => `<svg viewBox="0 0 46 22" class="penArt" aria-hidden="t
   hl: `<path d="M2 5h22l12 2.5v7L24 17H2z" fill="#eef2f4" stroke="#9aa8b2" stroke-width="1"/><rect x="12" y="5" width="3.5" height="12" fill="${c}"/><path d="M36 7.5l6-1.2v9.4l-6-1.2z" fill="${c}"/>`,
   eraser: '<rect x="2" y="4" width="34" height="14" rx="4" fill="#f06d85"/><rect x="24" y="4" width="3" height="14" fill="#fff" opacity=".7"/>',
 }[k]}</svg>`;
-const PEN_PRESET = { pen: { c: '#2f9bff', w: 2.5, op: 1 }, marker: { c: '#e5484d', w: 6.5, op: 1 }, hl: { c: '#ffc53d', w: 10, op: .38 } };
+const PEN_PRESET = { pen: { c: '#2f9bff', w: 2.5, op: 1, d: 0 }, marker: { c: '#e5484d', w: 6.5, op: 1, d: 0 }, hl: { c: '#ffc53d', w: 10, op: .38, d: 0 } };
 const PEN_COLOURS = { '#1b2126': 'Black', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#30c48d': 'Green', '#a56bff': 'Purple', '#2f9bff': 'Blue' }, HL_COLOURS = { '#ffc53d': 'Yellow', '#ff8b3e': 'Orange', '#ff7ab8': 'Pink', '#30c48d': 'Green', '#a56bff': 'Purple', '#2f9bff': 'Blue' };
 const COLOURS = { '#ffc53d': 'Yellow', '#ffffff': 'White', '#e5484d': 'Red', '#ff8b3e': 'Orange', '#2f9bff': 'Blue', '#30c48d': 'Green', '#1b2126': 'Black' };
 const SHAPES = ['area', 'box', 'oval', 'tri'];
 const USES = {
   c: k => k !== 'blur' && k !== 'eraser',
   w: k => !['blur', 'text', 'table', 'sta', 'pho', 'eraser'].includes(k),
-  d: k => !['blur', 'text', 'table', 'sta', 'pho', 'pen', 'hl', 'eraser'].includes(k),
+  d: k => !['blur', 'text', 'table', 'sta', 'pho', 'hl', 'eraser'].includes(k),
   f: k => SHAPES.includes(k),
   tip: k => k === 'call' || k === 'arrow',
   b: k => NAMED.has(k),
@@ -144,7 +144,7 @@ function loadPrefs() {
     Object.assign(P, look(s));
     for (const g in FLYOUT) if (FLYOUT[g].some(([k]) => k === s[g])) P[g] = s[g];
     P.more = s.more === true;
-    for (const k in P.pens) { const p = s.pens?.[k]; if (p && /^#[0-9a-f]{6}$/i.test(p.c) && p.w >= 1 && p.w <= 12 && p.op >= .05 && p.op <= 1) P.pens[k] = { c: p.c, w: p.w, op: p.op }; }
+    for (const k in P.pens) { const p = s.pens?.[k]; if (p && /^#[0-9a-f]{6}$/i.test(p.c) && p.w >= 1 && p.w <= 12 && p.op >= .05 && p.op <= 1) P.pens[k] = { c: p.c, w: p.w, op: p.op, d: [0, 1, 2].includes(p.d) ? p.d : 0 }; }
   } catch (e) {}
   return P;
 }
@@ -282,6 +282,7 @@ function renderPenFlyout(flyEl, { tool, P, card, used }) {
     ${pen && card === 'wt' ? `<div class="muPenCard">
       <label class="pcRow"><span>Weight</span><div class="pcCtrl"><input type="range" data-pk="w" min="1" max="12" step="0.5" value="${pen.w}"><output>${pen.w}</output></div></label>
       <label class="pcRow"><span>Transparency</span><div class="pcCtrl"><input type="range" data-pk="op" min="10" max="100" step="5" value="${pct}"><output>${pct}</output></div></label>
+      ${tool !== 'hl' ? `<div class="pcRow"><span>Line style</span><div class="muSeg pcLineSeg" role="group" aria-label="Line style">${[[0, 'Solid'], [1, 'Dashed'], [2, 'Dotted']].map(([v, lbl]) => `<button type="button" data-pd="${v}" class="${(pen.d || 0) === v ? 'on' : ''}" aria-pressed="${(pen.d || 0) === v}" title="${lbl}" aria-label="${lbl}">${lineIcon(v)}</button>`).join('')}</div></div>` : ''}
     </div>` : ''}`;
 }
 // The place of a mark on the picture, in pixels: [x, y, w, h]
@@ -565,9 +566,10 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;      // the slider stays: painting it again would stop the drag
   });
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, x, kind: kindTo, go, pen, pc } = b.dataset;
+    const b = e.target.closest('button'); if (!b) return; const { t, x, kind: kindTo, go, pen, pc, pd } = b.dataset;
     if (pen) { penCard = penCard === pen ? '' : pen; paintFly(); return; }
     if (pc) { penCard = ''; penOf(P, tool).c = pc; savePrefs(P); bar(); return; }
+    if (pd !== undefined) { const p = penOf(P, tool); if (p) { p.d = +pd; savePrefs(P); paintFly(); } return; }
     if (go) { stopSay(); finish(); Promise.resolve(extra[+go].go(im, JSON.parse(last))).catch(err => { console.warn('Mark up', err); toast('Could not open that. Check the connection and try again.', 4000); }); return; }
     if (t) {
       if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(t === 'draw' && !fly ? 'select' : P[t] || FLYOUT[t][0][0]); }
@@ -935,9 +937,10 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
   });
   railHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const { t, kind: kindTo, pen, pc } = b.dataset;
+    const { t, kind: kindTo, pen, pc, pd } = b.dataset;
     if (pen) { penCard = penCard === pen ? '' : pen; paintFly(); return; }
     if (pc) { penCard = ''; penOf(P, tool).c = pc; savePrefs(P); bar(); return; }
+    if (pd !== undefined) { const p = penOf(P, tool); if (p) { p.d = +pd; savePrefs(P); paintFly(); } return; }
     if (t) {
       if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(t === 'draw' && !fly ? 'select' : P[t] || FLYOUT[t][0][0]); }
       else { fly = ''; pickTool(t); }

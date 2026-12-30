@@ -370,7 +370,7 @@ const FIG = (() => {
   }
   async function editNow() {
     const f = cur; setStage('edit'); const blob = f.blob || await kv.get(PIC + f.id); if (!(blob instanceof Blob)) return noPicture(f);
-    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=9'), near = f.at?.flat || f.at?.sec || f.kind === 'photo' && f.at.lat !== null ? await PHOTOS.namesNear({ lat: f.at.lat, lon: f.at.lon }) : f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
+    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=10'), near = f.at?.flat || f.at?.sec || f.kind === 'photo' && f.at.lat !== null ? await PHOTOS.namesNear({ lat: f.at.lat, lon: f.at.lon }) : f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
     f.marks = fresh(f.marks); editor = await E.open({ name: titled(f), src: u, marks: f.marks, near, toast, esc, save: took, size: 744 / Math.max(...sizeOf(f)),
       more: [...(f.kind === 'photo' ? [] : [{ text: f.kind === 'sec' ? f.sec.pipe ? 'Change profile' : 'Change section' : f.at?.flat ? 'Move map' : 'Move view', title: f.kind === 'sec' ? 'Change its scale, stations and paper. The marks stay on their ground.' : `Back to the ${f.at?.flat ? '2D map' : '3D scene'}. The marks stay on their ground.`, go: () => { next = 'back'; editor.close(); } }]), { text: 'PDF page', title: 'Put it on a page with your title block', go: (im, m) => page(im, m) }],
       done: () => { URL.revokeObjectURL(u); editor = null; delete f.blob; if (next === 'back') moveOn(); else close(); } });
@@ -441,7 +441,7 @@ const FIG = (() => {
     return { ...o, map: around(a.lat, a.lon, a.dir, span, mid), note: `Not to scale. Looking ${Math.round(a.dir) % 360}°${a.up > 0 ? ` from ${Math.round(a.up)} m above the ground` : ''}.${lit}${a.land ? ` LiDAR: ${a.land}.` : ''}${a.img ? ' Imagery: Esri, Maxar.' : ''}` };
   }
   async function page(im, marks) {
-    const f = cur, { open } = await import('./figure-page.js?v=11'); if (document.getElementById('figPage') || !editor) return;
+    const f = cur, { open } = await import('./figure-page.js?v=12'); if (document.getElementById('figPage') || !editor) return;
     open({ ...about(f), image: im, marks, setTitle: t => { f.title = t; store(); }, setNo: t => { setNo(f, t); store(); }, setPage: p => { f.page = p; paper(p); store(); }, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
   async function hasPicture(f) {
@@ -494,7 +494,7 @@ const FIG = (() => {
   }
   async function previewAll(startId = '', { initialView = '' } = {}) {
     if (busy) return; if (on) close(); await ready;
-    const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=11'), import('./mark-editor.js?v=9')]);
+    const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=12'), import('./mark-editor.js?v=10')]);
     const found = []; for (const f of list) if (await hasPicture(f)) found.push(f);
     if (!found.length) return toast('No figures with pictures yet', 3000);
     const startAt = Math.max(0, found.findIndex(f => f.id === startId));
@@ -534,7 +534,7 @@ const FIG = (() => {
   async function allPages() {                                                  // every figure of the list, in its order, in one file
     if (busy) return; await ready; busy = true; const b = q('[data-x=all]'), gone = [], had = b?.textContent || ''; if (b) b.disabled = true;
     try {
-      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=11'), import('./mark-editor.js?v=9')]), found = []; for (const f of list) (await hasPicture(f)) ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=12'), import('./mark-editor.js?v=10')]), found = []; for (const f of list) (await hasPicture(f)) ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
       const name = await saveAll(found.map(f => () => loadPayload(f, E)), { kv, step: (n, all) => { if (b) b.textContent = `Page ${n} of ${all}…`; } });
       toast(`Saved ${name}${gone.length ? `. ${many(gone.length, 'figure')} without a picture left out` : ''}`, 4000);
     } catch (e) { console.error(e); toast('Could not save the figures: ' + e.message, 6000); } finally { busy = false; if (b) { b.disabled = false; b.textContent = had; } }
@@ -544,7 +544,7 @@ const FIG = (() => {
   async function toSlides() {
     if (busy || slides) return; await ready; slides = true;
     try {
-      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=11'), import('./mark-editor.js?v=9')]), found = []; for (const f of list) if (await hasPicture(f)) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=12'), import('./mark-editor.js?v=10')]), found = []; for (const f of list) if (await hasPicture(f)) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
       const loadLogos = async () => Promise.all([0, 1].map(async i => {
         const b = await kv.get('sheetLogo' + i).catch(() => null); if (!(b instanceof Blob)) return null;
         const u = URL.createObjectURL(b); try { const im = await E.loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); const jb = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .92)); return jb ? { w: c.width, h: c.height, bytes: new Uint8Array(await jb.arrayBuffer()) } : null; } finally { URL.revokeObjectURL(u); }
@@ -555,7 +555,7 @@ const FIG = (() => {
   const slideReady = kv.get('sheetPptx').then(t => t?.frame && setSlide(t.frame)).catch(() => {});
   // A marked photo in the list, with a copy of its picture. The same photo is kept once.
   async function addPhoto({ key, file, marks, title, facts, at, page: p, no = '' }) {
-    await ready; const E = await import('./mark-editor.js?v=9'), u = URL.createObjectURL(file); let blob; try { blob = await E.flatten(await E.loadImage(u), [], { most: 3100, quality: .92 }); } finally { URL.revokeObjectURL(u); }
+    await ready; const E = await import('./mark-editor.js?v=10'), u = URL.createObjectURL(file); let blob; try { blob = await E.flatten(await E.loadImage(u), [], { most: 3100, quality: .92 }); } finally { URL.revokeObjectURL(u); }
     let f = list.find(l => l.kind === 'photo' && l.key === key); const isNew = !f; f ||= { ...idle(), id: newId(), kind: 'photo', key, n: (list.at(-1)?.n ?? list.length) + 1 };
     await kv.keep(PIC + f.id, blob); if (isNew) list.push(f); Object.assign(f, { title, marks: clean(marks), facts, at, page: p, t: Date.now() }); setNo(f, no); await keepOne(f); notify(); return number(f);
   }
@@ -637,7 +637,7 @@ const FIG = (() => {
   // ---- 4-up (2×2) photo grid editor + loaded SlopeWalk photo picker ----
   async function openGrid4(f) {
     if (document.getElementById('figGridEd')) return;
-    const E = await import('./mark-editor.js?v=9'), urls = [];
+    const E = await import('./mark-editor.js?v=10'), urls = [];
     const dlg = document.createElement('div'); dlg.id = 'figGridEd'; dlg.className = 'fgMod'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Edit 4-up photo figure');
     const shut = () => { removeEventListener('keydown', key_, true); urls.forEach(u => URL.revokeObjectURL(u)); dlg.remove(); if (stage === 'move') show(); notify(); };
     const key_ = e => { if (e.key === 'Escape' && !document.getElementById('markUp')) { e.preventDefault(); shut(); e.stopImmediatePropagation(); } };
@@ -735,7 +735,7 @@ const FIG = (() => {
       if (a === 'add' && picked.size) {
         addBtn.disabled = true; statEl.textContent = 'Adding photos…';
         try {
-          const E = await import('./mark-editor.js?v=9');
+          const E = await import('./mark-editor.js?v=10');
           const chosen = PHOTOS.list.filter(p => picked.has(p.id));
           let letterIdx = list.reduce((acc, f) => acc + (f.kind === 'grid4' ? (f.slots?.length || 0) : 1), 0);
           let firstAddedId = '';

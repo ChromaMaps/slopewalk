@@ -387,8 +387,6 @@ function observeSurfaces(onDynamicChange) {
     if (isOpen !== wasOpen) {
       if (el.id === 'layers' && performance.now() - lastLayersTap > 350) return;
       if (el.id === 'figBar') {
-        const side = el.querySelector('.muSide');
-        if (side && isOpen) startSurfaceTransition(side, true, 'drawer');
         onDynamicChange?.();
         return;
       }
@@ -419,8 +417,6 @@ function observeSurfaces(onDynamicChange) {
   function watchEditorRoot(root) {
     if (!root || root._swEdWatched) return;
     root._swEdWatched = true;
-    const side = root.querySelector('.muSide');
-    if (side) startSurfaceTransition(side, true, 'drawer');
     onDynamicChange?.();
   }
 

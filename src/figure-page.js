@@ -1,4 +1,4 @@
-import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=9';
+import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=10';
 import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=6';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
