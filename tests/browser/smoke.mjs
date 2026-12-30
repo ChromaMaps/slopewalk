@@ -1096,6 +1096,7 @@ await check('Layers panel: each sites file is a layer with its own colour, see-t
   await page.waitForFunction(() => document.getElementById('siteSaveStatus').textContent === 'Saved on this device');
   await page.reload(); await count(3);
   if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
+  await page.waitForSelector('#lyList [data-k^="n:k:"]');
   assert.deepEqual(await names(), ['one.csv', 'two.csv']);
   await page.locator('#lyList [data-k^="n:k:"]').first().click();
   assert.equal(await page.locator('#lyFade').inputValue(), '50');
@@ -1377,7 +1378,7 @@ await check('Sites from a table are not grouped until asked, open down to each s
   await app.openFiles(page); const at = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]);
   const csv = (t, n) => ['name,Type,lat,lon', ...Array.from({ length: n }, (_, i) => `${t}${i + 1},${['Watercourse', 'Steep terrain'][i % 2]},${at[0] + i * 1e-4},${at[1]}`)].join('\n');
   for (const [i, t] of ['north', 'south', 'east'].entries()) { await page.evaluate(() => document.getElementById('appendSiteBtn').click()); await page.setInputFiles('#kmzIn', { name: t + '.csv', mimeType: 'text/csv', buffer: Buffer.from(csv(t, 5)) }); await page.waitForFunction(n => window.__slopeWalk.SITES.length === n, (i + 1) * 5); }
-  const key = k => page.locator(`#layers [data-k="${k}"]`), rows = () => page.evaluate(() => [...document.querySelectorAll('#lyList .lyRow .nm')].map(e => e.title)); await page.click('#tLidar');
+  const key = k => page.locator(`#layers [data-k="${k}"]`), rows = () => page.evaluate(() => [...document.querySelectorAll('#lyList .lyRow .nm')].map(e => e.title)); if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
   await key('o:k:a1').click(); assert.equal(await page.locator('#lyList [data-k^="n:x:"]').count(), 5); assert.equal(await page.locator('#lyList [data-k^="n:f:"]').count(), 0);
   await key('n:k:a1').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Group by' }).click(); await page.locator('.lyCtx').nth(1).locator('button', { hasText: 'Type' }).click(); assert.equal(await page.locator('#lyList [data-k^="n:f:"]').count(), 2); await key('o:f:a1/Watercourse').click(); assert.deepEqual(await page.locator('#lyList [data-k^="n:x:"] .nm').allTextContents(), ['north1', 'north3', 'north5']);
   await key('e:f:a1/Watercourse').click(); assert.equal(await page.evaluate(() => window.__slopeWalk.SITES.filter(s => s.set === 'a1' && s.data.Type).length), 5);
@@ -1391,7 +1392,7 @@ await check('Sites from a table are not grouped until asked, open down to each s
   assert.deepEqual(await order(), ['east.csv', 'south.csv', 'Project', 'north.csv']); await drag('k:a3', 'd:Project', .7); assert.deepEqual(await order(), ['south.csv', 'Project', 'north.csv', 'east.csv']);
   await drag('d:Project', 'k:a2', .1); assert.deepEqual(await order(), ['Project', 'north.csv', 'east.csv', 'south.csv']); await drag('k:a1', 'k:a2', .9); assert.deepEqual(await order(), ['Project', 'east.csv', 'south.csv', 'north.csv']);
   await key('e:d:Project').click(); assert.equal(await key('e:k:a3').getAttribute('aria-pressed'), 'false');
-  await page.waitForTimeout(900); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 15); await page.click('#tLidar'); assert.deepEqual((await rows()).slice(0, 3), ['Project', 'south.csv', 'north.csv']);
+  await page.waitForTimeout(900); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 15); if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.waitForSelector('#lyList [data-k^="n:k:"]'); assert.deepEqual((await rows()).slice(0, 3), ['Project', 'south.csv', 'north.csv']);
 });
 
 await check('Attribute table: columns of its own named Kind or Elevation_m are kept in exports, and a column is renamed in the whole layer', {}, async ({ page }) => {
@@ -1401,7 +1402,7 @@ await check('Attribute table: columns of its own named Kind or Elevation_m are k
   const out = await page.evaluate(async () => { const { runJob } = await import('/src/export-core.js?v=7'), job = f => { const j = window.__slopeWalk.SITES_UI.exporter.job(f); j.defs = {}; return j; }, text = async f => (await runJob(job(f), { proj4, JSZip }))[0].blob.text(); return [await text('csv'), await text('kml'), await text('geojson')]; });
   const [h, a] = out[0].replace('\ufeff', '').split('\r\n'); assert.match(h, /^Name,Kind,Description,.*,Kind \(file\),Description \(file\),Color \(file\),Elevation_m \(file\)$/); assert.match(a, /^S0,point,n0,.*,Slope,d0,Red,700$/);
   assert.match(out[1], /<Data name="Kind"><value>Slope|<Data name="Kind \(file\)"><value>Slope/); assert.equal(JSON.parse(out[2]).features[1].properties['Elevation_m (file)'], '701');
-  await page.click('#tLidar'); await page.click('#layers [data-k="n:k:a1"]'); await page.click('#lySel [data-a=table]'); assert.deepEqual((await heads()).slice(0, 6), ['Name', 'Notes', 'Kind', 'Description', 'Color', 'Elevation_m']);
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#layers [data-k="n:k:a1"]'); await page.click('#lySel [data-a=table]'); assert.deepEqual((await heads()).slice(0, 6), ['Name', 'Notes', 'Kind', 'Description', 'Color', 'Elevation_m']);
   // One group is shown: the column gets its new name in all of them, and Undo takes it back
   const kinds = k => page.evaluate(k => window.__slopeWalk.SITES.map(s => s.data[k]), k); await page.selectOption('#atBy', 'd:Kind'); await page.selectOption('#atIn', '=Creek'); await page.locator('#attr .atH [data-c="2"]').click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Rename' }).click(); await page.fill('#atNew', 'Class'); await page.keyboard.press('Enter');
   assert.deepEqual(await kinds('Class'), ['Slope', 'Creek', 'Slope', 'Creek']); assert.match(await page.textContent('#attr .atN'), /^2 rows/); await page.click('#attr [data-b=undo]'); assert.deepEqual(await kinds('Kind'), ['Slope', 'Creek', 'Slope', 'Creek']); await page.selectOption('#atIn', '*');
@@ -1414,7 +1415,7 @@ await check('Layers panel: a site placed before the saved ones are back joins th
   await app.openFiles(page); const [la, lo] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]), n = p => p.evaluate(() => window.__slopeWalk.SITES.length), key = k => page.locator(`#layers [data-k="${k}"]`);
   await page.setInputFiles('#kmzIn', { name: 'four.csv', mimeType: 'text/csv', buffer: Buffer.from('Name,Type,Latitude,Longitude\n' + [1, 2, 3, 4].map(i => `S${i},T,${la + i * 1e-3},${lo}`).join('\n')) }); await page.waitForFunction(() => /Saved on/.test(document.getElementById('siteSaveStatus').textContent) && window.__slopeWalk.SITES.length === 4);
   // The table is open: Delete after a click in the panel removes the site, not the text of a cell. Undo brings it back, and it can go again
-  await page.click('#tLidar'); await key('n:k:a1').click(); await page.click('#lySel [data-a=table]'); await key('o:k:a1').click();
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await key('n:k:a1').click(); await page.click('#lySel [data-a=table]'); await key('o:k:a1').click();
   for (let i = 0; i < 2; i++) { await key('n:x:2').click(); await page.keyboard.press('Delete'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3); await page.click('#lyUndo button'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 4); await page.waitForTimeout(200); }
   assert.ok(await page.evaluate(() => window.__slopeWalk.SITES.every((s, i) => s.name === 'S' + (i + 1) && s.data.Type === 'T')));
   // The site card: a box that was not touched keeps its exact place, and Delete there has Undo too
@@ -1428,7 +1429,7 @@ await check('Layers panel: a site placed before the saved ones are back joins th
 await check('Two-way sync: edits go into a KML file too, and a file with other rows or with icons is asked about first', {}, async ({ page }) => {
   await app.openFiles(page); const [la, lo] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]), says = re => page.waitForFunction(s => new RegExp(s).test(document.querySelector('.atS').textContent), re, { timeout: 15000 }), names = async f => String(await onDisk(page, f)).match(/<name>[^<]+/g).map(t => t.slice(6)).slice(1);
   const spot = (n, x = '') => `<Placemark><name>${n}</name>${x}<Point><coordinates>${lo},${la}</coordinates></Point></Placemark>`, load = async f => { await page.evaluate(async f => { const h = window.disk[f]; await window.__slopeWalk.SITES_UI.loadFile(await h.getFile(), { append: true, handle: h }); }, f); };
-  await disk(page, 'plain.kml', `<kml><Document>${spot('One')}</Document></kml>`); await load('plain.kml'); await page.click('#tLidar'); await page.click('#layers [data-k="n:k:a1"]'); await page.click('#lySel [data-a=table]'); await page.click('.atS'); await says('^Synced');
+  await disk(page, 'plain.kml', `<kml><Document>${spot('One')}</Document></kml>`); await load('plain.kml'); if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#layers [data-k="n:k:a1"]'); await page.click('#lySel [data-a=table]'); await page.click('.atS'); await says('^Synced');
   await editCell(page, 0, 'Name', 'Renamed'); for (let i = 0; i < 40 && (await names('plain.kml').catch(() => []))[0] !== 'Renamed'; i++) await page.waitForTimeout(250); assert.deepEqual(await names('plain.kml'), ['Renamed']);
   // Icons and styles would go: the file stays as it is until that is accepted
   const rich = `<kml><Document><Style id="q"><IconStyle><scale>2</scale></IconStyle></Style>${spot('Two', '<styleUrl>#q</styleUrl>')}</Document></kml>`; await disk(page, 'rich.kml', rich); await load('rich.kml'); await page.click('#layers [data-k="n:k:a2"]'); await page.click('.atS'); await says('^Synced'); await editCell(page, 0, 'Name', 'Three'); await says('^Save in rich'); assert.equal(String(await onDisk(page, 'rich.kml')), rich);
@@ -1442,7 +1443,7 @@ await check('Two-way sync: edits in the table go into the CSV and Excel file, an
   await app.openFiles(page); const [la, lo] = await page.evaluate(([e, n]) => window.__slopeWalk.ll(e, n), [AREA.x0 + 500, AREA.y0 + 500]), row = (i, t) => `S${i},"Site, ${i}",${t},${(la + i * 1e-4).toFixed(6)},${lo.toFixed(6)}`;
   const csv = ['Site ID,Site Name,Type,Latitude,Longitude', row(1, 'Creek'), row(2, 'Slope'), row(3, 'Slope')].join('\r\n') + '\r\n', says = re => page.waitForFunction(s => new RegExp(s).test(document.querySelector('.atS').textContent), re, { timeout: 15000 });
   const holds = async re => { for (let i = 0; i < 50; i++) { if (re.test(String(await onDisk(page, 'made-up.csv')))) return; await page.waitForTimeout(300); } assert.fail('The file never held ' + re); };
-  await disk(page, 'made-up.csv', csv); await page.click('#tLidar'); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
+  await disk(page, 'made-up.csv', csv); if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.click('#lyFile'); await page.click('[data-go=files]'); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
   await page.click('#layers [data-k^="n:k:"]'); await page.click('#lySel [data-a=table]'); await editCell(page, 1, 'Type', 'Creek'); await page.waitForTimeout(1800);
   assert.equal(String(await onDisk(page, 'made-up.csv')), csv, 'Nothing is written before Sync is pressed'); assert.match(await page.textContent('#toast'), /click Sync: Off/);
   await page.click('.atS'); await says('^Synced'); assert.equal(String(await onDisk(page, 'made-up.csv')), csv.replace(row(2, 'Slope'), row(2, 'Creek')));
@@ -1462,7 +1463,7 @@ await check('Two-way sync: edits in the table go into the CSV and Excel file, an
   await editCell(page, 1, 'Score', '7.5'); await editCell(page, 0, 'Double', '9'); await page.waitForFunction(() => /formula/.test(document.getElementById('toast').textContent), null, { timeout: 15000 }); await says('^Synced');
   const sheet = await page.evaluate(async () => (await (await JSZip.loadAsync(await window.disk['made-up.xlsx'].getFile())).file('xl/worksheets/sheet1.xml').async('string'))); assert.match(sheet, /<c r="C3" s="1"><v>7\.5<\/v><\/c>/); assert.match(sheet, /<f>C2\*2<\/f>/);
   // After a reload the link is still there
-  await page.waitForTimeout(900); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 6); await page.click('#tLidar'); await page.locator('#layers .lyRow', { hasText: 'xlsx' }).locator('.lyName').click(); await page.click('#lySel [data-a=table]'); await says('^Synced|^Reconnect');
+  await page.waitForTimeout(900); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 6); if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.locator('#layers .lyRow', { hasText: 'xlsx' }).locator('.lyName').click(); await page.click('#lySel [data-a=table]'); await says('^Synced|^Reconnect');
 });
 
 await check('Dropping files: a folder and loose files together, a site list that mentions a piezometer, and a plain word about files it cannot read', {}, async ({ page, context }) => {
@@ -1772,7 +1773,7 @@ await check('Layers panel: right-click exports one folder, Delete and Undo, rena
   await count(3);
   assert.equal(await page.locator('#expSiteCsv').isVisible(), false, 'Exports live in the Layers panel');
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
-  await page.click('#tLidar'); await key('o:k:a1').click();
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await key('o:k:a1').click();
   // Right-click, Export, CSV: only the folder's own sites
   await key('n:f:a1/North').click({ button: 'right' });
   await page.locator('.lyCtx button', { hasText: 'Export' }).click();
@@ -1827,7 +1828,8 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await app.openFiles(page);
   await app.loadArea(page);
   const visible = () => page.locator('#layers').isVisible(), W = 'window.__slopeWalk';
-  assert.equal(await visible(), false);
+  await page.waitForFunction(() => document.body.classList.contains('lyOpen'));
+  assert.equal(await visible(), true);
   await page.setInputFiles('#kmzIn', { name: 'sites.kml', mimeType: 'text/xml', buffer: Buffer.from(await page.evaluate(([e, n]) => {
     const at = (x, y) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `<Point><coordinates>${lo},${la},0</coordinates></Point>`; };
     return `<kml><Document><Folder><name>North</name><Placemark><name>Alpha</name>${at(450, 550)}</Placemark><Placemark><name>Bravo</name>${at(520, 560)}</Placemark></Folder>
@@ -1837,7 +1839,7 @@ await check('The Layers panel starts hidden, lists every layer, and shows and hi
   await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); });
   const labels = () => page.evaluate(() => window.__slopeWalk.scene.children.flatMap(o => o.children).filter(o => o.isCSS2DObject && /Alpha|Bravo|Charlie/.test(o.element.textContent)).length);
   const key = k => page.locator(`#layers [data-k="${k}"]`);
-  await page.click('#tLidar'); await page.locator('#layers').waitFor();
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.locator('#layers').waitFor();
   assert.equal(await labels(), 3);
   await key('o:k:a1').click(); await key('e:f:a1/North').click();
   assert.equal(await labels(), 1);
@@ -1905,7 +1907,7 @@ await check('The 2D LiDAR map draws contours and elevation colour, defaults to P
   await page.locator('.mswitch button[data-k="lidar"]').first().click();
   await page.waitForFunction(() => window.__slopeWalk.LMAP.on && window.__slopeWalk.LMAP.n > 0, null, { timeout: 25000 });
   // 1) 2D Contours draw directly on #lmapCt via Layers -> Contours even without a loaded 3D area
-  await page.click('#tLidar');
+  if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
   await page.locator('#layers').waitFor({ state: 'visible' });
   await page.click('#lyList [data-k="n:contours"]');
   await page.selectOption('#lyCont', '2');

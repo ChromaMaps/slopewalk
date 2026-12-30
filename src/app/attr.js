@@ -801,8 +801,13 @@ const ATTR = (() => {
   });
 
   // ---- open and close ----
+  let pollT = 0;
   function toggle(v) {
-    if (!v) { finish(true); naming = ''; FBar.classList.add('hidden'); filtPop.classList.add('hidden'); }
+    if (!v) { clearInterval(pollT); pollT = 0; finish(true); naming = ''; FBar.classList.add('hidden'); filtPop.classList.add('hidden'); }
+    else if (!pollT) pollT = setInterval(() => {
+      if (!open || document.hidden || editing || naming || SITES_UI.rev === rev) return;
+      hay = new WeakMap(); if (!layer()) return toggle(false); build(true);
+    }, 400);
     last = [-1, -1, 0];
     open = v; el.classList.toggle('hidden', !v); document.body.classList.toggle('atOpen', v); size();
     if (!v) { SEL.clear(); rng = null; selOnly = false; light(); list = rows = []; clearPool(); R.innerHTML = ''; }
@@ -835,10 +840,6 @@ const ATTR = (() => {
     if (!rows.includes(s)) { q = $('atQ').value = ''; selOnly = false; view(); }
     move(rows.indexOf(s), act[1], e && (e.ctrlKey || e.metaKey || e.shiftKey) ? 'add' : undefined); return true;
   }
-  setInterval(() => {                                          // changed somewhere else: the site card, the Layers panel, Undo
-    if (!open || document.hidden || editing || naming || SITES_UI.rev === rev) return;
-    hay = new WeakMap(); if (!layer()) return toggle(false); build(true);
-  }, 400);
   return { get open() { return open; }, choices, labelChoices, title, refresh: () => { if (open) groupBar(layer()); }, find: (s, focus) => { show(s.set, null, focus); take(s); }, get id() { return id; }, show, take, selectSites, follow: (k, f) => { if (open && (k !== id || f !== folder)) { show(k, f, false); return true; } }, close: () => toggle(false) };
 })();
 

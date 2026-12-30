@@ -1,12 +1,19 @@
 // Runs an export job in a worker, or on the page where that is not possible, and saves files.
 const PROJ = 'https://cdn.jsdelivr.net/npm/proj4@2.12.1/dist/proj4.js';
-let worker = null, broken = false, n = 0;
+let worker = null, broken = false, n = 0, idleT = 0;
 const jobs = new Map();
+const stopWorker = () => { clearTimeout(idleT); idleT = 0; if (worker) { worker.terminate(); worker = null; } };
+if (typeof addEventListener === 'function') addEventListener('pagehide', e => { if (!e.persisted) stopWorker(); });
 function ask(job) {
+  clearTimeout(idleT); idleT = 0;
   if (!worker) {
     worker = new Worker(new URL('./export-worker.js?v=5', import.meta.url));
-    worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); if (j) data.retry ? j.done(null) : data.error ? j.fail(new Error(data.error)) : j.done(data.out); };
-    worker.onerror = () => { broken = true; worker = null; for (const j of jobs.values()) j.done(null); jobs.clear(); };
+    worker.onmessage = ({ data }) => {
+      const j = jobs.get(data.id); jobs.delete(data.id);
+      if (j) data.retry ? j.done(null) : data.error ? j.fail(new Error(data.error)) : j.done(data.out);
+      if (!jobs.size) { clearTimeout(idleT); idleT = setTimeout(() => { if (!jobs.size) stopWorker(); }, 45000); }
+    };
+    worker.onerror = () => { broken = true; stopWorker(); for (const j of jobs.values()) j.done(null); jobs.clear(); };
   }
   return new Promise((done, fail) => { jobs.set(++n, { done, fail }); worker.postMessage({ id: n, job, lib: PROJ }); });
 }

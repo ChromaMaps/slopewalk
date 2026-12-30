@@ -91,11 +91,18 @@ const MAKER = (() => {
     }
   }
   const draw = {};
+  let bgTimer = 0;
+  function freeMade() {
+    if (made?.cv) { made.cv.width = 0; made.cv.height = 0; }
+    if (made?.over?.cv) { made.over.cv.width = 0; made.over.cv.height = 0; }
+    made = null;
+  }
   function toggle(v = !on) {
     if (v && !document.body.classList.contains('bigmap')) toggleBig(true); if (v && !document.body.classList.contains('bigmap')) return;
     on = v; openB.setAttribute('aria-pressed', v);
-    if (!v) { stop(); draw.stop?.(); show(''); area = null; paint(); map.removeLayer(lay); made = null; return; }
+    if (!v) { clearInterval(bgTimer); bgTimer = 0; stop(); draw.stop?.(); show(''); area = null; paint(); map.removeLayer(lay); freeMade(); return; }
     loadDeps();
+    if (!bgTimer) bgTimer = setInterval(() => { if (!on || document.hidden) return; if (!run && seen !== loaded() && document.activeElement !== $('mkBack')) backs(); if (!document.body.classList.contains('bigmap')) toggle(false); }, 400);
     SHAPES.close(); if (AB_INFRA.identifyArmed) AB_INFRA.setIdentify(false); for (const t of [MEAS2D, PROF2D, ZBOX, BOX2D]) if (t.armed || t.open || t.hasBox) t.cancel(); SITES_UI.cancelModes(); SITES_UI.closeEditor(); PIN.hide(); lay.addTo(map);
     if (!$('mkTitle').value) $('mkTitle').value = ([INDEX?.label, SETS[0]?.name].find(n => n && !/^\d+ files?$/.test(n)) || 'Map').replace(/\.\w{2,5}$/, '');
     $('mkPage').value = O.page; $('mkProj').value = O.proj; for (const c of form.querySelectorAll('[data-s]')) c.checked = O[c.dataset.s]; form.querySelector('[data-s=photos]').closest('label').classList.toggle('hidden', !PHOTOS.list.length);
@@ -114,7 +121,6 @@ const MAKER = (() => {
   addEventListener('keydown', e => { if (!on || e.key !== 'Escape' || document.querySelector('.lyCtx') || state !== 'draw' && e.target.closest?.('input,textarea,select,#layers,#attr,[role=dialog]')) return; e.preventDefault(); e.stopImmediatePropagation(); draw.stop?.(); if (state === 'draw') show(area ? 'view' : 'set'); else toggle(false); }, true);
   // The list of backgrounds follows what is loaded
   let seen = ''; const loaded = () => `${!!INDEX}${!!T?.CH}`;
-  setInterval(() => { if (!on || document.hidden) return; if (!run && seen !== loaded() && document.activeElement !== $('mkBack')) backs(); if (!document.body.classList.contains('bigmap')) toggle(false); }, 400);
   function stop() { if (run) { run.stop = true; for (const c of run.waits) c.abort(); } }
   const halt = r => { if (r.stop) throw Object.assign(new Error('stopped'), { stopped: true }); };
 
@@ -355,9 +361,11 @@ const MAKER = (() => {
   const jpgN = Math.min(4, Math.max(2, (navigator.hardwareConcurrency || 2) - 1));
   addEventListener('pagehide', () => { packer?.close?.(); packer = null; });
   async function jpeg(cv, x, y, w, h) {
-    packer ||= workerPool('./src/jpeg-worker.js?v=1', jpgN);
+    packer ||= workerPool('./src/jpeg-worker.js?v=1', jpgN, 30000);
     if (packer.ok && typeof OffscreenCanvas !== 'undefined') try { return await packer.ask({ bitmap: await createImageBitmap(cv, x, y, w, h), quality: .9 }); } catch (e) { console.warn('JPEG worker', e); }
-    const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(cv, -x, -y); return new Uint8Array(await (await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', .9))).arrayBuffer());
+    const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(cv, -x, -y);
+    try { return new Uint8Array(await (await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', .9))).arrayBuffer()); }
+    finally { c.width = 0; c.height = 0; }
   }
   async function save() {
     await loadDeps();

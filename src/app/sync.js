@@ -23,15 +23,22 @@ const SYNC = (() => {
   const keep = () => kv.set('siteFiles', Object.fromEntries([...L].filter(([k, l]) => SETS.includes(k) && !l.differ).map(([k, l]) => [k.file, { kind: l.kind || 'table', handle: l.handle, pick: l.pick, stamp: l.stamp, on: l.on, pending: !!l.pending, plain: !!l.plain }])));
 
   const JSZIP_LIB = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
-  let sfWorker = null, sfBroken = false, sfSeq = 0;
+  let sfWorker = null, sfBroken = false, sfSeq = 0, sfIdleT = 0;
   const sfJobs = new Map();
+  const stopSfWorker = () => { clearTimeout(sfIdleT); sfIdleT = 0; if (sfWorker) { sfWorker.terminate(); sfWorker = null; } };
+  addEventListener('pagehide', e => { if (!e.persisted) stopSfWorker(); });
   async function writeFast(doc, edits, base) {
     if (doc.kind !== 'xlsx' || !(doc.bytes?.byteLength > 5e5) || sfBroken || typeof Worker === 'undefined') return sf.writeTable(doc, edits, JSZip);
     try {
+      clearTimeout(sfIdleT); sfIdleT = 0;
       if (!sfWorker) {
         sfWorker = new Worker(new URL('../site-file-worker.js?v=2', import.meta.url));
-        sfWorker.onmessage = ({ data }) => { const j = sfJobs.get(data.id); sfJobs.delete(data.id); if (j) data.retry ? j.done(null) : data.error ? j.fail(new Error(data.error)) : j.done(data.out); };
-        sfWorker.onerror = () => { sfBroken = true; sfWorker = null; for (const j of sfJobs.values()) j.done(null); sfJobs.clear(); };
+        sfWorker.onmessage = ({ data }) => {
+          const j = sfJobs.get(data.id); sfJobs.delete(data.id);
+          if (j) data.retry ? j.done(null) : data.error ? j.fail(new Error(data.error)) : j.done(data.out);
+          if (!sfJobs.size) { clearTimeout(sfIdleT); sfIdleT = setTimeout(() => { if (!sfJobs.size) stopSfWorker(); }, 45000); }
+        };
+        sfWorker.onerror = () => { sfBroken = true; stopSfWorker(); for (const j of sfJobs.values()) j.done(null); sfJobs.clear(); };
       }
       const known = new Map();
       for (const n of edits.cells.keys()) { const r = base.get(n)?.raw; if (r) known.set(n, [...r]); }
