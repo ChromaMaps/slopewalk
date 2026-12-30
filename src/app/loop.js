@@ -90,14 +90,15 @@ const has3DLabels = () => labels.domElement.childElementCount > 0 || overlay.chi
 
 const clock = new THREE.Clock();
 const fwd = new THREE.Vector3(), right = new THREE.Vector3(), mv = new THREE.Vector3(), wVel = new THREE.Vector3();
-let wUp = 0, walkDt = 0.016;
+let wUp = 0, walkDt = 0.016, lastMapCam = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   if (isBusy) { clock.getDelta(); return; }   // don't compete with tile decoding
   const dt = Math.min(clock.getDelta(), 0.1);
   if (document.body.classList.contains('bigmap')) {
-    if (T) updateCamMarker(now || 0);
-    MP.frame(now || 0);
+    const t2 = now || 0;
+    if (T && t2 - lastMapCam >= 60) { lastMapCam = t2; updateCamMarker(t2); }
+    MP.frame(t2);
     if (RADIO) RADIO.frame(dt);
     return;
   }
@@ -170,7 +171,7 @@ function loop(now) {
   if (HEADTRACK) HEADTRACK.frame(dt);
   const t = now || 0;
   const animating = SIM.on || mode !== 'orbit' || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.animating || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
-  if (!(animating || dirty > 0 || t - lastDraw > 1000)) return;
+  if (!(animating || dirty > 0 || t - lastDraw > 4000)) return;
   if (renderer.getContext().isContextLost()) return;    // graphics reset: wait for the rebuild (see 'graphics reset')
   if (dirty > 0) set_dirty(dirty - 1);
   set_lastDraw(t);

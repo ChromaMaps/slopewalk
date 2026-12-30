@@ -66,9 +66,12 @@ function stacJson(url) {
 // The mosaics are cut into tiles about 500 km wide, so search a whole 0.25 degree square once and test
 // each tile's outline here. Otherwise every streamed chunk waits for its own search with the same answer.
 const STAC_CELL = 0.25;
-async function findHrdemTiles(collection, ll) {
+const stacCellUrl = (collection, ll) => {
   const box = ll.map((v, i) => (i < 2 ? Math.floor : Math.ceil)(v / STAC_CELL) * STAC_CELL);
-  const json = await stacJson(`${STAC}/search?collections=${collection}&bbox=${box.map(v => v.toFixed(6)).join(',')}&limit=20`);
+  return `${STAC}/search?collections=${collection}&bbox=${box.map(v => v.toFixed(6)).join(',')}&limit=20`;
+};
+async function findHrdemTiles(collection, ll) {
+  const json = await stacJson(stacCellUrl(collection, ll));
   return (json.features || []).filter(f => f.assets && f.assets.dtm && touches(f, ll)).map(f => ({
     id: f.id,
     href: f.assets.dtm.href,
@@ -98,8 +101,13 @@ export function touches(f, [w, s, e, n]) {
   return rings.some(r => inside(w, s, r) || r.some((p, i) => i && crosses(r[i - 1], p)));
 }
 
-// Start both catalogues together, but never block a 1 m read on 2 m results.
+// Start both catalogues together on a cold cell, but skip 2 m when 1 m is already cached for this 0.25° cell.
 async function bestHrdem(ll) {
+  if (stacCache.has(stacCellUrl('hrdem-mosaic-1m', ll))) {
+    const tiles = await findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []);
+    if (tiles.length) return { tiles, native: 1 };
+    return { tiles: await findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []), native: 2 };
+  }
   const fine = findHrdemTiles('hrdem-mosaic-1m', ll).catch(() => []);
   const coarse = findHrdemTiles('hrdem-mosaic-2m', ll).catch(() => []);
   const tiles = await fine;
@@ -207,13 +215,16 @@ function getMtCtx(size) {
   return mtCtx;
 }
 
-async function fetchMtTile(z, x, y) {
+async function fetchMtTile(z, x, y, signal = null) {
   const key = `${z}/${x}/${y}`;
   if (mtCache.has(key)) return mtCache.get(key);
+  if (signal?.aborted) return null;
   const p = (async () => {
-    const r = await fetch(`${MAPTERHORN}/${key}.webp`, { signal: AbortSignal.timeout(12000) });
+    const sig = signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([AbortSignal.timeout(12000), signal]) : (signal || AbortSignal.timeout(12000));
+    const r = await fetch(`${MAPTERHORN}/${key}.webp`, { signal: sig });
     if (!r.ok) return null;
     const blob = await r.blob();
+    if (signal?.aborted) return null;
     const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const size = bmp.width;
     if (size !== 512 || bmp.height !== 512) { bmp.close(); return null; }
@@ -229,7 +240,8 @@ async function fetchMtTile(z, x, y) {
   return lruSet(mtCache, key, p, 64);
 }
 
-async function fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, zoom, onlyNaN = true) {
+async function fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, zoom, onlyNaN = true, signal = null) {
+  if (signal?.aborted) return 0;
   const size = 512, W = (2 ** zoom) * size;
   const toLL = proj4(crsStr, 'EPSG:4326');
   const pxxy = warpGrid(x0, y1, nx, ny, cell, (e, n) => {
@@ -248,8 +260,8 @@ async function fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, zoom, onlyNaN
   if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 49) return 0;
   const jobs = [], tiles = new Map();
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push([tx, ty]);
-  await Promise.all(jobs.map(async ([tx, ty]) => { const t = await fetchMtTile(zoom, tx, ty); if (t) tiles.set(`${tx}/${ty}`, t); }));
-  if (!tiles.size) return 0;
+  await Promise.all(jobs.map(async ([tx, ty]) => { const t = await fetchMtTile(zoom, tx, ty, signal); if (t) tiles.set(`${tx}/${ty}`, t); }));
+  if (signal?.aborted || !tiles.size) return 0;
   const at = (px, py) => {
     const tx = Math.floor(px / size), ty = Math.floor(py / size), t = tiles.get(`${tx}/${ty}`);
     return t ? t.z[(py - ty * size) * size + (px - tx * size)] : NaN;
@@ -421,7 +433,8 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
 }
 
 // Stream a single padded UTM chunk [x0, y0, x0+size, y0+size] for STREAM (3D infinite HRDEM streaming)
-export async function loadPublicChunk({ x0, y0, size, cell, epsg }) {
+export async function loadPublicChunk({ x0, y0, size, cell, epsg, signal = null }) {
+  if (signal?.aborted) return null;
   ensure3979();
   const crsStr = ensureEpsg(epsg);
   const nx = Math.max(2, Math.round(size / cell));
@@ -439,25 +452,31 @@ export async function loadPublicChunk({ x0, y0, size, cell, epsg }) {
   if (ca) {
     try {
       const {tiles} = await bestHrdem(ll);
+      if (signal?.aborted) return null;
       if (tiles.length) {
         const { lcc } = frameRingBounds(crsStr, x0, y0, x1, y1, cell * 2);
-        const samplers = (await Promise.all(tiles.map(t => readCogWindow(t.href, lcc, cell).catch(() => null)))).filter(Boolean);
+        const samplers = (await Promise.all(tiles.map(t => readCogWindow(t.href, lcc, cell, { signal }).catch(() => null)))).filter(Boolean);
+        if (signal?.aborted) return null;
         if (samplers.length) hits = sampleInto(H, getXyLcc(), samplers, false);
       }
     } catch (e) {}
   }
+  if (signal?.aborted) return null;
 
   if (hits < H.length * 0.995) {
     if (ca) {
       try {
         const { lcc } = frameRingBounds(crsStr, x0, y0, x1, y1, 90);
-        const mr = await readCogWindow(MRDEM_DTM, lcc, 30);
+        const mr = await readCogWindow(MRDEM_DTM, lcc, 30, { signal });
+        if (signal?.aborted) return null;
         if (mr) hits += sampleInto(H, getXyLcc(), [mr], true);
       } catch (e) {}
     }
+    if (signal?.aborted) return null;
     if (hits < H.length * 0.995) {
-      await fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, 12, true);
+      await fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, 12, true, signal);
     }
   }
+  if (signal?.aborted) return null;
   return { w: nx, h: ny, x0, x1, y0, y1, rx: cell, ry: cell, nd: null, data: H };
 }

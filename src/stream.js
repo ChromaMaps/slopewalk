@@ -135,6 +135,7 @@ export function createStream(ctx) {
 
   function disposeChunk(ch) {
     clearTimeout(ch.retry);
+    ch.abort?.abort(); ch.abort = null;
     if (ch.mesh) {
       group.remove(ch.mesh);
       ch.mesh.geometry.dispose();
@@ -145,7 +146,7 @@ export function createStream(ctx) {
     if (ch.miniCv) { ch.miniCv.width = 0; ch.miniCv.height = 0; ch.miniCv = null; }
     if (ch.state === 'ready') readyCount = Math.max(0, readyCount - 1);
     ch.public = null;
-    ch.H = ch.GX = ch.GY = ch.C = ch.rgba = ch.mesh = ch.tex = ch.imgTex = ch.imgMeta = null;
+    ch.H = ch.GX = ch.GY = ch.C = ch.mesh = ch.tex = ch.imgTex = ch.imgMeta = null;
   }
 
   function clearChunks(keepMeshVisible = true) {
@@ -256,7 +257,9 @@ export function createStream(ctx) {
     }
     const T = getT();
     const kEff = kind === 'img' ? 'hill' : kind;
-    const { N, nx, ny, H, GX, GY, rgba } = ch, texW = N + 1, texH = N + 1;
+    const { N, nx, ny, H, GX, GY } = ch, texW = N + 1, texH = N + 1;
+    const rgba = ch.tex?.image?.data; if (!rgba) return;
+    if (kEff !== 'curv' && ch.C) { ch.C = null; ch.curvScale = 0; }
     const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
     const dirs = SUN.multi ? [225, 270, 315, 360] : [SUN.az];
     const Ls = dirs.map(a => { const r = a * Math.PI / 180; return [Math.sin(r) * ca, Math.cos(r) * ca, sa]; });
@@ -479,7 +482,7 @@ export function createStream(ctx) {
       state: 'ready', x0: d.x0, y0: d.y0, size: d.size, cell: d.cell, N: d.N, nx: d.nx, ny: d.ny,
       vx: d.vx, vy: d.vy, step: d.step, lod: d.lod || 0, lodPending: false, cx: d.cx, cy: d.cy,
       H: d.H, GX: d.GX, GY: d.GY, C: d.C || null, curvScale: d.C ? job.curvScale : 0,
-      rgba: d.rgba, tex, mesh: m, opacity: 1, animT: doAnim ? 0 : 1, animDrop, animDur, imgTex: null, imgMeta: null, imgLoading: false,
+      tex, mesh: m, opacity: 1, animT: doAnim ? 0 : 1, animDrop, animDur, imgTex: null, imgMeta: null, imgLoading: false,
     });
     if (!ch.refill) ch.public = null; // Future LODs reuse H/GX/GY.
     if (old) {
@@ -537,11 +540,13 @@ export function createStream(ctx) {
       if (!ch) return;
       downloads++;
       ch.net = 'busy';
+      ch.abort = new AbortController();
       const at = epoch, pad = cell * 2;
       const arrived = pub => {
         if (at !== epoch) return;
         downloads--;
         ch.net = null;
+        ch.abort = null;
         if (chunks.get(ch.key) === ch) {
           if (pub) {
             ch.public = pub;
@@ -552,8 +557,8 @@ export function createStream(ctx) {
         fetchPublic();
         pump();
       };
-      loadPublicChunk({ x0: ch.ix * S - pad, y0: ch.iy * S - pad, size: S + 2 * pad, cell, epsg: getWORK_EPSG() })
-        .then(arrived, err => { console.warn('public terrain', err); arrived(null); });
+      loadPublicChunk({ x0: ch.ix * S - pad, y0: ch.iy * S - pad, size: S + 2 * pad, cell, epsg: getWORK_EPSG(), signal: ch.abort.signal })
+        .then(arrived, err => { if (err?.name !== 'AbortError') console.warn('public terrain', err); arrived(null); });
     }
   }
 
@@ -628,39 +633,132 @@ export function createStream(ctx) {
     }
   }
 
+  // Zero-clone inline LOD upgrade: matches stream-worker.js chunkGeometry() exactly without cloning 3 MB to a worker or occupying a GeoTIFF decode slot.
+  function upgradeChunkLod(ch, jobStep, jobLod, z0) {
+    const { N, nx, x0, y0, size, cell: c, H, GX, GY } = ch;
+    const y1 = y0 + size, cx = x0 + size * 0.5, cy = y0 + size * 0.5;
+    const vx = Math.floor(N / jobStep) + 1, vy = Math.floor(N / jobStep) + 1;
+    const baseV = vx * vy, perim = jobLod > 0 ? (2 * vx + 2 * vy) : 0;
+    const pos = new Float32Array((baseV + perim) * 3), norm = new Float32Array((baseV + perim) * 3), uv = new Float32Array((baseV + perim) * 2), ok = new Uint8Array(baseV);
+    const texW = N + 1, texH = N + 1;
+    let minY = Infinity, maxY = -Infinity;
+    for (let j = 0; j < vy; j++) {
+      const v = Math.min(N, j * jobStep), r = v + 1;
+      for (let i = 0; i < vx; i++) {
+        const u = Math.min(N, i * jobStep), col = u + 1, k = j * vx + i, gi = r * nx + col;
+        const z = H[gi];
+        pos[k * 3] = (x0 + u * c) - cx;
+        pos[k * 3 + 1] = z === z ? z - z0 : 0;
+        pos[k * 3 + 2] = -((y1 - v * c) - cy);
+        const ly = pos[k * 3 + 1];
+        if (ly < minY) minY = ly;
+        if (ly > maxY) maxY = ly;
+        const gx = GX[gi], gy = GY[gi];
+        if (gx === gx && gy === gy) {
+          const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
+          norm[k * 3] = -gx * inv; norm[k * 3 + 1] = inv; norm[k * 3 + 2] = gy * inv;
+        } else { norm[k * 3] = 0; norm[k * 3 + 1] = 1; norm[k * 3 + 2] = 0; }
+        uv[k * 2] = (u + 0.5) / texW; uv[k * 2 + 1] = (v + 0.5) / texH;
+        ok[k] = z === z ? 1 : 0;
+      }
+    }
+    const maxTris = (vx - 1) * (vy - 1) + (jobLod > 0 ? 2 * (vx - 1) + 2 * (vy - 1) : 0);
+    const idx = new Uint32Array(maxTris * 6); let ni = 0;
+    for (let j = 0; j < vy - 1; j++) for (let i = 0; i < vx - 1; i++) {
+      const a = j * vx + i, b = a + 1, d = a + vx, e = d + 1;
+      if (ok[a] && ok[b] && ok[d] && ok[e]) { idx[ni++] = a; idx[ni++] = d; idx[ni++] = b; idx[ni++] = b; idx[ni++] = d; idx[ni++] = e; }
+    }
+    if (jobLod > 0) {
+      const drop = Math.max(1.5, c * jobStep * 0.8);
+      minY = Math.fround(minY - drop);
+      let sv = baseV;
+      const addEdge = indices => {
+        const start = sv;
+        for (let t = 0; t < indices.length; t++) {
+          const src = indices[t], dst = sv++;
+          pos[dst * 3] = pos[src * 3]; pos[dst * 3 + 1] = pos[src * 3 + 1] - drop; pos[dst * 3 + 2] = pos[src * 3 + 2];
+          norm[dst * 3] = norm[src * 3]; norm[dst * 3 + 1] = norm[src * 3 + 1]; norm[dst * 3 + 2] = norm[src * 3 + 2];
+          uv[dst * 2] = uv[src * 2]; uv[dst * 2 + 1] = uv[src * 2 + 1];
+        }
+        for (let t = 0; t < indices.length - 1; t++) {
+          const a = indices[t], b = indices[t + 1], sa = start + t, sb = start + t + 1;
+          if (ok[a] && ok[b]) { idx[ni++] = a; idx[ni++] = sa; idx[ni++] = b; idx[ni++] = b; idx[ni++] = sa; idx[ni++] = sb; }
+        }
+      };
+      const top = [], bot = [], lft = [], rgt = [];
+      for (let i = vx - 1; i >= 0; i--) top.push(i);
+      for (let i = 0; i < vx; i++) bot.push((vy - 1) * vx + i);
+      for (let j = 0; j < vy; j++) lft.push(j * vx);
+      for (let j = vy - 1; j >= 0; j--) rgt.push(j * vx + (vx - 1));
+      addEdge(top); addEdge(bot); addEdge(lft); addEdge(rgt);
+    }
+    if (!ni) { ch.lodPending = false; return; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3).onUpload(dropCPU));
+    g.setAttribute('normal', new THREE.BufferAttribute(norm, 3).onUpload(dropCPU));
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2).onUpload(dropCPU));
+    g.setIndex(new THREE.BufferAttribute(idx.subarray(0, ni), 1).onUpload(dropCPU));
+    const half = size / 2;
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(-half, minY, -half), new THREE.Vector3(half, maxY, half));
+    g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere());
+    ch.mesh.geometry.dispose();
+    ch.mesh.geometry = g;
+    ch.vx = vx; ch.vy = vy; ch.step = jobStep; ch.lod = jobLod; ch.lodPending = false;
+    if (ch.imgMeta) g.setAttribute('uv1', new THREE.BufferAttribute(chunkImageryUVs(ch, ch.imgMeta), 2).onUpload(dropCPU));
+    if ($('colour').value === 'img') loadChunkImagery(ch);
+    rev++;
+    coverageChanged();
+    scheduleStats();
+    kick();
+  }
+
   function pump() {
     if (!streaming()) return;
+    const f = focusEN(); if (!f) return;
+    const [E, N] = f, curIx = Math.floor(E / S), curIy = Math.floor(N / S);
+    const T0 = getT();
+    // Process one ready LOD upgrade inline per pump (0-clone, ~1 ms) without consuming GeoTIFF worker slots
+    if (T0) {
+      let up = null, upSc = Infinity;
+      for (const ch of chunks.values()) {
+        if (ch.state !== 'ready' || !ch.lodPending || !ch.mesh || !ch.H || ch.refill) continue;
+        if (inflight.some(j => j && j.chunk === ch)) continue;
+        const cheb = Math.max(Math.abs(ch.ix - curIx), Math.abs(ch.iy - curIy));
+        const wantLod = cheb <= 1 ? 0 : cheb === 2 ? 1 : 2;
+        if (ch.lod <= wantLod) { ch.lodPending = false; continue; }
+        const sc = score(ch, f, false);
+        if (sc < upSc) { upSc = sc; up = { ch, wantLod }; }
+      }
+      if (up) {
+        const jobStep = up.wantLod === 0 ? step : up.wantLod === 1 ? coarseStep : farStep;
+        upgradeChunkLod(up.ch, jobStep, up.wantLod, T0.z0);
+        for (const c of chunks.values()) if (c.state === 'ready' && c.lodPending && c.mesh && c.H && !c.refill) { requestAnimationFrame(pump); break; }
+      }
+    }
     const free = [];
     for (let i = 0; i < POOL_N; i++) if (!inflight[i]) free.push(i);
     if (!free.length) return;
-    const f = focusEN(); if (!f) return;
-    const [E, N] = f, curIx = Math.floor(E / S), curIy = Math.floor(N / S);
 
     while (free.length && streaming()) {
-      let best = null, bestScore = Infinity, isUpgrade = false;
+      let best = null, bestScore = Infinity;
       for (const ch of chunks.values()) {
         if (inflight.some(j => j && j.chunk === ch)) continue;
         const wantLoad = ch.state === 'queued' && (!ch.pub || ch.public);
         const wantFill = ch.state === 'ready' && ch.refill;
-        const wantUp = !wantFill && ch.state === 'ready' && ch.lodPending;
-        if (!wantLoad && !wantUp && !wantFill) continue;
+        if (!wantLoad && !wantFill) continue;
         const cheb = Math.max(Math.abs(ch.ix - curIx), Math.abs(ch.iy - curIy));
-        if (wantUp && ch.lod <= (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2)) {
-          ch.lodPending = false;
-          continue;
-        }
-        const sc = cheb === 0 && wantLoad ? -1e9 : score(ch, f, !wantUp) + (wantUp ? 4000 : 0);
-        if (sc < bestScore) { bestScore = sc; best = ch; isUpgrade = wantUp; }
+        const sc = cheb === 0 && wantLoad ? -1e9 : score(ch, f, true);
+        if (sc < bestScore) { bestScore = sc; best = ch; }
       }
       if (!best) return;
       const cheb = Math.max(Math.abs(best.ix - curIx), Math.abs(best.iy - curIy));
-      const jobLod = isUpgrade ? (cheb <= 1 ? 0 : 1) : (cheb <= 1 ? 0 : cheb === 2 ? 1 : 2);
+      const jobLod = cheb <= 1 ? 0 : cheb === 2 ? 1 : 2;
       const jobStep = jobLod === 0 ? step : jobLod === 1 ? coarseStep : farStep;
       const x0 = best.ix * S, y0 = best.iy * S;
       const padWin = [x0 - cell * 2, y0 - cell * 2, x0 + S + cell * 2, y0 + S + cell * 2];
       const isPub = !!best.pub;
-      const hitTiles = isPub || isUpgrade ? [] : tilesIn(...padWin);
-      if (!isPub && !isUpgrade && !hitTiles.length) {
+      const hitTiles = isPub ? [] : tilesIn(...padWin);
+      if (!isPub && !hitTiles.length) {
         best.state = 'empty';
         syncBaseMeshVisibility();
         continue;
@@ -669,8 +767,8 @@ export function createStream(ctx) {
         best.edgeSeen = true;
         if (hasGap(x0, y0, hitTiles)) { best.net = 'want'; fetchPublic(); }
       }
-      if (!isUpgrade) best.refill = false;
-      if (!isUpgrade && !best.mesh) best.state = 'loading';
+      best.refill = false;
+      if (!best.mesh) best.state = 'loading';
 
       // Spatial 1 km affinity keeps adjacent chunks over the same GeoTIFF hitting the same worker's cache
       const pref = POOL_N > 1 ? ((Math.floor(best.ix / 4) + Math.floor(best.iy / 4)) & 1) : 0;
@@ -679,7 +777,7 @@ export function createStream(ctx) {
 
       const job = { id: ++jobSeq, key: best.key, chunk: best, isPub, epoch };
       inflight[wi] = job;
-      dispatchChunkJob(wi, job, best, isUpgrade, jobLod, jobStep, x0, y0, hitTiles);
+      dispatchChunkJob(wi, job, best, false, jobLod, jobStep, x0, y0, hitTiles);
     }
   }
 

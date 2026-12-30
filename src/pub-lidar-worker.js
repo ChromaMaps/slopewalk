@@ -129,6 +129,7 @@ self.onmessage = async e => {
         h[dr + i] = d[idx] * 256 + d[idx + 1] + d[idx + 2] / 256 - 32768;
       }
     }
+    if (key) keepDem(key, { h: h.slice(), sz, res });
     const rgba = shade(h, sz, res, mode, sun, zRange);
     self.postMessage({ id, ok: true, sz, h, rgba }, [h.buffer, rgba.buffer]);
   } catch (err) {

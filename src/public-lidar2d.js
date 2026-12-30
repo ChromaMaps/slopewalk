@@ -406,7 +406,7 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   // minZoom: 11 avoids slow WMS at wide regional zoom; maxNativeZoom: 15 makes deep zooms (16-18) 0 ms instant!
   // The server draws each picture on request, which is slow. Keep finished ones in browser storage for the next visit.
   const WMS_STORE = 'sw-nrcan-1', WMS_KEEP = 500;
-  let store = typeof caches === 'undefined' ? null : caches.open(WMS_STORE).catch(() => null), corsOk = true, saved = 0;
+  let store = typeof caches === 'undefined' ? null : caches.open(WMS_STORE).catch(() => null), corsFails = 0, corsDownUntil = 0, saved = 0;
   const wmsSkipped = new Map();
   async function trimStore(c) {
     const keys = await c.keys();
@@ -415,14 +415,15 @@ export function createPublicLidar2D({ map, L, $, getSun, phone = false }) {
   async function setWms(img, url) {
     const direct = () => { if (!img._gone) img.src = url; };
     try {
-      const c = corsOk && await store;
+      const c = performance.now() >= corsDownUntil && await store;
       if (!c) return direct();
       let r = await c.match(url);
       if (!r) {
         const stop = new AbortController(); img._stop = stop;
         try { r = await fetch(url, { signal: stop.signal }); }
-        catch (e) { if (img._gone) return; corsOk = false; return direct(); }
+        catch (e) { if (img._gone) return; if (++corsFails >= 3) { corsDownUntil = performance.now() + 60000; corsFails = 0; } return direct(); }
         if (!r.ok || !/^image\//.test(r.headers.get('content-type') || '')) return direct();
+        corsFails = 0;
         c.put(url, r.clone()).then(() => { if (++saved % 50 === 1) return trimStore(c); }).catch(() => {});
       }
       const blob = URL.createObjectURL(await r.blob());
