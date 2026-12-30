@@ -322,11 +322,15 @@
   body:not(.bigmap) #mapOv,body:not(.bigmap) #mapOv *{pointer-events:none!important}   /* a closing map takes no clicks while it fades */
   body.bigmap #mapOv{visibility:visible;opacity:1;transform:none;transition:opacity .2s}
   #mapOv #mapWrap,body.bigmap #mapWrap{position:absolute!important;inset:0!important;height:auto!important;border:0!important;border-radius:0!important;z-index:auto!important}
-  #mapHead{position:absolute;z-index:600;left:14px;top:calc(74px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
+  #mapHead{position:absolute;z-index:600;left:14px;top:calc(74px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
   #mapHead > *{pointer-events:auto}
   #mapHead .box{display:flex;gap:6px;align-items:center;padding:6px;border-radius:16px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12)}
-  #mapHead #goRow{margin:0;width:min(420px,60vw)}
-  #mapHead #goRes{position:absolute;top:52px;left:12px;width:min(420px,60vw);background:rgba(16,22,27,.92);border-radius:12px}
+  #mapHead .searchBox{position:relative}
+  html:not(.phone) #mapHead .searchBox{padding:3px 5px;border-radius:999px;height:36px;box-sizing:border-box}
+  html:not(.phone) #mapHead #go{height:28px;padding:0 11px;border-radius:999px;box-sizing:border-box}
+  html:not(.phone) #mapHead #goBtn{height:28px;padding:0 11px;border-radius:999px;box-sizing:border-box}
+  #mapHead #goRow{margin:0;width:min(420px,60vw);align-items:center}
+  #mapHead #goRes{position:absolute;top:calc(100% + 6px);left:0;width:100%;box-sizing:border-box;z-index:6;margin:0;padding:4px;background:rgba(16,22,27,.95);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 32px rgba(0,0,0,.45)}
   #mapHead #goRes:empty{display:none}
   #mapHead .note{color:var(--mute);font-size:12px;padding:0 6px}
   #mapOv .mapBtns{top:auto;bottom:12px;right:12px}
@@ -522,7 +526,7 @@
   #markUp .muSug{position:absolute;display:flex;flex-wrap:wrap;gap:5px;width:270px;box-sizing:border-box;padding:8px;border-radius:12px;background:rgba(20,28,34,.96);box-shadow:0 10px 24px -8px #000} #markUp .muSug button{height:28px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 10px;border:0;border-radius:14px;background:rgba(255,255,255,.1);color:#eef2f4;font:inherit;font-size:12.5px;cursor:pointer} #markUp .muSug button:hover{background:var(--acc);color:#08211e}
   /* ===== figure from the 3D view (src/figure-core.js) and its page (src/figure-page.js) ===== */
   body.figOn:not(.fig2) #mapWrap,body.figOn.fig2 :is(#mapHead,#fpanel,#mapAct,#lidScale,#swipeUI,#shapes,#profBox,#measBox,#lidChgPop,#lidSunPop,#lidLblPop,.mapBtns,.youAre,.leaflet-control-container){visibility:hidden!important}
-  body.fig2 #figBar .muSide{z-index:762} body.fig2 #figBar .fgFrame{z-index:761} #figBar .fgScale select{height:32px;padding:0 8px;border-radius:9px;border:1px solid rgba(255,255,255,.16);background:#0d1317;color:#fff;font:inherit} #figBar .fgScale{margin-top:10px} #figBar .hidden{display:none}
+  body.fig2 #figBar .muSide{z-index:762} body.fig2 #figBar .fgFrame{z-index:761} #figBar .hidden{display:none}
  #figBar .fgFrame i{position:absolute;pointer-events:auto;touch-action:none} #figBar .fgFrame i:is([data-e=l],[data-e=r]){top:0;bottom:0;width:16px;cursor:ew-resize} #figBar .fgFrame i:is([data-e=t],[data-e=b]){left:0;right:0;height:16px;cursor:ns-resize} #figBar .fgFrame i[data-e*=l]{left:-8px} #figBar .fgFrame i[data-e*=r]{right:-8px} #figBar .fgFrame i[data-e*=t]{top:-8px} #figBar .fgFrame i[data-e*=b]{bottom:-8px}
   #figBar .fgFrame i:is([data-e=lt],[data-e=rb]){width:22px;height:22px;cursor:nwse-resize} #figBar .fgFrame i:is([data-e=rt],[data-e=lb]){width:22px;height:22px;cursor:nesw-resize} #figBar .fgFrame i:is([data-e=l],[data-e=r],[data-e=t],[data-e=b])::after{content:'';position:absolute;inset:0;margin:auto;width:36px;height:5px;border-radius:3px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.6)} #figBar .fgFrame i:is([data-e=l],[data-e=r])::after{width:5px;height:36px}
   #figBar .fgBack{position:fixed;inset:0;z-index:760;background:#0d1317} #figBar .fgMore{margin-top:4px} #figBar .fgMore select{height:32px;padding:0 8px;border-radius:9px;border:1px solid rgba(255,255,255,.16);background:#0d1317;color:#fff;font:inherit} #figBar .fgMore label+label{margin-top:4px} html.phone #profFig{display:none}
@@ -743,7 +747,8 @@
   #top2d{display:none;align-items:center;gap:6px}
   html:not(.phone) body.bigmap:not(.mp-guest) #top2d{display:inline-flex}
   html:not(.phone) body.bigmap #top :is(.seg,#tView,#tSwipe,#tSites,#tPhotos,#tIdentify3,#pinBtn){display:none!important}
-  #top2d .mswitch{background:rgba(14,20,25,.85);margin-top:0;align-self:center}
+  #top2d .mswitch{background:rgba(14,20,25,.85);margin-top:0;align-self:center;height:34px;box-sizing:border-box;padding:3px;align-items:center}
+  #top2d .mswitch button{height:26px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center}
   #top2d #mapNav{margin-top:0;align-self:center}
   .mswitch button.dim{opacity:.45} .mswitch{display:inline-flex;border:1px solid rgba(255,255,255,.18);border-radius:999px;overflow:hidden} .mswitch button{border:0;background:none;color:#cfd8dc;padding:4px 11px;font:inherit;cursor:pointer;border-radius:0} .mswitch button.on{background:var(--acc);color:#0d1418;font-weight:600} .mswitch button:disabled{opacity:.4;cursor:default}
   #mapHead .mswitch button.on{background:var(--acc);color:#0d1418;font-weight:600}
@@ -814,7 +819,7 @@
   .shMid:hover{opacity:1;background:var(--acc)}
   .shMove{width:24px;height:24px;border-radius:50%;background:var(--acc);color:#0d1418;border:2px solid #0d1418;box-shadow:0 2px 8px rgba(0,0,0,.55);display:grid;place-items:center;font:700 13px/1 system-ui;cursor:move}
   html:not(.phone) body.bigmap:has(#shapes.on) #fpanel{top:222px}
-  #lidTools{display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12);align-self:flex-start;margin-top:4px}
+  #lidTools{display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:999px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12);height:36px;box-sizing:border-box}
   body:not(.lidarMap) #lidTools{display:none!important}
   body.lidarMap #loadHere{display:none!important}
   #lidTools .lseg{display:inline-flex;border:1px solid rgba(255,255,255,.14);border-radius:999px;overflow:hidden}

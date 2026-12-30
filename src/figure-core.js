@@ -300,7 +300,8 @@ const FIG = (() => {
   async function updateMapBgInPreview(id, outsideBg, E) {
     const f = list.find(l => l.id === id); if (!f || !f.at?.flat || !f.shot?.F) return null;
     const [pw, ph] = sizeOf(f), s = { F: f.shot.F, epsg: f.shot.epsg || f.at.epsg, S: f.at.S, lat: f.at.lat, lon: f.at.lon };
-    const { blob, credits } = await renderFlatSnapshot({ s, pw, ph, back: f.at.back || 'hill', outsideBg: !!outsideBg });
+    const { blob, g, credits } = await renderFlatSnapshot({ s, pw, ph, back: f.at.back || 'hill', outsideBg: !!outsideBg });
+    if (g?.canvas) g.canvas.width = g.canvas.height = 0;
     f.at = { ...f.at, outsideBg: !!outsideBg, credits }; f.t = Date.now();
     await kv.keep(PIC + f.id, blob).catch(() => {});
     await keepOne(f); notify();
@@ -338,7 +339,7 @@ const FIG = (() => {
   async function freeze() {
     if (busy || !sec && !flat && !T) return; busy = true; let frozenId = ''; const b = q('[data-x=freeze]'); b.disabled = true; b.textContent = 'Freezing…'; await new Promise(ok => setTimeout(ok, 30));
     try {
-      unit.k = big(); const keptBlank = cur.kind === 'blank' ? clean(cur.marks).filter(m => !auto(m)) : []; const { shot, blob, W, H, g, at, busy: secBusy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], secBusy); st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } else if (cur.kind === 'blank') delete cur.kind; if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
+      unit.k = big(); const keptBlank = cur.kind === 'blank' ? clean(cur.marks).filter(m => !auto(m)) : []; const { shot, blob, W, H, g, at, busy: secBusy } = await (sec ? captureSec() : flat ? captureFlat() : capture()), r = follow(ties, shot, height, cell()), ph = photos(shot, W, H), st = stations(shot, W, H, g, [...r.marks, ...ph], secBusy); if (g?.canvas) g.canvas.width = g.canvas.height = 0; st.marks.push(...ph); if (sec) { cur.kind = 'sec'; cur.sec = sec; } else if (cur.kind === 'blank') delete cur.kind; if (ph.length) at.legend.push(['pho', RED, phoMode() === 'all' ? 'Photo and direction' : 'Photo, by figure number']);
       cur.shot = shot; cur.away = r.away; cur.marks = [...keptBlank, ...r.marks, ...st.marks];
       if (at) cur.at = at; else { const E = lookFrom(shot), z = heightAt(E[0], E[1]), [lat, lon] = ll(E[0], E[1]);
       const mid = aim(shot), c = $('colour'), img = c.value === 'img';
@@ -577,11 +578,10 @@ const FIG = (() => {
     }
     seenAt = ''; kick(); toast(n ? `${many(n, 'mark')} copied into this view${lost ? `, ${lost} left out` : ''}` : lost ? 'Their ground is not loaded here' : 'Those marks are already here', 3000);
   }
-  if (q('#fgScale')) q('#fgScale').onchange = e => { e.target.blur(); if (sec) sec.S = +e.target.value; else scaleTo(+e.target.value); };
   // ---- what only a map or a section has ----
   let toldSec = '';
   function saySec(Q) {                                                         // only scales and heights that fit on the paper are offered
-    const key = [Q.S, Q.vex, Q.scales, Q.tall].join('|'); if (key === toldSec) return; toldSec = key; const k = q('#fgScale'); if (k) { k.innerHTML = Q.scales.map(v => `<option value="${v}">1:${v.toLocaleString('en-CA')}</option>`).join(''); k.value = Q.S; } const h = q('#fgVex'); if (h) { h.innerHTML = Q.tall.map(v => `<option value="${v}">${v === 1 ? 'True' : `${v} times`}</option>`).join(''); h.value = Q.vex; }
+    const key = [Q.S, Q.vex, Q.scales, Q.tall].join('|'); if (key === toldSec) return; toldSec = key; const h = q('#fgVex'); if (h) { h.innerHTML = Q.tall.map(v => `<option value="${v}">${v === 1 ? 'True' : `${v} times`}</option>`).join(''); h.value = Q.vex; }
   }
   function showMore() {
     const row = (id, t, opts, v) => `<label for="${id}"><span>${t}</span><select id="${id}">${opts.map(([k, n]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`, a = phoList().length, b = phoAll().length; toldSec = '';
@@ -604,7 +604,7 @@ const FIG = (() => {
         vSeg.innerHTML = [['sat', '2D Sat'], ['lidar', '2D LiDAR'], ['3d', '3D']].map(([k, lbl]) => `<button type="button" data-vm="${k}" class="${curV === k ? 'on' : ''}" aria-pressed="${curV === k}">${lbl}</button>`).join('');
       }
     }
-    q('.fgSta').innerHTML = ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale')?.classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
+    q('.fgSta').innerHTML = ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; showMore(); scaleFor = 0;
     q('.muHint').textContent = flat ? 'Pan and zoom inside the frame, then freeze.' : T ? 'Frame the 3D view, then freeze.' : 'Load LiDAR to capture a 3D figure.';
     q('.fgPaper').innerHTML = '';
     q('.fgList').innerHTML = list.length ? `<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button>` : '';

@@ -64,3 +64,16 @@ test('Spring underdamped (BOUNCY & PRESS) overshoots smoothly and settles within
     assert.equal(sp.velocity, 0);
   }
 });
+
+test('Motion cleans up scrub listeners via AbortController and avoids dead/flex regressions', () => {
+  assert.ok(motionJs.includes('new AbortController()'), 'createSpringPill must clean up window listeners via AbortController');
+  assert.ok(!motionJs.includes('MAP_IN') && !motionJs.includes('POP_SEL'), 'Dead mini-map/POP_SEL constants should stay removed');
+  assert.match(themeCss, /#vmenu\.sw-closing[\s\S]*?display:\s*flex\s*!important/, '#vmenu.sw-closing must preserve flex layout');
+  assert.match(themeCss, /html\[data-light="1"\]\s*#tapeBtn\s+svg/, 'Light palettes must style #tapeBtn svg contrast');
+});
+
+test('Attribute Table column drag persists order and commits active edits before reordering', () => {
+  const attrJs = read('src/app/attr.js');
+  assert.ok(attrJs.includes('colOrder.set(id,'), 'Column drag must persist per-layer colOrder');
+  assert.ok(attrJs.includes('if (editing) finish(true);'), 'Column drag must save any open inline edit before reordering');
+});

@@ -176,7 +176,7 @@ const ATTR = (() => {
     btn('go').hidden = btn('del').hidden = !SEL.size; btn('undo').hidden = !stack.length; btn('row').hidden = btn('col').hidden = !k; btn('out').hidden = !n;
     const sb = btn('selOnly'); if (sb) { sb.hidden = !SEL.size && !selOnly; sb.classList.toggle('on', selOnly); sb.textContent = selOnly ? `Selected (${two(SEL.size)})` : 'Selected'; }
   }
-  const pinnedFirst = () => freezeFirst && cols[0]?.k === 'name';
+  const pinnedFirst = () => freezeFirst && cols.length > 0;
   function head() {
     const n = rows.length, cf = colFilters.get(id), pin0 = pinnedFirst();
     syncBar();
@@ -728,7 +728,7 @@ const ATTR = (() => {
       ...(hasF ? [{ t: 'Clear column filter', go: () => { cf.delete(c.k); view(false); } }] : []),
       ...(cf?.size > 1 ? [{ t: 'Clear all filters', go: () => { cf.clear(); view(false); } }] : []),
       { hr: 1 },
-      ...(c.k === 'name' ? [{ t: 'Freeze Name column', on: freezeFirst, go: () => { freezeFirst = !freezeFirst; head(); draw(true); } }] : []),
+      ...(c === cols[0] ? [{ t: `Freeze ${c.t} column`, on: freezeFirst, go: () => { freezeFirst = !freezeFirst; head(); draw(true); } }] : []),
       ...(cols.length > 1 ? [{ t: 'Hide column', go: () => { let s = hid; if (!s) hiddenCols.set(id, s = new Set()); s.add(c.k); build(true); } }] : []),
       ...(hid?.size ? [{ t: `Show hidden (${hid.size})`, go: () => { hid.clear(); build(true); } }] : []),
       ...(lblMode ? [{ hr: 1 }, { t: 'Use as 2D map label', on: isLbl, go: () => setLayerLabel(isLbl ? '' : lblMode) }] : []),
@@ -757,12 +757,17 @@ const ATTR = (() => {
     }
     const hdr = e.target.closest('[data-c]'); if (!hdr || cols.length < 2) return;
     const fromCi = +hdr.dataset.c, startX = e.clientX;
-    let moving = false, dropIdx = -1, dropSide = '';
+    let moving = false, dropIdx = -1, dropSide = '', hdrY = 0;
     const clearDrop = () => { for (const n of H.querySelectorAll('.atDropL,.atDropR,.atDrag')) n.classList.remove('atDropL', 'atDropR', 'atDrag'); };
     const onMv = m => {
       if (!moving && Math.abs(m.clientX - startX) < 6) return;
-      if (!moving) { moving = true; colDragDid = true; hdr.classList.add('atDrag'); }
-      const hit = document.elementFromPoint(m.clientX, hdr.getBoundingClientRect().top + 10)?.closest?.('.atH [data-c]');
+      if (!moving) {
+        moving = true; colDragDid = true;
+        if (editing) finish(true);
+        hdrY = hdr.getBoundingClientRect().top + 10;
+        hdr.classList.add('atDrag');
+      }
+      const hit = document.elementFromPoint(m.clientX, hdrY)?.closest?.('.atH [data-c]');
       for (const n of H.querySelectorAll('.atDropL,.atDropR')) n.classList.remove('atDropL', 'atDropR');
       if (!hit) { dropIdx = -1; return; }
       const ti = +hit.dataset.c;

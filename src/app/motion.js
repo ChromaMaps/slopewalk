@@ -9,7 +9,6 @@ import { THEME } from 'sw/theme';
 //  - Bidirectional spring drawers (#layers, #attr, #pinCard, #profBox)
 //  - Elastic press-lift (Tuning::PRESS) on Layers, Attribute Table, Photo Reel & HUD
 //  Tier 2:
-//  - Round mini-map (#mini) <-> full 2D map (#mapOv) circular bloom transition
 //  - Spring-folding #info card & spring-in #toast notifications
 //  Zero idle DOM reads; completely bypassed when THEME.motion === 'reduced'.
 // ======================================================================
@@ -21,8 +20,6 @@ const TUNING = {
   BOUNCY: { response: 0.44, damping: 0.72 },
   APPEAR: { response: 0.42, damping: 0.74 },
   LEAVE:  { response: 0.22, damping: 1.00 },
-  MAP_IN: { response: 0.46, damping: 0.92 },
-  MAP_OUT:{ response: 0.28, damping: 1.00 },
 };
 
 class Spring {
@@ -66,7 +63,7 @@ class Spring {
 
 // ---------- 1. Gliding + Drag-to-Scrub Spring Pills (zero idle DOM reads) ----------
 function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true) {
-  let pill = null, box = null, boxObs = null;
+  let pill = null, box = null, boxObs = null, scrubAC = null;
   let init = false, dirty = true, moving = false;
   let tx = 0, tw = 0, ty = 0, th = 0;
   const sx = new Spring(0), sw = new Spring(0), slift = new Spring(0);
@@ -74,17 +71,29 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
 
   const markDirty = () => { dirty = true; };
 
-  function bindBox(el) {
+  function unbindBox() {
     if (boxObs) { boxObs.disconnect(); boxObs = null; }
+    if (scrubAC) { scrubAC.abort(); scrubAC = null; }
+    if (box) box.classList.remove('sw-scrubbing');
+    scrubbing = false;
+    pid = null;
+    scrubBtn = null;
+  }
+
+  function bindBox(el) {
+    unbindBox();
     box = el;
     pill = el.querySelector(':scope > .sw-spring-pill');
     init = false;
     dirty = true;
-    // Watch active-class and childList changes (e.g. .fgViewSeg innerHTML rebuilds) so we never poll when idle
-    boxObs = new MutationObserver(markDirty);
+    // Watch active-class and childList changes (e.g. .fgViewSeg innerHTML rebuilds), ignoring mutations on our own pill
+    boxObs = new MutationObserver(muts => {
+      for (const m of muts) if (m.target !== pill) { dirty = true; break; }
+    });
     boxObs.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'disabled'] });
-    if (!allowScrub || el._swScrubBound) return;
-    el._swScrubBound = true;
+    if (!allowScrub) return;
+    scrubAC = new AbortController();
+    const { signal } = scrubAC;
     let startX = 0, moved = false;
     el.addEventListener('pointerdown', e => {
       if (THEME.motion === 'reduced') return;
@@ -97,7 +106,7 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
       scrubX = btn.offsetLeft;
       scrubW = btn.offsetWidth;
       dirty = true;
-    });
+    }, { signal });
     addEventListener('pointermove', e => {
       if (pid == null || e.pointerId !== pid) return;
       if (!moved && Math.abs(e.clientX - startX) > 6) {
@@ -120,7 +129,7 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
       const minX = btns[0].offsetLeft;
       const maxX = btns[btns.length - 1].offsetLeft + btns[btns.length - 1].offsetWidth - scrubW;
       scrubX = Math.max(minX, Math.min(maxX, relX - scrubW * 0.5));
-    });
+    }, { signal });
     const end = e => {
       if (pid == null || e.pointerId !== pid) return;
       const was = scrubbing, target = scrubBtn;
@@ -130,13 +139,13 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
       el.classList.remove('sw-scrubbing');
       if (was && target && !target.classList.contains('on')) target.click();
     };
-    addEventListener('pointerup', end);
-    addEventListener('pointercancel', end);
+    addEventListener('pointerup', end, { signal });
+    addEventListener('pointercancel', end, { signal });
   }
 
   function disable() {
     if (box) box.classList.remove('sw-has-pill', 'sw-scrubbing');
-    if (pill) pill.style.opacity = '0';
+    if (pill) { pill.style.opacity = '0'; pill.style.willChange = ''; }
     init = false;
     moving = false;
     dirty = true;
@@ -149,7 +158,7 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
       if (!dirty && !moving && !scrubbing) return;
       const curBox = getContainer();
       if (!curBox) {
-        if (boxObs) { boxObs.disconnect(); boxObs = null; }
+        unbindBox();
         box = null; pill = null; init = false; dirty = false; moving = false;
         return;
       }
@@ -171,6 +180,7 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
         if (!active || active.offsetWidth < 4) {
           box.classList.remove('sw-has-pill');
           pill.style.opacity = '0';
+          pill.style.willChange = '';
           moving = false;
           return;
         }
@@ -186,6 +196,7 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
           pill.style.height = `${th}px`;
           pill.style.width = `${tw.toFixed(2)}px`;
           pill.style.transform = `translate3d(${tx.toFixed(2)}px,0,0)`;
+          pill.style.willChange = '';
           moving = false;
           return;
         }
@@ -201,6 +212,7 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
       pill.style.top = `${ty}px`;
       pill.style.height = `${th}px`;
       pill.style.width = `${Math.max(16, sw.value).toFixed(2)}px`;
+      pill.style.willChange = (moving || scrubbing) ? 'transform, width' : '';
       pill.classList.toggle('lifted', lift > 0.08);
       pill.style.transform = `translate3d(${sx.value.toFixed(2)}px,0,0) scaleX(${((1 + stretch) * (1 + lift * 0.08)).toFixed(3)}) scaleY(${((1 - stretch * 0.40) * (1 + lift * 0.15)).toFixed(3)})`;
     },
@@ -310,6 +322,7 @@ function applyPanelFrame(el, a) {
 function clearPanelStyle(el) {
   el.classList.remove('sw-closing');
   el.style.transform = '';
+  el.style.transformOrigin = '';
   el.style.opacity = '';
 }
 
@@ -365,6 +378,7 @@ function stepPanelAnims(dt) {
     applyPanelFrame(el, a);
     if (!moving) {
       el.style.transform = '';
+      el.style.transformOrigin = '';
       el.style.opacity = '';
       if (!opening) el.classList.remove('sw-closing');
       panelAnims.delete(el);
@@ -404,8 +418,6 @@ function observeSurfaces(onDynamicChange) {
   };
   document.querySelectorAll(sel).forEach(watch);
 
-  // Watch floating popovers inside Photo Markup (#markUp) & Figure Preview (#figPreview)
-  const POP_SEL = '.muFly, .muPenCard, .muPick, .muMenu, .muPop, .fpTblDock';
   function popSpring(el) {
     if (THEME.motion === 'reduced' || el.hidden || el.classList.contains('hidden')) return;
     el.classList.remove('sw-pop-in');

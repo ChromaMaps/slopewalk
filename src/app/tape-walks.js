@@ -23,7 +23,7 @@ const TAPE = (() => {
   let on = false, path = false, live = null, dirty = true, hoverT = 0, down = null;
   const yel = new THREE.MeshBasicMaterial({ color: 0xffd23f }), ghost = new THREE.LineBasicMaterial({ color: 0xffd23f, transparent: true, opacity: .35, depthTest: false });
   const postG = CREW.vox([[0.06, 0.5, 0.06, 0, 0.25, 0, '#ffd23f'], [0.14, 0.04, 0.14, 0, 0.02, 0, '#1f2326']]), cyl = new THREE.CylinderGeometry(1, 1, 1, 6).rotateX(Math.PI / 2);
-  const btn = document.createElement('button'); btn.id = 'tapeBtn'; btn.title = 'Measuring tape: click points on the ground, or pull it out and walk (T)';
+  const btn = document.createElement('button'); btn.id = 'tapeBtn'; btn.type = 'button'; btn.className = 'gb'; btn.title = 'Measuring tape: click points on the ground, or pull it out and walk (T)';
   btn.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="6"/><circle cx="9" cy="12" r="1.6"/><path d="M15 15h6v3h-6M17 15v1.5M19 15v1.5"/></svg>';
   $('pinBtn').before(btn);
   const box = document.createElement('div'); box.id = 'tapeBox'; box.className = 'hidden';
