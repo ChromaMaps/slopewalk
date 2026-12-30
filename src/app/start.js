@@ -78,7 +78,7 @@ renderer.domElement.addEventListener('webglcontextrestored', async () => {
   const t = T, hadMesh = !!mesh;
   disposeMesh();
   for (const o of [...contourGroup.children]) { contourGroup.remove(o); o.geometry.dispose(); o.material.dispose(); }
-  clearOverlay(); WATER.clear();
+  clearOverlay(); WATER.clear(); MIRRORS?.reset?.();
   if (imgTex) imgTex.dispose();
   set_imgTex(set_imgFor(set_imgPending(null)));
   if (!t) { kick(); return; }

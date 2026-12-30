@@ -158,7 +158,12 @@ const SIM = (() => {
   document.body.appendChild(hint);
   hint.onclick = e => { const b = e.target.closest('button'); if (!b || !hintO) return; b.blur(); start(hintO, b.dataset.k); };
   let ac = null, osc = null, gain = null;
-  function audio() { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); osc = ac.createOscillator(); gain = ac.createGain(); osc.type = 'square'; osc.frequency.value = 2900; gain.gain.value = 0; osc.connect(gain).connect(ac.destination); osc.start(); } return ac; }
+  function audio() {
+    if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); osc = ac.createOscillator(); gain = ac.createGain(); osc.type = 'square'; osc.frequency.value = 2900; gain.gain.value = 0; osc.connect(gain).connect(ac.destination); osc.start(); }
+    else if (ac.state === 'suspended') ac.resume().catch(() => {});
+    return ac;
+  }
+  addEventListener('pagehide', () => { if (ac) { try { ac.close(); } catch (e) {} ac = osc = gain = null; } });
   function beep(v) { try { if (v) audio(); if (gain) gain.gain.setTargetAtTime(v ? .035 : 0, ac.currentTime, .01); } catch (e) { } }
   function tone(f, d, type = 'square', vol = .06) { try { const a = audio(), o = a.createOscillator(), gg = a.createGain(); o.type = type; o.frequency.value = f; gg.gain.setValueAtTime(vol, a.currentTime); gg.gain.exponentialRampToValueAtTime(.0001, a.currentTime + d); o.connect(gg).connect(a.destination); o.start(); o.stop(a.currentTime + d + .02); } catch (e) { } }
   const lbl = o => o.items.map(x => x.n).filter((v, i, a) => a.indexOf(v) === i).join(' · ');
@@ -296,6 +301,7 @@ const SIM = (() => {
   }
   function stop() {
     if (!st) return; beep(false);
+    if (ac && ac.state === 'running') ac.suspend().catch(() => {});
     if (!st.swapped) st.o.m.root.children.forEach(c => { if (!c.isCSS2DObject && 'simHid' in c.userData) { c.visible = c.userData.simHid; delete c.userData.simHid; } });
     if (st.tab) { st.tab.removeFromParent(); g.add(st.tab); }
     if (st.ham) { st.ham.removeFromParent(); g.add(st.ham); }

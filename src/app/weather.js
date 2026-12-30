@@ -228,9 +228,12 @@ const SNOW = (() => {
   });
   const hook0 = atmosHook;
   set_atmosHook(() => { hook0(); if (on && f > 0.02) { sun.intensity *= 1 - 0.45 * f; SKY.lerp(_snowSkyC, 0.55 * f); renderer.setClearColor(SKY); atmosFog(); } });
+  let segTimer = 0;
   function setOn(v, quiet) {
     if (v && !T) { toast('Load terrain first', 1500); return; }
     on = v; if (v && f > 0.02) ensurePts().visible = true; else if (pts) pts.visible = false; $('snowBtn').classList.toggle('on', v); $('snowGrp').classList.toggle('hidden', !v);
+    if (v && !segTimer) segTimer = setInterval(() => { if (!document.hidden && on) segSync(); }, 1000);
+    else if (!v && segTimer) { clearInterval(segTimer); segTimer = 0; }
     if (v && !quiet) toast('Snow on', 1200);
     TOD.reapply(); kick();
   }
@@ -238,7 +241,7 @@ const SNOW = (() => {
   // the two choices drive the (hidden) sliders, so sharing in a room and saving keep working unchanged
   const segSync = () => { for (const g of document.querySelectorAll('.snSeg')) { const v = +$(g.dataset.for).value, bs = [...g.children]; let best = bs[0]; for (const b of bs) if (Math.abs(+b.dataset.v - v) < Math.abs(+best.dataset.v - v)) best = b; bs.forEach(b => b.classList.toggle('on', b === best)); } };
   for (const g of document.querySelectorAll('.snSeg')) g.onclick = e => { const b = e.target.closest('button'); if (!b) return; b.blur(); const inp = $(g.dataset.for); inp.value = b.dataset.v; inp.dispatchEvent(new Event('input')); segSync(); };
-  setInterval(() => { if (!document.hidden && on) segSync(); }, 1000); segSync();
+  segSync();
   $('snowFall').oninput = e => { f = +e.target.value / 100; $('snowFallV').textContent = label(f); if (on && f > 0.02) ensurePts().visible = true; else if (pts) pts.visible = false; TOD.reapply(); kick(); };
   $('snowCover').oninput = e => { cover = +e.target.value / 100; $('snowCoverV').textContent = Math.round(cover * 100) + '%'; kick(); };
   return {

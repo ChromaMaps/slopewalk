@@ -135,11 +135,12 @@ export function createMirrors(ctx) {
         toast(bellyMode === 'on' ? 'MFD: Belly landing camera (B)' : 'MFD: Moving map (B)', 1600);
       }
     }
-    addEventListener('pagehide', () => {
+    function reset() {
       for (const rt of [rtRear, rtMirL, rtMirR, rtBack, rtBelly]) if (rt) try { rt.dispose(); } catch (e) {}
-      rtRear = rtMirL = rtMirR = rtBack = rtBelly = null; boundTruck = boundHeli = null;
-    });
-    return { render, toggle, get backMode() { return backMode; }, get bellyMode() { return bellyMode; } };
+      rtRear = rtMirL = rtMirR = rtBack = rtBelly = null; boundTruck = boundHeli = null; warmT = warmH = false;
+    }
+    addEventListener('pagehide', reset);
+    return { render, toggle, reset, get backMode() { return backMode; }, get bellyMode() { return bellyMode; } };
   })();
   return MIRRORS;
 }

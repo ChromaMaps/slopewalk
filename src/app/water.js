@@ -235,6 +235,7 @@ const WATER = (() => {
     setRain(r) { rain = r; },
     refresh() { if (builtFor !== T || builtMG !== (T && T.meshGrid)) clear(); build(); },
     frame(dt) {
+      if (!on && !rain && U.uFill.value <= 0.35 && Math.abs(U.uMinLog.value - LOG_CH) < 1e-4) return;
       // rain: smaller channels appear (threshold falls 5000 → 500 m²), shimmer speeds up, ponds fill; dry spells drain slowly
       const target = Math.max(LOG_CH - rain, Math.log10(FLOW_MIN_M2));
       U.uMinLog.value += (target - U.uMinLog.value) * Math.min(1, dt * 1.5);

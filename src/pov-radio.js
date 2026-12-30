@@ -507,9 +507,13 @@ export function createRadio(ctx) {
     });
     rebuildSelect();
     updateUI();
-    updateLocUI('Loading local stations…');
-    // Automatically populate local FM stations for your region in the background (non-blocking, no prompt)
-    setTimeout(() => { if (!locBusy && !localStations.length) refreshLocal(false, false); }, 600);
+    updateLocUI('Click refresh or open Radio to load local FM stations');
+    // Lazy-load local FM stations on first Radio interaction instead of hitting GeoIP + Radio Browser on every page load
+    const ensureLocal = () => { if (!locBusy && !localStations.length) refreshLocal(false, false); };
+    if (sel) sel.addEventListener('pointerdown', ensureLocal, { once: true });
+    if (sel) sel.addEventListener('focus', ensureLocal, { once: true });
+    if ($('radPrev')) $('radPrev').addEventListener('click', ensureLocal, { once: true });
+    if ($('radNext')) $('radNext').addEventListener('click', ensureLocal, { once: true });
 
     return {
       frame, step, cycle, stop, tunePreset, refreshLocal, onTerrainLoaded,
