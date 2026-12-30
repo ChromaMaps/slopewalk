@@ -412,22 +412,6 @@ function observeSurfaces(onDynamicChange) {
     root._swEdWatched = true;
     const side = root.querySelector('.muSide');
     if (side) startSurfaceTransition(side, true, 'drawer');
-    const railTools = root.querySelector(':is(.muRail, .fpRail) .muTools');
-    if (railTools) startSurfaceTransition(railTools, true, 'drawer');
-    const edObs = new MutationObserver(muts => {
-      for (const m of muts) {
-        if (m.type === 'attributes' && m.target instanceof Element && m.target.matches(POP_SEL)) {
-          if (!m.target.hidden && !m.target.classList.contains('hidden')) popSpring(m.target);
-        } else if (m.type === 'childList') {
-          for (const n of m.addedNodes) {
-            if (!(n instanceof Element)) continue;
-            if (n.matches(POP_SEL)) popSpring(n);
-            else n.querySelectorAll?.(POP_SEL).forEach(popSpring);
-          }
-        }
-      }
-    });
-    edObs.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class'] });
     onDynamicChange?.();
   }
 
@@ -557,79 +541,7 @@ function stepElastics(dt) {
   }
 }
 
-// ---------- 5 (Phase 4): Mini-Map (#mini) <-> Full 2D Map (#mapOv) Bloom ----------
-const MAP_BLOOM = (() => {
-  const sp = new Spring(0);
-  let active = false, target = 0, cx = 0, cy = 0, r0 = 84, rMax = 1600;
-  let lastBig = document.body.classList.contains('bigmap');
-  let lastMini = null;
-
-  addEventListener('resize', () => { lastMini = null; });
-
-  function miniOrigin() {
-    const m = document.getElementById('mini');
-    if (m && m.offsetWidth > 20) {
-      const r = m.getBoundingClientRect();
-      lastMini = { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5, r: r.width * 0.5 };
-    }
-    if (lastMini) return lastMini;
-    if (document.documentElement.classList.contains('phone')) {
-      return { x: 62, y: 120, r: 52 };
-    }
-    const mapBtn = document.getElementById('tMap');
-    if (mapBtn && mapBtn.offsetWidth > 10) {
-      const r = mapBtn.getBoundingClientRect();
-      return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5, r: 24 };
-    }
-    return { x: innerWidth - 100, y: 164, r: 84 };
-  }
-
-  function applyClip(ov) {
-    const p = Math.max(0, Math.min(1.02, sp.value));
-    const rad = r0 + (rMax - r0) * p;
-    ov.style.clipPath = `circle(${rad.toFixed(1)}px at ${cx.toFixed(1)}px ${cy.toFixed(1)}px)`;
-  }
-
-  function cancel() {
-    const ov = document.getElementById('mapOv');
-    if (ov) { ov.classList.remove('sw-map-closing', 'sw-map-anim'); ov.style.clipPath = ''; }
-    active = false;
-  }
-
-  new MutationObserver(() => {
-    const isBig = document.body.classList.contains('bigmap');
-    if (isBig === lastBig) return;
-    lastBig = isBig;
-    const ov = document.getElementById('mapOv');
-    if (!ov || THEME.motion === 'reduced' || !document.body.classList.contains('hasT')) {
-      cancel();
-      return;
-    }
-    const o = miniOrigin();
-    cx = o.x; cy = o.y; r0 = o.r;
-    rMax = Math.hypot(Math.max(cx, innerWidth - cx), Math.max(cy, innerHeight - cy)) + 32;
-    if (!active) sp.set(isBig ? 0 : 1);
-    target = isBig ? 1 : 0;
-    active = true;
-    ov.classList.add('sw-map-anim');
-    ov.classList.toggle('sw-map-closing', !isBig);
-    applyClip(ov);
-  }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
-
-  return {
-    cancel,
-    step(dt) {
-      if (!active) return;
-      const ov = document.getElementById('mapOv');
-      if (!ov) { active = false; return; }
-      const moving = sp.step(target, target === 1 ? TUNING.MAP_IN : TUNING.MAP_OUT, dt, 0.004);
-      applyClip(ov);
-      if (!moving) cancel();
-    },
-  };
-})();
-
-// ---------- 8 (Phase 4): Spring-Folding #info & Spring-In #toast ----------
+// ---------- 5. Spring-Folding #info & Spring-In #toast ----------
 const INFO_AND_TOAST = (() => {
   const spToast = new Spring(1);
   let toastAnim = false, toastWasShown = false;
@@ -718,7 +630,6 @@ const MOTION = (() => {
     panelAnims.clear();
     for (const [el] of elasticMap) el.style.transform = '';
     elasticMap.clear();
-    MAP_BLOOM.cancel();
     INFO_AND_TOAST.cancel();
   }
 
@@ -744,7 +655,6 @@ const MOTION = (() => {
     for (const p of pills) p.step(dt);
     stepPanelAnims(dt);
     stepElastics(dt);
-    MAP_BLOOM.step(dt);
     INFO_AND_TOAST.step(dt);
   }
 

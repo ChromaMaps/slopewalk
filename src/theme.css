@@ -54,14 +54,14 @@ html[data-palette="timber"] {
   --ink: #edf7f2; --mute: #9ab8aa;
   --acc: #34d399; --acc-rgb: 52, 211, 153; --acc-ink: #071811;
 }
-html[data-palette="badlands"] {
-  --bg: #19110f;
-  --panel-solid: rgba(29, 19, 17, 0.94);
-  --panel-frost: rgba(33, 21, 18, 0.66);
-  --panel-hi: rgba(38, 25, 22, 0.97);
-  --line: rgba(255, 175, 130, 0.20);
-  --ink: #fcf1ec; --mute: #c9ada3;
-  --acc: #fb923c; --acc-rgb: 251, 146, 60; --acc-ink: #1f0e06;
+html[data-palette="aurora"] {
+  --bg: #131120;
+  --panel-solid: rgba(21, 18, 35, 0.94);
+  --panel-frost: rgba(23, 19, 39, 0.66);
+  --panel-hi: rgba(27, 23, 44, 0.97);
+  --line: rgba(192, 132, 252, 0.22);
+  --ink: #f4f0ff; --mute: #b4a7ce;
+  --acc: #c084fc; --acc-rgb: 192, 132, 252; --acc-ink: #160924;
 }
 html[data-palette="cobalt"] {
   --bg: #0e1222;
@@ -194,7 +194,7 @@ html[data-palette]:not([data-palette="slate"]) #figPreview .fpDeckBar,
 html[data-surface="frosted"] #figPreview .fpDeckBar,
 html[data-palette]:not([data-palette="slate"]) .fgModCard,
 html[data-surface="frosted"] .fgModCard {
-  background: var(--panel);
+  background: var(--panel-hi);
   border-color: var(--line);
   color: var(--ink);
 }
@@ -203,17 +203,7 @@ html[data-surface="frosted"] :is(
   #top, .pnl, #layers, #attr, #read, #info, #help, #legend,
   #mapHead .box, #mapHead #goRes, #lidTools, #vmenu, #lyMenu, .lyCtx,
   #pinCard, #profBox, #shapes.shFloat, #shapes.vert .shHint,
-  #atFiltPop, #swipeUI .swPill,
-  #markUp .muHead, #markUp .muRail, #figPreview .fpRail,
-  #markUp .muFly, #figPreview .muFly,
-  #markUp .muPenCard, #figPreview .muPenCard,
-  #markUp .muPick, #figPreview .muPick,
-  #markUp .muMenu, #figPreview .muMenu,
-  #markUp .muPop, #figPreview .muPop,
-  #markUp .fpTblDock, #figPreview .fpTblDock,
-  #markUp .muSug, #markUp .muHint, #figPreview .fpDrawHint,
-  #figBar .muSide, #figPage .muSide, #figPreview .muSide,
-  #figPreview .fpDeckBar, .fgModCard,
+  #atFiltPop, #swipeUI .swPill, #figBar .muSide,
   #mapOv .mapBtns button, #mapOv .mapBtns select, #toast
 ) {
   backdrop-filter: blur(var(--panel-blur)) saturate(var(--panel-sat));
@@ -393,18 +383,97 @@ html[data-light="1"] #layers .lyHd span { color: var(--mute); }
 
 html[data-light="1"] #layers #lyQ,
 html[data-light="1"] #attr #atQ,
-html[data-light="1"] #mapHead #go {
-  background: rgba(255, 255, 255, 0.72);
+html[data-light="1"] #mapHead #go,
+html[data-light="1"] .pnl input[type="search"],
+html[data-light="1"] .pnl input[type="text"],
+html[data-light="1"] .pnl input[type="number"],
+html[data-light="1"] .pnl textarea {
+  background: rgba(255, 255, 255, 0.84);
   color: var(--ink);
   border: 1px solid var(--line);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 html[data-light="1"] #layers #lyQ::placeholder,
 html[data-light="1"] #attr #atQ::placeholder,
-html[data-light="1"] #mapHead #go::placeholder { color: var(--mute); }
+html[data-light="1"] #mapHead #go::placeholder,
+html[data-light="1"] .pnl input::placeholder,
+html[data-light="1"] .pnl textarea::placeholder { color: var(--mute); }
+/* Light-mode Sites panel tabs (.stabs) and fold button */
+html[data-light="1"] #p_sites .stabs {
+  background: var(--panel-sub);
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+html[data-light="1"] #p_sites .stabs button {
+  background: transparent;
+  border: 0;
+  color: var(--mute);
+  box-shadow: none;
+}
+html[data-light="1"] #p_sites .stabs button:hover:not(.on) {
+  background: var(--btn-bg-hi);
+  color: var(--ink);
+}
+html[data-light="1"] #p_sites .stabs button.on {
+  background: var(--acc);
+  color: var(--acc-ink);
+  border: 0;
+  box-shadow: none;
+  font-weight: 600;
+}
+html[data-light="1"] #p_sites .stabs button.on .n { color: var(--acc-ink); opacity: 0.85; }
+html[data-light="1"] #p_sites .listFold { color: var(--ink); }
+/* Light-mode 2D LiDAR toolbar opacity label & slider track */
+html[data-light="1"] #lidTools .lop { color: var(--ink); font-weight: 500; }
+html[data-light="1"] #lidTools .lop input[type="range"]::-webkit-slider-runnable-track {
+  background: rgba(15, 28, 38, 0.22);
+  height: 4px;
+  border-radius: 999px;
+}
+html[data-light="1"] #lidTools .lop input[type="range"]::-webkit-slider-thumb { margin-top: -5px; }
+html[data-light="1"] #lidTools .lop input[type="range"]::-moz-range-track {
+  background: rgba(15, 28, 38, 0.22);
+  height: 4px;
+  border-radius: 999px;
+}
+html[data-light="1"] #lidTools .lseg button:disabled { color: var(--mute); opacity: 0.55; }
+html[data-light="1"] #lidTools .lseg button[data-c="chg"].ready { color: var(--acc); }
+html[data-light="1"] #lidTools .lbtn.has { border-color: rgba(217, 119, 6, 0.55); color: #9a3412; }
 html[data-light="1"] #lySel { background: var(--panel-sub); border-top-color: var(--line); }
-html[data-light="1"] #attr .atH,
-html[data-light="1"] #attr .atC.num { background: rgba(15, 28, 38, 0.07); color: var(--mute); }
+/* Light-mode Attribute Table including sticky Name (.atC.pin) & row number (.atC.num) columns */
+html[data-light="1"] #attr .atH {
+  background: color-mix(in srgb, var(--panel-hi) 92%, var(--ink) 8%);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+html[data-light="1"] #attr .atH .atC i { border-right-color: var(--line); }
+html[data-light="1"] #attr .atC.num {
+  background: var(--panel-hi);
+  color: var(--mute);
+  border-right: 1px solid var(--line);
+}
+html[data-light="1"] #attr .atC.pin {
+  background: var(--panel-hi);
+  color: var(--ink);
+  border-right-color: var(--line);
+}
+html[data-light="1"] #attr .atH .atC.num,
+html[data-light="1"] #attr .atH .atC.pin {
+  background: color-mix(in srgb, var(--panel-hi) 92%, var(--ink) 8%);
+  color: var(--ink);
+}
+html[data-light="1"] #attr .atL.sel .atC.num,
+html[data-light="1"] #attr .atL.sel .atC.pin {
+  background: color-mix(in srgb, var(--panel-hi) 82%, var(--acc) 18%);
+  color: var(--ink);
+}
+html[data-light="1"] #attr .atL.off,
+html[data-light="1"] #attr .atC.ro { color: var(--mute); }
+html[data-light="1"] #attr .atE,
+html[data-light="1"] #attr #atNew { background: #ffffff; color: var(--ink); }
+html[data-light="1"] #attr .atFind input,
+html[data-light="1"] #attr .atFind select { background: rgba(255, 255, 255, 0.84); color: var(--ink); border-color: var(--line); }
+html[data-light="1"] #attr .atFind button { background: var(--btn-bg); color: var(--ink); border-color: var(--line); }
 html[data-light="1"] #attr .atL { border-bottom-color: var(--line); }
 html[data-light="1"] #attr .atL:hover { background: var(--btn-bg); }
 html[data-light="1"] #read #rCoordBtn { color: var(--acc); }
@@ -700,13 +769,6 @@ html[data-motion="reduced"] .sw-spring-pill { display: none !important; }
 html[data-motion="reduced"] :is(.muFly, .muPenCard, .muPick, .muMenu, .muPop, .fpTblDock, .fgModCard).sw-pop-in {
   animation: none !important;
 }
-#mapOv.sw-map-closing {
-  visibility: visible !important;
-  opacity: 1 !important;
-  transition: none !important;
-  pointer-events: none !important;
-}
-#mapOv.sw-map-anim { transition: none !important; }
 
 /* Phase 4: Photo Reel spring thumbnails & themed surface */
 html:not([data-motion="reduced"]) #phReelS button {
@@ -731,22 +793,15 @@ html:not([data-motion="reduced"]) .pingLbl {
 html[data-motion="reduced"] .chatBubble,
 html[data-motion="reduced"] .pingLbl { animation: none !important; }
 
-/* Smooth transform-origin for elastic press-lift inside Layers, Attribute Table, Photo/Figure Editors, Pin Card, Profile & HUD */
+/* Smooth transform-origin for elastic press-lift inside Layers, Attribute Table, Pin Card, Profile & HUD */
 html:not([data-motion="reduced"]) :is(
   #layers .lyRow, #layers .lyTop .gb, #layers .lyEye, #layers .lyFold,
   #layers #lySel button, #lyMenu button, .lyCtx button,
   #attr .atTop button, #attr .atH .atC:not(.num), #attr .atL, #atFiltPop button,
   #swipeUI .swPill .swX,
   #phReelS button, #phView .gb,
-  #markUp .muTop button, #markUp .muTools button, #markUp .muFly button:not(.penCol),
-  #markUp .muPick button, #markUp .muAct .gb, #markUp .muSeg button,
-  #markUp .muIcoBtn, #markUp .muCapBtn, #markUp .muSwapBtn, #markUp .muMore, #markUp .muNoW,
-  #figPreview .muTools button, #figPreview .muFly button:not(.penCol), #figPreview .muPick button,
-  #figPreview .fpCx button, #figPreview .fpNav button, #figPreview .fpArrow, #figPreview .fpZoom button,
-  #figPreview .gb, #figBar .gb, #figPage .gb, .fgModCard .gb,
   #pinCard button, #profBox .phd button, #shapes button,
   #top .gb, #top > button, #mapNav .nbtn, #lidTools .lbtn, .apPal, .apPick, .apSeg button
 ) {
   transform-origin: center center;
-  will-change: transform;
 }

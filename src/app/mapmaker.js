@@ -8,7 +8,7 @@ const MAKER = (() => {
   openB.type = 'button'; openB.id = 'mkOpen'; openB.textContent = 'Georeferenced PDF';
   $('lyOut').before(openB);
   let impl = null, loadP = null;
-  const ensure = () => impl ? Promise.resolve(impl) : (loadP ||= import('../mapmaker-core.js?v=3').then(m => (impl = m.MAKER)));
+  const ensure = () => impl ? Promise.resolve(impl) : (loadP ||= import('../mapmaker-core.js?v=4').then(m => (impl = m.MAKER)));
   openB.onclick = e => { e.currentTarget.blur(); ensure().then(m => m.open()); };
   return {
     get on() { return !!(impl && impl.on); },

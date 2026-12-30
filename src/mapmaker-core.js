@@ -227,14 +227,15 @@ const MAKER = (() => {
   }
   const yieldNow = () => new Promise(ok => setTimeout(ok, 0));
   // The background of a map: LiDAR or web tiles, w × h dots for the ground of F. Also used for figures (src/figure-core.js).
-  async function ground(F, w, h, back, r) {
+  async function ground(F, w, h, back, r, opts = {}) {
     await loadDeps(); const res = (F.x1 - F.x0) / w, credits = [], notes = [];
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d', { willReadFrequently: true }); if (!g) throw new Error('the page is too large for this browser'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.imageSmoothingQuality = 'high';
     const relief = back === 'hill' || back === 'slope' || back === 'chg'; let H = null;
     if (relief && INDEX) { const got = await heights(F, w, h, res, r); H = got.H; if (got.bad) notes.push(`${got.bad} LiDAR tile${got.bad === 1 ? '' : 's'} could not be read`); }
     let gaps = !H; if (H) for (let i = 0; i < H.length; i += 7) if (H[i] !== H[i]) { gaps = true; break; }
+    const wantOutside = opts.outsideBg !== false;
     if (WEB[back]) { const lost = await web(g, WEB[back], F, w, h, res, r); if (lost > .3) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); notes.push(`${WEB[back].name} did not answer, so the background is white`); } else { if (lost) notes.push('Some background pieces are missing'); credits.push(WEB[back].credit.replace('Overview: ', '')); } }
-    else if (relief && gaps) {                                 // around the LiDAR: the world hillshade, and Canada's own LiDAR over it where that exists
+    else if (relief && gaps && (wantOutside || !H)) {          // around the LiDAR: the world hillshade, and Canada's own LiDAR over it where that exists
       const far = await web(g, WEB.world, F, w, h, res, r), near = await web(g, WEB.nrcan, F, w, h, res, r); if (far < .5) credits.push(WEB.world.credit); if (near < .5) credits.push(WEB.nrcan.credit);
       if (far >= .5 && near >= .5) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); notes.push(H ? 'White where there is no LiDAR: the hillshade services did not answer' : 'The hillshade services did not answer, so the background is white'); }
     }

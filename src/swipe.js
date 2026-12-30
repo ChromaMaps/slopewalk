@@ -152,74 +152,94 @@ export function createSwipe(ctx) {
   });
 
   // ---- 3D Comparison Mesh & Texture Helpers ----
+  const SW_SLOPE_TAN2 = [10, 20, 30, 45].map(a => Math.tan(a * Math.PI / 180) ** 2);
+  const SW_SLOPE_RGB = [[86, 160, 90], [214, 206, 90], [232, 150, 60], [208, 64, 52], [128, 50, 140]];
+  const SW_ELEV_RAMP = [[0, [38, 94, 64]], [0.25, [94, 140, 72]], [0.5, [196, 184, 112]], [0.75, [160, 110, 70]], [1, [240, 236, 230]]];
+  const SW_ELEV_LUT = Array.from({ length: 256 }, (_, i) => {
+    const t = i / 255;
+    for (let j = 1; j < SW_ELEV_RAMP.length; j++) if (t <= SW_ELEV_RAMP[j][0]) {
+      const [a, ca] = SW_ELEV_RAMP[j - 1], [b, cb] = SW_ELEV_RAMP[j], k = (t - a) / (b - a);
+      return [ca[0] + (cb[0] - ca[0]) * k, ca[1] + (cb[1] - ca[1]) * k, ca[2] + (cb[2] - ca[2]) * k];
+    }
+    return SW_ELEV_RAMP[SW_ELEV_RAMP.length - 1][1];
+  });
+  function activeColMode() {
+    const v = $('colour')?.value || 'hill';
+    return (v === 'slope' || v === 'elev' || v === 'img') ? v : 'hill';
+  }
+
   function disposeMeshB() {
     if (!meshB) return;
     scene.remove(meshB);
     meshB.geometry?.dispose?.();
-    meshB.material?.map?.dispose?.();
+    if (meshB.material?.map && meshB.material.map !== getSatTex?.()) meshB.material.map.dispose?.();
     meshB.material?.dispose?.();
     meshB = null; meshBFor = null; meshBGeoKey = ''; meshBTexKey = '';
   }
 
   function clearTexCache() {
-    for (const entry of texCache.values()) entry.tex?.dispose?.();
+    const sat = getSatTex?.();
+    for (const entry of texCache.values()) if (entry.tex && entry.tex !== sat) entry.tex.dispose?.();
     texCache.clear();
   }
 
-  function buildMeshBTex(T, B) {
+  function buildMeshBTex(T, B, colMode = 'hill') {
+    if (colMode === 'img') {
+      const sat = getSatTex?.();
+      if (sat) return sat;
+    }
     const { nx, ny, cell } = T;
     const tStep = Math.max(1, Math.ceil(Math.max(nx, ny) / 1024));
     const tw = Math.floor((nx - 1) / tStep) + 1, th = Math.floor((ny - 1) / tStep) + 1;
     const px = new Uint8Array(tw * th * 4);
     const alt = SUN.alt * Math.PI / 180, sa = Math.sin(alt), ca = Math.cos(alt);
     const inv2c = 1 / (2 * cell * tStep);
-    if (SUN.multi) {
-      const a0 = 225 * Math.PI / 180, a1 = 270 * Math.PI / 180, a2 = 315 * Math.PI / 180, a3 = 360 * Math.PI / 180;
-      const l0x = Math.sin(a0) * ca, l0y = Math.cos(a0) * ca;
-      const l1x = Math.sin(a1) * ca, l1y = Math.cos(a1) * ca;
-      const l2x = Math.sin(a2) * ca, l2y = Math.cos(a2) * ca;
-      const l3x = Math.sin(a3) * ca, l3y = Math.cos(a3) * ca;
-      for (let r = 0; r < th; r++) {
-        const sr = Math.min(ny - 1, r * tStep);
-        const rU = sr >= tStep ? sr - tStep : 0, rD = sr + tStep < ny ? sr + tStep : ny - 1;
-        const ro = sr * nx, ruo = rU * nx, rdo = rD * nx, po = r * tw;
-        for (let c = 0; c < tw; c++) {
-          const sc = Math.min(nx - 1, c * tStep), z = B[ro + sc];
-          if (!(z === z)) continue;
-          const zL = B[ro + (sc >= tStep ? sc - tStep : 0)], zR = B[ro + (sc + tStep < nx ? sc + tStep : nx - 1)];
-          const zU = B[ruo + sc], zD = B[rdo + sc];
-          const gxV = (zR === zR && zL === zL) ? (zR - zL) * inv2c : 0;
-          const gyV = (zU === zU && zD === zD) ? (zU - zD) * inv2c : 0;
-          const inv = 1 / Math.sqrt(gxV * gxV + gyV * gyV + 1);
+    const off = CHG.align && T.CH ? T.CH.med : 0;
+    const zMin = Number.isFinite(T.min) ? T.min : 0, zSpan = Math.max(1, (Number.isFinite(T.max) ? T.max : zMin + 1) - zMin);
+    const ar = SUN.az * Math.PI / 180, lx = Math.sin(ar) * ca, ly = Math.cos(ar) * ca;
+    const a0 = 225 * Math.PI / 180, a1 = 270 * Math.PI / 180, a2 = 315 * Math.PI / 180, a3 = 360 * Math.PI / 180;
+    const l0x = Math.sin(a0) * ca, l0y = Math.cos(a0) * ca;
+    const l1x = Math.sin(a1) * ca, l1y = Math.cos(a1) * ca;
+    const l2x = Math.sin(a2) * ca, l2y = Math.cos(a2) * ca;
+    const l3x = Math.sin(a3) * ca, l3y = Math.cos(a3) * ca;
+    for (let r = 0; r < th; r++) {
+      const sr = Math.min(ny - 1, r * tStep);
+      const rU = sr >= tStep ? sr - tStep : 0, rD = sr + tStep < ny ? sr + tStep : ny - 1;
+      const ro = sr * nx, ruo = rU * nx, rdo = rD * nx, po = r * tw;
+      for (let c = 0; c < tw; c++) {
+        const sc = Math.min(nx - 1, c * tStep), z = B[ro + sc];
+        if (!(z === z)) continue;
+        const zL = B[ro + (sc >= tStep ? sc - tStep : 0)], zR = B[ro + (sc + tStep < nx ? sc + tStep : nx - 1)];
+        const zU = B[ruo + sc], zD = B[rdo + sc];
+        const gxV = (zR === zR && zL === zL) ? (zR - zL) * inv2c : 0;
+        const gyV = (zU === zU && zD === zD) ? (zU - zD) * inv2c : 0;
+        const g2 = gxV * gxV + gyV * gyV;
+        const inv = 1 / Math.sqrt(g2 + 1);
+        let hs;
+        if (SUN.multi) {
           const nxv = -gxV * inv, nyv = -gyV * inv, iz = inv * sa;
-          let hs = 0;
+          hs = 0;
           const d0 = nxv * l0x + nyv * l0y + iz; if (d0 > 0) hs += d0;
           const d1 = nxv * l1x + nyv * l1y + iz; if (d1 > 0) hs += d1;
           const d2 = nxv * l2x + nyv * l2y + iz; if (d2 > 0) hs += d2;
           const d3 = nxv * l3x + nyv * l3y + iz; if (d3 > 0) hs += d3;
           hs = (hs * 0.25 - 0.35) * 1.6 + 0.35;
-          hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
-          const shade = 75 + 180 * hs, o = (po + c) * 4;
-          px[o] = shade; px[o + 1] = shade * 0.99; px[o + 2] = shade * 0.96; px[o + 3] = 255;
+        } else {
+          hs = (-gxV * lx - gyV * ly + sa) * inv;
         }
-      }
-    } else {
-      const ar = SUN.az * Math.PI / 180, lx = Math.sin(ar) * ca, ly = Math.cos(ar) * ca;
-      for (let r = 0; r < th; r++) {
-        const sr = Math.min(ny - 1, r * tStep);
-        const rU = sr >= tStep ? sr - tStep : 0, rD = sr + tStep < ny ? sr + tStep : ny - 1;
-        const ro = sr * nx, ruo = rU * nx, rdo = rD * nx, po = r * tw;
-        for (let c = 0; c < tw; c++) {
-          const sc = Math.min(nx - 1, c * tStep), z = B[ro + sc];
-          if (!(z === z)) continue;
-          const zL = B[ro + (sc >= tStep ? sc - tStep : 0)], zR = B[ro + (sc + tStep < nx ? sc + tStep : nx - 1)];
-          const zU = B[ruo + sc], zD = B[rdo + sc];
-          const gxV = (zR === zR && zL === zL) ? (zR - zL) * inv2c : 0;
-          const gyV = (zU === zU && zD === zD) ? (zU - zD) * inv2c : 0;
-          const inv = 1 / Math.sqrt(gxV * gxV + gyV * gyV + 1);
-          let hs = (-gxV * lx - gyV * ly + sa) * inv;
-          hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
-          const shade = 75 + 180 * hs, o = (po + c) * 4;
+        hs = hs <= 0 ? 0 : hs >= 1 ? 1 : hs;
+        const o = (po + c) * 4;
+        if (colMode === 'slope') {
+          const rgb = SW_SLOPE_RGB[g2 < SW_SLOPE_TAN2[0] ? 0 : g2 < SW_SLOPE_TAN2[1] ? 1 : g2 < SW_SLOPE_TAN2[2] ? 2 : g2 < SW_SLOPE_TAN2[3] ? 3 : 4];
+          const f = 0.7 + 0.45 * hs;
+          px[o] = Math.min(255, rgb[0] * f); px[o + 1] = Math.min(255, rgb[1] * f); px[o + 2] = Math.min(255, rgb[2] * f); px[o + 3] = 255;
+        } else if (colMode === 'elev') {
+          const t = Math.max(0, Math.min(1, (z + off - zMin) / zSpan));
+          const rgb = SW_ELEV_LUT[Math.round(t * 255)];
+          const f = 0.55 + 0.65 * hs;
+          px[o] = Math.min(255, rgb[0] * f); px[o + 1] = Math.min(255, rgb[1] * f); px[o + 2] = Math.min(255, rgb[2] * f); px[o + 3] = 255;
+        } else {
+          const shade = 75 + 180 * hs;
           px[o] = shade; px[o + 1] = shade * 0.99; px[o + 2] = shade * 0.96; px[o + 3] = 255;
         }
       }
@@ -239,12 +259,13 @@ export function createSwipe(ctx) {
     if (!T || !B) return null;
     const vex = getVex();
     const off = CHG.align && T.CH ? T.CH.med : 0;
+    const colMode = activeColMode();
     const geoKey = `${T._gid || T.x0}|${T.CH.id}|${vex}|${CHG.align}`;
-    const texKey = `${T._gid || T.x0}|${T.CH.id}|${SUN.az}|${SUN.alt}|${SUN.multi}`;
+    const texKey = `${T._gid || T.x0}|${T.CH.id}|${colMode}|${SUN.az}|${SUN.alt}|${SUN.multi}`;
     if (meshB && meshBFor === T && meshBGeoKey === geoKey) {
       if (meshBTexKey !== texKey) {
-        meshB.material.map?.dispose?.();
-        meshB.material.map = buildMeshBTex(T, B);
+        if (meshB.material.map && meshB.material.map !== getSatTex?.()) meshB.material.map.dispose?.();
+        meshB.material.map = buildMeshBTex(T, B, colMode);
         meshB.material.needsUpdate = true;
         meshBTexKey = texKey;
       }
@@ -290,7 +311,7 @@ export function createSwipe(ctx) {
     geo.setIndex(new THREE.BufferAttribute(ic === idx.length ? idx : idx.subarray(0, ic), 1).onUpload(dropCPU));
     geo.computeVertexNormals();
 
-    const mat = new THREE.MeshLambertMaterial({ map: buildMeshBTex(T, B), side: THREE.DoubleSide });
+    const mat = new THREE.MeshLambertMaterial({ map: buildMeshBTex(T, B, colMode), side: THREE.DoubleSide });
     meshB = new THREE.Mesh(geo, mat);
     meshB.visible = false;
     scene.add(meshB);
@@ -302,8 +323,8 @@ export function createSwipe(ctx) {
 
   function texFor3D(kind) {
     const T = getT(); if (!T) return null;
-    if (kind === 'sat') return getSatTex?.() || null;
-    const k = kind === 'newer' ? 'hill' : kind;
+    const k = (kind === 'newer' || kind === 'older') ? activeColMode() : kind;
+    if (k === 'sat' || k === 'img') return getSatTex?.() || null;
     const sig = `${T._gid || T.x0}|${k}|${SUN.az}|${SUN.alt}|${SUN.multi}|${CHG.id || 0}|${CHG.sign}|${CHG.opacity}`;
     const hit = texCache.get(k);
     if (hit && hit.key === sig) return hit.tex;
@@ -391,6 +412,9 @@ export function createSwipe(ctx) {
     const origMap = m.material.map, origVis = m.visible;
     const streamGrp = STREAM?.group || null, origStreamVis = streamGrp ? streamGrp.visible : false;
 
+    const curCol = $('colour')?.value || 'hill';
+    const matchStream = activeColMode() === curCol;
+
     const showSide = (kind, useB) => {
       if (useB && meshB) {
         if (streamGrp) streamGrp.visible = false;
@@ -398,7 +422,7 @@ export function createSwipe(ctx) {
         meshB.visible = true;
       } else {
         if (meshB) meshB.visible = false;
-        const primaryDefault = (kind === 'newer' || kind === 'hill') && origStreamVis;
+        const primaryDefault = (kind === 'newer' || kind === 'older' || kind === 'hill') && origStreamVis && matchStream;
         if (primaryDefault) {
           if (streamGrp) streamGrp.visible = true;
           m.visible = false;

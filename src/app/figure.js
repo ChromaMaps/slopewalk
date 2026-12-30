@@ -20,7 +20,7 @@ const FIGURE = (() => {
     }).catch(() => items));
   };
   readList();
-  const ensure = () => loadP ||= import('../figure-core.js?v=10').then(m => (impl = m.FIG), e => { loadP = null; throw e; });
+  const ensure = () => loadP ||= import('../figure-core.js?v=11').then(m => (impl = m.FIG), e => { loadP = null; throw e; });
   const fail = e => { console.warn('Figure', e); toast('Could not open figures. Check the connection and try again.', 4000); };
   const open = () => ensure().then(f => f.toggle(), fail);
   const openId = id => ensure().then(f => f.openId(id), fail);

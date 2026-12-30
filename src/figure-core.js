@@ -30,16 +30,21 @@ const FIG = (() => {
   const el = document.createElement('div'); el.id = 'figBar'; el.className = 'hidden'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Figure from the 3D view');
   el.innerHTML = `<div class="muSide"><div class="fgHd"><b>Figure</b><button type="button" data-x="close" aria-label="Close">✕</button></div><p class="muHint">Move the scene until it looks right in the frame. Then freeze it to add marks.</p>
       <div class="fgViewSeg" role="group" aria-label="View mode"></div>
-      <button type="button" class="gb fgGo" data-x="freeze">Freeze</button><label class="fgScale hidden" for="fgScale"><span>Page scale</span><select id="fgScale"></select></label><div class="fgMore"></div><div class="fgPaper"></div><div class="fgSta"></div><p class="fgNote" role="status"></p><div class="fgList"></div></div><div class="fgBack"></div><div class="fgSheet"></div><div class="fgFrame"><canvas></canvas>${['l', 'r', 't', 'b', 'lt', 'rt', 'lb', 'rb'].map(e => `<i data-e="${e}"></i>`).join('')}</div>`;
+      <button type="button" class="gb fgGo" data-x="freeze">Freeze</button><div class="fgMore"></div><div class="fgPaper"></div><div class="fgSta"></div><p class="fgNote" role="status"></p><div class="fgList"></div></div><div class="fgBack"></div><div class="fgSheet"></div><div class="fgFrame"><canvas></canvas>${['l', 'r', 't', 'b', 'lt', 'rt', 'lb', 'rb'].map(e => `<i data-e="${e}"></i>`).join('')}</div>`;
   document.body.appendChild(el); const q = s => el.querySelector(s), frame = q('.fgFrame'), ink = frame.firstChild;
   let on = false, flat = false, sec = null, stage = '', cur = null, ties = [], list = [], editor = null, busy = false, hook = null;
   const idle = () => ({ id: '', title: '', no: '', marks: [], shot: null, gone: [], names: {} });      // names: where a name was moved to, from its station. gone: stations taken off this figure
   const read = () => kv.startsWith(KEY).then(m => { list = [...m].map(([id, f]) => (cur?.id === id ? cur : { id, ...f })).filter(f => (f.shot || f.kind === 'photo' || f.kind === 'grid4' || f.kind === 'blank') && Array.isArray(f.marks)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9) || a.t - b.t); }); const ready = read();
   const number = f => f.no || String(list.indexOf(f) + 1 || list.length + 1);
 
-  // ---- the paper, and the size of the picture on it in points ----
-  const PAPER = 'sw.figPaper'; let P = { paper: 'letter-l', m: 24, w: null, h: null };
-  function paper(p) { if (p) try { localStorage.setItem(PAPER, JSON.stringify({ paper: p.paper, m: p.m })); } catch (e) {} let s = null; try { s = JSON.parse(localStorage.getItem(PAPER)); } catch (e) {} return { paper: 'letter-l', m: 24, ...s, w: null, h: null }; }
+  // ---- the paper, and the size of the picture on it in points (6 mm default margins for landscape) ----
+  const PAPER = 'sw.figPaper', LAND_M = 17; let P = { paper: 'letter-l', m: LAND_M, w: null, h: null };
+  function paper(p) {
+    if (p) try { localStorage.setItem(PAPER, JSON.stringify({ paper: p.paper, m: p.paper?.endsWith('-p') ? (p.m || 24) : LAND_M })); } catch (e) {}
+    let s = null; try { s = JSON.parse(localStorage.getItem(PAPER)); } catch (e) {}
+    const pp = s?.paper && PAPERS[s.paper] ? s.paper : 'letter-l';
+    return { paper: pp, m: pp.endsWith('-p') ? (s?.m || 24) : LAND_M, w: null, h: null };
+  }
   const size = () => pictureOf(P), big = () => 744 / Math.max(...size()), sizeOf = f => f.pic || [744, 476];      // big: how much larger marks are drawn, so that they have one size on every paper
   function resize(p) {                                                         // what is said beside a mark keeps its distance on the paper
     const [a, b] = size(); P = p; const [c, d] = size(), kx = a / c, ky = b / d; if (kx === 1 && ky === 1) return;
@@ -133,7 +138,7 @@ const FIG = (() => {
     if (stripBusy || !Q.strip || stripKey === key || stripBad === key) return; stripBusy = true; const s = sec;
     try {
       if (s.strip && (s.strip.key === key || !INDEX && LMAP.on)) { const im = new Image(); im.src = s.strip.url; await im.decode(); if (s.strip.key === key) stripImg = im; else { const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = im.naturalWidth; c.height = Math.max(1, Math.round(c.width * Q.strip.h / Q.strip.w)); g.fillStyle = '#e6e6e6'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, (c.height - im.naturalHeight) / 2); stripImg = c; } stripKey = key; return; }      // without the LiDAR, the map that was kept: cut at its sides, never stretched
-      const [{ MAKER }, PDF] = await Promise.all([import('./mapmaker-core.js?v=3'), import('./geopdf.js?v=5')]), half = Q.strip.h / 2 * Q.m, ux = (s.b[0] - s.a[0]) / s.len, uy = (s.b[1] - s.a[1]) / s.len, cs = s.p ? s.p.flatMap(p => [[p[0] - half, p[1] - half], [p[0] + half, p[1] + half]]) : [[s.a, 1], [s.a, -1], [s.b, 1], [s.b, -1]].map(([p, k]) => [p[0] + uy * half * k, p[1] - ux * half * k]), x0 = Math.min(...cs.map(p => p[0])), x1 = Math.max(...cs.map(p => p[0])), y0 = Math.min(...cs.map(p => p[1])), y1 = Math.max(...cs.map(p => p[1])), f = grid(s.epsg), [lon, lat] = f.inverse([(x0 + x1) / 2, (y0 + y1) / 2]), k = 3.2, res = Math.max(Q.m / k, Math.sqrt((x1 - x0) * (y1 - y0) / 6e6)), W = Math.max(8, Math.round((x1 - x0) / res)), H = Math.max(8, Math.round((y1 - y0) / res));
+      const [{ MAKER }, PDF] = await Promise.all([import('./mapmaker-core.js?v=4'), import('./geopdf.js?v=5')]), half = Q.strip.h / 2 * Q.m, ux = (s.b[0] - s.a[0]) / s.len, uy = (s.b[1] - s.a[1]) / s.len, cs = s.p ? s.p.flatMap(p => [[p[0] - half, p[1] - half], [p[0] + half, p[1] + half]]) : [[s.a, 1], [s.a, -1], [s.b, 1], [s.b, -1]].map(([p, k]) => [p[0] + uy * half * k, p[1] - ux * half * k]), x0 = Math.min(...cs.map(p => p[0])), x1 = Math.max(...cs.map(p => p[0])), y0 = Math.min(...cs.map(p => p[1])), y1 = Math.max(...cs.map(p => p[1])), f = grid(s.epsg), [lon, lat] = f.inverse([(x0 + x1) / 2, (y0 + y1) / 2]), k = 3.2, res = Math.max(Q.m / k, Math.sqrt((x1 - x0) * (y1 - y0) / 6e6)), W = Math.max(8, Math.round((x1 - x0) / res)), H = Math.max(8, Math.round((y1 - y0) / res));
       const colour = $('colour').value, back = !LMAP.on ? { topo: 'topo', street: 'street' }[$('basemap').value] || 'sat' : colour === 'slope' ? 'slope' : colour === 'chg' && T?.CH ? 'chg' : 'hill', { cv, credits } = await MAKER.ground({ epsg: s.epsg, f, x0, y1, x1, y0, lat, lon }, W, H, back, { stop: false, waits: new Set() });
       const c = document.createElement('canvas'); c.width = Math.round(Q.strip.w * k); c.height = Math.round(Q.strip.h * k); const g = c.getContext('2d'), q = k / Q.m * (x1 - x0) / W, d = (x0 - s.a[0]) * ux + (y1 - s.a[1]) * uy, o = (x0 - s.a[0]) * uy - (y1 - s.a[1]) * ux; if (s.p) bend(g, cv, s, Q, k, half, [x0, y1, (x1 - x0) / W]); else { g.setTransform(q * ux, q * uy, -q * uy, q * ux, d * k / Q.m, (o + half) * k / Q.m); g.imageSmoothingQuality = 'high'; g.drawImage(cv, 0, 0); g.setTransform(1, 0, 0, 1, 0, 0); }
       const at = p => { const [a, b] = along(s, ...p); return [a / Q.m, (b + half) / Q.m]; }, D = PDF.canvasPen(g, k), box = f.inverse([x0, y0]).concat(f.inverse([x1, y1])); for (const l of around(lat, lon, NaN, Math.hypot(x1 - x0, y1 - y0) * 1.4).lines.concat(AB_INFRA.drawnIn(box))) { const E = l.pts.map(v => f.forward(v)), p = s.p ? E.flatMap((v, i) => { const u = E[i - 1], n = u ? Math.min(400, Math.ceil(Math.hypot(v[0] - u[0], v[1] - u[1]) / 4)) : 1; return Array.from({ length: n }, (_, j) => u ? [u[0] + (v[0] - u[0]) * (j + 1) / n, u[1] + (v[1] - u[1]) * (j + 1) / n] : v); }).filter(v => v[0] > x0 - 9 && v[0] < x1 + 9 && v[1] > y0 - 9 && v[1] < y1 + 9).map(at) : E.map(at), runs = []; if (s.p) p.forEach((v, i) => { if (v[1] < -2 || v[1] > Q.strip.h + 2 || v[0] < 0 || v[0] > Q.strip.w) return; const u = p[i - 1], r = runs.at(-1); if (r && u && r.at(-1) === u && Math.hypot(v[0] - u[0], v[1] - u[1]) < 30) r.push(v); else runs.push([v]); }); else runs.push(p); D.poly(runs, { stroke: '#ffffff', lw: 2.2 }); D.poly(runs, { stroke: l.color, lw: 1.2 }); }
@@ -230,7 +235,7 @@ const FIG = (() => {
     askPipe({ esc, toast, openTable: f => openTable(f, JSZip, true), utm, project, routes, go: async (s, name) => {
       const epsg = +WORK_EPSG, n = Math.max(60, Math.min(2000, Math.round(s.len / .25))), E = s.p.map(p => p[0]), N = s.p.map(p => p[1]), low = l => l.reduce((a, b) => Math.min(a, b)) - 3, high = l => l.reduce((a, b) => Math.max(a, b)) + 3, [x0, x1, y0, y1] = [low(E), high(E), low(N), high(N)], z = Array(n).fill(NaN), at = i => spotOn(s, i / (n - 1) * s.len);
       if (INDEX) {                                                             // the heights of the LiDAR files themselves, whatever the map shows
-        const { MAKER } = await import('./mapmaker-core.js?v=3'), f = grid(epsg), [lon, lat] = f.inverse([(x0 + x1) / 2, (y0 + y1) / 2]), res = Math.max(.25, Math.sqrt((x1 - x0) * (y1 - y0) / 6e6)), W = Math.ceil((x1 - x0) / res), H = Math.ceil((y1 - y0) / res), g = await MAKER.ground({ epsg, f, x0, y1, x1: x0 + W * res, y0: y1 - H * res, lat, lon }, W, H, 'hill', { stop: false, waits: new Set() });
+        const { MAKER } = await import('./mapmaker-core.js?v=4'), f = grid(epsg), [lon, lat] = f.inverse([(x0 + x1) / 2, (y0 + y1) / 2]), res = Math.max(.25, Math.sqrt((x1 - x0) * (y1 - y0) / 6e6)), W = Math.ceil((x1 - x0) / res), H = Math.ceil((y1 - y0) / res), g = await MAKER.ground({ epsg, f, x0, y1, x1: x0 + W * res, y0: y1 - H * res, lat, lon }, W, H, 'hill', { stop: false, waits: new Set() });
         if (g.H) for (let i = 0; i < n; i++) { const p = at(i), x = (p[0] - x0) / res - .5, y = (y1 - p[1]) / res - .5, c = Math.max(0, Math.min(W - 2, Math.floor(x))), r = Math.max(0, Math.min(H - 2, Math.floor(y))), u = x - c, v = y - r, k = r * W + c; z[i] = (g.H[k] * (1 - u) + g.H[k + 1] * u) * (1 - v) + (g.H[k + W] * (1 - u) + g.H[k + W + 1] * u) * v; }
       }
       const pub = z.map(v => v === v ? 0 : 1); if (pub.some(Boolean)) { const miss = z.flatMap((v, i) => v === v ? [] : [i]), every = Math.ceil(miss.length / 260); await LMAP.loadElevation(miss.filter((_, i) => !(i % every)).map(at)); for (const i of miss) { const p = at(i), h = (INDEX ? null : LMAP.sampleAt(...p)) || LMAP.publicAt(...p); z[i] = h && Number.isFinite(h.z) ? h.z : NaN; } }
@@ -271,10 +276,11 @@ const FIG = (() => {
     g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.strokeStyle = 'rgba(74,48,24,.75)'; g.lineCap = 'round'; g.lineWidth = .35 * u; g.stroke(thin); g.lineWidth = .8 * u; g.stroke(bold); g.restore();
     for (const { l, x, y } of said.values()) D.text(x / u, y / u + 2, String(+l.toFixed(1)), { size: 6, align: 'center', color: '#4a3018', halo: '#ffffff' });
   }
-  async function captureFlat() {
-    const [{ MAKER }, PDF] = await Promise.all([import('./mapmaker-core.js?v=3'), import('./geopdf.js?v=5')]), s = flatShot(), [x0, y1, w, h] = s.F, f = grid(s.epsg), [pw, ph] = size(), pg = { W: pw, H: ph, u: 1, m: 0, foot: 0, map: { x: 0, y: 0, w: pw, h: ph } }, G = { pg, wide: true, epsg: s.epsg, f, m: s.S * PT, x0, y1, x1: x0 + w, y0: y1 - h, E: x0 + w / 2, N: y1 - h / 2, lat: s.lat, lon: s.lon };
-    const colour = $('colour').value, back = !LMAP.on ? { topo: 'topo', street: 'street' }[$('basemap').value] || 'sat' : colour === 'slope' ? 'slope' : colour === 'chg' && T?.CH ? 'chg' : 'hill', [W, H] = pixels(), { cv, credits, notes, H: Z } = await MAKER.ground(G, W, H, back, { stop: false, waits: new Set() }), g = cv.getContext('2d'), D = PDF.canvasPen(g, W / pw), feats = MAKER.features(G), sets = drawnAsHoles(), xy = p => { const [e, n] = f.forward(p); return [(e - x0) / G.m, (y1 - n) / G.m]; };
-    const every = LMAP.on && Z ? +$('contours').value || 0 : 0; if (every) { contourLines(g, D, Z, W, H, every, W / pw); credits.push(`Contours every ${every} m.`); }
+  const flatPixels = (pw, ph) => { const k = Math.min(2400 / Math.max(pw, ph), Math.sqrt(5.2e6 / (pw * ph))); return [Math.round(pw * k), Math.round(ph * k)]; };
+  async function renderFlatSnapshot({ s, pw, ph, back, outsideBg = false }) {
+    const [{ MAKER }, PDF] = await Promise.all([import('./mapmaker-core.js?v=4'), import('./geopdf.js?v=5')]), [x0, y1, w, h] = s.F, f = grid(s.epsg), pg = { W: pw, H: ph, u: 1, m: 0, foot: 0, map: { x: 0, y: 0, w: pw, h: ph } }, G = { pg, wide: true, epsg: s.epsg, f, m: s.S * PT, x0, y1, x1: x0 + w, y0: y1 - h, E: x0 + w / 2, N: y1 - h / 2, lat: s.lat, lon: s.lon };
+    const [W, H] = flatPixels(pw, ph), { cv, credits, notes, H: Z } = await MAKER.ground(G, W, H, back, { stop: false, waits: new Set() }, { outsideBg }), g = cv.getContext('2d'), D = PDF.canvasPen(g, W / pw), feats = MAKER.features(G), sets = drawnAsHoles(), xy = p => { const [e, n] = f.forward(p); return [(e - x0) / G.m, (y1 - n) / G.m]; };
+    const every = ['hill', 'slope', 'chg'].includes(back) && Z ? +$('contours').value || 0 : 0; if (every) { contourLines(g, D, Z, W, H, every, W / pw); credits.push(`Contours every ${every} m.`); }
     const cs = [[x0, y1], [x0 + w, y1], [x0, y1 - h], [x0 + w, y1 - h]].map(p => f.inverse(p)), lo = cs.map(p => p[0]), la = cs.map(p => p[1]), pub = AB_INFRA.drawnIn([Math.min(...lo), Math.min(...la), Math.max(...lo), Math.max(...la)]), line = (paths, color, close) => { D.poly(paths, { stroke: '#ffffff', lw: 2.6, close }); D.poly(paths, { stroke: color, lw: 1.5, close }); };
     for (const l of pub) line([l.pts.map(xy)], l.color); for (const o of feats.out) if (o.kind === 'area') line(o.paths, o.color, true); for (const o of feats.out) if (o.kind === 'line') line(o.paths, o.color);
     const dots = feats.out.filter(o => o.kind === 'point' && !sets.has(o.set)), named = dots.filter(o => o.name && o.name !== '(unnamed)').slice(0, 150); for (const o of dots) D.circle(...o.at, 2.8, { fill: o.color, stroke: '#ffffff', lw: .9 });
@@ -282,8 +288,23 @@ const FIG = (() => {
     const said = new Set(); for (const o of feats.out) if (o.kind !== 'point' && o.at && o.name && o.name !== '(unnamed)' && !said.has(o.name) && said.size < 40) { said.add(o.name); D.text(o.at[0], o.at[1] - 4, o.name, { size: 7, bold: true, align: 'center', halo: '#ffffff' }); }
     const legend = feats.sets.flatMap(k => [...k.kinds].filter(([t]) => t !== 'point' || !sets.has(k.id)).map(([t, color]) => [t, color, k.name])).slice(0, 7); if (pub.some(l => l.kind === 'pipe')) legend.push(['line', pub.find(l => l.kind === 'pipe').color, 'Pipelines, public data']); if (pub.some(l => l.kind === 'water')) legend.push(['line', '#3a8fd6', 'Watercourses']);
     drawCuts(D, xy, pw, ph); if (cuts().length) legend.push(['line', '#14191d', 'Section']);
-    const blob = await new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', .93)), { now, to, ...shot } = s; if (notes.length) toast(notes.join('. ') + '.', 5000);
-    return { shot, blob, W, H, g, at: { flat: true, lat: s.lat, lon: s.lon, epsg: s.epsg, S: s.S, back, legend, credits, land: !LMAP.on ? '' : INDEX?.label || '' } };
+    const blob = await new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', .92));
+    return { blob, W, H, g, legend, credits, notes };
+  }
+  async function captureFlat() {
+    const s = flatShot(), [pw, ph] = size(), colour = $('colour').value, back = !LMAP.on ? { topo: 'topo', street: 'street' }[$('basemap').value] || 'sat' : colour === 'slope' ? 'slope' : colour === 'chg' && T?.CH ? 'chg' : 'hill';
+    const { blob, W, H, g, legend, credits, notes } = await renderFlatSnapshot({ s, pw, ph, back, outsideBg: false });
+    const { now, to, ...shot } = s; if (notes.length) toast(notes.join('. ') + '.', 5000);
+    return { shot, blob, W, H, g, at: { flat: true, lat: s.lat, lon: s.lon, epsg: s.epsg, S: s.S, back, outsideBg: false, legend, credits, land: !LMAP.on ? '' : INDEX?.label || '' } };
+  }
+  async function updateMapBgInPreview(id, outsideBg, E) {
+    const f = list.find(l => l.id === id); if (!f || !f.at?.flat || !f.shot?.F) return null;
+    const [pw, ph] = sizeOf(f), s = { F: f.shot.F, epsg: f.shot.epsg || f.at.epsg, S: f.at.S, lat: f.at.lat, lon: f.at.lon };
+    const { blob, credits } = await renderFlatSnapshot({ s, pw, ph, back: f.at.back || 'hill', outsideBg: !!outsideBg });
+    f.at = { ...f.at, outsideBg: !!outsideBg, credits }; f.t = Date.now();
+    await kv.keep(PIC + f.id, blob).catch(() => {});
+    await keepOne(f); notify();
+    return await loadPayload(f, E);
   }
 
   // ---- while the scene moves ----
@@ -298,7 +319,7 @@ const FIG = (() => {
   // ---- freeze ----
   const pixels = (most = 1e9) => { const [w, h] = size(), k = Math.min(3100 / 744, Math.sqrt(9.5e6 / (w * h)), most / w, most / h); return [Math.round(w * k), Math.round(h * k)]; };      // 300 dots an inch on a letter page
   async function capture() {
-    for (let i = 0; i < 40 && (RENDER_BUDGET.settling || STREAM?.fading); i++) { kick(); await new Promise(ok => setTimeout(ok, 50)); }
+    for (let i = 0; i < 10 && (RENDER_BUDGET.settling || STREAM?.fading); i++) { kick(); await new Promise(ok => setTimeout(ok, 30)); }
     const gl = renderer.getContext(), [W, H] = pixels(Math.min(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))), c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); if (!g || gl.isContextLost()) throw new Error('the graphics card is not ready');
     const shot = shotNow(), was = renderer.getSize(new THREE.Vector2()), ratio = renderer.getPixelRatio(), auto = renderer.autoClear, thin = Math.max(1, W / (F.w * ratio)), back = strip(), lines = [], h0 = [scene.onBeforeRender, scene.onAfterRender]; scene.onBeforeRender = scene.onAfterRender = () => {};
     try {
@@ -349,7 +370,7 @@ const FIG = (() => {
   }
   async function editNow() {
     const f = cur; setStage('edit'); const blob = f.blob || await kv.get(PIC + f.id); if (!(blob instanceof Blob)) return noPicture(f);
-    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=8'), near = f.at?.flat || f.at?.sec || f.kind === 'photo' && f.at.lat !== null ? await PHOTOS.namesNear({ lat: f.at.lat, lon: f.at.lon }) : f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
+    const u = URL.createObjectURL(blob), E = await import('./mark-editor.js?v=9'), near = f.at?.flat || f.at?.sec || f.kind === 'photo' && f.at.lat !== null ? await PHOTOS.namesNear({ lat: f.at.lat, lon: f.at.lon }) : f.at?.target ? await PHOTOS.namesNear(Object.fromEntries(ll(f.at.target[0], f.at.target[1]).map((v, i) => [['lat', 'lon'][i], v]))) : []; let next = 'move';
     f.marks = fresh(f.marks); editor = await E.open({ name: titled(f), src: u, marks: f.marks, near, toast, esc, save: took, size: 744 / Math.max(...sizeOf(f)),
       more: [...(f.kind === 'photo' ? [] : [{ text: f.kind === 'sec' ? f.sec.pipe ? 'Change profile' : 'Change section' : f.at?.flat ? 'Move map' : 'Move view', title: f.kind === 'sec' ? 'Change its scale, stations and paper. The marks stay on their ground.' : `Back to the ${f.at?.flat ? '2D map' : '3D scene'}. The marks stay on their ground.`, go: () => { next = 'back'; editor.close(); } }]), { text: 'PDF page', title: 'Put it on a page with your title block', go: (im, m) => page(im, m) }],
       done: () => { URL.revokeObjectURL(u); editor = null; delete f.blob; if (next === 'back') moveOn(); else close(); } });
@@ -414,13 +435,13 @@ const FIG = (() => {
     if (f.kind === 'grid4') return { ...o, pic: null };
     if (f.kind === 'photo') return { ...o, pic: null, facts: f.facts || [], map: a.lat === null ? null : around(a.lat, a.lon, a.dir ?? NaN, 300) };
     if (f.kind === 'sec') return { ...o, plan: { S: a.S, section: a.vex || 1, pipe: !!f.sec?.pipe, credits: a.credits.join(' ') } };
-    if (a.flat) { const [, , w, h] = f.shot.F, span = [1000, 2000, 5000, 10000, 20000, 50000, 100000].find(s => s >= w * 6) || 200000, zone = a.epsg % 100; return { ...o, map: { ...around(a.lat, a.lon, NaN, span), box: [w, h] }, plan: { S: a.S, legend: a.legend, credits: [...a.credits, `Grid north up, UTM zone ${zone}, EPSG:${a.epsg}.`].join(' ') } }; }
+    if (a.flat) { const [, , w, h] = f.shot.F, span = [1000, 2000, 5000, 10000, 20000, 50000, 100000].find(s => s >= w * 6) || 200000, zone = a.epsg % 100; return { ...o, at: a, map: { ...around(a.lat, a.lon, NaN, span), box: [w, h] }, plan: { S: a.S, legend: a.legend, credits: [...a.credits, `Grid north up, UTM zone ${zone}, EPSG:${a.epsg}.`].join(' ') } }; }
     const far = a.target ? Math.hypot(a.target[0] - a.E, a.target[1] - a.N) : 200, mid = a.target ? ll((a.target[0] + a.E) / 2, (a.target[1] + a.N) / 2) : [a.lat, a.lon], span = [200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 10000].find(s => s >= far * 2.4) || 20000;
     const lit = a.vex && Math.abs(a.vex - 1) > .01 ? ` Heights stretched ${a.vex} times.` : '';
     return { ...o, map: around(a.lat, a.lon, a.dir, span, mid), note: `Not to scale. Looking ${Math.round(a.dir) % 360}°${a.up > 0 ? ` from ${Math.round(a.up)} m above the ground` : ''}.${lit}${a.land ? ` LiDAR: ${a.land}.` : ''}${a.img ? ' Imagery: Esri, Maxar.' : ''}` };
   }
   async function page(im, marks) {
-    const f = cur, { open } = await import('./figure-page.js?v=10'); if (document.getElementById('figPage') || !editor) return;
+    const f = cur, { open } = await import('./figure-page.js?v=11'); if (document.getElementById('figPage') || !editor) return;
     open({ ...about(f), image: im, marks, setTitle: t => { f.title = t; store(); }, setNo: t => { setNo(f, t); store(); }, setPage: p => { f.page = p; paper(p); store(); }, kv, toast, esc, back: () => document.getElementById('markUp')?.focus() });
   }
   async function hasPicture(f) {
@@ -443,7 +464,7 @@ const FIG = (() => {
     return { ...about(f), image: await E.loadImage(u), marks: fresh(f.marks), free: () => URL.revokeObjectURL(u) };
   }
   async function addBlank(E) {
-    const f = { ...idle(), id: newId(), kind: 'blank', title: '', at: { lat: null, lon: null }, page: { paper: 'letter-l', m: P.m || 24, w: null, h: null }, n: (list.at(-1)?.n ?? list.length) + 1, t: Date.now() };
+    const f = { ...idle(), id: newId(), kind: 'blank', title: '', at: { lat: null, lon: null }, page: { paper: 'letter-l', m: LAND_M, w: null, h: null }, n: (list.at(-1)?.n ?? list.length) + 1, t: Date.now() };
     list.push(f); await keepOne(f); notify();
     return { id: f.id, num: number(f), title: '', sub: 'Blank page', kind: 'blank', load: () => loadPayload(f, E) };
   }
@@ -473,7 +494,7 @@ const FIG = (() => {
   }
   async function previewAll(startId = '', { initialView = '' } = {}) {
     if (busy) return; if (on) close(); await ready;
-    const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=10'), import('./mark-editor.js?v=8')]);
+    const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=11'), import('./mark-editor.js?v=9')]);
     const found = []; for (const f of list) if (await hasPicture(f)) found.push(f);
     if (!found.length) return toast('No figures with pictures yet', 3000);
     const startAt = Math.max(0, found.findIndex(f => f.id === startId));
@@ -496,6 +517,7 @@ const FIG = (() => {
         moveOn();
       },
       onSecUpdate: (id, patch) => updateSecInPreview(id, patch, E),
+      onMapBg: (id, outsideBg) => updateMapBgInPreview(id, outsideBg, E),
       onEditSlots: id => openId(id),
       onAddBlank: () => addBlank(E),
       onDuplicate: id => duplicateFigure(id, E),
@@ -512,7 +534,7 @@ const FIG = (() => {
   async function allPages() {                                                  // every figure of the list, in its order, in one file
     if (busy) return; await ready; busy = true; const b = q('[data-x=all]'), gone = [], had = b?.textContent || ''; if (b) b.disabled = true;
     try {
-      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=10'), import('./mark-editor.js?v=8')]), found = []; for (const f of list) (await hasPicture(f)) ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const [{ saveAll }, E] = await Promise.all([import('./figure-page.js?v=11'), import('./mark-editor.js?v=9')]), found = []; for (const f of list) (await hasPicture(f)) ? found.push(f) : gone.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
       const name = await saveAll(found.map(f => () => loadPayload(f, E)), { kv, step: (n, all) => { if (b) b.textContent = `Page ${n} of ${all}…`; } });
       toast(`Saved ${name}${gone.length ? `. ${many(gone.length, 'figure')} without a picture left out` : ''}`, 4000);
     } catch (e) { console.error(e); toast('Could not save the figures: ' + e.message, 6000); } finally { busy = false; if (b) { b.disabled = false; b.textContent = had; } }
@@ -522,7 +544,7 @@ const FIG = (() => {
   async function toSlides() {
     if (busy || slides) return; await ready; slides = true;
     try {
-      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=10'), import('./mark-editor.js?v=8')]), found = []; for (const f of list) if (await hasPicture(f)) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
+      const [{ openSlides }, { forSlide }, E] = await Promise.all([import('./figure-pptx.js?v=1'), import('./figure-page.js?v=11'), import('./mark-editor.js?v=9')]), found = []; for (const f of list) if (await hasPicture(f)) found.push(f); if (!found.length) throw new Error('their pictures are gone from this browser');
       const loadLogos = async () => Promise.all([0, 1].map(async i => {
         const b = await kv.get('sheetLogo' + i).catch(() => null); if (!(b instanceof Blob)) return null;
         const u = URL.createObjectURL(b); try { const im = await E.loadImage(u), k = Math.min(1, 900 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); const g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); const jb = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .92)); return jb ? { w: c.width, h: c.height, bytes: new Uint8Array(await jb.arrayBuffer()) } : null; } finally { URL.revokeObjectURL(u); }
@@ -533,7 +555,7 @@ const FIG = (() => {
   const slideReady = kv.get('sheetPptx').then(t => t?.frame && setSlide(t.frame)).catch(() => {});
   // A marked photo in the list, with a copy of its picture. The same photo is kept once.
   async function addPhoto({ key, file, marks, title, facts, at, page: p, no = '' }) {
-    await ready; const E = await import('./mark-editor.js?v=8'), u = URL.createObjectURL(file); let blob; try { blob = await E.flatten(await E.loadImage(u), [], { most: 3100, quality: .92 }); } finally { URL.revokeObjectURL(u); }
+    await ready; const E = await import('./mark-editor.js?v=9'), u = URL.createObjectURL(file); let blob; try { blob = await E.flatten(await E.loadImage(u), [], { most: 3100, quality: .92 }); } finally { URL.revokeObjectURL(u); }
     let f = list.find(l => l.kind === 'photo' && l.key === key); const isNew = !f; f ||= { ...idle(), id: newId(), kind: 'photo', key, n: (list.at(-1)?.n ?? list.length) + 1 };
     await kv.keep(PIC + f.id, blob); if (isNew) list.push(f); Object.assign(f, { title, marks: clean(marks), facts, at, page: p, t: Date.now() }); setNo(f, no); await keepOne(f); notify(); return number(f);
   }
@@ -555,11 +577,11 @@ const FIG = (() => {
     }
     seenAt = ''; kick(); toast(n ? `${many(n, 'mark')} copied into this view${lost ? `, ${lost} left out` : ''}` : lost ? 'Their ground is not loaded here' : 'Those marks are already here', 3000);
   }
-  q('#fgScale').onchange = e => { e.target.blur(); if (sec) sec.S = +e.target.value; else scaleTo(+e.target.value); };
+  if (q('#fgScale')) q('#fgScale').onchange = e => { e.target.blur(); if (sec) sec.S = +e.target.value; else scaleTo(+e.target.value); };
   // ---- what only a map or a section has ----
   let toldSec = '';
   function saySec(Q) {                                                         // only scales and heights that fit on the paper are offered
-    const key = [Q.S, Q.vex, Q.scales, Q.tall].join('|'); if (key === toldSec) return; toldSec = key; const k = q('#fgScale'); k.innerHTML = Q.scales.map(v => `<option value="${v}">1:${v.toLocaleString('en-CA')}</option>`).join(''); k.value = Q.S; const h = q('#fgVex'); if (h) { h.innerHTML = Q.tall.map(v => `<option value="${v}">${v === 1 ? 'True' : `${v} times`}</option>`).join(''); h.value = Q.vex; }
+    const key = [Q.S, Q.vex, Q.scales, Q.tall].join('|'); if (key === toldSec) return; toldSec = key; const k = q('#fgScale'); if (k) { k.innerHTML = Q.scales.map(v => `<option value="${v}">1:${v.toLocaleString('en-CA')}</option>`).join(''); k.value = Q.S; } const h = q('#fgVex'); if (h) { h.innerHTML = Q.tall.map(v => `<option value="${v}">${v === 1 ? 'True' : `${v} times`}</option>`).join(''); h.value = Q.vex; }
   }
   function showMore() {
     const row = (id, t, opts, v) => `<label for="${id}"><span>${t}</span><select id="${id}">${opts.map(([k, n]) => `<option value="${k}"${String(k) === String(v) ? ' selected' : ''}>${n}</option>`).join('')}</select></label>`, a = phoList().length, b = phoAll().length; toldSec = '';
@@ -582,7 +604,7 @@ const FIG = (() => {
         vSeg.innerHTML = [['sat', '2D Sat'], ['lidar', '2D LiDAR'], ['3d', '3D']].map(([k, lbl]) => `<button type="button" data-vm="${k}" class="${curV === k ? 'on' : ''}" aria-pressed="${curV === k}">${lbl}</button>`).join('');
       }
     }
-    q('.fgSta').innerHTML = ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale').classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
+    q('.fgSta').innerHTML = ''; q('[data-x=freeze]').disabled = !sec && !flat && !T; q('[data-x=freeze]').textContent = sec ? 'Make figure' : 'Freeze'; q('.fgScale')?.classList.toggle('hidden', !flat && !sec); showMore(); scaleFor = 0;
     q('.muHint').textContent = flat ? 'Pan and zoom inside the frame, then freeze.' : T ? 'Frame the 3D view, then freeze.' : 'Load LiDAR to capture a 3D figure.';
     q('.fgPaper').innerHTML = '';
     q('.fgList').innerHTML = list.length ? `<button type="button" class="gb fgAll" data-x="preview">${list.length > 1 ? `Preview all ${list.length}` : 'Preview figure'}</button>` : '';
@@ -615,7 +637,7 @@ const FIG = (() => {
   // ---- 4-up (2×2) photo grid editor + loaded SlopeWalk photo picker ----
   async function openGrid4(f) {
     if (document.getElementById('figGridEd')) return;
-    const E = await import('./mark-editor.js?v=8'), urls = [];
+    const E = await import('./mark-editor.js?v=9'), urls = [];
     const dlg = document.createElement('div'); dlg.id = 'figGridEd'; dlg.className = 'fgMod'; dlg.setAttribute('role', 'dialog'); dlg.setAttribute('aria-modal', 'true'); dlg.setAttribute('aria-label', 'Edit 4-up photo figure');
     const shut = () => { removeEventListener('keydown', key_, true); urls.forEach(u => URL.revokeObjectURL(u)); dlg.remove(); if (stage === 'move') show(); notify(); };
     const key_ = e => { if (e.key === 'Escape' && !document.getElementById('markUp')) { e.preventDefault(); shut(); e.stopImmediatePropagation(); } };
@@ -713,7 +735,7 @@ const FIG = (() => {
       if (a === 'add' && picked.size) {
         addBtn.disabled = true; statEl.textContent = 'Adding photos…';
         try {
-          const E = await import('./mark-editor.js?v=8');
+          const E = await import('./mark-editor.js?v=9');
           const chosen = PHOTOS.list.filter(p => picked.has(p.id));
           let letterIdx = list.reduce((acc, f) => acc + (f.kind === 'grid4' ? (f.slots?.length || 0) : 1), 0);
           let firstAddedId = '';
@@ -727,14 +749,14 @@ const FIG = (() => {
                 await kv.keep(PIC + picId, blob);
                 slots.push({ id: newId(), picId, name: p.name, label: `Figure ${letters(letterIdx++)}.`, key: p.key || '', marks: [], lat: PHOTOS.located(p) ? p.lat : null, lon: PHOTOS.located(p) ? p.lon : null, dir: Number.isFinite(p.dir) ? p.dir : null });
               }
-              const f = { ...idle(), id: newId(), kind: 'grid4', title: `Site Photos (${slots.map(s => s.label.replace(/^Figure\s+|\.$/g, '')).join('–')})`, slots, at: { lat: null, lon: null }, page: { paper: 'letter-l', m: 24, w: null, h: null }, n: (list.at(-1)?.n ?? list.length) + 1, t: Date.now() };
+              const f = { ...idle(), id: newId(), kind: 'grid4', title: `Site Photos (${slots.map(s => s.label.replace(/^Figure\s+|\.$/g, '')).join('–')})`, slots, at: { lat: null, lon: null }, page: { paper: 'letter-l', m: LAND_M, w: null, h: null }, n: (list.at(-1)?.n ?? list.length) + 1, t: Date.now() };
               list.push(f); await keepOne(f);
               if (!firstAddedId) firstAddedId = f.id;
             }
           } else {
             for (const p of chosen) {
               const facts = [...(p.date ? [['Taken', p.date.slice(0, 16).replace(/^(\d{4}):(\d\d):(\d\d)/, '$1-$2-$3')]] : []), ...(p.site ? [['Site', p.site]] : [])];
-              await addPhoto({ key: p.key || p.name, file: p.file, marks: [], title: p.name.replace(/\.\w+$/, ''), facts, at: { lat: PHOTOS.located(p) ? p.lat : null, lon: PHOTOS.located(p) ? p.lon : null, dir: Number.isFinite(p.dir) ? p.dir : null }, page: { paper: 'letter-l', m: 24, w: null, h: null } });
+              await addPhoto({ key: p.key || p.name, file: p.file, marks: [], title: p.name.replace(/\.\w+$/, ''), facts, at: { lat: PHOTOS.located(p) ? p.lat : null, lon: PHOTOS.located(p) ? p.lon : null, dir: Number.isFinite(p.dir) ? p.dir : null }, page: { paper: 'letter-l', m: LAND_M, w: null, h: null } });
               if (!firstAddedId) firstAddedId = list.at(-1)?.id || '';
             }
           }

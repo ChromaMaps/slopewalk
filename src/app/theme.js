@@ -10,7 +10,7 @@ const PALETTES = [
   { id: 'slate',    name: 'Slate Teal',     bg: '#0f1418', acc: '#4fd1c5', light: false },
   { id: 'glacier',  name: 'Glacier',        bg: '#0c1722', acc: '#67d4ff', light: false },
   { id: 'timber',   name: 'Timberline',     bg: '#0e1814', acc: '#34d399', light: false },
-  { id: 'badlands', name: 'Badlands',       bg: '#19110f', acc: '#fb923c', light: false },
+  { id: 'aurora',   name: 'Aurora',         bg: '#131120', acc: '#c084fc', light: false },
   { id: 'cobalt',   name: 'Cobalt CAD',     bg: '#0e1222', acc: '#818cf8', light: false },
   { id: 'hivis',    name: 'High-Vis Lime',  bg: '#101417', acc: '#a3e635', light: false },
   { id: 'rose',     name: 'Rose Quartz',    bg: '#181016', acc: '#fb7185', light: false },

@@ -1,4 +1,4 @@
-import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=8';
+import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=9';
 import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=6';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
@@ -13,27 +13,47 @@ import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
 //    plan: a frozen 2D map, { S: scale, legend: [[kind, colour, name], …], credits }
 //    map: { lat, lon, dir, span, mid: [lat, lon] of its middle, lines: [{ color, pts: [[lon, lat], …] }], points: [[lon, lat], …] } or null · facts: [[name, value], …] beside a photo
 // ======================================================================
-const STORE = 'sw.sheet';
+const STORE = 'sw.sheet', LAND_M = 17, M0 = 20037508.342789244;
 const FIELDS = [['project', 'Project', 90], ['drawn', 'Drawn by', 12], ['check', 'Checked by', 12], ['date', 'Date', 20], ['job', 'Job no.', 24], ['rev', 'Rev.', 8], ['fig', 'Figure', 8]];
 const canvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
 const jpeg = async (c, q = .92) => new Uint8Array(await (await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('the browser ran out of memory')), 'image/jpeg', q))).arrayBuffer());
 
-// ---- the small location map: satellite tiles from the web, north up ----
-async function locate(m, px) {
-  const cos = Math.cos(m.lat * Math.PI / 180), world = 40075016.686 * cos, z = Math.max(3, Math.min(19, Math.ceil(Math.log2(world * px / 256 / m.span)))), n = 2 ** z;
+// ---- the small location map: satellite (Esri) or LiDAR hillshade (NRCan HRDEM + Esri) tiles, north up ----
+async function locate(m, px, mode = 'sat') {
+  const isLidar = mode === 'lidar', cos = Math.cos(m.lat * Math.PI / 180), world = 40075016.686 * cos;
+  const maxZ = isLidar ? 15 : 19, z = Math.max(3, Math.min(maxZ, Math.ceil(Math.log2(world * px / 256 / m.span)))), n = 2 ** z;
   const X = lon => (lon + 180) / 360, Y = lat => .5 - Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) / 2 / Math.PI, w = m.span / world, [la, lo] = m.mid || [m.lat, m.lon], x0 = X(lo) - w / 2, y0 = Y(la) - w / 2, k = px / w, c = canvas(px, px), g = c.getContext('2d');
   g.fillStyle = '#dfe4e2'; g.fillRect(0, 0, px, px); let got = 0; const jobs = [];
-  for (let y = Math.floor(y0 * n); y <= Math.floor((y0 + w) * n); y++) for (let x = Math.floor(x0 * n); x <= Math.floor((x0 + w) * n); x++) jobs.push((async () => {
+  const fetchTile = async url => {
     const stop = new AbortController(), t = setTimeout(() => stop.abort(), 9000);
-    try { const r = await fetch(`https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`, { signal: stop.signal }); if (!r.ok) return; const im = await createImageBitmap(await r.blob()); g.drawImage(im, (x / n - x0) * k, (y / n - y0) * k, k / n + .6, k / n + .6); im.close(); got++; } catch (e) {} finally { clearTimeout(t); } })());
-  await Promise.all(jobs); const at = ([lon, lat]) => [(X(lon) - x0) * k, (Y(lat) - y0) * k], u = px / 100; g.lineJoin = g.lineCap = 'round';
+    try { const r = await fetch(url, { signal: stop.signal }); if (!r.ok) return null; return await createImageBitmap(await r.blob()); }
+    catch (e) { return null; } finally { clearTimeout(t); }
+  };
+  for (let y = Math.floor(y0 * n); y <= Math.floor((y0 + w) * n); y++) for (let x = Math.floor(x0 * n); x <= Math.floor((x0 + w) * n); x++) jobs.push((async () => {
+    const baseUrl = isLidar
+      ? `https://services.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/${z}/${y}/${x}`
+      : `https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+    const im = await fetchTile(baseUrl);
+    if (im) { g.drawImage(im, (x / n - x0) * k, (y / n - y0) * k, k / n + .6, k / n + .6); im.close(); got++; }
+  })());
+  await Promise.all(jobs);
+  if (isLidar && z >= 8) {
+    const hz = Math.min(16, z), hn = 2 ** hz, s = 2 * M0 / hn, hJobs = [];
+    for (let y = Math.floor(y0 * hn); y <= Math.floor((y0 + w) * hn); y++) for (let x = Math.floor(x0 * hn); x <= Math.floor((x0 + w) * hn); x++) hJobs.push((async () => {
+      const a = x * s - M0, b = M0 - y * s;
+      const im = await fetchTile(`https://datacube.services.geo.ca/wrapper/ogc/elevation-hrdem-mosaic?service=WMS&request=GetMap&layers=dtm-hillshade&styles=&format=image%2Fpng&transparent=true&version=1.3.0&width=256&height=256&crs=EPSG%3A3857&bbox=${a},${b - s},${a + s},${b}`);
+      if (im) { g.drawImage(im, (x / hn - x0) * k, (y / hn - y0) * k, k / hn + .6, k / hn + .6); im.close(); got++; }
+    })());
+    await Promise.all(hJobs);
+  }
+  const at = ([lon, lat]) => [(X(lon) - x0) * k, (Y(lat) - y0) * k], u = px / 100; g.lineJoin = g.lineCap = 'round';
   for (const l of m.lines) { g.beginPath(); l.pts.forEach((p, i) => i ? g.lineTo(...at(p)) : g.moveTo(...at(p))); g.strokeStyle = '#ffffff'; g.lineWidth = 2.2 * u; g.stroke(); g.strokeStyle = l.color; g.lineWidth = 1.2 * u; g.stroke(); }
   for (const p of m.points) { g.beginPath(); g.arc(...at(p), 1.6 * u, 0, 7); g.fillStyle = '#1f6fb8'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = .7 * u; g.stroke(); }
-  if (m.box) { const [x, y] = at([m.lon, m.lat]), a = m.box[0] / m.span * px, b = m.box[1] / m.span * px; for (const [c, l] of [['#ffffff', 3], ['#e5484d', 1.6]]) { g.strokeStyle = c; g.lineWidth = l * u; g.strokeRect(x - a / 2, y - b / 2, a, b); } return { c, bytes: await jpeg(c, .88), web: got > 0 }; }
+  if (m.box) { const [x, y] = at([m.lon, m.lat]), a = m.box[0] / m.span * px, b = m.box[1] / m.span * px; for (const [c, l] of [['#ffffff', 3], ['#e5484d', 1.6]]) { g.strokeStyle = c; g.lineWidth = l * u; g.strokeRect(x - a / 2, y - b / 2, a, b); } return { c, bytes: await jpeg(c, .88), web: got > 0, mode }; }
   g.save(); g.translate(...at([m.lon, m.lat]));
   if (Number.isFinite(m.dir)) { g.rotate(m.dir * Math.PI / 180); g.beginPath(); g.moveTo(0, 0); g.arc(0, 0, 26 * u, -Math.PI / 2 - .5, -Math.PI / 2 + .5); g.closePath(); g.fillStyle = 'rgba(229,72,77,.38)'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = .8 * u; g.stroke(); }
   g.beginPath(); g.arc(0, 0, 3 * u, 0, 7); g.fillStyle = '#e5484d'; g.fill(); g.strokeStyle = '#ffffff'; g.lineWidth = 1.1 * u; g.stroke(); g.restore();
-  return { c, bytes: await jpeg(c, .88), web: got > 0 };
+  return { c, bytes: await jpeg(c, .88), web: got > 0, mode };
 }
 
 // ---- the drawing; D: a pen with pic(what, x, y, w, h) ----
@@ -88,7 +108,8 @@ function sheet(D, S) {
 const toScale = (S, wide) => { if (!S.plan) return null; const r = wide / (S.frozen?.[0] || wide), s = S.plan.S / r; return { ...S.plan, S: Math.abs(r - 1) < .003 ? S.plan.S : Math.round(s) }; };
 // The small location map
 function inset(D, S, mx, my, s) {
-  const ink = '#14191d'; D.rect(mx - 2.5, my - 2.5, s + 5, s + 16, { fill: '#ffffff', stroke: '#c5cccf', lw: .5 }); D.pic('map', mx, my, s, s); D.rect(mx, my, s, s, { stroke: ink, lw: .5 }); const nx = mx + s - 11, ny = my + 16; D.poly([[[nx, ny - 11], [nx + 4.5, ny + 3], [nx, ny], [nx - 4.5, ny + 3]]], { fill: '#ffffff', stroke: ink, lw: .5, close: true }); D.text(nx, ny + 10, 'N', { size: 6.5, bold: true, align: 'center', halo: '#ffffff' }); D.text(mx + 1, my + s + 8.5, `${S.span >= 1000 ? `${S.span / 1000} km` : `${S.span} m`} across${S.web ? '. Imagery: Esri, Maxar' : ''}`, { size: 6 });
+  const ink = '#14191d', src = S.web ? (S.mapMode === 'lidar' ? '. LiDAR: NRCan / Esri' : '. Imagery: Esri, Maxar') : '';
+  D.rect(mx - 2.5, my - 2.5, s + 5, s + 16, { fill: '#ffffff', stroke: '#c5cccf', lw: .5 }); D.pic('map', mx, my, s, s); D.rect(mx, my, s, s, { stroke: ink, lw: .5 }); const nx = mx + s - 11, ny = my + 16; D.poly([[[nx, ny - 11], [nx + 4.5, ny + 3], [nx, ny], [nx - 4.5, ny + 3]]], { fill: '#ffffff', stroke: ink, lw: .5, close: true }); D.text(nx, ny + 10, 'N', { size: 6.5, bold: true, align: 'center', halo: '#ffffff' }); D.text(mx + 1, my + s + 8.5, `${S.span >= 1000 ? `${S.span / 1000} km` : `${S.span} m`} across${src}`, { size: 6 });
 }
 // What stands on a map or a 3D view: location map, note, legend and scale
 function extras(D, S, F, plan, name = S.sheet.name) {
@@ -116,7 +137,8 @@ function hole(D, x, y, r, color) {
 
 // ---- what a page is made of ----
 const text = o => {                                                            // the title block: what is remembered on this device, and what belongs to this figure
-  const v = { project: '', drawn: '', check: '', date: new Date().toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }), job: '', rev: '0', fig: '1', map: true }; try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; for (const k in v) if (typeof s[k] === typeof v[k] && k !== 'date') v[k] = s[k]; } catch (e) {}
+  const v = { project: '', drawn: '', check: '', date: new Date().toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }), job: '', rev: '0', fig: '1', map: true, mapMode: 'sat' }; try { const s = JSON.parse(localStorage.getItem(STORE)) || {}; for (const k in v) if (typeof s[k] === typeof v[k] && k !== 'date') v[k] = s[k]; } catch (e) {}
+  if (v.mapMode !== 'lidar') v.mapMode = 'sat';
   v.title = o.title || ''; if (o.no !== undefined) v.fig = o.no; return v;
 };
 const flatOf = async o => {
@@ -149,7 +171,7 @@ function parts(o, v, small, logos, flat = null) {
   if (blank) {
     return { v, pic: 'blank', blank: true, pw: 744, ph: 476, side: 0, facts: [], map: false, note: '', plan: null, stations: null, logos, frozen: null, sheet: sheetOf(page), box: pictureOf(page) };
   }
-  return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, span: map?.span, web: small?.web, note, plan, stations: !facts && marks.find(m => m.t === 'sta')?.c, logos, frozen: o.pic, sheet: sheetOf(page), box: pictureOf(page) };
+  return { v, pic: 'flat', pw: image.naturalWidth, ph: image.naturalHeight, side: facts && (facts.length || on) ? 196 : 0, facts: facts || [], map: on, mapMode: small?.mode || v.mapMode || 'sat', span: map?.span, web: small?.web, note, plan, stations: !facts && marks.find(m => m.t === 'sta')?.c, logos, frozen: o.pic, sheet: sheetOf(page), box: pictureOf(page) };
 }
 async function toPdf(d, S, flat, small, logos) {
   const { W, H } = S.sheet, from = { map: small && [small.bytes, small.c.width, small.c.height] };
@@ -168,7 +190,7 @@ export async function forSlide(o) {
     freeFlat(flat);
     return { kind: 'grid4', slots, scale: 'NTS' };
   }
-  const [flat, small] = await Promise.all([flatOf(o), o.map && !o.facts && v.map ? locate(o.map, 620).catch(() => null) : null]), S = parts(o, v, small, []), bytes = new Uint8Array(await flat.blob.arrayBuffer()), w = flat.naturalWidth, h = flat.naturalHeight; freeFlat(flat);
+  const [flat, small] = await Promise.all([flatOf(o), o.map && !o.facts && v.map ? locate(o.map, 620, v.mapMode).catch(() => null) : null]), S = parts(o, v, small, []), bytes = new Uint8Array(await flat.blob.arrayBuffer()), w = flat.naturalWidth, h = flat.naturalHeight; freeFlat(flat);
   return { bytes, w, h, map: small?.bytes, isPhoto: !!o.facts, scale: S.plan ? (S.plan.section > 1 ? 'AS SHOWN' : `1:${S.plan.S.toLocaleString('en-CA')}`) : 'NTS', draw: o.facts ? null : (D, F, wide) => extras(D, S, F, toScale(S, wide), 'slide') };
 }
 const fileName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf';
@@ -176,7 +198,7 @@ const fileName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+
 export async function saveAll(list, { kv, step }) {
   const logos = await Promise.all([0, 1].map(i => kv.get('sheetLogo' + i).then(b => b instanceof Blob ? logoOf(b) : null).catch(() => null))), { project } = text({}), name = fileName(project ? `${project} figures` : 'Figures'), d = new Pdf(name.slice(0, -4)); let n = 0;
   for (const make of list) {
-    step(++n, list.length); const o = await make(), v = text(o), [flat, small] = await Promise.all([flatOf(o), o.map && v.map ? locate(o.map, 620).catch(() => null) : null]);
+    step(++n, list.length); const o = await make(), v = text(o), [flat, small] = await Promise.all([flatOf(o), o.map && v.map ? locate(o.map, 620, v.mapMode).catch(() => null) : null]);
     await toPdf(d, parts(o, v, small, logos, flat), flat, small, logos); freeFlat(flat); o.free?.();
   }
   (await import('./export-run.js?v=2')).saveBlob(await d.build(), name); return name;
@@ -184,24 +206,26 @@ export async function saveAll(list, { kv, step }) {
 
 export async function open(o) {
   if (document.getElementById('figPage')) return;                              // a double click opens one page
-  const { map = null, kv, toast, esc, back } = o, v = text(o), page = o.page = { m: 24, ...o.page, paper: PAPERS[o.page?.paper] && (o.page.paper !== 'slide' || o.plan) ? o.page.paper : 'letter-l' }, keep = () => { try { const { title: t, date, ...s } = v; if (o.no !== undefined) s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
+  const { map = null, kv, toast, esc, back } = o, v = text(o), paperId = PAPERS[o.page?.paper] && (o.page.paper !== 'slide' || o.plan) ? o.page.paper : 'letter-l', page = o.page = { ...o.page, paper: paperId, m: paperId.endsWith('-p') ? (o.page?.m || 24) : LAND_M }, keep = () => { try { const { title: t, date, ...s } = v; if (o.no !== undefined) s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
   const el = document.createElement('div'); el.id = 'figPage'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure page');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone" disabled>Save PDF</button></div>
       <div class="fpForm"><label for="fpTitle">Title</label><textarea id="fpTitle" data-f="title" rows="2" maxlength="160">${esc(v.title)}</textarea>${FIELDS.map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fp_${k}">${t}</label><input type="text" id="fp_${k}" data-f="${k}" maxlength="${n}" value="${esc(v[k])}" autocomplete="off"></div>`).join('')}
         ${o.plan ? '' : paperForm(page, 'fp')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
-        ${map ? `<label class="wide fpCheck"><input type="checkbox" data-c="map"${v.map ? ' checked' : ''}>Location map</label>` : ''}</div>
+        ${map ? `<label class="wide fpCheck"><input type="checkbox" data-c="map"${v.map ? ' checked' : ''}>Location map</label><div class="wide fpMapMode${v.map ? '' : ' hidden'}"><label for="fpMapMode">Location map style</label><select id="fpMapMode" data-f="mapMode"><option value="sat"${v.mapMode !== 'lidar' ? ' selected' : ''}>Satellite (Esri)</option><option value="lidar"${v.mapMode === 'lidar' ? ' selected' : ''}>LiDAR (Hillshade)</option></select></div>` : ''}</div>
       ${o.add ? '<button type="button" class="gb fpAdd" data-x="add">Keep in figures</button>' : ''}<p class="muHint" role="status"></p></form><div class="fpStage"><canvas aria-label="Preview of the page"></canvas></div>`;
   document.body.appendChild(el); const q = s => el.querySelector(s), cv = q('canvas'), say = t => { q('.muHint').textContent = t; };
-  const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = `Your title block is remembered on this device.${o.plan ? ` To change the paper or the scale, go back and press ${o.plan.section ? `Change ${o.plan.pipe ? 'profile' : 'section'}` : 'Move map'}.` : ''}`, mapP = map && locate(map, 620).then(m => { small = m; paint(); }, e => console.warn('Location map', e));   // saving waits for it
-  let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const S = parts(o, v, small, logos), { W, H } = S.sheet, k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)) * 792 / Math.max(W, H); cv.width = W * k; cv.height = H * k; cv.style.aspectRatio = `${W}/${H}`; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), S); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
+  const logos = [null, null]; let small = null, flat = null, gone = false; const HOME = `Your title block is remembered on this device.${o.plan ? ` To change the paper or the scale, go back and press ${o.plan.section ? `Change ${o.plan.pipe ? 'profile' : 'section'}` : 'Move map'}.` : ''}`;
+  let mapP = map && locate(map, 620, v.mapMode).then(m => { small = m; paint(); }, e => console.warn('Location map', e));
+  let raf = 0; const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; if (gone || !flat) return; const S = parts(o, v, small, logos), { W, H } = S.sheet, k = Math.min(2.6, Math.max(1.6, devicePixelRatio * 1.5)) * 792 / Math.max(W, H); const tw = Math.round(W * k), th = Math.round(H * k); if (cv.width !== tw || cv.height !== th) { cv.width = tw; cv.height = th; } cv.style.aspectRatio = `${W}/${H}`; const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high'; const from = { flat, map: small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c }; sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => from[n] && g.drawImage(from[n], x * k, y * k, w * k, h * k) }), S); cv.dataset.n = +(cv.dataset.n || 0) + 1; }); };
   const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paint(); };
   const shut = () => { if (gone) return; gone = true; removeEventListener('keydown', esc_, true); if (flat) URL.revokeObjectURL(flat.src); el.remove(); back?.(); };
   // A photo in the list of figures: its button says what it does now, and its number is the one of the list
   let kept = o.kept || '', typed = false; const again = () => { const b = q('[data-x=add]'); if (kept && b) { b.disabled = false; b.textContent = `Update figure ${v.fig}`; b.title = 'Its title, marks and paper become the ones of this page'; } }; again();
-  el.addEventListener('input', e => { const { f, c } = e.target.dataset; if (f) { v[f] = e.target.value.replace(/\s*\n\s*/g, ' '); if (f === 'title') { o.setTitle?.(v.title.trim()); again(); } else if (f === 'fig' && o.no !== undefined) { o.setNo?.(v.fig.trim()); again(); } else { if (f === 'fig') typed = true; keep(); } paint(); } if (c) { v[c] = e.target.checked; keep(); paint(); } });
+  el.addEventListener('input', e => { const { f, c } = e.target.dataset; if (f && f !== 'mapMode') { v[f] = e.target.value.replace(/\s*\n\s*/g, ' '); if (f === 'title') { o.setTitle?.(v.title.trim()); again(); } else if (f === 'fig' && o.no !== undefined) { o.setNo?.(v.fig.trim()); again(); } else { if (f === 'fig') typed = true; keep(); } paint(); } if (c) { v[c] = e.target.checked; q('.fpMapMode')?.classList.toggle('hidden', !v.map); keep(); paint(); } });
   el.addEventListener('change', async e => {
-    const p = e.target.dataset.p; if (p) { page[p] = p === 'm' ? +e.target.value : e.target.value; o.setPage?.({ ...page }); again(); paint(); return; }
+    if (e.target.dataset.f === 'mapMode') { v.mapMode = e.target.value === 'lidar' ? 'lidar' : 'sat'; keep(); if (map) { small = null; say('Loading the location map…'); mapP = locate(map, 620, v.mapMode).then(m => { if (!gone) { small = m; paint(); say(HOME); } }, () => { if (!gone) say(HOME); }); } return; }
+    const p = e.target.dataset.p; if (p) { page[p] = p === 'm' ? +e.target.value : e.target.value; if (p === 'paper') page.m = page.paper.endsWith('-p') ? 24 : LAND_M; o.setPage?.({ ...page }); again(); paint(); return; }
     const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = ''; try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); } });
   el.addEventListener('click', async e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.x === 'back') shut(); if (b.dataset.x === 'add') { b.disabled = true; try { const n = await o.add({ title: v.title.trim(), page: { ...page }, no: typed || kept ? v.fig.trim() : '' }); kept = o.no = v.fig = String(n); q('#fp_fig').value = n; b.textContent = `Kept as figure ${n}`; paint(); } catch (err) { console.error(err); b.disabled = false; toast('Could not keep the photo: ' + err.message, 5000); } } const i = b.dataset.nologo; if (i) { logos[+i] = null; b.hidden = true; kv.del('sheetLogo' + i); paint(); } });
   function esc_(e) { if (e.key === 'Escape') { e.preventDefault(); shut(); } else if (e.key === 'Enter' && !e.isComposing && e.target.matches?.('#figPage :is(input[type=text],textarea)')) { e.preventDefault(); el.focus({ preventScroll: true }); } e.stopImmediatePropagation(); } addEventListener('keydown', esc_, true); el.addEventListener('keyup', e => e.stopPropagation());
@@ -219,12 +243,12 @@ export async function open(o) {
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   if (map) { say('Loading the location map…'); await mapP; if (!gone) say(HOME); }
 }
-export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onSecUpdate, onEditSlots, onAddPhotos, onAddBlank, onDuplicate, onDelete, onReorder, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
+export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onSecUpdate, onMapBg, onEditSlots, onAddPhotos, onAddBlank, onDuplicate, onDelete, onReorder, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
   if (document.getElementById('figPreview') || !items?.length) return;
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
-  let marginPt = 24; try { const sp = JSON.parse(localStorage.getItem('sw.figPaper')); if (MARGINS.includes(sp?.m)) marginPt = sp.m; } catch (e) {}
+  const marginPt = LAND_M; // Default 6 mm landscape margins
   let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), zoom = 1, gone = false, busy = false;
-  const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', customNo: !!it.customNo, secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' }));
+  const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', customNo: !!it.customNo, secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, smallMode: '', dirty: false, picRect: null, err: '' }));
   const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}" draggable="true"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span><div class="fpGridActs">${onDuplicate ? '<button type="button" data-gact="dup" title="Duplicate figure" aria-label="Duplicate figure">⧉</button>' : ''}${onDelete ? '<button type="button" data-gact="del" title="Delete figure" aria-label="Delete figure">✕</button>' : ''}</div></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
   const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
   el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
@@ -232,10 +256,11 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         <div><label for="fpCurNo">Figure #</label><input type="text" id="fpCurNo" data-cur="no" maxlength="8" autocomplete="off"></div>
         <div class="fpEditWrap"><button type="button" class="gb fpEditBtn" data-x="reframe">Move view</button></div>
         <div class="wide fpSecPanel hidden"></div>
-        <div class="wide"><label for="fpMarginAll">Page margins</label><select id="fpMarginAll">${MARGINS.map(m => `<option value="${m}"${m === marginPt ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>
+        <label class="wide fpCheck hidden" id="fpHrdemWrap"><input type="checkbox" id="fpHrdem">HRDEM outside LiDAR</label>
         ${FIELDS.filter(([k]) => k !== 'fig').map(([k, t, n]) => `<div class="${k === 'project' ? 'wide' : ''}"><label for="fpv_${k}">${t}</label><input type="text" id="fpv_${k}" data-f="${k}" maxlength="${n}" value="${esc(shared[k])}" autocomplete="off"></div>`).join('')}
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
-        <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label></div>
+        <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label>
+        <div class="wide fpMapMode${shared.map ? '' : ' hidden'}"><label for="fpv_mapMode">Location map style</label><select id="fpv_mapMode" data-f="mapMode"><option value="sat"${shared.mapMode !== 'lidar' ? ' selected' : ''}>Satellite (Esri)</option><option value="lidar"${shared.mapMode === 'lidar' ? ' selected' : ''}>LiDAR (Hillshade)</option></select></div></div>
       ${onAddBlank ? '<button type="button" class="gb fpPptx" data-x="newfig">+ Add figure</button>' : ''}
       ${onAddPhotos ? '<button type="button" class="gb fpPptx" data-x="photos">+ Add photos (4-up)</button>' : ''}
       <div class="fpSideRow"><button type="button" class="gb" data-x="png" title="Save current figure as PNG">Export PNG</button>${onDuplicate ? '<button type="button" class="gb" data-x="dupfig" title="Duplicate current figure">Duplicate</button>' : ''}</div>
@@ -286,17 +311,34 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const ink = card.querySelector('.fpInk'), { x, y, w, h, W, H } = st.picRect;
     Object.assign(ink.style, { left: (x / W * 100) + '%', top: (y / H * 100) + '%', width: (w / W * 100) + '%', height: (h / H * 100) + '%' });
   }
-  const withMargin = o => ({ ...o, page: { ...(o.page || { paper: 'letter-l' }), m: marginPt, w: null, h: null } });
+  const withMargin = o => {
+    const pp = o.page?.paper || 'letter-l';
+    return { ...o, page: { ...(o.page || { paper: pp }), m: pp.endsWith('-p') ? (o.page?.m || 24) : marginPt, w: null, h: null } };
+  };
+  let paintRaf = 0; const dirtyQueue = new Set();
+  function schedulePaint(i) {
+    dirtyQueue.add(i);
+    if (!paintRaf) paintRaf = requestAnimationFrame(() => {
+      paintRaf = 0;
+      const todo = [...dirtyQueue]; dirtyQueue.clear();
+      for (const j of todo) if (!gone && state[j]?.o) paintOne(j);
+    });
+  }
   function paintOne(i) {
     const st = state[i], card = cards[i]; if (gone || !st?.o || !card) return;
     if (st.o.slots && !st.flat) return;
+    st.dirty = false;
     const cv = card.querySelector('.fpPageCv'), v = valFor(st), S = parts(withMargin(st.o), v, st.small, logos, st.flat), { W, H } = S.sheet;
-    const base = (view === 'swipe' ? Math.min(2.2, Math.max(1.4, devicePixelRatio * 1.25)) : view === 'grid' ? Math.min(1.0, Math.max(.75, devicePixelRatio * .65)) : Math.min(1.6, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
-    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) * zoom : view === 'grid' ? 0 : Math.min(860, room.clientWidth - 86) / W, k = Math.min(3200 / Math.max(W, H), Math.max(base, fit * Math.min(2, devicePixelRatio)));
-    cv.width = Math.round(W * k); cv.height = Math.round(H * k); cv.style.aspectRatio = `${W}/${H}`;
+    const base = (view === 'swipe' ? Math.min(2.0, Math.max(1.3, devicePixelRatio * 1.15)) : view === 'grid' ? Math.min(1.0, Math.max(.75, devicePixelRatio * .65)) : Math.min(1.5, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
+    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) * zoom : view === 'grid' ? 0 : Math.min(860, room.clientWidth - 86) / W, k = Math.min(2600 / Math.max(W, H), Math.max(base, fit * Math.min(1.75, devicePixelRatio)));
+    const tw = Math.round(W * k), th = Math.round(H * k);
+    if (cv.width !== tw || cv.height !== th) { cv.width = tw; cv.height = th; }
+    cv.style.aspectRatio = `${W}/${H}`;
     const g = cv.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height); g.imageSmoothingQuality = 'high';
     const from = { flat: st.o.slots || st.o.blank ? null : st.o.image, map: st.small?.c, logo0: logos[0]?.c, logo1: logos[1]?.c };
     if (st.flat?.slots) st.flat.slots.forEach((s, j) => { from['slot' + j] = s; });
+    const hideM = canva?.editing, dragM = i === idx ? canva?.draggingMark : null;
+    const visibleMarks = ms => (hideM || dragM) ? ms.filter(m => m !== hideM && m !== dragM) : ms;
     st.picRect = sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => {
       if (n === 'blank') {
         g.save();
@@ -308,8 +350,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         } else {
           g.translate(x * k, y * k); g.beginPath(); g.rect(0, 0, w * k, h * k); g.clip();
           const wasK = markUnit.k; markUnit.k = 1;
-          const hideM = canva?.editing;
-          try { drawMarks(g, hideM ? st.o.marks.filter(m => m !== hideM) : st.o.marks, w * k, h * k, null); } finally { markUnit.k = wasK; }
+          try { drawMarks(g, visibleMarks(st.o.marks), w * k, h * k, null); } finally { markUnit.k = wasK; }
         }
         g.restore();
         return;
@@ -319,8 +360,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       if (n === 'flat' && st.o.marks?.length) {
         g.save(); g.translate(x * k, y * k); g.beginPath(); g.rect(0, 0, w * k, h * k); g.clip();
         const wasK = markUnit.k; markUnit.k = st.o.pic ? 744 / Math.max(...st.o.pic) : 1;
-        const hideM = canva?.editing;
-        try { drawMarks(g, hideM ? st.o.marks.filter(m => m !== hideM) : st.o.marks, w * k, h * k, st.o.image); } finally { markUnit.k = wasK; }
+        try { drawMarks(g, visibleMarks(st.o.marks), w * k, h * k, st.o.image); } finally { markUnit.k = wasK; }
         g.restore();
       }
     } }), S);
@@ -330,7 +370,26 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     card.querySelector('figcaption span').textContent = v.title || '';
     if (i === idx) canva?.drawOverlay();
   }
-  const paintAll = () => { for (let i = 0; i < state.length; i++) if (state[i].o) paintOne(i); };
+  const paintAll = () => {
+    if (view === 'swipe') {
+      for (let i = 0; i < state.length; i++) if (i !== idx && state[i].o) state[i].dirty = true;
+      if (state[idx]?.o) schedulePaint(idx);
+      return;
+    }
+    for (let i = 0; i < state.length; i++) if (state[i].o) schedulePaint(i);
+  };
+  let mapReqGen = 0;
+  function ensureSmall(i) {
+    const st = state[i], mode = shared.mapMode || 'sat';
+    if (!st?.o?.map || !shared.map || (st.small && st.smallMode === mode)) return;
+    const gen = mapReqGen;
+    st.smallMode = mode;
+    locate(st.o.map, 620, mode).then(m => {
+      if (gone || gen !== mapReqGen || st.smallMode !== mode) return;
+      st.small = m;
+      if (view !== 'swipe' || i === idx) schedulePaint(i); else st.dirty = true;
+    }, () => {});
+  }
 
   const canva = createCanvaAnnotator({
     root: el,
@@ -349,7 +408,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     onMarksChange(id, marks, liveOnly) {
       const i = state.findIndex(s => s.id === id);
       if (i < 0 || !state[i].o) return;
-      paintOne(i);
+      schedulePaint(i);
       if (!liveOnly) onMarks?.(id, marks);
     },
   });
@@ -418,15 +477,23 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         </div>`;
       } else { spEl.classList.add('hidden'); spEl.innerHTML = ''; }
     }
+    const hrWrap = q('#fpHrdemWrap'), hrChk = q('#fpHrdem');
+    if (hrWrap && hrChk) {
+      const canHrdem = !!(onMapBg && st.kind === 'map' && st.o?.at?.land && ['hill', 'slope', 'chg'].includes(st.o?.at?.back));
+      hrWrap.classList.toggle('hidden', !canHrdem);
+      if (canHrdem) hrChk.checked = !!st.o.at.outsideBg;
+    }
     q('.fpRail').classList.toggle('hidden', st.kind === 'grid4' || view === 'grid');
     if (scrollInto && (view === 'scroll' || view === 'grid')) cards[idx]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    if (view === 'swipe' && st.o) paintOne(idx);
+    if (view === 'swipe' && st.o) { ensureSmall(idx); if (st.dirty || !st.picRect) paintOne(idx); }
     canva.syncTarget();
   }
   const goTo = (n, scrollInto = true) => { idx = Math.max(0, Math.min(items.length - 1, n)); syncActive(scrollInto); };
 
   const shut = (skipBack = false) => {
     if (gone) return; gone = true; removeEventListener('keydown', key_, true);
+    if (paintRaf) { cancelAnimationFrame(paintRaf); paintRaf = 0; }
+    clearTimeout(sharedTimer);
     ro?.disconnect();
     canva.destroy();
     for (const st of state) { freeFlat(st.flat); st.o?.free?.(); }
@@ -525,19 +592,44 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   q('.fpPages').addEventListener('contextmenu', e => { if (e.target.classList.contains('fpInk')) { e.preventDefault(); canva.onMenu(e); } });
   q('.fpPages').addEventListener('scroll', () => canva.drawOverlay(), { passive: true });
 
+  let sharedTimer = 0;
   el.addEventListener('input', e => {
     const { f, c, cur } = e.target.dataset;
     if (cur) {
       const st = state[idx], v = e.target.value.replace(/\s*\n\s*/g, ' ');
-      if (cur === 'title') { if (st.o) st.o.title = v; onTitle?.(st.id, v.trim()); paintOne(idx); }
-      else if (cur === 'no') { st.customNo = !!v.trim(); if (st.o) st.o.no = v.trim(); onNo?.(st.id, v.trim()); q('.fpCurTag').textContent = `(Figure ${v.trim() || idx + 1})`; paintOne(idx); }
+      if (cur === 'title') { if (st.o) st.o.title = v; onTitle?.(st.id, v.trim()); schedulePaint(idx); }
+      else if (cur === 'no') { st.customNo = !!v.trim(); if (st.o) st.o.no = v.trim(); onNo?.(st.id, v.trim()); q('.fpCurTag').textContent = `(Figure ${v.trim() || idx + 1})`; schedulePaint(idx); }
       return;
     }
-    if (f) { shared[f] = e.target.value.replace(/\s*\n\s*/g, ' '); keepShared(); paintAll(); }
-    if (c) { shared[c] = e.target.checked; keepShared(); paintAll(); }
+    if (f && f !== 'mapMode') { shared[f] = e.target.value.replace(/\s*\n\s*/g, ' '); keepShared(); clearTimeout(sharedTimer); sharedTimer = setTimeout(paintAll, 80); }
+    if (c) { shared[c] = e.target.checked; q('.fpMapMode')?.classList.toggle('hidden', !shared.map); keepShared(); if (shared.map) ensureSmall(idx); paintAll(); }
   });
   const logo = async (i, blob) => { logos[i] = await logoOf(blob); q(`[data-nologo="${i}"]`).hidden = false; paintAll(); };
   el.addEventListener('change', async e => {
+    if (e.target.dataset?.f === 'mapMode') {
+      shared.mapMode = e.target.value === 'lidar' ? 'lidar' : 'sat';
+      keepShared();
+      mapReqGen++;
+      for (const st of state) { st.small = null; st.smallMode = ''; }
+      if (shared.map) {
+        ensureSmall(idx);
+        if (view !== 'swipe') for (let i = 0; i < state.length; i++) if (i !== idx) ensureSmall(i);
+      }
+      paintAll();
+      return;
+    }
+    if (e.target.id === 'fpHrdem' && onMapBg) {
+      const st = state[idx], want = e.target.checked;
+      e.target.disabled = true;
+      say(want ? 'Loading HRDEM outside LiDAR…' : 'Removing HRDEM outside LiDAR…');
+      try {
+        const nextO = await onMapBg(st.id, want);
+        if (nextO && !gone) { st.o?.free?.(); st.o = nextO; paintOne(idx); syncActive(false); }
+        say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
+      } catch (err) { console.warn('HRDEM toggle', err); toast('Could not update background: ' + err.message, 4000); e.target.checked = !want; }
+      finally { e.target.disabled = false; }
+      return;
+    }
     const sk = e.target.dataset?.sec;
     if (sk && onSecUpdate) {
       const st = state[idx], val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
@@ -549,7 +641,6 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       } catch (err) { console.warn('Section update', err); toast('Could not update section: ' + err.message, 4000); }
       return;
     }
-    if (e.target.id === 'fpMarginAll') { marginPt = +e.target.value || 24; onMargin?.(marginPt); paintAll(); return; }
     const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = '';
     try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); }
   });
@@ -640,7 +731,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         const st = state[i];
         if (!st.o) st.o = await st.load();
         const flat = await flatOf(st.o);
-        if (st.o.map && shared.map && !st.small) st.small = await locate(st.o.map, 620).catch(() => null);
+        if (st.o.map && shared.map && (!st.small || st.smallMode !== shared.mapMode)) { st.small = await locate(st.o.map, 620, shared.mapMode).catch(() => null); st.smallMode = shared.mapMode; }
         await toPdf(d, parts(withMargin(st.o), valFor(st), st.small, logos, flat), flat, st.small, logos);
         freeFlat(flat);
       }
@@ -664,10 +755,10 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       if (gone) return;
       paintOne(i);
       if (i === idx) syncActive(false);
-      if (st.o.map) locate(st.o.map, 620).then(m => { if (!gone) { st.small = m; paintOne(i); } }, () => {});
+      if (st.o.map && shared.map) ensureSmall(i);
     } catch (err) { st.err = err.message; console.warn('Preview figure', i, err); }
   }
   if (!gone) say(`${items.length} figure${items.length === 1 ? '' : 's'}. Draw directly on the figure, scroll or swipe, then Save PDF.`);
 }
 
-export const paperForm = (page, id) => `<div class="wide"><label for="${id}Paper">Paper</label><select id="${id}Paper" data-p="paper">${Object.entries(PAPERS).filter(([k]) => k !== 'slide').map(([k, p]) => `<option value="${k}"${k === page.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></div><div class="wide"><label for="${id}Margin">Margins</label><select id="${id}Margin" data-p="m">${MARGINS.map(m => `<option value="${m}"${m === page.m ? ' selected' : ''}>${Math.round(m / 72 * 25.4)} mm</option>`).join('')}</select></div>`;
+export const paperForm = (page, id) => `<div class="wide"><label for="${id}Paper">Paper</label><select id="${id}Paper" data-p="paper">${Object.entries(PAPERS).filter(([k]) => k !== 'slide').map(([k, p]) => `<option value="${k}"${k === page.paper ? ' selected' : ''}>${p[0]}</option>`).join('')}</select></div>`;
