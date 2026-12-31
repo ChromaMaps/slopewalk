@@ -222,7 +222,7 @@ const PHOTOS = (() => {
   }
   $('phYears').onclick = e => { const b = e.target.closest('button'); if (!b) return; b.blur(); const y = b.dataset.y;
     if (hideYears.has(y)) hideYears.delete(y); else hideYears.add(y); buildYears(); refresh(); };
-  $('phShow').onclick = e => { e.currentTarget.blur(); shown = !shown; group.visible = shown; e.currentTarget.textContent = shown ? 'Hide bubbles' : 'Show bubbles'; kick(); };
+  $('phShow').onclick = e => { e.currentTarget.blur(); setVisible(!shown); };
   $('phAlt').oninput = e => { altShift = +e.target.value; $('phAltV').textContent = (altShift > 0 ? '+' : '') + altShift + ' m'; for (const r of list) r.base = null; kick(); };
 
   function clear() {
@@ -489,7 +489,7 @@ const PHOTOS = (() => {
     const r = hit(e); if (r) { e.stopImmediatePropagation(); open(list.indexOf(r)); }
   }, true);
   document.addEventListener('click', e => { if (!plc.isLocked) return; const r = hit(null); if (r) { e.stopImmediatePropagation(); relock = true; plc.unlock(); open(list.indexOf(r)); } }, true);
-  addEventListener('keydown', e => { if (e.key !== 'Enter' || cur >= 0 || !aimMode() || e.target.closest('input,textarea,select')) return; const r = hit(null); if (r) { e.preventDefault(); plc.unlock(); open(list.indexOf(r)); } });
+  addEventListener('keydown', e => { if (e.key !== 'Enter' || cur >= 0 || !aimMode() || e.target.closest('input,textarea,select')) return; const r = hit(null); if (r) { e.preventDefault(); e.stopImmediatePropagation(); plc.unlock(); open(list.indexOf(r)); } }, true);   // before the room's Enter, which opens the message box
   function aimOpen() { if (cur >= 0 || !aimMode()) return false; const r = hit(null); if (!r) return false; plc.unlock(); open(list.indexOf(r)); return true; }
   let relock = false;                                   // closing a photo with a click puts you straight back into mouse-look
 
@@ -572,8 +572,8 @@ const PHOTOS = (() => {
   function wakeReel(ms = 2500) { const el = $('phReel'); el.classList.remove('idle'); clearTimeout(reelT); if (!el.matches(':hover')) reelT = setTimeout(() => el.classList.add('idle'), ms); }
   $('phReelS').addEventListener('click', e => { const b = e.target.closest('button'); if (b) open(+b.dataset.i); });
   $('phReel').addEventListener('pointerenter', () => { clearTimeout(reelT); $('phReel').classList.remove('idle'); });
-  $('phReel').addEventListener('pointerleave', wakeReel);
-  $('phView').addEventListener('pointermove', wakeReel);
+  $('phReel').addEventListener('pointerleave', () => wakeReel());
+  $('phView').addEventListener('pointermove', () => wakeReel());
   // stepping in orbit: the view behind the photo glides to that photo's pin, so closing it leaves you looking at the spot
   function glideTo(r) {
     if (mode !== 'orbit' || !T || !r || !r.in || pip) return;
@@ -639,7 +639,7 @@ const PHOTOS = (() => {
     if (u >= 1) camTw = null;
   }
   // ---------- open / close ----------
-  let openGen = 0;
+  let openGen = 0, coming = null, closing = 0;          // coming: the address of a picture still loading
   async function open(i) {
     const r = list[i]; if (!r) return;
     const my = ++openGen;
@@ -647,9 +647,10 @@ const PHOTOS = (() => {
     if (!r.base && T && r.in) r.base = baseY(r);
     const shot = await shotOf(r); if (my !== openGen) return;
     const u = URL.createObjectURL(shot), img = $('phImg');
+    if (coming) URL.revokeObjectURL(coming); coming = u;                                   // stepped on before it was there: its load event never comes
     await new Promise(res => { img.onload = img.onerror = res; img.src = u; img.alt = r.name; });
-    if (my !== openGen) { URL.revokeObjectURL(u); return; }
-    if (url) URL.revokeObjectURL(url); url = u;
+    if (my !== openGen) { if (coming === u) { URL.revokeObjectURL(u); coming = null; } return; }
+    coming = null; if (url) URL.revokeObjectURL(url); url = u;
     caption(r); $('phSight').disabled = !(isFinite(r.dir) && T && r.in);
     if (was < 0 || !reelList.includes(r)) buildReel();
     markReel(); wakeReel(was < 0 ? 4500 : 2500); if (was >= 0) glideTo(r);
@@ -660,20 +661,21 @@ const PHOTOS = (() => {
       const b = bubbleOnScreen(r); v.classList.remove('hidden'); img.style.animation = 'none'; void img.offsetWidth; img.style.animation = '';
       ring(b); requestAnimationFrame(() => v.classList.add('on'));
       if (style === 'flip') flip(b, false); else bloom(b, false);
-    } else if (!reduce && !pip) {                       // stepping: slide across
+    } else if (!isReduced() && !pip) {                       // stepping: slide across
       img.animate([{ opacity: 0, transform: 'translate(-50%,-50%) translateX(' + (i > was ? 40 : -40) + 'px)' }, { opacity: 1, transform: 'translate(-50%,-50%)' }], { duration: 360, easing: 'cubic-bezier(.16,1,.3,1)' });
     }
   }
   async function close() {
-    if (cur < 0) return; const r = list[cur], v = $('phView');
+    if (cur < 0) return; const r = list[cur], v = $('phView'), my = ++openGen;
     if (pip) { setPip(false); }
-    v.classList.remove('on');
+    cur = -1; closing = my; v.classList.remove('on');      // closed from now on: a step or a late picture must not bring it back half open
     await (style === 'flip' ? flip(bubbleOnScreen(r), true) : bloom(bubbleOnScreen(r), true));
+    if (closing === my) closing = 0; if (my !== openGen) return;                           // another photo was opened meanwhile
     v.classList.add('hidden'); if (anim) { anim.cancel(); anim = null; }
-    if (url) { URL.revokeObjectURL(url); url = null; } $('phImg').removeAttribute('src'); cur = -1; reelList = []; reelIO.disconnect(); $('phReelS').innerHTML = ''; clearTimeout(reelT);
+    if (url) { URL.revokeObjectURL(url); url = null; } $('phImg').removeAttribute('src'); reelList = []; reelIO.disconnect(); $('phReelS').innerHTML = ''; clearTimeout(reelT);
     if (r) { r.pop = 0.6; r.wob = 0.08; }
   }
-  function shutNow() { if (pip) setPip(false); const v = $('phView'); v.classList.remove('on'); v.classList.add('hidden'); if (anim) { anim.cancel(); anim = null; } if (url) { URL.revokeObjectURL(url); url = null; } cur = -1; reelList = []; }   // its photo was removed
+  function shutNow() { openGen++; if (pip) setPip(false); const v = $('phView'); v.classList.remove('on'); v.classList.add('hidden'); if (anim) { anim.cancel(); anim = null; } if (url) { URL.revokeObjectURL(url); url = null; } cur = -1; reelList = []; }   // its photo was removed
   const step = d => { const L = reelList.length ? reelList : list.filter(q => q.in); if (!L.length) return; const k = L.indexOf(list[cur]); open(list.indexOf(L[(k + d + L.length) % L.length])); };
   let sw = null;
   $('phImg').addEventListener('touchstart', e => { sw = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
@@ -683,7 +685,7 @@ const PHOTOS = (() => {
   const closeClick = () => { if (relock && aimMode() && !TOUCH && !plc.isLocked) try { plc.lock(); } catch (err) {} relock = false; close(); };   // a click is a gesture: re-take the mouse
   $('phX').onclick = closeClick; $('phPrev').onclick = () => step(-1); $('phNext').onclick = () => step(1);
   $('phView').addEventListener('click', e => { if (performance.now() - swiped < 400) return; if (!pip && (e.target.id === 'phView' || e.target.id === 'phImg')) closeClick(); else if (pip && e.target.id === 'phImg') setPip(false); });
-  addEventListener('keydown', e => { if (marking) { if (document.getElementById('figPage')) return; if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } return; } if (cur < 0) return; wakeReel();
+  addEventListener('keydown', e => { if (marking) { if (document.getElementById('figPage')) return; if (editor && !e.target.closest?.('#markUp')) { editor.key(e); e.stopImmediatePropagation(); } return; } if (cur < 0) { if (closing && e.key === 'Escape') e.stopImmediatePropagation(); return; } wakeReel();
     if (e.key === 'Escape') { if (pip) setPip(false); else close(); e.stopImmediatePropagation(); }
     else if (e.key === 'ArrowLeft') step(-1); else if (e.key === 'ArrowRight') step(1);
     else if ((e.key === 'm' || e.key === 'M') && !PHONE && !e.ctrlKey && !e.metaKey) { markUp(list[cur]); e.stopImmediatePropagation(); }

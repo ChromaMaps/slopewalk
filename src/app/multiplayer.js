@@ -81,7 +81,7 @@ const MP = (() => {
       disconnect(); net(false); status('Relay timed out — reconnecting…'); retry();
     }, 15000);
     ws.onopen = () => { if (st.ws !== ws || !st.want) return; send({ t: 'hello', id: myId, key: myKey, name: myName(), role: st.role, ver: 1, have: T && T === st.areaT ? st.areaSig : '' }); };
-    ws.onmessage = e => { if (st.ws !== ws || !st.want) return; try { onMsg(e.data); } catch (err) { console.error('mp', err); } };
+    ws.onmessage = e => { if (st.ws !== ws || !st.want) return; st.unheard = 0; try { onMsg(e.data); } catch (err) { console.error('mp', err); } };
     ws.onclose = e => { if (st.ws === ws) { disconnect();
       if (st.want && e.code === 4000) { leave(true); toast('You joined this room from another tab or device, so this one left', 5000); return; }   // the relay handed my seat to a newer connection with my id
       if (st.want) { status(e.code === 4029 ? 'Too many joins from this network — trying again shortly…' : st.tries >= 2 ? 'Cannot reach relay — try <b>Test relay</b> below' : 'Connection lost — reconnecting…'); net(false); retry(); } } };
@@ -90,7 +90,7 @@ const MP = (() => {
   function disconnect() {
     clearTimeout(st.deadline); clearInterval(st.hbT);
     const ws = st.ws;
-    st.ws = null; st.ready = false; st.packing = null; st.stall = null;
+    st.ws = null; st.ready = false; st.packing = null; st.stall = null; st.unheard = 0; st.sending = false;
     clearTimeout(st.areaDeadline);
     st.expect = null;
     if (!ws) return;
@@ -105,10 +105,10 @@ const MP = (() => {
   function net(ok) { $('mpNet').classList.toggle('hidden', ok || !st.want); }
   // phones sleep and switch networks: try again straight away when the page comes back or the network returns
   const nudge = () => { if (st.want && (!st.ws || st.ws.readyState > 1)) { disconnect(); st.tries = 0; open(); } };
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') nudge(); });
+  document.addEventListener('visibilitychange', () => { st.unheard = 0; if (document.visibilityState === 'visible') nudge(); });
   addEventListener('online', nudge);
   addEventListener('pageshow', e => { if (e.persisted) nudge(); });
-  const send = o => { if (st.ws && st.ws.readyState === 1) { st.ws.send(typeof o === 'string' || o instanceof Uint8Array ? o : JSON.stringify(o)); st.lastTx = performance.now(); } };
+  const send = o => { if (st.ws && st.ws.readyState === 1) { st.ws.send(typeof o === 'string' || o instanceof Uint8Array ? o : JSON.stringify(o)); st.lastTx = performance.now(); if (o.t === 's') st.unheard ||= st.lastTx; } };   // the relay sends every position back to everyone, me too
   function leave(quiet) {
     const prevCode = st.code || qr;
     st.want = false; clearTimeout(st.retryT); net(true);
@@ -116,7 +116,7 @@ const MP = (() => {
     presenter(false); st.locked = false; $('mpLock').classList.remove('on'); $('mpLock').innerHTML = SVGI.lock + '<span>Lock room</span>'; $('sayPop').classList.add('hidden');
     disconnect();
     clearTimeout(shareT); clearTimeout(st.kickT); clearTimeout(lp); down = null;
-    Object.assign(st, { session:null, areaT:null, sentFor:null, areaSig:'', queue:null, last:null,
+    Object.assign(st, { session:null, areaT:null, packed:null, sentFor:null, areaSig:'', queue:null, last:null,
       lastPing:null, hostId:null, hostOnline:false, followLast:null, kickArm:null, tries:0,
       lastCheck:0, lastV:0, placed:false, listDirty:false });
     $('mpPlayers').replaceChildren(); $('feed').replaceChildren(); $('mpQR').replaceChildren();
@@ -142,8 +142,7 @@ const MP = (() => {
       $('mpStart').classList.remove('hidden'); $('mpLive').classList.add('hidden'); $('mpQR').classList.add('hidden');
     }
     armPing(false); TOUCHUI.applyMode(mode);
-    stopFollow(); stopGps(true); st.env = null; st.envSent = ''; st.followOn = false; document.body.classList.remove('mp-envlock');
-    $('mpFollow').classList.remove('on'); $('mpFollow').innerHTML = SVGI.eye + '<span>Follow me</span>';
+    stopFollow(); stopGps(true); st.env = null; st.envSent = ''; followBtn(false); st.followNo = false; document.body.classList.remove('mp-envlock');
     if (!quiet) toast('Left the room', 1500);
     if (typeof STREAM !== 'undefined') STREAM.onMPChange();
     if (guestOnly) askName(prevCode, true);
@@ -163,15 +162,16 @@ const MP = (() => {
         st.force = true; setLocked(!!m.locked, false);
         st.color = m.color; st.hostId = m.host; st.hostOnline = m.hostOnline;
         roster(m.players);
-        for (const [id, s] of Object.entries(m.states || {})) if (id !== myId) snap(id, s);
+        snaps(m.states || {});
         if (st.role === 'host') st.envSent = '';                          // re-send my sky/rain to the room
-        else { if (m.env) gotEnv(m.env); if (m.follow?.on) st.followAt = true; else stopFollow(); }
+        else { if (m.env) gotEnv(m.env); if (!m.follow?.on) stopFollow(); else if (!st.followNo) st.followAt = true; }
+        if (st.role === 'host' && (st.followOn || m.follow?.on)) { followBtn(true); if (!m.follow?.on) send({ t: 'follow', on: true }); }   // the button says what the room does, also after a reload or an emptied room
         if (st.role === 'host') { if (!m.hasArea || st.sentFor !== T) shareArea(!m.hasArea); }
         else if (!m.hasArea) status(st.hostOnline ? 'Waiting for the host to share an area…' : 'Waiting for the host…');
         break;
       case 'roster':
         st.hostId = m.host; st.hostOnline = m.hostOnline;
-        if (st.following && !st.hostOnline) stopFollow('The host went offline');
+        if (st.following && !st.hostOnline) { stopFollow('The host went offline'); st.followAt = 'back'; }   // goes on when the host is back
         if (m.left && m.left !== myId) { const p = st.players.get(m.left); if (p) toast(`${p.name} left`, 1500); dropAvatar(m.left); }
         roster(m.players, true);
         break;
@@ -184,11 +184,11 @@ const MP = (() => {
           st.areaDeadline = setTimeout(() => {
             if (!st.expect) return;
             disconnect(); net(false); status('Terrain transfer timed out — reconnecting…'); retry();
-          }, 60000);
+          }, 150000);   // it starts from zero again, so leave time for a full room on one slow Wi-Fi
         }
         break;
-      case 'area-ok': toast('Room ready', 1400); break;
-      case 'S': for (const [id, s] of Object.entries(m.p)) if (id !== myId) snap(id, s); break;
+      case 'area-ok': st.sending = false; toast('Room ready', 1400); break;
+      case 'S': snaps(m.p); break;
       case 'ping': showPing(m); gestureOf(m.from, 'point'); break;
       case 'summon': if (st.role === 'guest') summoned(m); break;
       case 'env': if (st.role === 'guest') gotEnv(m.env); break;
@@ -196,8 +196,8 @@ const MP = (() => {
       case 'kicked': leave(true); toast('The host removed you from the room', 5000); break;
       case 'chat': say(m, esc(m.text)); break;
       case 'emo': say(m, m.e, true); gestureOf(m.from, EMO_G[m.e]); break;
-      case 'follow': if (st.role === 'guest') { if (m.on) startFollow(true); else stopFollow('The host stopped Follow me'); } break;
-      case 'err': toast(m.msg, 4000); if (m.fatal) leave(true); break;
+      case 'follow': if (st.role === 'guest') { if (m.on) { st.followNo = false; startFollow(true); } else stopFollow('The host stopped Follow me'); } break;
+      case 'err': st.sending = false; toast(m.msg, 4000); if (m.fatal) leave(true); break;
     }
   }
   function roster(list, announce) {
@@ -234,7 +234,8 @@ const MP = (() => {
   // ---------- area sharing ----------
   let shareT = 0;
   function onTerrain() {
-    if (st.areaT !== T) { st.areaT = st.sentFor = null; st.areaSig = ''; }
+    for (const a of avatars.values()) takePin(a);
+    if (st.areaT !== T) { st.areaT = st.sentFor = st.packed = null; st.areaSig = ''; }
     if (st.role === 'host' && active()) { clearTimeout(shareT); shareT = setTimeout(shareArea, 300); }
   }
   async function shareArea(force) {
@@ -244,11 +245,11 @@ const MP = (() => {
     const forT = T, ws = st.ws;
     st.packing = T;
     try {
-      const p = await AREA.pack('phone');
+      const p = st.packed?.T === T ? st.packed.p : await AREA.pack('phone');   // the same bytes again after a lost connection, so guests keep what they have
       if (forT !== T || ws !== st.ws || ws.readyState !== 1) return;
       send({ t: 'area', name: p.name, size: p.bytes.byteLength });
-      send(p.bytes);
-      st.sentFor = forT; st.areaT = forT; st.areaSig = `${p.name.slice(0, 80)}:${p.bytes.byteLength}`;
+      send(p.bytes); st.sending = true;
+      st.packed = { T: forT, p }; st.sentFor = forT; st.areaT = forT; st.areaSig = `${p.name.slice(0, 80)}:${p.bytes.byteLength}`;
     } catch (err) { if (ws === st.ws) toast('Could not share the area: ' + err.message, 4000); }
     finally { if (ws === st.ws && st.packing === forT) st.packing = null; }
   }
@@ -262,10 +263,11 @@ const MP = (() => {
       if (T) return;
       if (loading) { st.queue = { buf, sig }; return; }
       const ok = await openShared();
-      if (ok) { st.sentFor = T; st.areaT = T; st.areaSig = sig; st.placed = true; }
+      if (ok) { st.packed = { T, p: { bytes: new Uint8Array(buf), name: sig.slice(0, sig.lastIndexOf(':')) } }; st.sentFor = T; st.areaT = T; st.areaSig = sig; st.placed = true; }
       return;
     }
     if (loading) { st.queue = { buf, sig }; return; }                                  // newest one wins
+    if (sig && T && st.areaT === T && st.areaSig === sig) return renderPlayers();     // the area I am in: the host sent it again after everyone lost the connection
     const prev = selfAbs();
     const ok = await openShared();   // not kept on guests' devices after they leave
     if (!ok) { if (current()) status('Terrain failed to load. Ask the host to share again.'); return; }
@@ -280,7 +282,7 @@ const MP = (() => {
     st.placed = true;
     renderPlayers();
     if (st.env) applyEnv();
-    if (st.followAt === true) startFollow(false);
+    if (st.followAt) startFollow(false);
     if (st.queue) { const q = st.queue; st.queue = null; receiveArea(q.buf, q.sig); }
   }
   function placeAt(E, N, faceE, m = 'walk', faceN) {
@@ -486,6 +488,7 @@ const MP = (() => {
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && gpsOn) keepAwake(true); });
 
+  const snaps = p => { for (const [id, s] of Object.entries(p)) if (id !== myId) try { snap(id, s); } catch (err) { console.warn('mp', id, err); } };   // one bad position must not hold up the others
   function snap(id, s) {
     const isGps = !!s.gps;
     const hasLL = isGps && Number.isFinite(s.lat) && Number.isFinite(s.lon);
@@ -517,16 +520,7 @@ const MP = (() => {
     if (a.snaps.length > 8) a.snaps.shift();
     if (s.v && typeof s.v === 'object') {
       a.prof = s.v;
-      const pin = s.v.pin;                                 // [seq, E, N, z]: the pin they dropped last
-      if (Array.isArray(pin) && pin.length === 4 && pin.every(Number.isFinite) && !a.pinSeen.has(pin[0])) {
-        a.pinSeen.add(pin[0]);
-        if (a.pinSeen.size > 256) a.pinSeen.delete(a.pinSeen.values().next().value);
-        const p = st.players.get(id);
-        PINS.addRemote(id + ':' + pin[0], p ? p.name : 'Guest', a.color, pin[1], pin[2], pin[3]);
-        if (a.ch && a.g.visible) a.ch.dropPin(() => {});
-      }
-      const pi = s.v.pi;                                   // [seq, type, 0, note]: what they set on their latest pin
-      if (Array.isArray(pi) && pi.length === 4 && Number.isFinite(pi[0])) PINS.updRemote(id + ':' + pi[0], pi[1] | 0, pi[2] | 0, pi[3]);
+      takePin(a);
       const hn = Number.isFinite(s.v.hn) ? s.v.hn : 0;     // vehicle horn trigger
       if (a.hornSeen === null) a.hornSeen = hn;            // ignore stale horn counts on join
       else if (hn > a.hornSeen) {
@@ -542,6 +536,19 @@ const MP = (() => {
         }
       }
     }
+  }
+  // Before the area is here its coordinate system is not known, so the pin would get a wrong latitude and longitude: it waits for onTerrain
+  function takePin(a) {
+    if (!T) return;
+    const { pin, pi } = a.prof;                            // pin [seq, E, N, z]: the pin they dropped last
+    if (Array.isArray(pin) && pin.length === 4 && pin.every(Number.isFinite) && !a.pinSeen.has(pin[0])) {
+      a.pinSeen.add(pin[0]);
+      if (a.pinSeen.size > 256) a.pinSeen.delete(a.pinSeen.values().next().value);
+      const p = st.players.get(a.id);
+      PINS.addRemote(a.id + ':' + pin[0], p ? p.name : 'Guest', a.color, pin[1], pin[2], pin[3]);
+      if (a.ch && a.g.visible) a.ch.dropPin(() => {});
+    }                                                      // pi [seq, colour, 0, note]: what they set on their latest pin
+    if (Array.isArray(pi) && pi.length === 4 && Number.isFinite(pi[0])) PINS.updRemote(a.id + ':' + pi[0], pi[1] | 0, pi[2] | 0, pi[3]);
   }
   function gestureOf(id, g) { const a = avatars.get(id); if (a && a.ch && g) a.ch.gesture(g); }
   let lastMap = 0, lastList = 0, lastAv = 0;
@@ -661,7 +668,7 @@ const MP = (() => {
       return;
     }
     const W = innerWidth, H = innerHeight, cx = W * 0.5, cy = H * 0.5;
-    const mx = PHONE ? 42 : 52, mt = PHONE ? 68 : 66, mb = PHONE ? 74 : 40;
+    const mx = PHONE ? 62 : 68, mt = PHONE ? 68 : 66, mb = PHONE ? 74 : 40;
     for (const [id, a] of avatars) {
       if (!a.g.visible) { if (a.edgeEl) a.edgeEl.style.display = 'none'; continue; }
       _ev.set(a.g.position.x, a.g.position.y + 1.5, a.g.position.z);
@@ -744,9 +751,10 @@ const MP = (() => {
   }
   const fv = new THREE.Vector3();
   function frameFollow() {
-    if (st.followAt === true && st.placed && avatars.get(st.hostId)?.snaps.length) startFollow(false);
+    if (st.followAt === 'back' && mode !== 'orbit') { st.followAt = null; st.followNo = true; }
+    if (st.followAt && st.placed && avatars.get(st.hostId)?.snaps.length) startFollow(false);
     if (!st.following) return;
-    if (mode !== 'orbit') return stopFollow();                          // I picked another mode myself
+    if (mode !== 'orbit') { st.followNo = true; return stopFollow(); }  // I picked another mode myself: stays off until the host starts it again
     const a = avatars.get(st.hostId); if (!a || !a.g.visible) return;
     const s = a.snaps.at(-1);
     fv.copy(a.g.position); fv.y += (s.m === 'heli' ? HELI.skidH : s.m === 'drive' ? 1.2 : 1.0);
@@ -758,11 +766,11 @@ const MP = (() => {
     st.followLast.copy(fv);
     orbit.target.copy(fv); orbit.update();
   }
-  $('followStop').onclick = e => { e.currentTarget.blur(); stopFollow(); };
+  $('followStop').onclick = e => { e.currentTarget.blur(); st.followNo = true; stopFollow(); };
+  function followBtn(on) { st.followOn = on; $('mpFollow').classList.toggle('on', on); $('mpFollow').innerHTML = SVGI.eye + `<span>${on ? 'Stop follow' : 'Follow me'}</span>`; }
   $('mpFollow').onclick = e => {
     e.currentTarget.blur();
-    st.followOn = !st.followOn; e.currentTarget.classList.toggle('on', st.followOn);
-    e.currentTarget.innerHTML = SVGI.eye + `<span>${st.followOn ? 'Stop follow' : 'Follow me'}</span>`;
+    followBtn(!st.followOn);
     send({ t: 'follow', on: st.followOn });
     toast(st.followOn ? 'Everyone is following you' : 'Follow me off', 1800);
   };
@@ -850,7 +858,7 @@ const MP = (() => {
   }
   const PING_LIFE = 9;                                   // seconds; a new ping from the same person replaces their last one
   function showPing(m) {
-    if (!T) return;
+    if (!T || !ll(m.E, m.N).every(Number.isFinite)) return;
     const color = new THREE.Color(m.color || '#ff5a5a');
     const g = new THREE.Group();
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 60, 10, 1, true).translate(0, 30, 0),
@@ -1124,6 +1132,7 @@ const MP = (() => {
     $('mpDlgGo').onclick = go;
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
     codeInp?.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+    if (!guestOnly) dlg.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); dlg.remove(); } });   // a guest from a link has nowhere else to go
   }
   const qr = (Q.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   let back = null; try { back = JSON.parse(sessionStorage.getItem('sw.mproom') || 'null'); } catch (e) {}
@@ -1178,6 +1187,9 @@ const MP = (() => {
         if (!st.stall || bytes < st.stall.bytes) st.stall = { bytes, since:now };
         else if (now - st.stall.since > 30000) { disconnect(); net(false); retry(); }
       } else st.stall = null;
+      // A phone that changed networks can hold a dead socket that looks open for many minutes
+      // (an area still going out slowly holds my positions back: more time)
+      if (st.ready && st.unheard && !st.expect && now - st.unheard > (st.sending ? 150000 : 20000)) { disconnect(); net(false); status('Connection lost — reconnecting…'); retry(); }
       sendState(now); frameEnv(now);
       if (document.body.classList.contains('bigmap')) {
         if (now - lastMap > 300) { frameAvatars(now); framePings(now); }

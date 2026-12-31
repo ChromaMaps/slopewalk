@@ -5,7 +5,7 @@ import { Zip } from '../zip.js';
 import { saveBlob } from '../export-run.js?v=2';
 import { $, WORK_EPSG, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
 import { heightAt, inTerrain } from 'sw/load-terrain';
-import { ll, map, flyToLL, toolTook } from 'sw/map';
+import { ll, utm, map, flyToLL, toolTook } from 'sw/map';
 import { mouse } from 'sw/view';
 import { truck, tf } from 'sw/truck';
 import { heli } from 'sw/heli';
@@ -24,11 +24,12 @@ const PINS = (() => {
   const COLOURS = [['', 'My colour', '#f2c300'], ['red', 'Red', '#e53935'], ['purple', 'Purple', '#8e44ad'], ['blue', 'Blue', '#1e88e5'],
     ['orange', 'Orange', '#f57c00'], ['green', 'Green', '#2e9e4f'], ['brown', 'Brown', '#8d6e63']];
   const CI = k => Math.max(0, COLOURS.findIndex(t => t[0] === k));
-  const list = [], group = new THREE.Group(); scene.add(group);
+  const list = [], gone = new Set(), group = new THREE.Group(); scene.add(group);   // gone: a teammate's pins I removed. They must not come back when their connection does
   // A survey flag: a stake with a coloured flag. The turning diamond is for sites from a file (sites-3d.js)
   const stakeG = CREW.vox([[0.05, 1.3, 0.05, 0, 0.65, 0, '#d8dde0']]), flagG = CREW.plain([[0.02, 0.34, 0.52, 0, 1.12, 0.26]]);
   const ripG = new THREE.RingGeometry(0.18, 0.34, 32); ripG.rotateX(-Math.PI / 2);
-  let n = 0, mySeq = 0, lastMine = null, lastEdit = null, lastColour = '';
+  let n = 0, mySeq = Math.floor(Date.now() / 1000),   // goes on after a reload: the room knows a pin by who and this number
+     lastMine = null, lastEdit = null, lastColour = '';
   const sec = document.createElement('div'); sec.className = 'sec'; sec.id = 'pinsSec';
   sec.innerHTML = `<h3>Pins <span class="k" id="pinN"></span></h3>
     <div class="row"><button id="pinCsv" disabled>Report CSV</button><button id="pinKmz" disabled>Export KMZ</button><button id="pinClr" disabled>Clear</button></div>
@@ -37,6 +38,7 @@ const PINS = (() => {
   const colorOf = p => p.colour ? COLOURS[CI(p.colour)][2] : p.pc, colourName = p => p.colour ? COLOURS[CI(p.colour)][1] : p.pc === COLOURS[0][2] ? 'Yellow' : p.pc;
   const pid = p => 'P-' + String(p.n).padStart(2, '0');
   function add(o) {
+    sameCrs();
     const p = { n: ++n, key: o.key || 'me:' + n, mine: !o.key, seq: o.seq || 0, E: o.E, N: o.N, z: o.z, by: o.by, pc: o.color, colour: o.colour || '', note: o.note || '', photo: null, t: new Date().toISOString() };
     [p.lat, p.lon] = ll(p.E, p.N);
     const g = new THREE.Group(); g.add(new THREE.Mesh(stakeG, CREW.bodyMat), new THREE.Mesh(flagG, new THREE.MeshLambertMaterial({ color: colorOf(p) }))); group.add(g); p.obj = g;
@@ -48,6 +50,14 @@ const PINS = (() => {
     p.mk = L.circleMarker([p.lat, p.lon], { radius: 5.5, color: '#0f1418', weight: 1.5, fillColor: colorOf(p), fillOpacity: 1 }).bindTooltip(() => esc(pid(p) + ' · ' + p.by)).addTo(map);
     p.mk.on('click', e => { if (!toolTook(e)) openCard(p); });
     list.push(p); if (!shown) setVisible(true); render(); kick(); return p;
+  }
+  // LiDAR in another UTM zone changes the working coordinates: the pins keep their place on the earth
+  let crs = WORK_EPSG;
+  function sameCrs() {
+    if (crs === WORK_EPSG) return;
+    crs = WORK_EPSG;
+    for (const p of list) { [p.E, p.N] = utm(p.lat, p.lon); if (p.mine && lastMine?.[0] === p.seq) lastMine = [p.seq, Math.round(p.E * 100) / 100, Math.round(p.N * 100) / 100, lastMine[3]]; }
+    render();
   }
   let shown = true;
   function setVisible(v) {
@@ -71,21 +81,22 @@ const PINS = (() => {
     navigator.vibrate?.(12); openCard(p, true);
   }
   function share(p) { if (!p.mine) return; lastEdit = [p.seq, CI(p.colour), 0, p.note.slice(0, 80)]; MP.force?.(); }
-  function addRemote(key, by, color, E, N, z) { if (list.some(p => p.key === key)) return; add({ key, by, color, E, N, z }); }
+  function addRemote(key, by, color, E, N, z) { if (gone.has(key) || list.some(p => p.key === key)) return; add({ key, by, color, E, N, z }); }
   function updRemote(key, ti, _, note) {                    // a teammate set the colour / note on their pin
     const p = list.find(q => q.key === key); if (!p || p === cur) return;
     const colour = (COLOURS[ti] || COLOURS[0])[0], nt = String(note || '').slice(0, 80);
     if (p.colour === colour && p.note === nt) return;
     p.colour = colour; p.note = nt; restyle(p); render(); kick();
   }
-  function remove(p) { if (cur === p) closeCard(); setPhoto(p, null); group.remove(p.obj); p.obj.children[1].material.dispose(); if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; } map.removeLayer(p.mk); list.splice(list.indexOf(p), 1); render(); kick(); }
+  function remove(p) { if (!p.mine) gone.add(p.key); if (cur === p) closeCard(); setPhoto(p, null); group.remove(p.obj); p.obj.children[1].material.dispose(); if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; } map.removeLayer(p.mk); list.splice(list.indexOf(p), 1); render(); kick(); }
   // Removes every pin and returns the way back (Layers panel). Pins keep their markers and photos until then.
   function removeAll() {
     closeCard(); const was = list.splice(0);
-    for (const p of was) { group.remove(p.obj); if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; p.dropT = 0; } map.removeLayer(p.mk); }
+    for (const p of was) { if (!p.mine) gone.add(p.key); group.remove(p.obj); if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; p.dropT = 0; } map.removeLayer(p.mk); }
     render(); kick();
     return () => {
       const back = was.filter(p => !list.some(q => q.key === p.key));
+      for (const p of was) gone.delete(p.key);
       for (const p of back) { group.add(p.obj); if (shown) p.mk.addTo(map); }
       list.unshift(...back); render(); kick();
     };
@@ -164,12 +175,14 @@ const PINS = (() => {
   const q = v => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const phName = p => p.photo ? `${pid(p)}_${p.photo.name.replace(/[^\w.\-]+/g, '_')}` : '';
   function csv() {
+    sameCrs();
     const rows = [['ID', 'Colour', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation (m)', 'Date/time (local)', 'Observer', 'Photo']];
     for (const p of list) rows.push([pid(p), colourName(p), p.note, p.lat.toFixed(7), p.lon.toFixed(7), p.E.toFixed(2), p.N.toFixed(2), WORK_EPSG, p.z.toFixed(2), local(p.t), p.by, p.photo ? p.photo.name : '']);
     return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   }
   const xe = t => String(t).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
   function kml() {
+    sameCrs();
     const kc = h => { const c = h.replace('#', ''); return 'ff' + c.slice(4, 6) + c.slice(2, 4) + c.slice(0, 2); };
     const cols = [...new Set(list.map(colorOf))];
     const D = (k, v) => `<Data name="${k}"><value>${xe(v)}</value></Data>`;
@@ -192,31 +205,33 @@ const PINS = (() => {
   // ---- hover a pin (mouse in orbit, the crosshair on foot) to see it; click (or Enter) to edit ----
   let hot = null, hotT = 0, downAt = null; const pv = new THREE.Vector3();
   function hover() { MYCREW.fromView(hoverNow); }
+  const point = p => { if (p === hot) return; hot = p; renderer.domElement.style.cursor = p && !plc.isLocked ? 'pointer' : ''; };   // no pop-up: the pointer shows it's clickable
   function hoverNow() {
     if (document.body.classList.contains('bigmap')) return;
     if (performance.now() - hotT < 90) return; hotT = performance.now();
     let best = null, bd = Infinity; const locked = plc.isLocked, cv = renderer.domElement, cw = cv.clientWidth, ch = cv.clientHeight;
     if (!cw || !ch) return;
     const aim = mode === 'orbit' ? (mouse ? [mouse[0], mouse[1]] : null) : (locked || mode === 'drive' || mode === 'heli') ? [cw / 2, ch / 2] : (mouse ? [mouse[0], mouse[1]] : null);
-    if (aim && !cur && !(typeof TAPE !== 'undefined' && TAPE.on)) for (const p of list) {
+    if (aim && shown && !cur && !(typeof TAPE !== 'undefined' && TAPE.on)) for (const p of list) {
       if (!p.obj.visible) continue; pv.copy(p.obj.position); pv.y += 1.1 * p.obj.scale.y;
       const dist = camera.position.distanceTo(pv); if (mode !== 'orbit' && dist > 80) continue;
       pv.project(camera); if (pv.z > 1) continue;
       const x = (pv.x + 1) / 2 * cw, y = (1 - pv.y) / 2 * ch, d = Math.hypot(x - aim[0], y - aim[1]);
       if (d < (mode === 'orbit' ? 24 : 40) && d < bd) { bd = d; best = p; best._sx = x; best._sy = y; }
     }
-    if (best !== hot) { hot = best; cv.style.cursor = hot && !locked ? 'pointer' : ''; }     // no pop-up: the pointer shows it's clickable
+    point(best);
   }
   addEventListener('pagehide', () => { for (const p of list) if (p.photo && p.photo.own) URL.revokeObjectURL(p.photo.url); });
   renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
   document.addEventListener('click', e => {
     if (!hot || cur) return;
     if (!plc.isLocked && (e.target !== renderer.domElement || (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 6))) return;
-    e.stopImmediatePropagation(); const p = hot; hot = null; openCard(p);
+    e.stopImmediatePropagation(); const p = hot; point(null); openCard(p);
   }, true);
-  addEventListener('keydown', e => { if (e.key !== 'Enter' || !hot || cur || e.target.closest?.('input,textarea,select')) return; e.preventDefault(); e.stopImmediatePropagation(); const p = hot; hot = null; openCard(p); }, true);
+  addEventListener('keydown', e => { if (e.key !== 'Enter' || !hot || cur || e.target.closest?.('input,textarea,select')) return; e.preventDefault(); e.stopImmediatePropagation(); const p = hot; point(null); openCard(p); }, true);
   function frame() {
-    if (!list.length || !T) { if (hot) hot = null; return; }
+    if (!list.length || !T) { point(null); return; }
+    sameCrs();
     hover();
     if (cur && mode === 'walk' && document.activeElement !== $('pcNote') && Math.hypot(camera.position.x - (cur.E - T.cx), camera.position.z - (T.cy - cur.N)) > 10) closeCard();   // walked on: put the card away
     const now = performance.now(), reduced = document.documentElement.dataset.motion === 'reduced';

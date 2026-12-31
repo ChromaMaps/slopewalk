@@ -4,7 +4,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { CREW } from '../crew.js';
 import { numOf } from '../table.js?v=3';
 import { readText, readDelimited } from '../read-text.js?v=3';
-import { $, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
+import { $, WORK_EPSG, toast, esc, renderer, scene, camera, orbit, plc, kick, T, mode, vex } from 'sw/core';
 import { INDEX } from 'sw/tiles';
 import { loadArea, heightAt, inTerrain } from 'sw/load-terrain';
 import { ll, utm, map, toggleBig, flyToLL, toolTook } from 'sw/map';
@@ -102,7 +102,9 @@ const INSTR = (() => {
     toast(o.items.map(x => `${x.n} (${x.raw})`).join(' · ') + (o.main === 'SAA' ? ' · click the enclosure to open it' : ''), 3000);
   }
   // models only for stations in the loaded area; labels with the names
+  let crs = 0;                                        // the coordinate system of o.E and o.N. Kept instruments are read before the LiDAR says which one it uses
   function place() {
+    if (crs !== WORK_EPSG) { crs = WORK_EPSG; for (const o of st) [o.E, o.N] = utm(o.lat, o.lon); }
     for (const o of st) {
       const inT = inTerrain(o.E, o.N); o.in = inT;
       if (!inT) { if (o.m) o.m.root.visible = false; if (o.lbl) o.lbl.visible = false; continue; }
@@ -122,7 +124,7 @@ const INSTR = (() => {
   const ray = new THREE.Raycaster(), nd = new THREE.Vector2(); let down = null;
   renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
   document.addEventListener('click', e => MYCREW.fromView(() => {
-    if (!st.length || !T || SIM.on || (typeof TAPE !== 'undefined' && TAPE.on)) return;
+    if (!st.length || !shown || !T || SIM.on || (typeof TAPE !== 'undefined' && TAPE.on)) return;
     const locked = plc.isLocked; if (!locked && (e.target !== renderer.domElement || (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6))) return;
     const r = renderer.domElement.getBoundingClientRect(); nd.set(locked ? 0 : (e.clientX - r.left) / r.width * 2 - 1, locked ? 0 : -(e.clientY - r.top) / r.height * 2 + 1);
     ray.setFromCamera(nd, camera); ray.far = mode === 'orbit' ? 5000 : 40;
@@ -162,7 +164,7 @@ const INSTR = (() => {
     kick();
   }
   try { const s0 = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s0 && s0.text) setTimeout(() => build(s0.text, s0.name, true), 0); } catch (e) { }
-  return { frame, build, parse, fits, fitsRows, go, get stations() { return st; }, get name() { return name; }, get source() { return src; }, get visible() { return shown; }, setVisible, refresh: place };
+  return { frame, build, parse, fits, fitsRows, go, get stations() { return st; }, get name() { return name; }, get source() { return src; }, get visible() { return shown; }, setVisible, refresh: place, place };
 })();
 
 export { INSTR };
