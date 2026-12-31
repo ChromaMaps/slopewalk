@@ -24,7 +24,7 @@ export function createPOV(ctx) {
   };
 
   let mir = null, mirP = null;
-  const loadMir = () => mirP ||= import('./pov-mirrors.js?v=2').then(m => (mir = m.createMirrors({ ...ctx, getSlingActive: () => SLING.active })));
+  const loadMir = () => mirP ||= import('./pov-mirrors.js?v=3').then(m => (mir = m.createMirrors({ ...ctx, getSlingActive: () => SLING.active })));
   const MIRRORS = {
     render() {
       if (mir) return mir.render();

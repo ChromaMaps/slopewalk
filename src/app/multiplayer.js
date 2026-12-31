@@ -73,6 +73,8 @@ const MP = (() => {
     try { ws = new WebSocket(`${RELAY}/room/${st.code}`); } catch (e) { status('Could not reach the relay'); return retry(); }
     ws.binaryType = 'arraybuffer';
     st.ws = ws;
+    // Quiet or in a hidden tab, where no frames run: the relay drops sockets it has not heard from.
+    st.hbT = setInterval(() => { if (writable() && performance.now() - (st.lastTx || 0) > 20000) send({ t: 'hb' }); }, 5000);
     // Bound both TCP setup and the wait for a welcome after the upgrade.
     st.deadline = setTimeout(() => {
       if (st.ws !== ws || st.ready) return;
@@ -86,7 +88,7 @@ const MP = (() => {
     ws.onerror = () => {};
   }
   function disconnect() {
-    clearTimeout(st.deadline);
+    clearTimeout(st.deadline); clearInterval(st.hbT);
     const ws = st.ws;
     st.ws = null; st.ready = false; st.packing = null; st.stall = null;
     clearTimeout(st.areaDeadline);
@@ -1176,7 +1178,6 @@ const MP = (() => {
         if (!st.stall || bytes < st.stall.bytes) st.stall = { bytes, since:now };
         else if (now - st.stall.since > 30000) { disconnect(); net(false); retry(); }
       } else st.stall = null;
-      if (writable() && now - (st.lastTx || 0) > 20000) send({ t: 'hb' });   // quiet (no area yet, area failed): the relay drops sockets idle for 60 s
       sendState(now); frameEnv(now);
       if (document.body.classList.contains('bigmap')) {
         if (now - lastMap > 300) { frameAvatars(now); framePings(now); }

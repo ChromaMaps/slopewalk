@@ -46,6 +46,7 @@ const CHG = (() => {
       finally { if (pick === comparisonPick) busy(null); }
       if (pick !== comparisonPick) return false;
     }
+    if (typeof EPOCHS !== 'undefined') { await EPOCHS.fingerprint(entries); if (pick !== comparisonPick) return false; }
     if (opts?.epoch) {
       opts.epoch.entries = entries;
       opts.epoch.index = null;

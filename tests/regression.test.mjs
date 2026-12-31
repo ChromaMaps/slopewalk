@@ -244,6 +244,7 @@ function roomFixture() {
     localStorage:{getItem:nil}, sessionStorage:{getItem:nil,setItem:nil,removeItem:nil},
     WebSocket:Socket, RELAY:'wss://example.invalid', Q:new URLSearchParams(),
     setTimeout:(fn,ms)=>{ timers.set(fn,ms); return fn; }, clearTimeout:fn=>timers.delete(fn),
+    setInterval:nil, clearInterval:nil,
     document:{body:el,addEventListener:nil}, $:()=>({...el}), renderer:{domElement:el},
     addEventListener:nil, dispatchEvent:nil, kick:nil, toast:nil, esc:String, busy:nil,
     THREE:new Proxy({}, {get:()=>class { scale={}; }}), scene:{add:nil}, SVGI:{},

@@ -1,5 +1,6 @@
 // Real-time working Truck mirrors, backup cam & Heli belly landing cam PIP
 import * as THREE from 'three';
+import { CREW } from './crew.js';
 
 export function createMirrors(ctx) {
   const { scene, camera, renderer, DCAM, HCAM, kick, toast, truckGroup, heliGroup, getT, getMode, getDriveKind, getTruck, getTruckModel, getHeli, getHeliModel, getSlingActive } = ctx;

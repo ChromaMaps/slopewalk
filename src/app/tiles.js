@@ -179,12 +179,20 @@ async function verifiedHeaders(entries, label) {
   if (anyMiss || saved.length !== prior.size) kv.set(key, saved);
   return {headers, epsg};
 }
+// A few files by path, size and date: tells apart folders with the same name and tile count, such as two survey years.
+async function fingerprint(entries) {
+  const key = e => e.path || e.name, all = [...entries].sort((a, b) => key(a) < key(b) ? -1 : 1), n = Math.min(6, all.length);
+  try {
+    return entries.fp = await Promise.all(Array.from({ length: n }, async (_, i) => { const e = all[Math.floor(i * all.length / n)], f = await e.getFile(); return `${key(e)}:${f.size}:${f.lastModified}`; }));
+  } catch (err) { return undefined; }
+}
 async function indexEntries(entries, label, opts) {
   busy(`Indexing ${entries.length} tiles…`); await tick();
   const {headers, epsg} = await verifiedHeaders(entries, label);
   const tiles = [];
   headers.forEach((h,i) => { if (h) tiles.push({...entries[i], ...h}); });
   if (epsg) setWorkCRS(epsg);
+  const fp = await fingerprint(entries);
   const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   for (const t of tiles) { b.x0 = Math.min(b.x0, t.x0); b.y0 = Math.min(b.y0, t.y0); b.x1 = Math.max(b.x1, t.x1); b.y1 = Math.max(b.y1, t.y1); }
   // fast lookup by 1 km cell
@@ -193,7 +201,7 @@ async function indexEntries(entries, label, opts) {
     for (let n = Math.floor(t.y0 / 1000); n < Math.ceil(t.y1 / 1000); n++) {
       const k = e + ',' + n; (grid.get(k) || grid.set(k, []).get(k)).push(t);
     }
-  INDEX = { label, tiles, bounds: b, grid, epsg: WORK_EPSG, dirHandle: opts?.dirHandle || null };
+  INDEX = { label, tiles, fp, bounds: b, grid, epsg: WORK_EPSG, dirHandle: opts?.dirHandle || null };
   if (T) T.CH = null;
   if (typeof CHG2D !== 'undefined') CHG2D?.clear();
   if (!(opts && opts.fromEpochs) && typeof EPOCHS !== 'undefined') EPOCHS.registerPrimary(INDEX, entries, opts && opts.dirHandle);
@@ -217,21 +225,23 @@ const EPOCHS = (() => {
   let nextId = 1, primaryId = null, compareId = null;
   const parseYear = t => { const m = String(t || '').match(/(?:^|\D)((?:19|20)\d{2})(?:\D|$)/); return m ? +m[1] : null; };
   const byId = id => list.find(e => e.id === id) || null;
-  const findSame = (label, count, handle, exclude = null) => list.find(e =>       // src: the name before a rename
+  const findSame = (label, count, handle, fp, exclude = null) => list.find(e =>       // src: the name before a rename
     e.id !== exclude && (e.src ?? e.label) === label &&
-    ((handle && e.dirHandle === handle) || e.entries.length === count)) || null;
+    ((handle && e.dirHandle === handle) || (fp && e.fp ? fp.some(x => e.fp.includes(x)) : e.entries.length === count))) || null;
 
   // The main and the compared set trade places: turn the sign as well, so that the newer one stays the newer one
   const flip = (alt, was) => alt.id === was ? { signOverride: -CHG.sign } : {};
 
   function registerPrimary(idx, entries, dirHandle) {
-    let ep = findSame(idx.label, entries.length, dirHandle);
+    const fp = entries.fp || idx.fp;
+    let ep = findSame(idx.label, entries.length, dirHandle, fp);
     if (!ep) {
       ep = { id: nextId++, label: idx.label || 'Primary LiDAR', year: parseYear(idx.label), entries, index: idx, dirHandle: dirHandle || null };
       list.push(ep);
     } else {
       ep.index = idx; ep.entries = entries; ep.dirHandle = dirHandle || null;
     }
+    if (fp) ep.fp = fp;
     const prevPriId = primaryId;
     primaryId = ep.id;
     if (compareId === primaryId) {
@@ -251,13 +261,14 @@ const EPOCHS = (() => {
 
   function registerCompare(entries, label, dirHandle) {
     const nm = label || nameOfFiles(entries);
-    let ep = findSame(nm, entries.length, dirHandle, primaryId);
+    let ep = findSame(nm, entries.length, dirHandle, entries.fp, primaryId);
     if (!ep) {
       ep = { id: nextId++, label: nm, year: parseYear(nm) || parseYear(entries.slice(0, 6).map(e => e.path || e.name).join(' ')), entries, index: null, dirHandle: dirHandle || null };
       list.push(ep);
     } else {
       ep.entries = entries; ep.index = null; ep.dirHandle = dirHandle || null;
     }
+    if (entries.fp) ep.fp = entries.fp;
     if (ep.id !== primaryId) compareId = ep.id;
     return ep;
   }
@@ -433,7 +444,7 @@ const EPOCHS = (() => {
   }
 
   return {
-    list, byId, add, registerPrimary, registerCompare, activatePrimary, setPair, remove, restore, swap, rename,
+    list, byId, add, fingerprint, registerPrimary, registerCompare, activatePrimary, setPair, remove, restore, swap, rename,
     get primaryId() { return primaryId; },
     get compareId() { return compareId; },
   };

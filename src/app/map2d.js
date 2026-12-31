@@ -27,7 +27,7 @@ const MAP2D = (() => {
     m.clear();
   }
   function getOVR() {
-    const key = INDEX ? `${INDEX.label}|${INDEX.tiles.length}|${INDEX.bounds.x0}|${INDEX.bounds.y0}` : '';
+    const key = INDEX ? `${INDEX.label}|${INDEX.tiles.length}|${INDEX.bounds.x0}|${INDEX.bounds.y0}|${INDEX.fp?.join() || ''}` : '';
     let m = OVR_EPOCHS.get(key);
     if (m) { OVR_EPOCHS.delete(key); OVR_EPOCHS.set(key, m); return m; }
     m = new Map();

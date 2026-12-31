@@ -20,7 +20,7 @@ const MAX_PLAYERS = 40;
 const MAX_TEXT = 4096;
 const MAX_AREA = 8 * 1024 * 1024;
 const FLUSH_MS = 100;
-const IDLE_MS = 60000;
+const IDLE_MS = 150000;   // a hidden tab's timers can be held to one a minute
 const COLORS = ['#e0a43a', '#3aa0e0', '#e8603c', '#4fd1c5', '#b07cf0', '#8ad04a', '#f06ba8', '#f2d14b', '#5b8def', '#ff9f43', '#2ecc9a', '#d9534f'];
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
@@ -166,7 +166,7 @@ export class Room {
         return;
       case 's': {
         const st = { m: String(m.m || 'walk').slice(0, 8) };
-        for (const k of ['E', 'N', 'z', 'y', 'p', 'r']) if (Number.isFinite(m[k])) st[k] = m[k];
+        for (const k of ['E', 'N', 'z', 'y', 'p', 'r', 'gps', 'acc', 'lat', 'lon']) if (Number.isFinite(m[k])) st[k] = m[k];
         if (m.v && typeof m.v === 'object') st.v = m.v;
         this.out[info.id] = st;
         const prev = this.pending[info.id];

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import relay, { clientKey } from '../relay/src/index.js';
+import relay, { clientKey, Room } from '../relay/src/index.js';
 
 const ORIGIN = 'https://chromamaps.github.io';
 const config = JSON.parse(readFileSync(new URL('../relay/wrangler.jsonc', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, ''));
@@ -96,4 +96,16 @@ test('a page from before keys existed can still join and reconnect', async () =>
   const { enter } = await room();
   await enter({ id: 'A', role: 'host' });
   assert.equal((await enter({ id: 'A', role: 'host' })).got[0].t, 'welcome');
+});
+
+test('a shared GPS position keeps its fields, and a quiet hidden tab is not dropped after a minute', () => {
+  const room = new Room({}, {}), sent = [], peer = () => ({ ws: { send: x => sent.push(JSON.parse(x)), close() {} }, id: null, last: Date.now(), lastPing: 0 });
+  const host = peer();
+  room.peers.add(host);
+  room.onMessage(host, JSON.stringify({ t: 'hello', id: 'h', key: 'k', role: 'host' }));
+  room.onMessage(host, JSON.stringify({ t: 's', m: 'walk', E: 1, N: 2, z: 0, gps: 1, acc: 5, lat: 55.1, lon: -115.2 }));
+  assert.deepEqual(room.pending.h, { m: 'walk', E: 1, N: 2, z: 0, gps: 1, acc: 5, lat: 55.1, lon: -115.2 });
+  host.last = Date.now() - 90000; room.sweep();
+  assert.equal(room.roster().length, 1);
+  clearTimeout(room.timer);
 });
