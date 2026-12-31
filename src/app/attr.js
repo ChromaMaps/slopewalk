@@ -29,7 +29,7 @@ const ATTR = (() => {
     <div class="atG" role="grid" tabindex="0" aria-label="Sites"><div class="atH" role="row"></div><div class="atR"></div></div>`;
   document.body.appendChild(el);
   const G = el.querySelector('.atG'), H = el.querySelector('.atH'), R = el.querySelector('.atR'), FBar = el.querySelector('.atFind'), btn = k => el.querySelector(`[data-b="${k}"]`);
-  let open = false, id = '', folder = null, list = [], rows = [], cols = [], sort = null, q = '', rev = -1, editing = null, naming = '', anchor = 0, anchorC = 0, pickT = 0, last = [-1, -1, 0];
+  let open = false, id = '', folder = null, list = [], rows = [], cols = [], allCols = [], sort = null, q = '', rev = -1, editing = null, naming = '', anchor = 0, anchorC = 0, pickT = 0, last = [-1, -1, 0];
   let act = [0, 0], rng = null, selOnly = false, fillEnd = -1, freezeFirst = true; // rng: { r0, r1, c0, c1, rowsOnly }
   const SEL = new Set(), stack = [], widths = new Map(), hiddenCols = new Map(), colFilters = new Map(), colOrder = new Map();
   let hay = new WeakMap();                                     // the text of a row, for the filter
@@ -101,22 +101,32 @@ const ATTR = (() => {
     const keys = []; let pts = false; const seen = new Set();
     for (const s of list) { pts ||= point(s); for (const k in s.data) if (!seen.has(k) && isOwn(k, s.data)) { seen.add(k); keys.push(k); } }
     const dirs = layer()?.by === 'folder' || SITES.some(s => s.set === id && s.folder);      // no empty Folder column
-    const allCols = [...BASE.filter(c => c.k === 'folder' ? dirs : c.k !== 'kind' || list.some(s => s.kind !== 'point')), ...keys.map(k => ({ k: 'd:' + k, t: /^(name|folder|notes)$/i.test(k) ? k + ' (file)' : k, data: k })), ...(pts ? POS : [])];
-    const hid = hiddenCols.get(id);
-    cols = hid?.size ? allCols.filter(c => !hid.has(c.k)) : allCols;
-    if (!cols.length && allCols.length) cols = [allCols[0]];
-    const ord = colOrder.get(id);
-    if (ord?.length) {
-      const rank = new Map(ord.map((k, i) => [k, i]));
-      cols.sort((a, b) => (rank.has(a.k) ? rank.get(a.k) : 1e6) - (rank.has(b.k) ? rank.get(b.k) : 1e6));
-    }
+    const was = cols; allCols = [...BASE.filter(c => c.k === 'folder' ? dirs : c.k !== 'kind' || list.some(s => s.kind !== 'point')), ...keys.map(k => ({ k: 'd:' + k, t: /^(name|folder|notes)$/i.test(k) ? k + ' (file)' : k, data: k })), ...(pts ? POS : [])];
+    arrange(was);
     for (const c of cols) { const w = id + c.k; if (!widths.has(w)) { let n = c.t.length + 2; for (const s of list.slice(0, 60)) n = Math.max(n, read(s, c).length); widths.set(w, Math.max(76, Math.min(260, Math.round(n * 7.9 + 26)))); } }
     view(keep);
+  }
+  // The columns in the user's order, without the hidden ones. The active cell and the selected block stay with their columns.
+  function arrange(was) {
+    const ord = colOrder.get(id), hid = hiddenCols.get(id);
+    if (ord) { const rank = new Map(ord.map((k, i) => [k, i])); allCols.sort((a, b) => (rank.get(a.k) ?? 1e6) - (rank.get(b.k) ?? 1e6)); }
+    cols = hid?.size ? allCols.filter(c => !hid.has(c.k)) : allCols;
+    if (!cols.length && allCols.length) cols = [allCols[0]];
+    const to = new Map(cols.map((c, i) => [c.k, i])), at = i => to.get(was[i]?.k);
+    act[1] = at(act[1]) ?? act[1]; anchorC = at(anchorC) ?? anchorC;
+    if (rng?.rowsOnly) rng.c1 = cols.length - 1;
+    else if (rng) block('c0', 'c1', was.slice(rng.c0, rng.c1 + 1).map(c => to.get(c.k)).filter(i => i !== undefined));
+  }
+  // Where the selected block is after a move. Cells that no longer lie side by side are not a block any more: the rows stay selected.
+  function block(a, b, at) {
+    let lo = Infinity, hi = -1; for (const i of at) { if (i < lo) lo = i; if (i > hi) hi = i; }
+    if (at.length && hi - lo + 1 === at.length) { rng[a] = lo; rng[b] = hi; } else rng = null;
   }
   function view(keep) {
     const find = q.trim().toLowerCase();
     const cf = colFilters.get(id), activeF = cf && cf.size ? [...cf.entries()].map(([ck, set]) => [cols.find(c => c.k === ck), set]).filter(x => x[0]) : null;
     if (selOnly && !SEL.size) selOnly = false;
+    const actS = rows[act[0]], ancS = rows[anchor], held = rng && new Set(rows.slice(rng.r0, rng.r1 + 1));
     rows = list.filter(s => {
       if (selOnly && !SEL.has(s)) return false;
       if (activeF) for (let i = 0; i < activeF.length; i++) if (!activeF[i][1].has(read(s, activeF[i][0]))) return false;
@@ -134,6 +144,10 @@ const ATTR = (() => {
       }
       rows.sort((a, b) => { const [x, m] = v.get(a), [y, n] = v.get(b); if (!x || !y) return !x - !y; return (Number.isFinite(m) && Number.isFinite(n) ? m - n : order.compare(x, y)) * sort.dir; });      // empty cells stay last
     }
+    // Sorting and filtering move the rows: what is selected goes along, so that Delete clears the cells that were picked
+    if (actS && rows[act[0]] !== actS) { const i = rows.indexOf(actS); if (i >= 0) act[0] = i; }
+    if (ancS && rows[anchor] !== ancS) { const i = rows.indexOf(ancS); if (i >= 0) anchor = i; }
+    if (held) { const at = []; rows.forEach((s, i) => { if (held.has(s)) at.push(i); }); block('r0', 'r1', at); }
     const now = new Set(rows); let cut = false; for (const s of [...SEL]) if (!now.has(s)) { SEL.delete(s); cut = true; }
     if (cut) light();
     act = [Math.max(0, Math.min(act[0], rows.length - 1)), Math.min(act[1], cols.length - 1)];
@@ -144,12 +158,8 @@ const ATTR = (() => {
   }
   const width = c => widths.get(id + c.k), wide = () => NUM + cols.reduce((n, c) => n + width(c), 0);
   const fmtStat = v => Math.abs(v) >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 1 }) : Number(v.toFixed(2)).toString();
-  let statSig = '', statTxt = '';
   function selStats() {
     if (!isCellRange() && SEL.size < 2) return '';
-    const sig = `${rows.length}|${SEL.size}|${rng ? `${rng.r0},${rng.r1},${rng.c0},${rng.c1},${rng.rowsOnly ? 1 : 0}` : ''}|${act[1]}|${SITES_UI.rev}`;
-    if (sig === statSig) return statTxt;
-    statSig = sig;
     let cnt = 0, sum = 0, min = Infinity, max = -Infinity, seen = 0;
     const CAP = 5000;
     const addV = (s, col) => {
@@ -166,8 +176,7 @@ const ATTR = (() => {
       const col = cols[act[1]];
       for (let i = 0; i < rows.length && seen < CAP; i++) if (SEL.has(rows[i])) addV(rows[i], col);
     }
-    statTxt = cnt >= 2 ? ` · Avg ${fmtStat(sum / cnt)} · Min ${fmtStat(min)} · Max ${fmtStat(max)} · Sum ${fmtStat(sum)}${seen >= CAP ? '+' : ''}` : '';
-    return statTxt;
+    return cnt >= 2 ? ` · Avg ${fmtStat(sum / cnt)} · Min ${fmtStat(min)} · Max ${fmtStat(max)} · Sum ${fmtStat(sum)}${seen >= CAP ? '+' : ''}` : '';
   }
   function syncBar() {
     const k = layer(), n = rows.length, all = list.length, two = v => v.toLocaleString();
@@ -572,12 +581,13 @@ const ATTR = (() => {
   }
   // Rename or delete a column: in the whole layer, also while one group of it is shown. The order of the columns stays.
   function swap(old, now) {
-    const L = every(), was = L.map(s => [s, s.data]), cf = colFilters.get(id), f = cf?.get('d:' + old); if (f) { cf.delete('d:' + old); if (now) cf.set('d:' + now, f); }
+    const L = every(), id0 = id, was = L.map(s => [s, s.data]), cf = colFilters.get(id), f = cf?.get('d:' + old); if (f) { cf.delete('d:' + old); if (now) cf.set('d:' + now, f); }
+    const ord = colOrder.get(id), place = ord ? ord.indexOf('d:' + old) : -1; if (now && place >= 0) ord[place] = 'd:' + now;      // it keeps its place
     for (const s of L) if (s.data) s.data = Object.fromEntries(Object.entries(s.data).flatMap(([k, v]) => k !== old ? [[k, v]] : now ? [[now, v]] : []));
     const k = layer(), by = k.by, lbl = k.labels;
     if (now && by === 'd:' + old) k.by = 'd:' + now;      // the same groups: their order, and which are hidden, stay
     if (lbl === 'd:' + old) { k.labels = now ? 'd:' + now : ''; refreshSiteLabelsOnMap(k.id); }
-    hay = new WeakMap(); remember(() => { for (const [s, d] of was) s.data = d; k.by = by; if (f) { if (now) cf.delete('d:' + now); cf.set('d:' + old, f); } if (k.labels !== lbl) { k.labels = lbl; refreshSiteLabelsOnMap(k.id); } return 0; }); store(0);
+    hay = new WeakMap(); remember(() => { for (const [s, d] of was) s.data = d; k.by = by; if (now && place >= 0) colOrder.set(id0, colOrder.get(id0).map(x => x === 'd:' + now ? 'd:' + old : x)); if (f) { if (now) cf.delete('d:' + now); cf.set('d:' + old, f); } if (k.labels !== lbl) { k.labels = lbl; refreshSiteLabelsOnMap(k.id); } return 0; }); store(0);
   }
   function order1(k, dir) { sort = dir ? { k, dir } : null; view(); }
 
@@ -777,19 +787,15 @@ const ATTR = (() => {
       dropIdx = ti;
       hit.classList.add(dropSide === 'L' ? 'atDropL' : 'atDropR');
     };
-    const onUp = () => {
+    const onUp = u => {
       removeEventListener('pointermove', onMv); removeEventListener('pointerup', onUp); removeEventListener('pointercancel', onUp);
       clearDrop();
       if (!moving) return;
       setTimeout(() => { colDragDid = false; }, 0);
-      if (dropIdx < 0 || dropIdx === fromCi) return;
-      const actKey = cols[act[1]]?.k;
-      const [moved] = cols.splice(fromCi, 1);
-      let insertAt = dropSide === 'L' ? dropIdx : dropIdx + 1;
-      if (fromCi < insertAt) insertAt--;
-      cols.splice(Math.max(0, Math.min(cols.length, insertAt)), 0, moved);
-      colOrder.set(id, cols.map(c => c.k));
-      if (actKey) { const ni = cols.findIndex(c => c.k === actKey); if (ni >= 0) act[1] = ni; }
+      if (dropIdx < 0 || dropIdx === fromCi || u.type === 'pointercancel') return;
+      const key = cols[fromCi]?.k, near = cols[dropIdx]?.k, keys = allCols.map(c => c.k).filter(k => k !== key); if (!key || !near) return;
+      keys.splice(keys.indexOf(near) + (dropSide === 'L' ? 0 : 1), 0, key);
+      colOrder.set(id, keys); arrange(cols.slice());
       clearPool(); head(); draw(true);
     };
     addEventListener('pointermove', onMv); addEventListener('pointerup', onUp); addEventListener('pointercancel', onUp);

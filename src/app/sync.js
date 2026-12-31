@@ -48,7 +48,7 @@ const SYNC = (() => {
     } catch (e) { sfBroken = true; }
     return sf.writeTable(doc, edits, JSZip);
   }
-  async function patchNow(now, blob, ch, kept, list) {
+  async function patchNow(now, blob, ch, kept, spots) {
     const { doc, parsed, cfg, base } = now;
     const keptSet = new Set(kept.map(([r, c]) => r + ':' + c));
     if (doc.kind === 'xlsx') doc.bytes = await blob.arrayBuffer();
@@ -64,10 +64,10 @@ const SYNC = (() => {
       if (b && !(col >= 0 && keptSet.has(s.row + ':' + col))) sf.setField(b, fl, v);
     }
     const posCols = [cfg.xCol, cfg.yCol, parsed.pairCol].filter(c => c >= 0);
-    for (const s of list) {
+    for (const [s, p] of spots) {                               // where they were when the cells were written: a site can have moved since
       if (!s.row || !ch.edits.cells.has(s.row)) continue;
-      const b = base.get(s.row), p = s.geoms[0]?.lonlat?.[0];
-      if (b && p && !posCols.some(c => keptSet.has(s.row + ':' + c))) b.geoms[0].lonlat[0] = [...p];
+      const b = base.get(s.row);
+      if (b && !posCols.some(c => keptSet.has(s.row + ':' + c))) b.geoms[0].lonlat[0] = [...p];
     }
     return now;
   }
@@ -158,7 +158,7 @@ const SYNC = (() => {
       mark(l, curSig, list.length, rev);
       tell(l, `Synced with ${name(l)}`, 'ok');
     } catch (e) {
-      const open = l.shut; l.shut = false; l.late = Date.now() + (open ? 4000 : 15000);
+      const open = l.shut; l.shut = false; l.sigRev = -1; l.late = Date.now() + (open ? 4000 : 15000);
       if (e.name === 'NotAllowedError') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); }
       else { if (!open) console.warn('site file', e); tell(l, open ? `Close ${name(l)} in other app to save` : e.name === 'NotFoundError' ? `${name(l)} was moved or deleted` : `Not synced: ${e.message}`, 'bad'); }
     } finally { l.busy = false; }
@@ -173,6 +173,7 @@ const SYNC = (() => {
     try {
       await loadSf();
       const f = await l.handle.getFile(), stamp = stampOf(f), mine = () => sitesOf(k);
+      if (l.now && stamp === l.stamp && l.sigRev === SITES_UI.rev) return;      // looked at already
       if (!l.now || stamp !== l.stamp) {
         const now = await SITES_UI.readSiteTable(f, l.pick);
         if (!l.now) {                                          // first look since the page was opened
@@ -184,9 +185,10 @@ const SYNC = (() => {
         if (l.now !== now) news(k, l, now); l.now = now; l.stamp = stamp;
       }
       const rev = SITES_UI.rev, list = mine(), { doc, parsed, cfg, base } = l.now, ch = sf.changesFor(list, base, parsed, cfg, SITES_UI.placeIn(l.now));
-      if (!ch) { l.objs = rowsOf(k); if (l.pending || l.sigAt !== rev) { l.pending = false; mark(l, kmlSig(list), list.length, rev); } return tell(l, `Synced with ${name(l)}`, 'ok'); }
+      if (!ch) { l.sigRev = rev; l.objs = rowsOf(k); if (l.pending || l.sigAt !== rev) { l.pending = false; mark(l, kmlSig(list), list.length, rev); } return tell(l, `Synced with ${name(l)}`, 'ok'); }
       const gone = ch.edits.del.size; l.pending = true; keep();
       if (gone > Math.max(5, base.size * .2) && !force) { l.ask = 'rows'; l.gone = gone; return tell(l, `Also delete ${gone.toLocaleString()} rows in the file?`, 'ask'); }
+      const spots = new Map(); for (const s of list) { const p = s.geoms[0]?.lonlat?.[0]; if (p) spots.set(s, [p[0], p[1]]); }
       tell(l, 'Saving…');
       const { blob, rows, kept } = await writeFast(doc, ch.edits, base);
       const cellOnly = base.size > 3000 && !ch.edits.heads.size && !ch.edits.del.size && !ch.edits.add.length;
@@ -195,14 +197,14 @@ const SYNC = (() => {
       if (stampOf(await l.handle.getFile()) !== l.stamp) { l.again = true; return; }      // saved by someone else in the meantime: merge first
       l.first ||= { blob: new Blob([doc.bytes || await (await l.handle.getFile()).arrayBuffer()]) };
       let w; try { w = await l.handle.createWritable(); await w.write(blob); await w.close(); } catch (e) { await w?.abort?.().catch(() => {}); if (!/NotAllowed|Quota|NotFound|Security/.test(e.name)) l.shut = true; throw e; }
-      const nextNow = cellOnly ? await patchNow(l.now, blob, ch, kept, list) : check;
+      const nextNow = cellOnly ? await patchNow(l.now, blob, ch, kept, spots) : check;
       l.stamp = stampOf(await l.handle.getFile()); l.now = nextNow; l.pick = again(l.pick, ch, parsed);
       // Rows that went: their sites start as new ones if Undo brings them back. In a CSV the rows below move up.
       if (gone) { const del = [...ch.edits.del].sort((a, b) => a - b); for (const n of del) { const s = l.objs?.get(n); if (s && !list.includes(s)) delete s.row; } if (doc.kind === 'csv') for (const s of list) if (s.row) s.row -= del.filter(n => n < s.row).length; }
       ch.fresh.forEach((s, i) => { if (SITES.includes(s)) s.row = rows[i]; });
       // What the file made of it, such as 5.0 that became 5, or a formula that was left alone
       let moved = false; for (const [s, fl, v] of ch.sent) { const b = nextNow.base.get(s.row), now = b && sf.field(b, fl); if (b && now !== v && sf.field(s, fl) === v) { sf.setField(s, fl, now); moved = true; } }
-      for (const s of list) { const b = nextNow.base.get(s.row), p = s.geoms[0]?.lonlat?.[0], q = b?.geoms[0].lonlat[0]; if (q && p && (p[0] !== q[0] || p[1] !== q[1]) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5) s.geoms[0].lonlat[0] = [...q]; }
+      for (const s of list) { const b = nextNow.base.get(s.row), p = s.geoms[0]?.lonlat?.[0], o = spots.get(s), q = b?.geoms[0].lonlat[0]; if (q && p && o && p[0] === o[0] && p[1] === o[1] && (p[0] !== q[0] || p[1] !== q[1]) && Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5) s.geoms[0].lonlat[0] = [...q]; }
       const untouched = SITES_UI.rev === rev;      // nothing was edited while it was writing
       l.objs = rowsOf(k); l.pending = false; if (moved) SITES_UI.renamed(k.id); else SITES_UI.saveSoon(k.id); l.rev = SITES_UI.rev;
       if (untouched) mark(l, kmlSig(mine()), mine().length, SITES_UI.rev); else keep();
@@ -210,7 +212,7 @@ const SYNC = (() => {
       if (kept.length) toast(kept.length === 1 ? 'That cell is a formula or merged in Excel, so it was put back' : `${kept.length} cells are formulas or merged in Excel, so they were put back`, 3500);
       if (ch.lost && !l.told) { l.told = true; toast('Lines and polygons stay in SlopeWalk: a table file holds only points', 3500); }
     } catch (e) {
-      const open = l.shut; l.shut = false; l.late = Date.now() + (open ? 4000 : 15000);
+      const open = l.shut; l.shut = false; l.sigRev = -1; l.late = Date.now() + (open ? 4000 : 15000);
       if (e.name === 'NotAllowedError') { l.wait = true; tell(l, `Reconnect ${name(l)}`, 'ask'); }
       else { if (!open) console.warn('site file', e); tell(l, open ? `Close ${name(l)} in Excel to save` : e.name === 'NotFoundError' ? `${name(l)} was moved or deleted` : `Not synced: ${e.message}`, 'bad'); }
     } finally { l.busy = false; }
@@ -258,7 +260,7 @@ const SYNC = (() => {
   async function allow(k, l) {
     let p = 'denied'; try { p = await l.handle.requestPermission({ mode: 'readwrite' }); } catch (e) { console.warn('file access', e); }
     if (p !== 'granted') return toast(`SlopeWalk may not change ${name(l)} until you allow it`, 3000);
-    l.on = true; l.wait = false; l.late = 0; syncRev++; await step(k, l); keep(); LAYERS.refresh?.();
+    l.on = true; l.wait = false; l.late = 0; l.sigRev = -1; syncRev++; await step(k, l); keep(); LAYERS.refresh?.();
   }
   function press(k, at) {
     const l = L.get(k); if (!l) return void attach(k);
@@ -294,8 +296,8 @@ const SYNC = (() => {
   let look = 0;
   setInterval(() => {
     if (document.hidden) return; const peek = ++look % 4 === 0;      // edits here: after a second. The file: every three seconds
-    for (const [k, l] of L) if (l.on && !l.wait && !l.ask && !l.busy && SETS.includes(k) && Date.now() > (l.late || 0) && (peek || l.rev !== SITES_UI.rev)) { if (l.rev !== SITES_UI.rev) { if (l.seen !== SITES_UI.rev) { l.seen = SITES_UI.rev; l.since = Date.now(); continue; } if (l.now?.base.size > 5000 && Date.now() - l.since < 6000) continue; }      // a long list waits until the typing stops
-      l.rev = SITES_UI.rev; step(k, l); }
+    for (const [k, l] of L) if (l.on && !l.wait && (!l.ask || l.ask === 'rows' && l.rev !== SITES_UI.rev) && !l.busy && SETS.includes(k) && Date.now() > (l.late || 0) && (peek || l.rev !== SITES_UI.rev)) { if (l.rev !== SITES_UI.rev) { if (l.seen !== SITES_UI.rev) { l.seen = SITES_UI.rev; l.since = Date.now(); continue; } if (l.now?.base.size > 5000 && Date.now() - l.since < 6000) continue; }      // a long list waits until the typing stops
+      l.rev = SITES_UI.rev; if (l.ask) l.ask = ''; step(k, l); }      // rows that were gone can be back: look again
   }, 750);
   return { get rev() { return syncRev; }, link, restore, state, press, hint };
 })();

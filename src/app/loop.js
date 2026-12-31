@@ -167,7 +167,7 @@ function loop(now) {
     if (T && p) padOrbit(p, dt);
     if (orbit.update()) kick();
   }
-  MYCREW.frame(dt); PINS.frame(); turnPins(now || 0); TAPE.frame(); WALKS.frame(dt); INSTR.frame(dt); SIM.frame(dt);
+  MYCREW.frame(dt); PINS.frame(); const turned = turnPins(now || 0); TAPE.frame(); WALKS.frame(dt); INSTR.frame(dt); SIM.frame(dt);
   if (T) { updateReadout(now || 0); }
   TOD.frame(dt); WEATHER.frame(dt); SNOW.frame(dt); PHOTOS.frame(dt); WATER.frame(dt); MP.frame(now || 0);
   if (STREAM) STREAM.frame(dt);
@@ -176,6 +176,7 @@ function loop(now) {
   const animating = SIM.on || mode !== 'orbit' || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.animating || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
   if (!(animating || dirty > 0 || t - lastDraw > 4000)) return;
   if (renderer.getContext().isContextLost()) return;    // graphics reset: wait for the rebuild (see 'graphics reset')
+  const still = turned && !animating && dirty === 1;      // only the diamonds of the sites turned, so the names stay where they are
   if (dirty > 0) set_dirty(dirty - 1);
   set_lastDraw(t);
   const tp3 = MYCREW.tpBefore();
@@ -183,7 +184,7 @@ function loop(now) {
   RENDER_BUDGET.beforeFrame(t);
   if (MIRRORS) MIRRORS.render();
   if (!SWIPE || !SWIPE.render3D(renderer, scene, camera)) renderer.render(scene, camera);
-  if (has3DLabels()) {
+  if (!still && has3DLabels()) {
     // WebGL just updated all world matrices. Reuse them for this label pass.
     const auto = scene.matrixWorldAutoUpdate;
     scene.matrixWorldAutoUpdate = false;

@@ -264,9 +264,10 @@ const ID3D = (() => {
     for (const o of overlay.children) if (o.isInstancedMesh && o.userData.pinSites) o.userData.pinSites.forEach((s, i) => {
       o.getMatrixAt(i, m); a.setFromMatrixPosition(m); b.copy(a); b.y += o.userData.pinH;
       a.applyMatrix4(o.matrixWorld); b.applyMatrix4(o.matrixWorld);
+      const head = o.userData.headR * vh() / (2 * Math.tan(camera.fov * Math.PI / 360) * b.distanceTo(camera.position));      // from close by, the diamond is larger than 12 px
       const p = px(a), q = px(b);
       if (a.z > 1 || b.z > 1) return;
-      const d = lineDistance(x, y, [p, q]);
+      const d = Math.min(lineDistance(x, y, [p, q]), Math.max(0, Math.hypot(x - q[0], y - q[1]) - head));
       if (d < low) { low = d; best = s; }
     });
     return best;

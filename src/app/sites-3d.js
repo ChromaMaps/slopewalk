@@ -6,7 +6,7 @@ import { SiteLine } from '../site-geom.js?v=6';
 import { kmlDoc } from '../read-text.js?v=3';
 const VECTOR = /\.(shp|dxf|zip)$/i, BESIDE = /\.(dbf|shx|cpg|prj|sbn|sbx|qix|qmd|qpj)$/i;
 const openZips = async (files, z, known) => files.some(f => /\.zip$/i.test(f.name) && !/\.slopewalk\.zip$/i.test(f.name)) ? (await import('../vector-files.js?v=2')).openZips(files, z, known) : files;
-import { $, defineEPSG, WORK_EPSG, set_WORK_EPSG, set_toLL, toast, esc, overlay, kick, T, mode, vex } from 'sw/core';
+import { $, defineEPSG, WORK_EPSG, set_WORK_EPSG, set_toLL, toast, esc, overlay, camera, kick, dirty, set_dirty, T, mode, vex } from 'sw/core';
 import { INDEX, tilesIn, covered } from 'sw/tiles';
 import { loadPublicArea, loadArea, heightAt, toWorld } from 'sw/load-terrain';
 import { dropCPU } from 'sw/terrain-mesh';
@@ -324,6 +324,7 @@ async function goSite(s) {
 
 // ---------- 3D overlay (pins, lines, polygons, labels) ----------
 function clearOverlay() {
+  pinMeshes.length = 0;
   for (const o of [...overlay.children]) {
     overlay.remove(o);
     if (o.isInstancedMesh) o.dispose();
@@ -419,13 +420,21 @@ function syncLabels3D(setId = null) {
 }
 // Turning the diamonds. A still orbit view draws nothing, so there they turn at 30 pictures a second and rest 30 s after the last input
 const TURN = { value: 0.4 };
+const pinMeshes = [];
 let turnAt = 0, inputAt = performance.now();
 for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart']) addEventListener(ev, () => { inputAt = performance.now(); }, { passive: true, capture: true });
+const FRUSTUM = new THREE.Frustum(), SEEN = new THREE.Matrix4();
+// True when the diamonds are the only thing that changed: then the names can stay as they are
 function turnPins(now) {
-  if (document.documentElement.dataset.motion === 'reduced' || now - turnAt < 32) return;
+  if (!overlay.visible || document.documentElement.dataset.motion === 'reduced' || now - turnAt < 32) return false;
   const dt = Math.min(0.1, (now - turnAt) / 1000); turnAt = now;
-  if (mode === 'orbit' && now - inputAt > 30000 || !overlay.children.some(o => o.visible && o.userData.pinSites)) return;
-  TURN.value = (TURN.value + dt * 1.4) % (Math.PI * 2); kick();
+  if (mode === 'orbit' && now - inputAt > 30000) return false;
+  // Diamonds out of view need no new picture
+  FRUSTUM.setFromProjectionMatrix(SEEN.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  if (!pinMeshes.some(o => FRUSTUM.intersectsObject(o))) return false;
+  TURN.value = (TURN.value + dt * 1.4) % (Math.PI * 2);
+  if (dirty > 0) return false;
+  set_dirty(1); return true;                                   // one picture: kick() would draw two
 }
 // One instanced mesh for the pin bodies. Labels remain separate click targets.
 function updatePinColors(pins) {
@@ -459,7 +468,7 @@ function addSitePins(points, pinH, set) {
   headMat.customProgramCacheKey = () => 'siteDiamond';
   const pins = new THREE.InstancedMesh(headGeo, headMat, points.length);
   const transform = new THREE.Matrix4();
-  pins.userData.pinH = pinH; pins.userData.set = set;
+  pins.userData.pinH = pinH + headR; pins.userData.headR = headR * 1.25; pins.userData.set = set;      // the middle of the diamond and its size, for Identify
   pins.userData.pinSites = points.map(({ base, site }, i) => {
     transform.makeTranslation(base.x, base.y, base.z);
     stems.setMatrixAt(i, transform);
@@ -469,7 +478,7 @@ function addSitePins(points, pinH, set) {
   stems.instanceMatrix.needsUpdate = true;
   pins.instanceMatrix.needsUpdate = true;
   updatePinColors(pins);
-  overlay.add(stems, pins);
+  overlay.add(stems, pins); pinMeshes.push(pins);
 }
 function groupSites() { const m = new Map(); for (const s of SITES) { const l = m.get(s.set); if (l) l.push(s); else m.set(s.set, [s]); } return m; }
 function buildOverlay() {
