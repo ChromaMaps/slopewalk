@@ -39,11 +39,32 @@
   .leaflet-tooltip.sw{background:#0f1418e0;color:#e6ecef;border:1px solid #3d4c56;box-shadow:none;padding:2px 6px}
   .leaflet-tooltip.sw:before{display:none}
   .camIcon{width:28px;height:28px}
-  #goRow{display:flex;gap:6px;margin-bottom:8px}
-  #go{flex:1;cursor:text}
-  #goRes{margin-top:-4px;margin-bottom:6px}
-  #goRes .r{padding:4px 8px;border-radius:6px;cursor:pointer;font-size:12px}
-  #goRes .r:hover{background:#1a2329}
+  #goRow{display:flex;gap:4px;align-items:center;margin-bottom:8px}
+  #goRow .goIco{width:15px;height:15px;flex:none;color:var(--mute);margin-left:4px;pointer-events:none}
+  #go{flex:1;min-width:0;cursor:text;background:transparent;border:0;outline:0;color:var(--ink);padding:0 4px;font:inherit}
+  #go::placeholder{color:var(--mute)}
+  #goRow .goAct{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--mute);cursor:pointer;flex:none;transition:background .14s,color .14s}
+  #goRow .goAct:hover{background:rgba(255,255,255,.1);color:var(--ink)}
+  #goRow .goAct svg{width:15px;height:15px}
+  #goRow .goAct.hidden{display:none}
+  #goRow #goLoc.busy{color:var(--acc);animation:goPulse 1s ease-in-out infinite}
+  @keyframes goPulse{0%,100%{opacity:1}50%{opacity:.35}}
+  #goRes{margin-top:-4px;margin-bottom:6px;max-height:320px;overflow-y:auto;scrollbar-width:thin}
+  #goRes .goHd{display:flex;align-items:center;justify-content:space-between;padding:4px 9px 3px;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+  #goRes .goClrRec{border:0;background:none;color:var(--acc);font:600 10.5px inherit;cursor:pointer;padding:2px 4px;border-radius:6px}
+  #goRes .goClrRec:hover{background:rgba(var(--acc-rgb),.14)}
+  #goRes .r{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:9px;cursor:pointer;font-size:12.5px;transition:background .12s}
+  #goRes .r:hover,#goRes .r.act{background:rgba(var(--acc-rgb),.16)}
+  #goRes .goRIco{width:16px;height:16px;flex:none;display:grid;place-items:center;color:var(--mute)}
+  #goRes .goRIco svg{width:15px;height:15px}
+  #goRes .r.act .goRIco,#goRes .r:hover .goRIco{color:var(--acc)}
+  #goRes .goRTxt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+  #goRes .goRTxt b{font-weight:600;font-size:12.5px;line-height:1.25;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #goRes .goRTxt small{font-size:11px;line-height:1.25;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #goRes .goTag{flex:none;font-size:10px;font-weight:600;padding:2px 6px;border-radius:999px;background:rgba(255,255,255,.08);color:var(--mute);white-space:nowrap}
+  #goRes .go3d{flex:none;height:22px;padding:0 7px;border-radius:999px;border:1px solid rgba(var(--acc-rgb),.38);background:rgba(var(--acc-rgb),.14);color:var(--acc);font:600 10.5px/1 inherit;cursor:pointer}
+  #goRes .go3d:hover{background:var(--acc);border-color:var(--acc);color:var(--acc-ink,#0d1418)}
+  #goRes .stat{padding:8px 10px;font-size:12px;color:var(--mute)}
   #side{overflow-y:auto}
   #sayBtn{display:none;font-size:15px;line-height:1;padding:6px 9px;background:var(--panel);border:1px solid var(--line);border-radius:9px}
   body.mp #sayBtn{display:block}
@@ -322,15 +343,16 @@
   body:not(.bigmap) #mapOv,body:not(.bigmap) #mapOv *{pointer-events:none!important}   /* a closing map takes no clicks while it fades */
   body.bigmap #mapOv{visibility:visible;opacity:1;transform:none;transition:opacity .2s}
   #mapOv #mapWrap,body.bigmap #mapWrap{position:absolute!important;inset:0!important;height:auto!important;border:0!important;border-radius:0!important;z-index:auto!important}
-  #mapHead{position:absolute;z-index:600;left:14px;top:calc(74px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
+  #mapHead{position:absolute;z-index:680;left:14px;top:calc(74px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
   #mapHead > *{pointer-events:auto}
   #mapHead .box{display:flex;gap:6px;align-items:center;padding:6px;border-radius:16px;background:rgba(16,22,27,.92);border:1px solid rgba(255,255,255,.12)}
-  #mapHead .searchBox{position:relative}
-  html:not(.phone) #mapHead .searchBox{padding:3px 5px;border-radius:999px;height:36px;box-sizing:border-box}
-  html:not(.phone) #mapHead #go{height:28px;padding:0 11px;border-radius:999px;box-sizing:border-box}
-  html:not(.phone) #mapHead #goBtn{height:28px;padding:0 11px;border-radius:999px;box-sizing:border-box}
-  #mapHead #goRow{margin:0;width:min(420px,60vw);align-items:center}
-  #mapHead #goRes{position:absolute;top:calc(100% + 6px);left:0;width:100%;box-sizing:border-box;z-index:6;margin:0;padding:4px;background:rgba(16,22,27,.95);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 32px rgba(0,0,0,.45)}
+  #mapHead .searchBox{position:relative;transition:border-color .15s,box-shadow .15s}
+  #mapHead .searchBox:focus-within{border-color:rgba(var(--acc-rgb),.65);box-shadow:0 0 0 2px rgba(var(--acc-rgb),.18)}
+  html:not(.phone) #mapHead .searchBox{flex:1 1 220px;min-width:220px;max-width:380px;padding:3px 5px 3px 8px;border-radius:999px;height:36px;box-sizing:border-box}
+  html:not(.phone) #mapHead #go{height:28px;padding:0 4px;box-sizing:border-box}
+  html:not(.phone) #mapHead #goBtn{height:28px;padding:0 12px;border-radius:999px;box-sizing:border-box;font-weight:600}
+  #mapHead #goRow{margin:0;width:100%;min-width:0;align-items:center}
+  #mapHead #goRes{position:absolute;top:calc(100% + 6px);left:0;width:100%;box-sizing:border-box;z-index:6;margin:0;padding:5px;background:rgba(16,22,27,.96);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 36px rgba(0,0,0,.48)}
   #mapHead #goRes:empty{display:none}
   #mapHead .note{color:var(--mute);font-size:12px;padding:0 6px}
   #mapOv .mapBtns{top:auto;bottom:12px;right:12px}

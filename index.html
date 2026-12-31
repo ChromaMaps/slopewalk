@@ -32,8 +32,8 @@
 <link rel="preconnect" href="https://server.arcgisonline.com">
 <link rel="preconnect" href="https://tiles.mapterhorn.com">
 <link rel="preconnect" href="https://datacube.services.geo.ca">
-<link rel="stylesheet" href="./src/styles.css?mobile=46">
-<link rel="stylesheet" href="./src/theme.css?v=13c5ae2c">
+<link rel="stylesheet" href="./src/styles.css?mobile=49">
+<link rel="stylesheet" href="./src/theme.css?v=22074f10">
 <script>
 (() => {
   const valid = new Set(['slate','glacier','timber','aurora','cobalt','hivis','rose','mono','daylight','topo']);
@@ -85,7 +85,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/terrain-mesh": "./src/app/terrain-mesh.js?v=36ce3024",
   "sw/change": "./src/app/change.js?v=608d197e",
   "sw/sites-3d": "./src/app/sites-3d.js?v=e6870c19",
-  "sw/map": "./src/app/map.js?v=c63f3961",
+  "sw/map": "./src/app/map.js?v=83cb0a9a",
   "sw/imagery": "./src/app/imagery.js?v=daf3fa8e",
   "sw/view": "./src/app/view.js?v=e57a28e2",
   "sw/truck": "./src/app/truck.js?v=36e68f38",
@@ -99,7 +99,7 @@ body.bigmap #tIdentify3 { display:none }
   "sw/water": "./src/app/water.js?v=1f3fa710",
   "sw/weather": "./src/app/weather.js?v=2b8806b9",
   "sw/loop": "./src/app/loop.js?v=bd723491",
-  "sw/layout": "./src/app/layout.js?v=11fc26ef",
+  "sw/layout": "./src/app/layout.js?v=134367da",
   "sw/tow-crew": "./src/app/tow-crew.js?v=9d915c6c",
   "sw/pins": "./src/app/pins.js?v=3ccf425c",
   "sw/photos": "./src/app/photos.js?v=2abee1c0",
@@ -162,8 +162,11 @@ addEventListener('load', () => setTimeout(() => {
   <div class="sec">
     <h3>Map</h3>
     <div id="goRow">
-      <input type="search" id="go" placeholder="Go to: lat, long · UTM E N · site · place">
-      <button id="goBtn">Go</button>
+      <svg class="goIco" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.6"/><path d="M13 13l4.2 4.2"/></svg>
+      <input type="text" id="go" placeholder="Search address, place, site, or coords…" autocomplete="off" spellcheck="false" role="combobox" aria-label="Search address, place, site, or coordinates" aria-autocomplete="list" aria-controls="goRes" aria-expanded="false">
+      <button type="button" id="goClr" class="goAct hidden" title="Clear search" aria-label="Clear search">✕</button>
+      <button type="button" id="goLoc" class="goAct" title="Go to my current location" aria-label="My current location"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="4.5"/><circle cx="10" cy="10" r="1.4" fill="currentColor" stroke="none"/><path d="M10 2.5v2.3M10 15.2v2.3M2.5 10h2.3M15.2 10h2.3"/></svg></button>
+      <button type="button" id="goBtn">Go</button>
     </div>
     <div id="goRes"></div>
     <div id="mapWrap">

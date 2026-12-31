@@ -748,11 +748,61 @@ function updateCamMarker(now, force) {
   if (el) el.setAttribute('transform', `rotate(${bearing.toFixed(1)} 14 14)`);
 }
 
-// ---------- Go to ----------
-function parseGo(q) {
+// ---------- Go to (coordinates, sites, addresses & places with live autocomplete) ----------
+function parseDmsHalf(str) {
+  const m = str.trim().match(/^([NSEW])?\s*(-?\d{1,3})(?:\s*[°ºd]\s*|\s+)(\d{1,2}(?:\.\d+)?)(?:\s*['′m]\s*(?:(\d{1,2}(?:\.\d+)?)\s*["″s]?)?)?\s*([NSEW])?$/i);
+  if (!m) return null;
+  const dir = (m[1] || m[5] || '').toUpperCase();
+  const deg = Math.abs(+m[2]), min = +m[3], sec = m[4] ? +m[4] : 0;
+  if (min >= 60 || sec >= 60) return null;
+  let val = deg + min / 60 + sec / 3600;
+  if (+m[2] < 0 || dir === 'S' || dir === 'W') val = -val;
+  return { val, dir };
+}
+function parseGo(raw) {
+  const q0 = String(raw || '').trim();
+  if (!q0) return null;
+
+  // 1. Google / Apple Maps URLs (@lat,lon or ?q=lat,lon or !3dlat!4dlon)
+  const um = q0.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/)
+    || q0.match(/[?&](?:q|ll|query)=(-?\d{1,2}\.\d+)(?:%2C|,)\s*(-?\d{1,3}\.\d+)/i)
+    || q0.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/);
+  if (um) {
+    const lat = +um[1], lon = +um[2];
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon, label: `${lat.toFixed(5)}, ${lon.toFixed(5)}` };
+  }
+
+  // 2. DMS / DM coordinates (e.g. 51°10'42"N 115°34'15"W or 51 10 42 N, 115 34 15 W)
+  if (/[°º'′"″]/.test(q0) || /\b[NS]\b.*\b[EW]\b|\b[EW]\b.*\b[NS]\b/i.test(q0)) {
+    const parts = q0.includes(',') ? q0.split(',').map(s => s.trim()) : q0.split(/(?<=[NSEW"″'′])\s+(?=[NSEW\d-])/i);
+    if (parts.length === 2) {
+      const a = parseDmsHalf(parts[0]), b = parseDmsHalf(parts[1]);
+      if (a && b) {
+        let lat = a.val, lon = b.val;
+        if (a.dir === 'E' || a.dir === 'W' || b.dir === 'N' || b.dir === 'S') { lat = b.val; lon = a.val; }
+        if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon, label: `${lat.toFixed(5)}, ${lon.toFixed(5)}` };
+      }
+    }
+    // Decimal with cardinal letters (e.g. 51.1784 N, 115.5708 W)
+    const dm = q0.match(/^([NS])?\s*(-?\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])?[\s,;]+([EW])?\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])?$/i);
+    if (dm && (dm[1] || dm[3] || dm[4] || dm[6])) {
+      const dLat = (dm[1] || dm[3] || '').toUpperCase(), dLon = (dm[4] || dm[6] || '').toUpperCase();
+      let lat = +dm[2], lon = +dm[5];
+      if (dLat === 'S') lat = -Math.abs(lat); else if (dLat === 'N') lat = Math.abs(lat);
+      if (dLon === 'W') lon = -Math.abs(lon); else if (dLon === 'E') lon = Math.abs(lon);
+      if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon, label: `${lat.toFixed(5)}, ${lon.toFixed(5)}` };
+    }
+  }
+
+  // 3. UTM or decimal lat/long pair — reject street addresses containing non-coordinate words (Ave, St, Rd, NW, etc.)
+  let q = q0;
   let zone = null;
-  const zm = q.match(/zone\s*([1-9]|[1-5]\d|60)\b|(?<![\d.])([1-9]|[1-5]\d|60)\s*[NU]\b/i);
+  const zm = q.match(/\bzone\s*([1-9]|[1-5]\d|60)\b|(?<![\d.])([1-9]|[1-5]\d|60)\s*[NU]\b/i);
   if (zm) { zone = +(zm[1] || zm[2]); q = q.replace(zm[0], ' '); }
+  const leftover = q.replace(/\b(?:utm|easting|northing|lat(?:itude)?|lon(?:g|gitude)?|lng|nad83|wgs84|[neswm])\b/gi, '')
+    .replace(/[-+\d.,;:/°º\s]/g, '');
+  if (leftover.length > 0) return null;
+
   const nums = (q.match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
   if (nums.length !== 2) return null;
   let [a, b] = nums;
@@ -779,35 +829,115 @@ function parseGo(q) {
   }
   return null;
 }
-async function geocode(q) {
+
+const RECENT_KEY = 'sw.recentGo';
+const readRecent = () => { try { const a = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(a) ? a.slice(0, 5) : []; } catch (e) { return []; } };
+const saveRecent = item => {
+  if (!item || !Number.isFinite(item.lat) || !Number.isFinite(item.lon)) return;
+  const entry = { title: item.title || item.label, sub: item.sub || '', label: item.label || item.title, lat: item.lat, lon: item.lon, tag: item.tag || 'Place', zoom: item.zoom || 15 };
+  const next = [entry, ...readRecent().filter(r => r.label !== entry.label && (Math.abs(r.lat - entry.lat) > 1e-4 || Math.abs(r.lon - entry.lon) > 1e-4))].slice(0, 5);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(next)); } catch (e) {}
+};
+const clearRecent = () => { try { localStorage.removeItem(RECENT_KEY); } catch (e) {} };
+
+const mapBias = () => {
+  try { const c = map.getCenter(); if (Number.isFinite(c?.lat) && Number.isFinite(c?.lng)) return `${c.lng.toFixed(4)},${c.lat.toFixed(4)}`; } catch (e) {}
+  return '-113.5,55';
+};
+const splitLabel = text => {
+  const parts = String(text || '').split(',').map(s => s.trim()).filter(Boolean);
+  return { title: parts[0] || text || '', sub: parts.slice(1).join(', ') };
+};
+const friendlyTag = (addrType, type) => {
+  if (/PointAddress|Subaddress|StreetAddress|StreetName/i.test(addrType)) return 'Address';
+  if (/StreetInt/i.test(addrType)) return 'Intersection';
+  if (/Postal/i.test(addrType)) return 'Postal';
+  if (/POI/i.test(addrType)) return type && type.length <= 16 ? type : 'Place';
+  if (/Locality/i.test(addrType)) return type && type.length <= 14 ? type : 'City';
+  return type && type.length <= 14 ? type : 'Place';
+};
+const zoomFor = (addrType, type) => {
+  if (/PointAddress|Subaddress|StreetAddress|StreetInt/i.test(addrType)) return 17;
+  if (/StreetName|Postal|POI/i.test(addrType)) return 15;
+  if (/National Park|Park|Forest/i.test(type || '')) return 11;
+  if (/Subregion|Region|Country/i.test(addrType)) return 9;
+  return 13;
+};
+async function suggestPlaces(q, signal) {
   try {
-    const u = 'https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=5&outFields=Match_addr&countryCode=CAN&location=-113.5,55&SingleLine=' + encodeURIComponent(q);
-    const r = await (await fetch(u)).json();
-    if (r.candidates?.length) return r.candidates.map(c => ({ lat: c.location.y, lon: c.location.x, label: c.address }));
-  } catch (e) { console.warn('Esri geocode failed', e); }
+    const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/suggest?f=json&maxSuggestions=6&location=${mapBias()}&text=${encodeURIComponent(q)}`;
+    const r = await (await fetch(u, { signal })).json();
+    const seen = new Set(), out = [];
+    for (const s of r.suggestions || []) {
+      const key = (s.text || '').toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const { title, sub } = splitLabel(s.text);
+      out.push({ kind: 'suggest', title, sub, label: s.text, text: s.text, magicKey: s.magicKey, tag: s.isCollection ? 'Category' : '' });
+    }
+    return out;
+  } catch (e) { if (e?.name === 'AbortError') throw e; return []; }
+}
+async function geocode(q, { magicKey = '', signal } = {}) {
+  const fields = 'PlaceName,Type,Addr_type,Match_addr,LongLabel,ShortLabel,City,RegionAbbr,Region,Postal,Country';
   try {
-    const u = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=ca&q=' + encodeURIComponent(q);
-    const r = await (await fetch(u)).json();
-    return r.map(c => ({ lat: +c.lat, lon: +c.lon, label: c.display_name }));
-  } catch (e) { console.warn('OSM geocode failed', e); }
+    const u = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=6&outFields=${fields}&location=${mapBias()}&SingleLine=${encodeURIComponent(q)}` + (magicKey ? `&magicKey=${encodeURIComponent(magicKey)}` : '');
+    const r = await (await fetch(u, { signal })).json();
+    if (r.candidates?.length) {
+      const [bLon, bLat] = mapBias().split(',').map(Number);
+      const dist2 = c => (c.location.y - bLat) ** 2 + (c.location.x - bLon) ** 2;
+      const ranked = [...r.candidates].sort((a, b) => {
+        const ds = (b.score || 0) - (a.score || 0);
+        return Math.abs(ds) > 2 ? ds : dist2(a) - dist2(b);
+      });
+      const out = [], seen = new Set();
+      for (const c of ranked) {
+        const a = c.attributes || {}, addr = a.LongLabel || a.Match_addr || c.address || q;
+        const { title: t0, sub: s0 } = splitLabel(addr);
+        const title = a.PlaceName || a.ShortLabel || t0;
+        const cityReg = [a.City, a.RegionAbbr || a.Region, a.Postal].filter(Boolean).join(', ');
+        const sub = (a.PlaceName && s0 && s0 !== title) ? s0 : (cityReg && cityReg.toLowerCase() !== title.toLowerCase() ? cityReg : s0);
+        const tag = friendlyTag(a.Addr_type || '', a.Type || '');
+        const dedup = `${title.toLowerCase()}|${sub.toLowerCase()}|${tag.toLowerCase()}|${Math.round(c.location.y * 20)},${Math.round(c.location.x * 20)}`;
+        if (seen.has(dedup)) continue;
+        seen.add(dedup);
+        const ex = c.extent && Number.isFinite(c.extent.ymin) && Math.abs(c.extent.ymax - c.extent.ymin) > 0.002 ? c.extent : null;
+        out.push({ kind: 'place', lat: c.location.y, lon: c.location.x, title, sub, label: addr, tag, extent: ex, zoom: zoomFor(a.Addr_type || '', a.Type || '') });
+      }
+      if (out.length) return out;
+    }
+  } catch (e) { if (e?.name === 'AbortError') throw e; console.warn('Esri geocode failed', e); }
+  try {
+    const u = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(q)}`;
+    const r = await (await fetch(u, { signal })).json();
+    const out = [], seen = new Set();
+    for (const c of r || []) {
+      const { title, sub } = splitLabel(c.display_name);
+      const dedup = `${title.toLowerCase()}|${Math.round(+c.lat * 500)},${Math.round(+c.lon * 500)}`;
+      if (seen.has(dedup)) continue;
+      seen.add(dedup);
+      const bb = Array.isArray(c.boundingbox) && c.boundingbox.length === 4 ? { ymin: +c.boundingbox[0], ymax: +c.boundingbox[1], xmin: +c.boundingbox[2], xmax: +c.boundingbox[3] } : null;
+      const tag = c.type ? c.type.replace(/_/g, ' ').replace(/^\w/, ch => ch.toUpperCase()).slice(0, 14) : 'Place';
+      out.push({ kind: 'place', lat: +c.lat, lon: +c.lon, title, sub, label: c.display_name, tag, extent: bb, zoom: /house|building|residential|road/i.test(c.type || '') ? 17 : 13 });
+    }
+    return out;
+  } catch (e) { if (e?.name === 'AbortError') throw e; console.warn('OSM geocode failed', e); }
   return [];
 }
-async function goTo() {
-  const q = $('go').value.trim(); $('goRes').innerHTML = '';
-  if (!q) return;
-  const c = parseGo(q);
-  if (c) return flyToLL(c.lat, c.lon, c.label);
-  const ql = q.toLowerCase();
-  const hits = SITES.filter(s => (s.name + ' ' + s.id).toLowerCase().includes(ql));
-  if (hits.length === 1) return goSite(hits[0]);
-  if (hits.length > 1) { $('q').value = q; renderSites(); return toast(`${hits.length} sites match — see the Sites list.`); }
-  $('goRes').innerHTML = '<div class="stat">Searching places…</div>';
-  const res = await geocode(q);
-  if (!res.length) { $('goRes').innerHTML = '<div class="stat">No place found. Try lat, long or UTM E N.</div>'; return; }
-  if (res.length === 1) { $('goRes').innerHTML = ''; return flyToLL(res[0].lat, res[0].lon, res[0].label); }
-  $('goRes').innerHTML = res.map((r, i) => `<div class="r" data-i="${i}">${esc(r.label)}</div>`).join('');
-  for (const el of $('goRes').querySelectorAll('.r')) el.onclick = () => { const r = res[+el.dataset.i]; $('goRes').innerHTML = ''; flyToLL(r.lat, r.lon, r.label); };
+
+function locateOnMap(lat, lon, label, { extent = null, zoom = 16, tag = '' } = {}) {
+  if (goMarker) map.removeLayer(goMarker);
+  goMarker = L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 2.5, fillColor: '#e8603c', fillOpacity: 1 })
+    .bindTooltip(esc(label), { className: 'sw', direction: 'top', permanent: false, offset: [0, -10] }).addTo(map);
+  const useExtent = extent && !/Address|Intersection|Coords|Site/i.test(tag) && Math.abs(extent.ymax - extent.ymin) > 0.004 && Math.abs(extent.ymax - extent.ymin) < 12;
+  if (useExtent) {
+    map.fitBounds([[extent.ymin, extent.xmin], [extent.ymax, extent.xmax]], { paddingTopLeft: mapPad(), paddingBottomRight: mapPadEnd(), maxZoom: zoom || 15 });
+  } else {
+    map.setView([lat, lon], Math.max(map.getZoom(), zoom || 16), { animate: document.documentElement.dataset.motion !== 'reduced' });
+  }
+  goMarker.openTooltip();
 }
+
 async function flyToLL(lat, lon, label) {
   if (goMarker) map.removeLayer(goMarker);
   goMarker = L.circleMarker([lat, lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#e8603c', fillOpacity: 1 })
@@ -822,8 +952,206 @@ async function flyToLL(lat, lon, label) {
     await loadPublicArea(lat, lon, R, true);
   }
 }
-$('goBtn').onclick = goTo;
-$('go').addEventListener('keydown', e => { if (e.key === 'Enter') goTo(); });
+
+const GO_UI = (() => {
+  const inp = $('go'), resEl = $('goRes'), clr = $('goClr'), locBtn = $('goLoc');
+  let items = [], activeIdx = -1, timer = 0, ac = null;
+  const ICO = {
+    place: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 17.5s5.5-5 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.2 5.5 9.2 5.5 9.2z"/><circle cx="10" cy="8.3" r="1.9" fill="currentColor" stroke="none"/></svg>',
+    suggest: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 17.5s5.5-5 5.5-9.2a5.5 5.5 0 1 0-11 0c0 4.2 5.5 9.2 5.5 9.2z"/><circle cx="10" cy="8.3" r="1.9" fill="currentColor" stroke="none"/></svg>',
+    coord: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="5"/><path d="M10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3"/></svg>',
+    site: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="4.2" fill="currentColor"/></svg>',
+    recent: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.8"/></svg>',
+  };
+
+  const syncClear = () => { if (clr) clr.classList.toggle('hidden', !inp.value); };
+  const close = () => {
+    clearTimeout(timer);
+    if (ac) { ac.abort(); ac = null; }
+    items = []; activeIdx = -1;
+    resEl.innerHTML = '';
+    inp.setAttribute('aria-expanded', 'false');
+  };
+
+  function matchSites(q) {
+    const ql = q.toLowerCase();
+    const out = [];
+    for (const s of SITES) {
+      const hay = `${s.name || ''} ${s.id || ''} ${s.folder || ''} ${s.desc || ''}`.toLowerCase();
+      if (!hay.includes(ql)) continue;
+      const setName = SETS.find(k => k.id === s.set)?.name || '';
+      const sub = [s.folder, setName].filter(Boolean).join(' · ');
+      out.push({ kind: 'site', site: s, title: s.name || s.id, sub, label: s.name || s.id, tag: 'Site' });
+      if (out.length >= 4) break;
+    }
+    return out;
+  }
+
+  function render(list, { header = '', status = '', showClearRecent = false } = {}) {
+    items = list;
+    activeIdx = list.length ? 0 : -1;
+    if (!list.length && !status) { resEl.innerHTML = ''; inp.setAttribute('aria-expanded', 'false'); return; }
+    const in2d = document.body.classList.contains('bigmap');
+    const hd = header ? `<div class="goHd"><span>${esc(header)}</span>${showClearRecent ? '<button type="button" class="goClrRec">Clear</button>' : ''}</div>` : '';
+    const rows = list.map((it, i) => {
+      const ic = ICO[it.kind] || ICO.place;
+      const can3d = in2d && it.kind !== 'site';
+      return `<div class="r${i === activeIdx ? ' act' : ''}" role="option" data-i="${i}">` +
+        `<span class="goRIco">${ic}</span>` +
+        `<span class="goRTxt"><b>${esc(it.title || it.label)}</b>${it.sub ? `<small>${esc(it.sub)}</small>` : ''}</span>` +
+        (it.tag ? `<span class="goTag">${esc(it.tag)}</span>` : '') +
+        (can3d ? '<button type="button" class="go3d" data-go3d="1" title="Open in 3D view">3D</button>' : '') +
+        `</div>`;
+    }).join('');
+    resEl.innerHTML = hd + rows + (status ? `<div class="stat">${esc(status)}</div>` : '');
+    inp.setAttribute('aria-expanded', 'true');
+  }
+
+  function highlight(nextIdx) {
+    if (!items.length) return;
+    activeIdx = (nextIdx + items.length) % items.length;
+    resEl.querySelectorAll('.r').forEach((n, i) => {
+      n.classList.toggle('act', i === activeIdx);
+      if (i === activeIdx) n.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  async function pick(item, force3D = false) {
+    if (!item) return;
+    if (item.kind === 'site') {
+      close();
+      inp.value = item.title; syncClear();
+      goSite(item.site);
+      return;
+    }
+    if (item.kind === 'suggest') {
+      inp.value = item.title || item.text; syncClear();
+      render([], { status: 'Locating…' });
+      const resolved = await geocode(item.text, { magicKey: item.magicKey });
+      if (!resolved.length) { render([], { status: 'Could not locate that address.' }); return; }
+      return pick(resolved[0], force3D);
+    }
+    close();
+    inp.value = item.title || item.label; syncClear();
+    saveRecent(item);
+    if (!force3D && document.body.classList.contains('bigmap')) {
+      locateOnMap(item.lat, item.lon, item.label || item.title, { extent: item.extent, zoom: item.zoom, tag: item.tag });
+    } else {
+      await flyToLL(item.lat, item.lon, item.label || item.title);
+    }
+  }
+
+  async function liveSearch() {
+    const q = inp.value.trim();
+    syncClear();
+    if (!q) { showRecent(); return; }
+    const local = [];
+    const c = parseGo(q);
+    if (c) {
+      let sub = `${c.lat.toFixed(5)}, ${c.lon.toFixed(5)}`;
+      if (sub === c.label) {
+        try { const [e, n] = utm(c.lat, c.lon); sub = `UTM ${Math.round(e)} E, ${Math.round(n)} N`; } catch (_) { sub = 'Coordinates'; }
+      }
+      local.push({ kind: 'coord', lat: c.lat, lon: c.lon, title: c.label, sub, label: c.label, tag: 'Coords', zoom: 16 });
+    }
+    if (!c && q.length >= 2) local.push(...matchSites(q));
+    if (c) { render(local); return; }
+    if (q.length < 2) { render(local); return; }
+    if (local.length) render(local, { status: 'Searching places…' });
+    if (ac) ac.abort();
+    ac = new AbortController();
+    const { signal } = ac;
+    try {
+      const sug = await suggestPlaces(q, signal);
+      if (signal.aborted) return;
+      const combined = [...local, ...sug];
+      if (combined.length) render(combined);
+      else render([], { status: 'Press Go or Enter to search addresses & places' });
+    } catch (e) {
+      if (e?.name !== 'AbortError' && !local.length) render([], { status: 'Press Enter to search' });
+    }
+  }
+
+  function showRecent() {
+    const rec = readRecent().map(r => ({ ...r, kind: 'recent' }));
+    if (rec.length) render(rec, { header: 'Recent', showClearRecent: true });
+    else close();
+  }
+
+  async function submit() {
+    clearTimeout(timer);
+    if (ac) { ac.abort(); ac = null; }
+    const q = inp.value.trim();
+    if (!q) { showRecent(); return; }
+    const c = parseGo(q);
+    if (c) return pick({ kind: 'coord', lat: c.lat, lon: c.lon, title: c.label, sub: '', label: c.label, tag: 'Coords', zoom: 16 });
+    const siteHits = matchSites(q);
+    if (siteHits.length === 1 && !q.includes(' ') && siteHits[0].title.toLowerCase() === q.toLowerCase()) return pick(siteHits[0]);
+    render(siteHits, { status: 'Searching addresses & places…' });
+    ac = new AbortController();
+    const { signal } = ac;
+    try {
+      const places = await geocode(q, { signal });
+      if (signal.aborted) return;
+      const combined = [...siteHits, ...places];
+      if (!combined.length) { render([], { status: 'No address or place found. Try street, city, postal code, lat/lon, DMS, or UTM.' }); return; }
+      if (combined.length === 1) return pick(combined[0]);
+      render(combined);
+    } catch (e) { if (e?.name !== 'AbortError') render([], { status: 'Search unavailable right now.' }); }
+  }
+
+  function locateMe() {
+    if (!navigator.geolocation) return toast('Location is not available in this browser', 2400);
+    if (locBtn) locBtn.classList.add('busy');
+    navigator.geolocation.getCurrentPosition(pos => {
+      if (locBtn) locBtn.classList.remove('busy');
+      const { latitude: lat, longitude: lon } = pos.coords;
+      pick({ kind: 'coord', lat, lon, title: 'My location', sub: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, label: `My location (${lat.toFixed(5)}, ${lon.toFixed(5)})`, tag: 'GPS', zoom: 16 });
+    }, err => {
+      if (locBtn) locBtn.classList.remove('busy');
+      toast(err.code === 1 ? 'Location permission denied' : 'Could not determine your location', 2600);
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 });
+  }
+
+  inp.addEventListener('input', () => {
+    syncClear();
+    clearTimeout(timer);
+    if (!inp.value.trim()) { showRecent(); return; }
+    timer = setTimeout(liveSearch, 200);
+  });
+  inp.addEventListener('focus', () => {
+    if (!inp.value.trim()) showRecent();
+    else if (!items.length) liveSearch();
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (items.length) highlight(activeIdx + 1); else liveSearch(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (items.length) highlight(activeIdx - 1); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); inp.blur(); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeIdx >= 0 && items[activeIdx] && items[activeIdx].kind !== 'recent') pick(items[activeIdx]);
+      else submit();
+    }
+  });
+  resEl.addEventListener('pointerdown', e => {
+    // Prevent input blur before click fires
+    e.preventDefault();
+  });
+  resEl.addEventListener('click', e => {
+    if (e.target.closest('.goClrRec')) { clearRecent(); close(); return; }
+    const row = e.target.closest('.r');
+    if (!row) return;
+    const item = items[+row.dataset.i];
+    const want3d = !!e.target.closest('[data-go3d]');
+    pick(item, want3d);
+  });
+  if (clr) clr.addEventListener('click', () => { inp.value = ''; syncClear(); inp.focus(); showRecent(); });
+  if (locBtn) locBtn.addEventListener('click', e => { e.currentTarget.blur(); locateMe(); });
+  $('goBtn').onclick = () => { $('goBtn').blur(); submit(); };
+  addEventListener('pointerdown', e => { if (resEl.innerHTML && !e.target.closest('#goRow, #goRes')) close(); });
+  syncClear();
+  return { submit, close };
+})();
 
 $('loadHere').onclick = () => {
   if (!T) return;

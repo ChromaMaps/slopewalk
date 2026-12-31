@@ -140,7 +140,7 @@ html[data-surface="frosted"][data-light="1"] {
 /* ---------- Unified Palette Application Across Floating HUD ---------- */
 html[data-palette]:not([data-palette="slate"]) :is(
   #top, .pnl, #layers, #attr, #read, #info, #help, #legend,
-  #mapHead .box, #mapHead #goRes, #lidTools, #vmenu, #lyMenu, .lyCtx,
+  #mapHead .box, #lidTools, #vmenu, #lyMenu, .lyCtx,
   #pinCard, #profBox, #shapes.shFloat, #shapes.vert .shHint,
   #atFiltPop, #swipeUI .swPill, #figBar .muSide,
   #lidChgPop, #lidSunPop, #lidLblPop, #siteEdCard, #mapAct, #measBox,
@@ -148,7 +148,7 @@ html[data-palette]:not([data-palette="slate"]) :is(
 ),
 html[data-surface="frosted"] :is(
   #top, .pnl, #layers, #attr, #read, #info, #help, #legend,
-  #mapHead .box, #mapHead #goRes, #lidTools, #vmenu, #lyMenu, .lyCtx,
+  #mapHead .box, #lidTools, #vmenu, #lyMenu, .lyCtx,
   #pinCard, #profBox, #shapes.shFloat, #shapes.vert .shHint,
   #atFiltPop, #swipeUI .swPill, #figBar .muSide,
   #lidChgPop, #lidSunPop, #lidLblPop, #siteEdCard, #mapAct, #measBox,
@@ -159,8 +159,9 @@ html[data-surface="frosted"] :is(
   color: var(--ink);
 }
 
-/* Editor chrome & modal dialogs use opaque --panel-hi for crisp 60 fps canvas compositing */
+/* Editor chrome, search dropdown & modal dialogs use opaque --panel-hi (avoids nested backdrop-filter bleed & keeps 60 fps canvas compositing) */
 html[data-palette]:not([data-palette="slate"]) :is(
+  #mapHead #goRes,
   #markUp .muHead, #markUp .muRail, #figPreview .fpRail,
   #markUp .muFly, #figPreview .muFly,
   #markUp .muPenCard, #figPreview .muPenCard,
@@ -173,6 +174,7 @@ html[data-palette]:not([data-palette="slate"]) :is(
   #ctrlDlg .cbox, #packDlg .card, #convDlg .card, #csvMapDlg .card, #mpDlg .card, #maker
 ),
 html[data-surface="frosted"] :is(
+  #mapHead #goRes,
   #markUp .muHead, #markUp .muRail, #figPreview .fpRail,
   #markUp .muFly, #figPreview .muFly,
   #markUp .muPenCard, #figPreview .muPenCard,
@@ -238,7 +240,7 @@ html[data-palette]:not([data-palette="slate"]) #attr #atNew {
 
 html[data-surface="frosted"] :is(
   #top, .pnl, #layers, #attr, #read, #info, #help, #legend,
-  #mapHead .box, #mapHead #goRes, #lidTools, #vmenu, #lyMenu, .lyCtx,
+  #mapHead .box, #lidTools, #vmenu, #lyMenu, .lyCtx,
   #pinCard, #profBox, #shapes.shFloat, #shapes.vert .shHint,
   #atFiltPop, #swipeUI .swPill, #figBar .muSide,
   #lidChgPop, #lidSunPop, #lidLblPop, #siteEdCard, #mapAct, #measBox,
@@ -346,7 +348,10 @@ html[data-light="1"] #layers .lyRow i svg { filter: saturate(1.2) brightness(0.5
 html[data-light="1"] #tapeBtn svg { color: #a16207; filter: none; }
 html[data-light="1"] #pinBtn svg { color: #b45309; filter: none; }
 html[data-light="1"] #tapeBtn.on { background: rgba(217, 119, 6, 0.22) !important; border-color: #b45309 !important; }
-html[data-light="1"] #goRes .r:hover { background: var(--btn-bg-hi); }
+html[data-light="1"] #goRow .goAct:hover { background: var(--btn-bg-hi); color: var(--ink); }
+html[data-light="1"] #goRes .r:hover,
+html[data-light="1"] #goRes .r.act { background: rgba(var(--acc-rgb), 0.14); }
+html[data-light="1"] #goRes .goTag { background: var(--btn-bg); color: var(--mute); }
 html[data-light="1"] #goRes .stat { color: var(--mute); }
 html[data-light="1"] #top .gb,
 html[data-light="1"] #top > button {
@@ -437,7 +442,6 @@ html[data-light="1"] #layers .lyHd span { color: var(--mute); }
 
 html[data-light="1"] #layers #lyQ,
 html[data-light="1"] #attr #atQ,
-html[data-light="1"] #mapHead #go,
 html[data-light="1"] .pnl input[type="search"],
 html[data-light="1"] .pnl input[type="text"],
 html[data-light="1"] .pnl input[type="number"],
@@ -446,6 +450,12 @@ html[data-light="1"] .pnl textarea {
   color: var(--ink);
   border: 1px solid var(--line);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+html[data-light="1"] #mapHead #go {
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
 }
 html[data-light="1"] #layers #lyQ::placeholder,
 html[data-light="1"] #attr #atQ::placeholder,

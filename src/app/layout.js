@@ -551,7 +551,7 @@ const LAYOUT = (() => {
   $('siteList').addEventListener('click', () => setTimeout(close, 50));
   // ---------- full-screen map ----------
   const ov = h('div', { id: 'mapOv' }); const head = h('div', { id: 'mapHead' });
-  const sBox = h('div', { class: 'box searchBox' }); if (PHONE) { $('go').placeholder = 'Go to…'; $('go').setAttribute('aria-label','Go to coordinates, site or place'); }
+  const sBox = h('div', { class: 'box searchBox' }); if (PHONE) { $('go').placeholder = 'Address, place or coords…'; }
   sBox.appendChild($('goRow')); sBox.appendChild($('goRes')); head.appendChild(sBox);
   const aBox = h('div', { class: 'box areaBox' }, '<label class="k">Area</label>');
   aBox.appendChild($('radius')); aBox.appendChild($('loadHere')); head.appendChild(aBox);
