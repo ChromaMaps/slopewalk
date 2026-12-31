@@ -1554,6 +1554,7 @@ await check('Figure: in the preview a drawn mark is picked, pens keep their own 
   });
   await page.waitForSelector('.fpCard.active .fpPageCv[data-n]');
   const at = async (x, y) => { const b = await page.locator('.fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; }, drag = async (a, b) => { await page.mouse.move(...await at(...a)); await page.mouse.down(); await page.mouse.move(...await at((a[0] + b[0]) / 2, b[1]), { steps: 4 }); await page.mouse.move(...await at(...b), { steps: 4 }); await page.mouse.up(); };
+  const place = () => page.locator('.fpCard.active .fpPageCv').boundingBox(), still = await place(), low = await page.locator('.fpPages').boundingBox(); assert.ok(still.y + still.height <= low.y + low.height, 'The whole page is seen');
   const kept = () => page.evaluate(() => window.kept.f1 || []), now = () => page.evaluate(() => [document.querySelector('.fpDeck').dataset.view, document.querySelector('.fpCount').textContent, document.querySelector('.muTools .on').dataset.t, !document.querySelector('.muPick').hidden]), tool = async (t, k) => { await page.click(`.muTools [data-t=${t}]`); if (k) await page.click(`.muFly [data-kind=${k}]`); };
   // The tray does not cover the arrows. A pen goes on drawing, in its own colour, and shapes keep theirs
   await tool('draw', 'marker'); const [tray, prev] = await Promise.all(['.muFly', '.fpArrow.prev'].map(q => page.locator(q).boundingBox())); assert.ok(tray.y + tray.height < prev.y, 'The arrow is under the pens');
@@ -1562,6 +1563,7 @@ await check('Figure: in the preview a drawn mark is picked, pens keep their own 
   for (const [t, k, n] of [['lineGrp', 'arrow', 3], ['shape', 'oval', 4], ['table', '', 5]]) { await tool(t, k); await drag([.7, .1 * n], [.85, .1 * n + .08]); assert.equal((await kept()).length, n); assert.deepEqual(await now(), ['swipe', '1 / 2', 'select', true]); }
   assert.ok((await kept())[3].c !== '#30c48d' && (await kept())[3].w < 5, 'The shape has the look of a pen');
   await tool('text'); await page.mouse.click(...await at(.3, .7)); await page.keyboard.type('Scarp'); await page.keyboard.press('Enter'); assert.deepEqual((await now()).slice(2), ['select', true]);
+  assert.deepEqual(await place(), still, 'The page stays where it is when the bar gets a second row');
   // Text is typed where it lies, with no box of its own. A colour or a size changes the text and not the view
   const say = () => page.evaluate(() => { const s = document.querySelector('.fpSay'), c = getComputedStyle(s), r = s.getBoundingClientRect(); return s.hidden ? null : { w: r.width, back: c.backgroundColor, line: c.borderTopWidth }; }), text = async () => (await kept())[5];
   await page.mouse.click(...await at(.3, .7)); const s = await say(); assert.ok(s && s.w < 200 && s.back === 'rgba(0, 0, 0, 0)' && s.line === '0px', JSON.stringify(s));
@@ -1599,14 +1601,14 @@ await check('Mark up: marks on a photo are kept, can be undone, are in the saved
   const count = (pg, n) => pg.waitForFunction(v => window.__slopeWalk.PHOTOS.list.length === v, n), marks = pg => pg.evaluate(() => window.__slopeWalk.PHOTOS.list[0].marks);
   await drop(page, photo, 'slope.jpg', 7000); await count(page, 1);
   const before = await page.evaluate(() => { delete window.showSaveFilePicker; return window.__slopeWalk.PHOTOS.list[0].file.size; }), start = () => page.evaluate(() => { window.__slopeWalk.PHOTOS.markUp(window.__slopeWalk.PHOTOS.list[0]); });
-  await start(); await page.waitForSelector('#markUp .muInk');
+  await start(); await page.waitForSelector('#markUp .muInk'); const place = () => page.locator('#markUp .muStage').boundingBox(), still = await place();
   // Where a spot of the photo is on the screen
   const s = await page.locator('#markUp .muStage').boundingBox(), k = Math.min(s.width / 1200, s.height / 800), at = (x, y) => [s.x + (s.width - 1200 * k) / 2 + x * k, s.y + (s.height - 800 * k) / 2 + y * k];
   const drag = async (a, b) => { await page.mouse.move(...at(...a)); await page.mouse.down(); await page.mouse.move(...at(...b), { steps: 4 }); await page.mouse.up(); };
   await page.keyboard.press('c'); await drag([900, 500], [1000, 300]); await page.keyboard.type('Head scarp'); await page.keyboard.press('Enter');
   await page.keyboard.press('g'); for (const p of [[700, 600], [1000, 600], [1000, 720]]) await page.mouse.click(...at(...p)); await page.keyboard.press('Enter');
   await page.keyboard.press('b'); await drag([100, 100], [400, 300]);
-  let m = await marks(page); assert.deepEqual(m.map(x => [x.t, x.pts.length, x.text]), [['call', 2, 'Head scarp'], ['area', 3, undefined], ['blur', 2, undefined]]);
+  let m = await marks(page); assert.deepEqual(await place(), still, 'The photo stays where it is when the bar gets a second row'); assert.deepEqual(m.map(x => [x.t, x.pts.length, x.text]), [['call', 2, 'Head scarp'], ['area', 3, undefined], ['blur', 2, undefined]]);
   assert.ok(Math.hypot(m[0].pts[0][0] - .75, m[0].pts[0][1] - .625) < .004, 'The tip is where it was pressed');
   await page.keyboard.press('Control+z'); assert.equal((await marks(page)).length, 2); await page.keyboard.press('Control+y'); assert.equal((await marks(page)).length, 3);
   // Move the tip by its handle, then an empty label takes the callout away again
@@ -1627,7 +1629,7 @@ await check('Mark up: marks on a photo are kept, can be undone, are in the saved
   await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.PHOTOS); await drop(page, photo, 'slope.jpg', 7000); await count(page, 1); assert.deepEqual(await marks(page), kept);
 });
 
-await check('Figure: a frozen 3D view keeps its marks on the ground, shows boreholes instead of models, comes back after a reload, and goes onto a PDF page', {}, async ({ page }) => {
+await check('Figure: a frozen 3D view keeps its marks on the ground, comes back after a reload, and goes onto a PDF page', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   const kml = await page.evaluate(([e, n]) => { const p = (x, y) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `${lo},${la},0`; }, pt = (t, x, y) => `<Placemark><name>${t}</name><Point><coordinates>${p(x, y)}</coordinates></Point></Placemark>`; return `<kml><Document>${pt('BH26-01', 480, 500)}${pt('BH26-02', 520, 520)}${pt('SI-04', 560, 470)}</Document></kml>`; }, [AREA.x0, AREA.y0]);
   await page.setInputFiles('#kmzIn', { name: 'holes.kml', mimeType: 'text/xml', buffer: Buffer.from(kml) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
@@ -1728,11 +1730,11 @@ await check('Figure: a profile becomes a section to scale with the holes near it
   // Text on the drawing stays on its ground when the scale changes. Two changes at once are both used
   const at = async (x, y) => { const b = await page.locator('#figPreview .fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; }, { toGround } = await import('../../src/figure-geom.js'), toe = () => fig("({ X: F.list[0].shot.X, p: F.list[0].marks.find(m => m.text === 'Toe').pts[0] })").then(r => [toGround(r, r.p), r.p]);
   await page.click('#figPreview .fpRail [data-t=text]'); await page.mouse.click(...await at(.35, .7)); await page.keyboard.type('Toe'); await page.keyboard.press('Enter'); const was = await toe();
-  await page.evaluate(() => { for (const [k, v] of [['S', '2500'], ['vex', '2']]) { const e = document.querySelector(`#figPreview [data-sec=${k}]`); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } }); await page.waitForFunction(async () => { const { at } = (await window.__src('figure-core.js')).FIG.list[0]; return at.S === 2500 && at.vex === 2; }, null, { timeout: 60000 });
+  await page.evaluate(() => { for (const [k, v] of [['S', '5000'], ['vex', '3']]) { const e = document.querySelector(`#figPreview [data-sec=${k}]`); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } }); await page.waitForFunction(async () => { const { at } = (await window.__src('figure-core.js')).FIG.list[0]; return at.S === 5000 && at.vex === 3; }, null, { timeout: 60000 });
   const now = await toe(); assert.ok(Math.hypot(...now[0].map((v, i) => v - was[0][i])) < .2 && Math.hypot(now[1][0] - was[1][0], now[1][1] - was[1][1]) > .01, `The text stays on its ground: ${was} and ${now}`);
-  const one = await fig('({ at: F.list[0].at, X: F.list[0].shot.X, pic: F.list[0].pic, sta: F.list[0].marks.find(m => m.t === "sta").pts[0], strip: !!F.list[0].sec.strip, letter: F.list[0].sec.letter })'); assert.deepEqual([one.at.S, one.at.vex, one.letter, one.strip], [2500, 2, 'A', true]);
-  assert.ok(Math.abs((one.X.x[1] - one.X.x[0]) * one.pic[0] / 72 * .0254 * 2500 - 400) < .1, 'To scale along the line');
-  assert.ok(Math.abs((one.X.y[1] - one.X.y[0]) * one.pic[1] / 72 * .0254 * 1250 - (one.X.z[0] - one.X.z[1])) < .1, 'and twice as high');
+  const one = await fig('({ at: F.list[0].at, X: F.list[0].shot.X, pic: F.list[0].pic, sta: F.list[0].marks.find(m => m.t === "sta").pts[0], strip: !!F.list[0].sec.strip, letter: F.list[0].sec.letter })'); assert.deepEqual([one.at.S, one.at.vex, one.letter, one.strip], [5000, 3, 'A', true]);
+  assert.ok(Math.abs((one.X.x[1] - one.X.x[0]) * one.pic[0] / 72 * .0254 * 5000 - 400) < .1, 'To scale along the line');
+  assert.ok(Math.abs((one.X.y[1] - one.X.y[0]) * one.pic[1] / 72 * .0254 * 5000 / 3 - (one.X.z[0] - one.X.z[1])) < .1, 'and three times as high');
   const g = toGround({ X: one.X }, one.sta), z = await page.evaluate(([e, n]) => window.__slopeWalk.LMAP.sampleAt(e + 480, n + 500).z, [AREA.x0, AREA.y0]); assert.ok(Math.abs(g[0] - AREA.x0 - 480) < .2 && Math.abs(g[2] - z) < .6, `The hole stands on the ground: ${g} and ${z}`);
   await change('reach', '250', "F.list[0].at.credits.join().includes('within 250 m')"); assert.deepEqual((await holes()).sort(), ['BH26-01', 'BH26-02'], 'A wider reach finds the other hole');
   await page.click('#figPreview [data-x=back]');

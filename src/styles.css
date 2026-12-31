@@ -574,6 +574,7 @@
   :is(#figPage,#figPreview) .fpForm input[data-f=date]{padding-left:7px;padding-right:4px;letter-spacing:-.01em} :is(#figPage,#figPreview) .fpForm{display:grid;grid-template-columns:1fr 1fr;gap:10px} :is(#figPage,#figPreview) .fpForm>:is(label:first-child,textarea,.wide){grid-column:1/-1} :is(#figPage,#figPreview) .fpForm label,:is(#figPage,#figPreview) .fpLogo span{font-size:12.5px;color:#aebbc3} :is(#figPage,#figPreview) .fpForm>label:first-child{margin-bottom:-6px}
   :is(#figPage,#figPreview) .fpForm :is(input[type=text],textarea,select){width:100%;box-sizing:border-box;margin-top:3px;padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:#0d1317;color:#fff;font:inherit;resize:none}
   :is(#figPage,#figPreview) .fpLogo{display:flex;align-items:center;gap:6px} :is(#figPage,#figPreview) .fpLogo span{flex:1} :is(#figPage,#figPreview) .fpPick{position:relative;padding:6px 12px;border-radius:9px;background:rgba(255,255,255,.09);color:#eef2f4!important;cursor:pointer} :is(#figPage,#figPreview) .fpPick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer} :is(#figPage,#figPreview) .fpLogo button{padding:6px} :is(#figPage,#figPreview) .fpLogo button[hidden]{display:none} :is(#figPage,#figPreview) .fpCheck{display:flex;align-items:center;gap:9px}
+  #figPreview .gb[hidden]{display:none}
   #figPreview .fpEditWrap{display:flex;align-items:flex-end} #figPreview .fpEditBtn{width:100%;height:36px;padding:0 8px} #figPreview .fpPptx{width:100%;height:36px;margin-top:10px} #figPreview .fpCurTag{color:#7fe3d9;font-weight:500}
   #figPreview .fpSideRow{display:flex;gap:6px;margin-top:10px} #figPreview .fpSideRow .gb{flex:1;height:34px;padding:0 8px;font-size:12.5px}
   #figPreview .fpZoom{display:none;align-items:center;gap:2px;padding:2px;border-radius:10px;background:rgba(255,255,255,.07)}
@@ -587,7 +588,7 @@
   #figPreview .fpSecGrid .fpSecChk{justify-content:flex-start;cursor:pointer}
   #figPreview .fpSecNotes{margin:4px 0 0;padding:0 0 0 15px;font-size:11.5px;line-height:1.4;color:#ffd9a3}
   #figPreview .fpDeck{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:10px}
-  #figPreview .fpDeckBar{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.1);flex-wrap:wrap}
+  #figPreview .fpDeckBar{position:relative;z-index:6;flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-radius:14px;background:#141c22;border:1px solid rgba(255,255,255,.1);flex-wrap:wrap}
   #figPreview .fpCx{display:flex;align-items:center;gap:2px;flex:none} #figPreview .fpCx button{display:grid;place-items:center;width:32px;height:32px;padding:0} #figPreview .fpCx button.on,#markUp .muTop button.on{background:var(--acc)!important;color:#08211e!important} #figPreview .fpCx button:disabled{opacity:.3;cursor:default} #figPreview .fpCx button[hidden]{display:none}
   #figPreview .fpDeckRight{display:flex;align-items:center;gap:10px;margin-left:auto;flex:none}
   #figPreview .fpSeg{display:flex;gap:2px;padding:3px;border-radius:10px;background:rgba(255,255,255,.07)} #figPreview .fpSeg button{height:28px;padding:0 14px;border-radius:8px;font-size:13px} #figPreview .fpSeg button.on{background:var(--acc);color:#08211e;font-weight:600}
@@ -616,8 +617,8 @@
   #figPreview .fpDeck[data-view=swipe].zoomed .fpCard{max-width:none;max-height:none;margin:auto}
   #figPreview .fpDeck[data-view=swipe] .fpCard.active{display:flex}
   #figPreview .fpDeck[data-view=swipe] .fpPageWrap{width:auto;display:inline-block}
-  #figPreview .fpDeck[data-view=swipe] .fpCard .fpPageCv{width:auto;max-width:100%;max-height:calc((100vh - 132px) * var(--z, 1));object-fit:contain;outline:0}
-  #figPreview .fpDeck[data-view=swipe].zoomed .fpCard .fpPageCv{max-width:none;height:calc((100vh - 132px) * var(--z, 1))}
+  #figPreview .fpDeck[data-view=swipe] .fpCard .fpPageCv{width:auto;max-width:100%;max-height:calc(var(--room, 100vh - 132px) * var(--z, 1));object-fit:contain;outline:0}
+  #figPreview .fpDeck[data-view=swipe].zoomed .fpCard .fpPageCv{max-width:none;height:calc(var(--room, 100vh - 132px) * var(--z, 1))}
   #figPreview .fpDeck[data-view=grid] .fpPages{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));align-content:start;gap:16px;padding:12px 18px 36px}
   #figPreview .fpDeck[data-view=grid] .fpCard{width:100%}
   #figPreview .fpDeck[data-view=grid] .fpInk{pointer-events:none}
@@ -639,6 +640,7 @@
   .fgSlot{display:flex;flex-direction:column;gap:6px;padding:8px;border-radius:12px;background:#0d1317;border:1px solid rgba(255,255,255,.1)} .fgSlotImg{aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:#080c0f;display:grid;place-items:center} .fgSlotImg img{width:100%;height:100%;object-fit:contain}
   .fgSlotBar{display:flex;align-items:center;gap:5px} .fgSlotBar input{flex:1;min-width:0;height:30px;padding:0 8px;border-radius:8px;border:1px solid rgba(255,255,255,.16);background:#141c22;color:#fff;font:inherit;font-size:12.5px}
   .fgSlotBar button{height:30px;padding:0 8px;border:0;border-radius:8px;background:rgba(255,255,255,.09);color:#e6ecef;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap} .fgSlotBar button:hover:not(:disabled){background:rgba(255,255,255,.16)} .fgSlotBar button:disabled{opacity:.35;cursor:default} .fgSlotBar button.red:hover:not(:disabled){background:rgba(229,72,77,.28);color:#ff9497}
+  @media(max-width:1000px){#figPreview .fpStyle{order:3;flex:1 0 100%} #figPreview .fpStyle:empty{display:none}}
   @media(max-width:760px){:is(#figPage,#figPreview){flex-direction:column-reverse} :is(#figPage,#figPreview) .muSide{width:auto;max-height:46vh} #figPage canvas{max-height:48vh} #figBar .muSide{width:auto;right:12px;max-height:40vh;top:auto;bottom:12px}}
   #phView .side{position:fixed;left:18px;top:18px;display:flex;gap:8px}
   /* sightline view: the photo shrinks to a card so the terrain (and the view cone) shows */

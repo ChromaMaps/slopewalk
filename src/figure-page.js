@@ -328,7 +328,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     st.dirty = false;
     const cv = card.querySelector('.fpPageCv'), v = valFor(st), S = parts(withMargin(st.o), v, st.small, logos, st.flat), { W, H } = S.sheet;
     const base = (view === 'swipe' ? Math.min(2.0, Math.max(1.3, devicePixelRatio * 1.15)) : view === 'grid' ? Math.min(1.0, Math.max(.75, devicePixelRatio * .65)) : Math.min(1.5, Math.max(1.0, devicePixelRatio))) * 792 / Math.max(W, H);
-    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, (innerHeight - 132) / H) * zoom : view === 'grid' ? 0 : Math.min(860, room.clientWidth - 86) / W, k = Math.min(2600 / Math.max(W, H), Math.max(base, fit * Math.min(1.75, devicePixelRatio)));
+    const room = q('.fpPages'), fit = view === 'swipe' ? Math.min((room.clientWidth - 202) / W, roomH / H) * zoom : view === 'grid' ? 0 : Math.min(860, room.clientWidth - 86) / W, k = Math.min(2600 / Math.max(W, H), Math.max(base, fit * Math.min(1.75, devicePixelRatio)));
     const tw = Math.round(W * k), th = Math.round(H * k);
     if (cv.width !== tw || cv.height !== th) { cv.width = tw; cv.height = th; }
     cv.style.aspectRatio = `${W}/${H}`;
@@ -389,6 +389,12 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     }, () => {});
   }
 
+  // The room for a page in Swipe. A tool bar that needs a second row lies over the top of the pages: the page stays where it is
+  let roomH = innerHeight - 132; const deckBar = q('.fpDeckBar');
+  function sizeDeck() {
+    deckBar.style.marginBottom = Math.min(0, q('.fpDeckRight').offsetHeight + 14 - deckBar.offsetHeight) + 'px';
+    const h = Math.max(120, q('.fpPages').offsetHeight - 50); if (h !== roomH) { roomH = h; q('.fpDeck').style.setProperty('--room', h + 'px'); }
+  }
   const canva = createCanvaAnnotator({
     root: el,
     railHost: q('.fpRail'),
@@ -754,8 +760,8 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
 
   q('form').onsubmit = e => { e.preventDefault(); savePdf(); };
 
-  let sharp = 0; const ro = new ResizeObserver(() => { if (gone) return; canva.drawOverlay(); clearTimeout(sharp); sharp = setTimeout(() => { if (!gone) paintAll(); }, 200); });
-  ro.observe(q('.fpPages'));
+  let sharp = 0; const ro = new ResizeObserver(() => { if (gone) return; sizeDeck(); canva.drawOverlay(); clearTimeout(sharp); sharp = setTimeout(() => { if (!gone) paintAll(); }, 200); });
+  ro.observe(q('.fpPages')); ro.observe(deckBar); sizeDeck();
   syncActive(false); el.focus({ preventScroll: true });
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   say(`Rendering ${items.length} figure${items.length === 1 ? '' : 's'}…`);

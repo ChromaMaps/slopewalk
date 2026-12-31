@@ -227,6 +227,12 @@ function renderStyleBar(styleEl, { k, m, moreOpen, popOpen = '' }) {
   </div>${more && moreOpen ? `<div class="muPop">${more}</div>` : ''}`;
 }
 
+// The bar at its tallest, once: a second row that comes and goes would move the picture under the pointer
+function holdHeight(styleEl, head, m) {
+  const was = styleEl.innerHTML; head.style.minHeight = ''; let h = 0;
+  for (const k of ['call', 'table', 'area', 'line']) { styleEl.innerHTML = renderStyleBar(styleEl, { k, m, moreOpen: false }); h = Math.max(h, head.offsetHeight); }
+  styleEl.innerHTML = was; head.style.minHeight = h + 'px';
+}
 const railHtml = () => `<div class="muTools">${RAIL.map(k => {
   const n = NAME[k] || k;
   return `<button type="button" data-t="${k}" title="${n}" aria-label="${n}">${svg(k)}</button>`;
@@ -461,7 +467,8 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     V.z = z; V.w = im.naturalWidth * f * z; V.h = im.naturalHeight * f * z; V.x = px - fx * V.w; V.y = py - fy * V.h; hold();
   }
   function hold() { const a = (v, s, m) => s <= m ? (m - s) / 2 : Math.max(m - s, Math.min(0, v)); V.x = a(V.x, V.w, sw); V.y = a(V.y, V.h, sh); paint(); if (saying) sit(); }
-  function measure() { sw = Math.max(1, stage.clientWidth); sh = Math.max(1, stage.clientHeight); dpr = Math.min(3, devicePixelRatio || 1); for (const c of [pic, ink]) { c.width = Math.round(sw * dpr); c.height = Math.round(sh * dpr); } picAt = ''; view(); }
+  let wide = 0;
+  function measure() { if (wide !== innerWidth) { wide = innerWidth; holdHeight(style, q('.muHead'), P); } sw = Math.max(1, stage.clientWidth); sh = Math.max(1, stage.clientHeight); dpr = Math.min(3, devicePixelRatio || 1); for (const c of [pic, ink]) { c.width = Math.round(sw * dpr); c.height = Math.round(sh * dpr); } picAt = ''; view(); }
   const paint = () => { raf ||= requestAnimationFrame(() => { raf = 0; show(); }); };
   function show() {
     const at = [V.x, V.y, V.w, V.h].map(v => v.toFixed(2)).join();
