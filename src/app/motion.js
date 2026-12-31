@@ -96,7 +96,7 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
     const { signal } = scrubAC;
     let startX = 0, moved = false;
     el.addEventListener('pointerdown', e => {
-      if (THEME.motion === 'reduced') return;
+      if (THEME.motion === 'reduced' || e.button !== 0) return;
       const btn = e.target.closest('button:not(:disabled)');
       if (!btn) return;
       startX = e.clientX;
@@ -137,7 +137,11 @@ function createSpringPill(getContainer, activeSel, styleClass, allowScrub = true
       scrubbing = false;
       dirty = true;
       el.classList.remove('sw-scrubbing');
-      if (was && target && !target.classList.contains('on')) target.click();
+      if (!was || e.type === 'pointercancel') return;      // the browser took the drag to scroll the bar: choose nothing
+      if (target && !target.classList.contains('on')) target.click();
+      // the browser's own click follows when the finger ends on the button it began on: a second click would undo the first
+      const once = ev => { ev.stopImmediatePropagation(); ev.preventDefault(); };
+      el.addEventListener('click', once, true); setTimeout(() => el.removeEventListener('click', once, true), 0);
     };
     addEventListener('pointerup', end, { signal });
     addEventListener('pointercancel', end, { signal });

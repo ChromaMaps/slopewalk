@@ -16,7 +16,7 @@ export function createPOV(ctx) {
       if (k && k !== 'none') return loadSling().then(s => s.setKind(k));
       ctx.ME.sling = 'none'; ctx.saveMe();
     },
-    toggleHook: () => loadSling().then(s => s.toggleHook()),
+    toggleHook: drop => loadSling().then(s => s.toggleHook(drop)),
     get active() { return !!(sl ? sl.active : (ctx.ME.sling && ctx.ME.sling !== 'none')); },
     get kind() { return sl ? sl.kind : (ctx.ME.sling || 'none'); },
     get hooked() { return !!(sl && sl.hooked); },
@@ -32,6 +32,7 @@ export function createPOV(ctx) {
       if ((mode === 'drive' && ctx.DCAM.view === 'cab') || (mode === 'heli' && (ctx.HCAM.view === 'cockpit' || ctx.HCAM.view === 'pilot'))) loadMir();
     },
     toggle: () => loadMir().then(m => m.toggle()),
+    reset: () => mir?.reset(),
     get backMode() { return mir ? mir.backMode : 'auto'; },
     get bellyMode() { return mir ? mir.bellyMode : 'auto'; },
   };

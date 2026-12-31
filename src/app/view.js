@@ -112,6 +112,7 @@ const HELP_PAD = {
 };
 function setMode(m, at, reset) {
   if ((m === 'drive' || m === 'heli') && !T) return;
+  if (SIM.on) SIM.stop();                                    // field work ends first: it holds the camera and hides the station
   const was = mode, prev = reset ? 'orbit' : mode; set_mode(m);
   onModeUI(m);
   set_swimming(false);
@@ -121,7 +122,7 @@ function setMode(m, at, reset) {
   $('help').innerHTML = (PAD.idx != null ? HELP_PAD : HELP)[helpKey].replace(document.body.classList.contains('mp') ? ' · <b>F</b> pin · <b>T</b> tape' : '\u0000', '');   // rooms have no pins or tape
   syncAim();
   if (m !== 'heli') $('patrolGrp').classList.add('hidden');
-  $('readTitle').textContent = m === 'orbit' ? 'Cursor' : m === 'drive' ? (driveKind === 'argo' ? 'Argo' : 'Truck') : m === 'heli' ? 'Helicopter' : centreAim() ? 'Crosshair' : 'Cursor';
+  $('readTitle').textContent = titleFor(m);
   orbit.enabled = m === 'orbit';
   if (!T) return;
   if (was === 'drive' && m !== 'drive') leaveDrive(reset ? null : m);
@@ -156,6 +157,7 @@ function setMode(m, at, reset) {
     }
   }
 }
+const titleFor = m => m === 'drive' ? (driveKind === 'argo' ? 'Argo' : 'Truck') : m === 'heli' ? 'Helicopter' : m !== 'orbit' && centreAim() ? 'Crosshair' : 'Cursor';
 function markModes(m = mode) { document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === m && (!b.dataset.veh || b.dataset.veh === driveKind))); }
 function groundWalker(force, extra = 0) {
   const E = camera.position.x + T.cx, N = T.cy - camera.position.z;
@@ -293,8 +295,8 @@ renderer.domElement.addEventListener('mouseleave', () => { mouse = null; });
 const lastCamM = new THREE.Matrix4(); let lastMouse = '';
 function updateReadout(now) {
   if (now - lastPick < 80) return; lastPick = now;
-  if (mode === 'drive') return driveReadout();
-  if (mode === 'heli') return heliReadout();
+  const fresh = readoutStale; if (fresh) $('readTitle').textContent = titleFor(mode);      // the 2D map wrote its own values here
+  if (mode === 'drive' || mode === 'heli') { readoutStale = false; return (mode === 'drive' ? driveReadout : heliReadout)(fresh); }
   const mk = mouse ? mouse[0] + ',' + mouse[1] : '';
   if (mk === lastMouse && lastCamM.equals(camera.matrixWorld) && !readoutStale) return;
   lastMouse = mk; lastCamM.copy(camera.matrixWorld); readoutStale = false;
@@ -324,7 +326,7 @@ function updateReadout(now) {
   const utmTxt = `E ${E.toFixed(1)} · N ${N.toFixed(1)}`;
   const [lat3, lon3] = ll(E, N), llTxt = `${lat3.toFixed(5)}°, ${lon3.toFixed(5)}°`;
   const isLL = window.__swCoordFmt === 'll';
-  $('rRest').innerHTML = `Elev ${z.toFixed(2)} m${(dc => isFinite(dc) ? ` · change <b style="color:${dc < 0 ? '#8fb4ff' : '#ff8a7a'}">${dc >= 0 ? '+' : '−'}${Math.abs(dc).toFixed(2)} m</b>` : '')(CHG.at(E, N))}<br>${isLL ? llTxt : utmTxt}`;
+  $('rRest').innerHTML = `Elev ${z.toFixed(2)} m${(dc => isFinite(dc) ? ` · change <b style="color:${dc < 0 ? 'var(--loss,#8fb4ff)' : 'var(--gain,#ff8a7a)'}">${dc >= 0 ? '+' : '−'}${Math.abs(dc).toFixed(2)} m</b>` : '')(CHG.at(E, N))}<br>${isLL ? llTxt : utmTxt}`;
   $('rMore').innerHTML = [isLL ? utmTxt : llTxt, dist && dist.slice(3), asp && asp.slice(3), isFinite(cv) ? `Curvature ${cv.toFixed(2)}` : '', wet && wet.slice(4)].filter(Boolean).join('<br>');
 }
 

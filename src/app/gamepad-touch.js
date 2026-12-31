@@ -16,6 +16,7 @@ import { fwd, right } from 'sw/loop';
 import { PINS } from 'sw/pins';
 import { PHOTOS } from 'sw/photos';
 import { TAPE } from 'sw/tape-walks';
+import { SIM } from 'sw/sim';
 
 // ======================================================================
 //  XBOX / STANDARD GAMEPAD
@@ -55,6 +56,7 @@ function readPad() {
 const euler = new THREE.Euler(0, 0, 0, 'YXZ');
 function padButtons(p) {
   if (!T || isBusy) return;
+  if (SIM.on) { if (p.pressed(1)) SIM.stop(); return; }                             // field work at an instrument: B leaves, nothing else moves
   if (mode === 'drive') {
     if (p.pressed(0)) { setMode('walk'); return; }                                 // A: get out
     if (p.pressed(3)) cycleDriveCam();                                              // Y: camera (B = handbrake, held)
@@ -69,6 +71,7 @@ function padButtons(p) {
   } else {
   // A: walk from orbit; get in the truck when next to it; in walk/fly: snapshot reading
   if (p.pressed(0) && PHOTOS.aimOpen()) return;                                   // A on a photo bubble: open it
+  if (p.pressed(0) && PAD.idx != null && mode === 'walk') { const o = SIM.nearest(); if (o) { SIM.start(o); return; } }   // the hint beside the instrument says A
   if (p.pressed(0) && mode === 'walk' && nearHeli()) { setMode('heli'); return; }
   if (p.pressed(0) && mode === 'walk' && nearTruck()) { setMode('drive'); return; }
   const snap = () => { const t = $('rSlope').textContent, r = $('rRest').innerText.split('\n')[0]; toast(`Reading: ${t} · ${r}`, 5000); };

@@ -701,7 +701,7 @@
   #tapeBox .s{color:var(--mute)}
   #tapeBox .ft{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
   #tapeBox button{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#eef2f4;border-radius:8px;padding:4px 8px;font:inherit;font-size:12px}
-  #tapeBox #tpAdd{background:#ffd23f;color:#1a1d20;border-color:#ffd23f;font-weight:600}
+  #tapeBox #tpAdd{background:#ffd23f;color:#1a1d20;border-color:#ffd23f;font-weight:600} #tapeBox #tpAdd .k{color:inherit;opacity:.7}
   .tapeL{background:rgba(20,22,24,.85);color:#ffd23f;font:600 12px system-ui;padding:2px 6px;border-radius:6px;border:1px solid rgba(255,210,63,.6);pointer-events:none;white-space:nowrap}
   #rampBtn{position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:30;padding:10px 16px;border-radius:22px;font-weight:600;
     background:rgba(14,20,25,.62);border:1px solid rgba(255,210,122,.6);color:#ffe2a6;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
@@ -720,7 +720,7 @@
   .pnl .cveh .cgo{width:64px;flex:none;padding:6px 0!important}
   .paintSw{display:flex;gap:6px;flex-wrap:wrap;flex:1}
   .paintSw button{width:24px;height:24px;min-width:0;border-radius:7px;padding:0;border:0;box-shadow:0 0 0 1px rgba(0,0,0,.45),inset 0 -4px 0 rgba(0,0,0,.18)}
-  .paintSw button.on{box-shadow:0 0 0 2px #fff,inset 0 -4px 0 rgba(0,0,0,.18)}
+  #p_crew .paintSw button.on{box-shadow:0 0 0 2px var(--panel-hi),0 0 0 4px var(--ink)}
   #pinsSec h3{display:flex;align-items:center;gap:8px}
   #pinList{max-height:30vh;overflow:auto;margin-top:6px}
   #pinList .pn{display:flex;align-items:center;gap:8px;padding:5px 4px;border-radius:8px;font-size:12px}
@@ -1339,7 +1339,7 @@ html.phone body.bigmap #top #tIdentify3 {display:none}
   .atE,#atNew{box-sizing:border-box;width:calc(100% + 16px);height:28px;margin:2px -8px;padding:0 8px;border:0;border-radius:4px;outline:2px solid var(--acc);background:#0c1215;color:#fff;font:inherit;user-select:text;display:block} .atNone{margin:12px 16px;color:#aebbc3}
   .atE.big{position:absolute;z-index:4;margin:0;padding:8px 10px;border-radius:10px;resize:none;line-height:1.45;box-shadow:0 16px 40px -12px #000}
   body.atOpen #siteEdCard{bottom:calc(var(--at) + 18px);max-height:calc(100dvh - var(--at) - 96px);overflow-y:auto}
-  body.atOpen #help{display:none!important} body.atOpen :is(#read,#info,#lidScale,#profBox,#mapAct,#feed,#map .leaflet-bottom,#mapOv .mapBtns){margin-bottom:var(--at)}
+  body.atOpen #help{display:none!important} body.atOpen :is(#read,#info,#lidScale,#profBox,#mapAct,#feed,#map .leaflet-bottom,#mapOv .mapBtns){margin-bottom:var(--at)} body.atOpen #read #info{margin-bottom:0}   /* tile info lies inside the readout: lifting both left a gap of the table's height */
   @media(max-width:900px){body.lyOpen:not(.presenter):not(.mp-guest) #attr{left:324px} .atTop [data-b=go]{display:none}}
   .lyNote{margin:0;font-size:12.5px;color:#aebbc3}
   #lyNew{flex:1;min-width:0;height:28px;margin:3px 8px 3px 30px;padding:0 10px;border-radius:9px;border:1px solid var(--acc);background:rgba(0,0,0,.4);color:#fff;font:inherit}

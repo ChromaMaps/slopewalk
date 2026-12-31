@@ -362,7 +362,7 @@ function resetTruck() {
   const t = spawnTruck(truck.pos.x, truck.pos.z, truck.yaw);
   if (t) { t.T = T; truck = t; lastDriveSig = ''; toast('Truck reset', 1200); }
 }
-function driveReadout() {
+function driveReadout(fresh) {
   const s = truck; if (!s) return;
   const E = s.pos.x + T.cx, N = T.cy - s.pos.z, [gx, gy] = gradAt(E, N);
   const grade = isFinite(gx) ? Math.atan(Math.hypot(gx, gy)) * 57.29578 : NaN;
@@ -374,7 +374,7 @@ function driveReadout() {
   const restHtml = `Elev ${isFinite(zg) ? zg.toFixed(1) + ' m' : '–'}<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}` + (flags ? `<br><span style="color:var(--acc)">${flags}</span>` : '');
   const moreHtml = `Pitch ${(s.pitch * 57.3).toFixed(1)}° · Roll ${(s.roll * 57.3).toFixed(1)}°<br>Ground ${isFinite(grade) ? grade.toFixed(1) + '°' : '–'} · Heading ${hdg.toFixed(0)}°`;
   const sig = slopeTxt + '\0' + restHtml + '\0' + moreHtml;
-  if (sig === lastDriveSig) return;
+  if (sig === lastDriveSig && !fresh) return;
   lastDriveSig = sig;
   $('rSlope').textContent = slopeTxt;
   $('rRest').innerHTML = restHtml;

@@ -6,9 +6,9 @@ import {
 } from 'sw/core';
 import { heightAt } from 'sw/load-terrain';
 import { turnPins } from 'sw/sites-3d';
-import { updateCamMarker } from 'sw/map';
+import { updateCamMarker, toggleBig } from 'sw/map';
 import { setMode, groundWalker, keys, updateReadout } from 'sw/view';
-import { driveFrame } from 'sw/truck';
+import { driveFrame, truckGroup } from 'sw/truck';
 import { heliFrame } from 'sw/heli';
 import { AUTO, STREAM } from 'sw/autoload';
 import { PAD, readPad, euler, padButtons, padOrbit, readTouch, mergePads } from 'sw/gamepad-touch';
@@ -17,7 +17,7 @@ import { TOD } from 'sw/sky';
 import { WATER } from 'sw/water';
 import { WEATHER, SNOW } from 'sw/weather';
 import { LAYOUT } from 'sw/layout';
-import { MYCREW } from 'sw/tow-crew';
+import { MYCREW, TOW } from 'sw/tow-crew';
 import { PINS } from 'sw/pins';
 import { PHOTOS } from 'sw/photos';
 import { TAPE, WALKS } from 'sw/tape-walks';
@@ -92,15 +92,21 @@ const has3DLabels = () => labels.domElement.childElementCount > 0 || overlay.chi
 
 const clock = new THREE.Clock();
 const fwd = new THREE.Vector3(), right = new THREE.Vector3(), mv = new THREE.Vector3(), wVel = new THREE.Vector3();
+// Standing still on foot or in the air, seen through your own eyes: nothing changes, so draw on demand as in Orbit.
+// The beacons of a parked truck flash at night.
+const seenP = new THREE.Vector3(), seenQ = new THREE.Quaternion();
+const atRest = () => (mode === 'walk' || mode === 'fly') && !MYCREW.behind && !TOW.busy && !(TOD.on && TOD.night > 0.12 && truckGroup.visible) &&
+  camera.position.distanceToSquared(seenP) < 1e-8 && Math.abs(camera.quaternion.dot(seenQ)) > 1 - 1e-9;
 let wUp = 0, walkDt = 0.016, lastMapCam = 0;
 function loop(now) {
   requestAnimationFrame(loop);
+  MOTION.step(now || 0);                      // also while busy: a message or panel that opens then starts out see-through
   if (isBusy) { clock.getDelta(); return; }   // don't compete with tile decoding
-  MOTION.step(now || 0);
   const dt = Math.min(clock.getDelta(), 0.1);
   if (document.body.classList.contains('bigmap')) {
     const t2 = now || 0;
     if (T && t2 - lastMapCam >= 60) { lastMapCam = t2; updateCamMarker(t2); }
+    const pad = readPad(); if (pad && T && pad.pressed(3)) toggleBig(false);      // Y opened the map, and closes it
     MP.frame(t2);
     if (RADIO) RADIO.frame(dt);
     return;
@@ -173,13 +179,14 @@ function loop(now) {
   if (STREAM) STREAM.frame(dt);
   if (HEADTRACK) HEADTRACK.frame(dt);
   const t = now || 0;
-  const animating = SIM.on || mode !== 'orbit' || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.animating || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
+  const animating = SIM.on || (mode !== 'orbit' && !atRest()) || PHOTOS.active || WATER.on || WEATHER.on || TOD.playing || MP.animating || RENDER_BUDGET.settling || (STREAM && STREAM.fading) || (HEADTRACK && HEADTRACK.streaming) || (t - PAD.lastUse < 1500);
   if (!(animating || dirty > 0 || t - lastDraw > 4000)) return;
   if (renderer.getContext().isContextLost()) return;    // graphics reset: wait for the rebuild (see 'graphics reset')
   if (dirty > 0) set_dirty(dirty - 1);
   set_lastDraw(t);
   const tp3 = MYCREW.tpBefore();
   const ht3 = HEADTRACK ? HEADTRACK.beforeRender() : false;
+  seenP.copy(camera.position); seenQ.copy(camera.quaternion);
   RENDER_BUDGET.beforeFrame(t);
   if (MIRRORS) MIRRORS.render();
   if (!SWIPE || !SWIPE.render3D(renderer, scene, camera)) renderer.render(scene, camera);

@@ -56,18 +56,18 @@ export function createHeadtrack(ctx) {
       if (!cfg.enabled) { stat.textContent = 'Off'; stat.style.color = ''; read.textContent = ''; return; }
       if (live) {
         stat.textContent = `Webcam · ${hz ? Math.round(hz) + ' Hz' : 'live'}`;
-        stat.style.color = '#4fd1c5';
+        stat.style.color = 'var(--acc)';
         read.textContent = `Yaw ${(curY * 180 / Math.PI).toFixed(1)}° · Pitch ${(curP * 180 / Math.PI).toFixed(1)}° · Roll ${(curR * 180 / Math.PI).toFixed(1)}°`;
         return;
       }
       if (errMsg) {
         stat.textContent = 'Unavailable';
-        stat.style.color = '#ff9f6b';
+        stat.style.color = 'var(--bad,#ff9f6b)';
         read.textContent = errMsg;
         return;
       }
       stat.textContent = camLoading ? 'Loading on-device face model…' : (camStream ? 'Looking for face…' : 'Webcam paused');
-      stat.style.color = '#ffd27a';
+      stat.style.color = 'var(--warn,#ffd27a)';
       read.textContent = camStream ? 'Center your face in view · video stays on your PC' : 'Click Start webcam (100% on-device, never uploaded)';
     }
 

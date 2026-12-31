@@ -500,20 +500,20 @@ function heliFrame(dt, p) {
     if (s.edge) { const k = 2 + vh * 0.6; AUTO.blocked(s.pos.x + s.vel.x / vh * k + T.cx, T.cy - (s.pos.z + s.vel.z / vh * k), s.pos.x, s.pos.z); }
   }
 }
-function heliReadout() {
+function heliReadout(fresh) {
   const s = heli; if (!s) return;
   const E = s.pos.x + T.cx, N = T.cy - s.pos.z, gx = cellVal(T.GX, E, N), gy = cellVal(T.GY, E, N), ge = heightAt(E, N);
   const slope = isFinite(gx) ? Math.atan(Math.hypot(gx, gy)) * 57.29578 : NaN;
   const vh = Math.hypot(s.vel.x, s.vel.z) * 3.6, hdg = ((s.yaw * 180 / Math.PI) % 360 + 360) % 360;
   const sl = s.skidSlope, lim = HELI.slopeMax;
-  const skid = isFinite(sl) && (s.landed || s.agl < 15) ? `${s.landed ? 'Landed · ' : ''}<span style="color:${sl > lim ? '#ff6b5a' : 'inherit'}">skid slope ${sl.toFixed(1)}° / ${lim}°</span>` : '';
+  const skid = isFinite(sl) && (s.landed || s.agl < 15) ? `${s.landed ? 'Landed · ' : ''}<span style="color:${sl > lim ? 'var(--bad,#ff6b5a)' : 'inherit'}">skid slope ${sl.toFixed(1)}° / ${lim}°</span>` : '';
   const flags = [skid, s.edge ? 'Area edge' : '', s.ceiling ? `Ceiling ${HELI.ceiling} m` : ''].filter(Boolean).join(' · ');
   const slopeTxt = `${vh.toFixed(0)} km/h`;
-  const apTxt = AP ? `<br><span style="color:#ff9f43">AP ${esc(AP.short)} · ${((AP.path.len - AP.s) / 1000).toFixed(2)} km to go · ${AP.agl} m AGL · off line ${Math.abs(AP.cross).toFixed(0)} m</span>` : '';
+  const apTxt = AP ? `<br><span style="color:var(--warn,#ff9f43)">AP ${esc(AP.short)} · ${((AP.path.len - AP.s) / 1000).toFixed(2)} km to go · ${AP.agl} m AGL · off line ${Math.abs(AP.cross).toFixed(0)} m</span>` : '';
   const restHtml = `Elev ${(s.pos.y / vex + T.z0).toFixed(0)} m · ${s.agl.toFixed(0)} m up<br>E ${E.toFixed(1)} · N ${N.toFixed(1)}` + (flags ? `<br><span style="color:var(--acc)">${flags}</span>` : '') + apTxt;
   const moreHtml = `Climb ${s.vel.y >= 0 ? '+' : ''}${s.vel.y.toFixed(1)} m/s · Heading ${hdg.toFixed(0)}°<br>Ground below ${isFinite(ge) ? ge.toFixed(1) + ' m' : '–'} · slope ${isFinite(slope) ? slope.toFixed(1) + '°' : '–'}`;
   const sig = slopeTxt + '\0' + restHtml + '\0' + moreHtml;
-  if (sig === lastHeliSig) return;
+  if (sig === lastHeliSig && !fresh) return;
   lastHeliSig = sig;
   $('rSlope').textContent = slopeTxt;
   $('rRest').innerHTML = restHtml;

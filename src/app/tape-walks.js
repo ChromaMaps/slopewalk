@@ -118,7 +118,7 @@ const TAPE = (() => {
       else if (!plc.isLocked && mouse && performance.now() - hoverT > 90) { hoverT = performance.now(); const v = pick(mouse[0], mouse[1]); live = v && pts.length ? fromWorld(v) : null; }
       else if (plc.isLocked && performance.now() - hoverT > 90) { hoverT = performance.now(); const v = pick(); live = v && pts.length ? fromWorld(v) : null; }
     }
-    const key = live ? live.E.toFixed(2) + ',' + live.N.toFixed(2) : '';
+    const key = vex + (live ? ',' + live.E.toFixed(2) + ',' + live.N.toFixed(2) : '');      // Vert × too: the tape stays on the ground
     if (dirty || key !== lastKey) { dirty = false; lastKey = key; draw(); readout(); }
   }
   return { frame, start, stop, add, get on() { return on; }, get pts() { return pts; }, get live() { return live; }, reset() { on = false; btn.classList.remove('on'); close(); } };
@@ -222,7 +222,8 @@ const WALKS = (() => {
     if (document.body.classList.contains('bigmap')) toggleBig(false);
     LAYOUT.close?.();
     if (!CREW.makeCharacter) await CREW.loadActors();
-    P = { w, s: 0, playing: true, follow: true, ch: CREW.makeCharacter({ hat: '#9be15d', seed: 31, body: ME.b, gear: 'none', outfit: CREWENV.outfit }) };
+    stop();                                                   // a second click on play while that loaded
+    P = { w, vex, s: 0, playing: true, follow: true, ch: CREW.makeCharacter({ hat: '#9be15d', seed: 31, body: ME.b, gear: 'none', outfit: CREWENV.outfit }) };
     scene.add(P.ch.root);
     const V = drape(P0, 1.5);
     P.line = new THREE.Group(); const g = new THREE.BufferGeometry().setFromPoints(V); P.line.add(new THREE.Line(g, lineMat), new THREE.Line(g, lineGhost)); scene.add(P.line);
@@ -246,6 +247,7 @@ const WALKS = (() => {
   $('wbX').onclick = e => { e.currentTarget.blur(); stop(); };
   function frame(dt) {
     if (!P || !T) return;
+    P.line.scale.y = vex / P.vex;
     const spd = +$('wbSpd').value;
     if (P.playing) { P.s = Math.min(P.w.dur, P.s + dt * spd); if (P.s >= P.w.dur) { P.playing = false; $('wbPlay').textContent = '▶'; } }
     const p = at(P.s), r = P.ch.root;

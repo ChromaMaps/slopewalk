@@ -567,7 +567,7 @@ const LAYOUT = (() => {
     if (was && !next && typeof LMAP !== 'undefined' && LMAP.on) { mapPref = 'lidar'; }
     tb0(next);
     const o = body.classList.contains('bigmap'); bM.classList.toggle('open', o); if (o) close();
-    if (was && !o) { ensure3DMesh(); try { AB_INFRA.flush3D(); } catch (e) {} }
+    if (was && !o) { set_readoutStale(true); ensure3DMesh(); try { AB_INFRA.flush3D(); } catch (e) {} }
     if (o && !was) {
       flushSitesOnMap();
       map.invalidateSize(false);

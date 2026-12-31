@@ -263,6 +263,11 @@ html[data-surface="frosted"] #toast {
   padding: 9px 16px;
 }
 
+:where(input, textarea)::placeholder { color: var(--mute); opacity: 1; }
+/* Tile info sits inside the readout, which already has the glass */
+html[data-surface="frosted"] #read #info { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
+html[data-palette] #read #info { background: none; }
+
 /* Accented controls obey --acc / --acc-ink across every palette */
 html[data-palette]:not([data-palette="slate"]) #top .gb.open,
 html[data-palette]:not([data-palette="slate"]) #top .gb.on,
@@ -324,6 +329,45 @@ html[data-palette]:not([data-palette="slate"]) #read #rCoordBtn {
 }
 
 /* ---------- Light Palettes (Daylight Field & Topo Paper) Readability ---------- */
+/* Any control without a rule of its own: styles.css gives it a dark face, and the ink is dark here too.
+   :where() adds no weight, so every rule with a class or an id still wins. */
+:where(html[data-light="1"]) :is(button, select) { background: var(--ctl, #e9eef0); }
+:where(html[data-light="1"]) input[type="search"],
+:where(html[data-light="1"]) input[type="text"] { background: var(--ctl, #ffffff); }
+/* Cards that stay dark glass on the ground or a photo keep light ink, also for what takes its colour from the palette */
+html[data-light="1"] :is(#tapeBox, #wkBar, #simUi, #simHint, #rampBtn, #id3d, #pinHover, #phView, #phReel, #phHint, #phTag, #feed, #noStart, .iLbl, .avLbl, .tb, .mpEdge, .leaflet-popup.idPop, body.dragging::after) {
+  --ink: #e6ecef; --mute: #9fb0bc; --line: rgba(255, 255, 255, 0.16); --ctl: #1f282e;
+  --acc: #2dd4bf; --acc-rgb: 45, 212, 191; --acc-ink: #0d1418;
+  --btn-bg: rgba(255, 255, 255, 0.08); --btn-bg-hi: rgba(255, 255, 255, 0.16);
+  --bad: #ff9f6b; --warn: #ffd27a;
+}
+/* Colours that tell something in the readouts: their dark-panel shades are too pale on a light one */
+html[data-light="1"] { --bad: #b3261e; --warn: #8a5a00; --loss: #1d4ed8; --gain: #b3261e; }
+html[data-light="1"] #mapHead .areaBox :is(select, button) {
+  background: var(--btn-bg); color: var(--ink); border: 1px solid var(--line);
+}
+html[data-light="1"] #mapHead .areaBox button:hover:not(:disabled) { background: var(--btn-bg-hi); }
+html[data-light="1"] #top2d .mswitch button.on,
+html[data-light="1"] #mapHead .mswitch button.on,
+html[data-light="1"] #lidTools .lseg button.on { color: var(--acc-ink); }
+html[data-light="1"] .pnl .cgrid,
+html[data-light="1"] #ctrlDlg .cgrid { background: var(--panel-sub); }
+html[data-light="1"] .pnl .cgrid button.on {
+  background: var(--acc) !important; color: var(--acc-ink) !important; border-color: var(--acc) !important; box-shadow: none !important;
+}
+html[data-light="1"] .clab kbd { color: var(--ink); border-color: var(--line); }
+html[data-light="1"] .skyCard .k { color: var(--ink); }
+html[data-light="1"] #layers .lyRow .lyGrip { color: var(--mute); }
+html[data-light="1"] #lyMenu p,
+html[data-light="1"] .lyCtx :is(kbd, p),
+html[data-light="1"] #csvMapDlg :is(.cmApp, .cmWest) { color: var(--mute); }
+html[data-light="1"] .lyCtx .red,
+html[data-light="1"] #pinCard #pcDel { color: var(--bad); }
+html[data-light="1"] .lyCtx .on { color: var(--acc); }
+html[data-light="1"] :is(#lyMenu, .lyCtx) hr { border-top-color: var(--line); }
+html[data-light="1"] #csvMapDlg :is(.cmGrid select, .hd button, .ft button:not(.pri)) { background: var(--btn-bg); color: var(--ink); border-color: var(--line); }
+html[data-light="1"] #csvMapDlg .cmGrid select option { background: var(--panel-hi); color: var(--ink); }
+html[data-light="1"] #csvMapDlg :is(.cmPrev, .cmPrev :is(th, td)) { border-color: var(--line); }
 /* Scoped strictly to standalone controls so borderless rows/tabs stay clean */
 html[data-light="1"] #top .brand,
 html[data-light="1"] #top .gb,
@@ -562,7 +606,7 @@ html[data-light="1"][data-palette] #attr .atFind select { background: rgba(255, 
 html[data-light="1"] #attr .atFind button { background: var(--btn-bg); color: var(--ink); border-color: var(--line); }
 html[data-light="1"] #attr .atL { border-bottom-color: var(--line); }
 html[data-light="1"] #attr .atL:hover { background: var(--btn-bg); }
-html[data-light="1"] #read #rCoordBtn { color: var(--acc); }
+html[data-light="1"] #read #rCoordBtn { color: color-mix(in srgb, var(--acc) 72%, var(--ink)); }
 html[data-light="1"] #mapOv .mapBtns button,
 html[data-light="1"] #mapOv .mapBtns select,
 html[data-light="1"] #lidBgW { background: var(--panel); color: var(--ink); border: 1px solid var(--line); }

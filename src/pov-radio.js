@@ -35,7 +35,7 @@ export function createRadio(ctx) {
     let localStations = [], localRegion = '', locKey = '', locBusy = false, locGen = 0;
     let active = false, curIdx = -1, curFreq = '', curName = '', curUrl = '', curSong = '', curRegion = '', stateTxt = 'Off', curGain = 0;
     let metaTimer = 0, metaGen = 0;
-    let localTracks = [], localIdx = -1;
+    let localTracks = [], localIdx = -1, found = null, playTry = 0;
 
     const sel = $('radSel'), box = $('radBox'), stat = $('radStat'), volIn = $('radVol'), volV = $('radVolV');
     const anyCb = $('radAnywhere'), qIn = $('radQ'), findB = $('radFind'), resBox = $('radRes'), fileIn = $('radFiles');
@@ -309,7 +309,7 @@ export function createRadio(ctx) {
       if (locSel) locSel.value = cfg.locMode;
       if (stat) {
         stat.textContent = stateTxt;
-        stat.style.color = !active ? '' : stateTxt.startsWith('Error') ? '#ff9f6b' : stateTxt.startsWith('Paused') || stateTxt.startsWith('Buffering') ? '#ffd27a' : '#4fd1c5';
+        stat.style.color = !active ? '' : stateTxt.startsWith('Error') ? 'var(--bad,#ff9f6b)' : stateTxt.startsWith('Paused') || stateTxt.startsWith('Buffering') ? 'var(--warn,#ffd27a)' : 'var(--acc)';
       }
     }
 
@@ -433,13 +433,14 @@ export function createRadio(ctx) {
                 opt.textContent = nm; sel.value = 'custom';
               }
               localIdx = -1;
-              tune(nm, s.url_resolved || s.url, -1, false, fq, { region: [s.state, s.countrycode].filter(Boolean).join(', ') });
+              found = [nm, s.url_resolved || s.url, -1, false, fq, { region: [s.state, s.countrycode].filter(Boolean).join(', ') }];
+              tune(...found);
             };
             resBox.appendChild(btn);
           }
         }
       } catch (err) {
-        resBox.innerHTML = '<div class="k" style="font-size:11px;color:#ff9f6b">Station search unavailable on this network.</div>';
+        resBox.innerHTML = '<div class="k" style="font-size:11px;color:var(--bad,#ff9f6b)">Station search unavailable on this network.</div>';
       } finally {
         if (findB) { findB.disabled = false; findB.textContent = 'Find'; }
       }
@@ -455,15 +456,17 @@ export function createRadio(ctx) {
         audio.pause();
         stateTxt = `Paused outside truck · ${curName}`;
         updateUI();
-      } else if (tg > 0 && audio.paused && curUrl) {
-        audio.play().catch(() => {});
+      } else if (tg > 0 && audio.paused && curUrl && performance.now() - playTry > 1000) {   // a browser that refuses to play is asked once a second, not every frame
+        playTry = performance.now(); audio.play().catch(() => {});
       }
     }
 
     if (sel) sel.onchange = e => {
       const v = e.target.value;
       if (v === 'off') return stop(true);
+      if (v === 'local' && localTracks.length) { localIdx = 0; return tune(localTracks[0].name, localTracks[0].url, -2, false, 'MP3'); }
       localIdx = -1;
+      if (v === 'custom' && found) return tune(...found);
       const i = +v, list = dialList();
       if (Number.isInteger(i) && list[i]) tunePreset(i, false);
     };
