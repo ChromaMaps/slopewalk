@@ -716,6 +716,7 @@ html[data-light="1"] :is(#markUp, #figPreview) :is(.muMenu hr, .muAl i, .muPenTr
 html[data-light="1"] :is(#markUp, #figPreview) .muPenTray .penCol { box-shadow: 0 0 0 2px var(--panel-hi), 0 0 0 3.5px var(--line); }
 html[data-light="1"] :is(#markUp, #figPreview) .muPenTray .penCol.on { box-shadow: 0 0 0 2px var(--panel-hi), 0 0 0 4.5px var(--acc); }
 html[data-light="1"] :is(#markUp, #figPreview) .pcDots .pcDot.on { box-shadow: 0 0 0 2.5px var(--panel-hi), 0 0 0 5px var(--acc); }
+html[data-light="1"] :is(#markUp, #figPreview) .muSw > :is(button, label):not(.on) { box-shadow: 0 0 0 1px rgba(20, 28, 34, .3); }
 html[data-light="1"] :is(#markUp, #figPreview) .muSw > .on { box-shadow: 0 0 0 2px var(--panel-hi), 0 0 0 4px var(--acc); }
 html[data-light="1"] :is(#markUp, #figPreview) .fpTblDock .tdTop { background: var(--panel-sub); border-bottom-color: var(--line); }
 html[data-light="1"] :is(#markUp, #figPreview) .fpTblDock .tdTop button:not(.tdDone) { background: var(--btn-bg); border-color: var(--line); color: var(--ink); }

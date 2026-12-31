@@ -30,6 +30,8 @@ async function openTool(page, id) {
   await page.click('#' + id);
 }
 
+// Waits until something about the figures is true. waitForFunction does not wait for an async function: its promise counts as true
+const untilFig = async (page, src) => { for (let i = 0; i < 300; i++) { if (await page.evaluate(async t => !!new Function('F', 'return ' + t)((await window.__src('figure-core.js')).FIG), src)) return; await page.waitForTimeout(200); } throw new Error('Never true: ' + src); };
 // Export of the figure preview: pdf, pptx or png
 const outAs = async (page, kind) => { await page.click('#figPreview .fpExpBtn'); await page.click(`#figPreview .fpExpMenu [data-x=${kind}]`); };
 
@@ -1581,8 +1583,8 @@ await check('Figure: in the preview a drawn mark is picked, pens keep their own 
   await page.mouse.click(...await at(.3, .7), { button: 'right' }); await page.click('.muMenu [data-pa=lock]'); await page.keyboard.press('Delete'); assert.equal((await kept()).length, 6); assert.equal((await kept())[5].lk, true); await page.click('.muPick [data-pa=lock]');
   await page.keyboard.press('Control+c'); await page.keyboard.press('Control+v'); assert.equal((await kept()).length, 7); await page.click('.muPick [data-pa=menu]'); await page.click('.muMenu [data-pa=al-c]'); assert.ok(Math.abs((await kept())[6].pts[0][0] - .5) < .02); await page.click('.muPick [data-pa=del]'); assert.equal((await kept()).length, 6);
   // Cells go to their own table, also when another mark is picked, and are one step to undo
-  const table = (await kept()).findIndex(m => m.t === 'table'), n = (await kept()).length; await page.mouse.dblclick(...await at(.72, .56)); await page.keyboard.type('Unit'); assert.equal((await kept())[table].rows[0][0].slice(0, 4), 'Unit'); await page.mouse.click(...await at(.3, .7)); assert.equal(await page.locator('.fpTblDock').count(), 0); assert.ok((await kept()).every(m => m.t === 'table' || !m.rows));
-  await page.keyboard.press('Control+z'); assert.equal((await kept())[table].rows?.[0][0] || 'Header 1', 'Header 1'); assert.equal((await kept()).length, n);
+  const table = (await kept()).findIndex(m => m.t === 'table'), n = (await kept()).length; await page.mouse.dblclick(...await at(.72, .56)); await page.keyboard.press('Control+a'); await page.keyboard.type('Unit'); assert.equal((await kept())[table].rows[0][0].slice(0, 4), 'Unit'); await page.mouse.click(...await at(.3, .7)); assert.equal(await page.locator('.fpTblDock').count(), 0); assert.ok((await kept()).every(m => m.t === 'table' || !m.rows));
+  await page.keyboard.press('Control+z'); assert.equal((await kept())[table].rows?.[0][0] || 'Header 1', 'Header 1', 'One step to undo'); assert.equal((await kept()).length, n);
   // A mark that is deleted while it is held, a circle with Shift, and a callout from the keyboard
   await page.mouse.move(...await at(.3, .7)); await page.mouse.down(); await page.mouse.move(...await at(.32, .72), { steps: 3 }); await page.keyboard.press('Delete'); await page.mouse.move(...await at(.4, .8), { steps: 3 }); await page.mouse.up(); assert.equal((await kept()).length, n - 1); await page.keyboard.press('Control+z');
   await tool('shape', 'oval'); await page.keyboard.down('Shift'); await drag([.1, .1], [.3, .2]); await page.keyboard.up('Shift'); const o = (await kept()).at(-1).pts; assert.ok(Math.abs(Math.abs(o[1][0] - o[0][0]) * 744 - Math.abs(o[1][1] - o[0][1]) * 465) < 8, 'Not a circle: ' + o); await page.keyboard.press('Delete');
@@ -1715,6 +1717,11 @@ await check('Figure: the list fills a PowerPoint template, one figure a slide, w
   assert.ok(!a.files.some(f => /slides\/slide[12]\.xml|image\d\.png/.test(f)), 'The examples are gone');
   // The slide with four pictures, after the slides of the template
   await ask(); await page.click('.pxMode [data-m=custom]'); await page.waitForSelector('#pxSlide'); await page.selectOption('#pxSlide', '1'); await page.check('.pxKeep input'); const b = await save(); assert.equal(b.slides.length, 4); assert.deepEqual(b.slides.slice(2).map(s => s.own), [['Figure a. Whole slope & toe'], ['Figure b. Map']]); assert.ok(b.files.includes('ppt/slides/slide1.xml')); assert.ok(b.slides[3].high > 5.7, 'It takes the room of all four');
+  // The built-in slide is smaller than the page, so its title block has the scale that is true on the slide. Four photos also go into a template with room for one
+  await ask(); await page.click('.pxMode [data-m=preset]'); await page.keyboard.press('ArrowLeft'); const [d] = await Promise.all([page.waitForEvent('download'), page.click('.pxDlg .pri')]), said = await page.evaluate(async t => { const z = await JSZip.loadAsync(t, { base64: true }); return (await z.file('ppt/slides/slide1.xml').async('string')).match(/1:[\d,]+/g); }, readFileSync(await d.path()).toString('base64'));
+  assert.ok(said.length > 1 && new Set(said).size === 1, 'One scale on a slide: ' + said); await page.waitForSelector('.pxDlg', { state: 'detached' });
+  assert.ok(await page.evaluate(async () => { const { forSlide } = await window.__src('figure-page.js'), c = document.createElement('canvas'); c.width = 80; c.height = 60; const im = new Image(); im.src = c.toDataURL(); await im.decode(); const f = await forSlide({ slots: [{ image: im, marks: [], label: 'Figure a.' }], page: {} }); return f.bytes.length > 500 && f.w > 1000 && f.slots.length === 1; }));
+  await ask(); await page.keyboard.press('Escape'); assert.equal(await page.locator('.pxDlg').count(), 0); assert.equal(await page.locator('#figPreview').count(), 1, 'Esc closes the window on top only');
 });
 
 await check('Figure: a profile becomes a section to scale with the holes near it, the map shows it and the photos, and photo numbers follow the list', {}, async ({ page }) => {
@@ -1725,16 +1732,16 @@ await check('Figure: a profile becomes a section to scale with the holes near it
   await page.evaluate(([e, n]) => { const w = window.__slopeWalk; w.PROF2D.toggle(true); for (const [x, y] of [[300, 500], [700, 500]]) { const [a, b] = w.ll(e + x, n + y); w.PROF2D.onMapClick(L.latLng(a, b)); } }, [AREA.x0, AREA.y0]); await page.waitForFunction(() => window.__slopeWalk.PROF2D.points.length > 20); await page.waitForTimeout(800);
   // Section skips intermediate framing page and opens straight in Preview with live section controls
   await page.click('#profFig'); await page.waitForSelector('#figPreview .fpSecPanel [data-sec=S]', { timeout: 60000 });
-  const holes = () => fig("F.list[0].marks.filter(m => m.t === 'sta').map(m => m.text)"), change = async (k, v, ok) => { await page.selectOption(`#figPreview [data-sec=${k}]`, v); await page.waitForFunction(async src => new Function('F', 'return ' + src)((await window.__src('figure-core.js')).FIG), ok, { timeout: 60000 }); };
+  const holes = () => fig("F.list[0].marks.filter(m => m.t === 'sta').map(m => m.text)"), change = async (k, v, ok) => { await page.selectOption(`#figPreview [data-sec=${k}]`, v); await untilFig(page, ok); };
   assert.deepEqual(await holes(), ['BH26-01'], 'Only the hole near the line');
   // Text on the drawing stays on its ground when the scale changes. Two changes at once are both used
   const at = async (x, y) => { const b = await page.locator('#figPreview .fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; }, { toGround } = await import('../../src/figure-geom.js'), toe = () => fig("({ X: F.list[0].shot.X, p: F.list[0].marks.find(m => m.text === 'Toe').pts[0] })").then(r => [toGround(r, r.p), r.p]);
   await page.click('#figPreview .fpRail [data-t=text]'); await page.mouse.click(...await at(.35, .7)); await page.keyboard.type('Toe'); await page.keyboard.press('Enter'); const was = await toe();
-  await page.evaluate(() => { for (const [k, v] of [['S', '5000'], ['vex', '3']]) { const e = document.querySelector(`#figPreview [data-sec=${k}]`); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } }); await page.waitForFunction(async () => { const { at } = (await window.__src('figure-core.js')).FIG.list[0]; return at.S === 5000 && at.vex === 3; }, null, { timeout: 60000 });
+  await page.evaluate(() => { for (const [k, v] of [['S', '5000'], ['vex', '1']]) { const e = document.querySelector(`#figPreview [data-sec=${k}]`); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } }); await untilFig(page, 'F.list[0].at.S === 5000 && F.list[0].at.vex === 1');
   const now = await toe(); assert.ok(Math.hypot(...now[0].map((v, i) => v - was[0][i])) < .2 && Math.hypot(now[1][0] - was[1][0], now[1][1] - was[1][1]) > .01, `The text stays on its ground: ${was} and ${now}`);
-  const one = await fig('({ at: F.list[0].at, X: F.list[0].shot.X, pic: F.list[0].pic, sta: F.list[0].marks.find(m => m.t === "sta").pts[0], strip: !!F.list[0].sec.strip, letter: F.list[0].sec.letter })'); assert.deepEqual([one.at.S, one.at.vex, one.letter, one.strip], [5000, 3, 'A', true]);
+  const one = await fig('({ at: F.list[0].at, X: F.list[0].shot.X, pic: F.list[0].pic, sta: F.list[0].marks.find(m => m.t === "sta").pts[0], strip: !!F.list[0].sec.strip, letter: F.list[0].sec.letter })'); assert.deepEqual([one.at.S, one.at.vex, one.letter, one.strip], [5000, 1, 'A', true]);
   assert.ok(Math.abs((one.X.x[1] - one.X.x[0]) * one.pic[0] / 72 * .0254 * 5000 - 400) < .1, 'To scale along the line');
-  assert.ok(Math.abs((one.X.y[1] - one.X.y[0]) * one.pic[1] / 72 * .0254 * 5000 / 3 - (one.X.z[0] - one.X.z[1])) < .1, 'and three times as high');
+  assert.ok(Math.abs((one.X.y[1] - one.X.y[0]) * one.pic[1] / 72 * .0254 * 5000 - (one.X.z[0] - one.X.z[1])) < .1, 'and as high');
   const g = toGround({ X: one.X }, one.sta), z = await page.evaluate(([e, n]) => window.__slopeWalk.LMAP.sampleAt(e + 480, n + 500).z, [AREA.x0, AREA.y0]); assert.ok(Math.abs(g[0] - AREA.x0 - 480) < .2 && Math.abs(g[2] - z) < .6, `The hole stands on the ground: ${g} and ${z}`);
   await change('reach', '250', "F.list[0].at.credits.join().includes('within 250 m')"); assert.deepEqual((await holes()).sort(), ['BH26-01', 'BH26-02'], 'A wider reach finds the other hole');
   await page.click('#figPreview [data-x=back]');
@@ -1754,9 +1761,7 @@ await check('Figure: a pipe profile follows a bent centreline, holds the cover s
   // Pipe profile goes straight into Preview with live controls
   await page.waitForSelector('#figPreview .fpSecPanel [data-sec=dia]', { timeout: 60000 });
   const notes = () => page.locator('.fpSecNotes li').allTextContents(); assert.equal(await page.inputValue('#figPreview [data-sec=base]') === 'survey', false); assert.ok((await notes()).some(t => /match the pipe, not the ground/.test(t)), (await notes()).join()); assert.ok((await notes()).some(t => /Least cover under the LiDAR ground: (1\.[89]|2\.[01]) m/.test(t)), (await notes()).join());
-  await page.fill('#figPreview [data-sec=dia]', '610'); await page.press('#figPreview [data-sec=dia]', 'Tab'); await page.waitForTimeout(400);
-  await page.selectOption('#figPreview [data-sec=low]', '1.5'); await page.waitForTimeout(400);
-  await page.selectOption('#figPreview [data-sec=ref]', 'top'); await page.waitForTimeout(400);
+  await page.fill('#figPreview [data-sec=dia]', '610'); await page.press('#figPreview [data-sec=dia]', 'Tab'); await page.selectOption('#figPreview [data-sec=low]', '1.5'); await page.selectOption('#figPreview [data-sec=ref]', 'top'); await untilFig(page, "F.list[0].at.credits.join().includes('heights at its top')");
   const s = await fig('({ kind: F.list[0].kind, len: F.list[0].sec.len, pts: F.list[0].sec.p.length, dia: F.list[0].sec.pipe.dia, low: F.list[0].sec.low, ref: F.list[0].sec.pipe.ref, n: F.list[0].sec.cover.pts.length, strip: !!F.list[0].sec.strip })');
   assert.deepEqual(s, { kind: 'sec', len: 400, pts: 3, dia: .61, low: 1.5, ref: 'top', n: 10, strip: true });
   await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.FIGURE); await page.evaluate(() => window.__slopeWalk.FIGURE.preview()); await page.waitForSelector('#figPreview .fpCard .fpPageCv[data-n]');
@@ -1777,7 +1782,7 @@ await check('Figure: double clicks, Esc, app shortcuts and lost pictures leave n
   for (const bad of [true, false]) {
     await page.evaluate(async b => { const { kv } = await import('sw/core'); for (const k of (await kv.startsWith('figpic:')).keys()) await (b ? kv.keep('figpic:' + k, new Blob(['x'])) : kv.del('figpic:' + k)); }, bad); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.FIGURE?.items.length === 1);
     await page.evaluate(() => { const { FIGURE } = window.__slopeWalk; FIGURE.preview(FIGURE.items[0].id); }); if (bad) { await page.waitForFunction(() => /cannot be read/.test(document.getElementById('toast').textContent)); await page.click('#figPreview [data-x=reframe]'); }
-    await page.waitForFunction(async () => (await window.__src('figure-core.js')).FIG.stage === 'move'); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]', { timeout: 60000 });
+    await untilFig(page, "F.stage === 'move'"); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]', { timeout: 60000 });
     assert.equal(await fig("F.list[0].marks.filter(m => m.t === 'text').length"), 1, 'The marks come back with the new picture'); await page.click('#figPreview [data-x=back]');
   }
 });

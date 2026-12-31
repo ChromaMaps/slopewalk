@@ -190,8 +190,9 @@ export async function buildPresetDeck(JSZip, { figures, fields = {}, logos = [],
     [['DRAWN BY', fields.drawn || ''], ["CHK'D BY", fields.check || ''], ['SCALE', meta.scale || 'NTS'], ['DATE', fields.date || '']].forEach(([t, s], i) => {
       tag(t, q[0], y0 + row * i); if (s) pen.text(q[1] - 5, y0 + row * i + 13.5, s.slice(0, 22), { size: 8.5, align: 'right', color: ink });
     });
-    tag('PROJECT', q[1], y0); if (fields.project) pen.text((q[1] + q[2]) / 2, y0 + BLOCK / 4 + 4, fields.project.slice(0, 68), { size: 9.5, align: 'center', color: ink });
-    tag('TITLE', q[1], mid); if (meta.title) pen.text((q[1] + q[2]) / 2, mid + BLOCK / 4 + 4, meta.title.slice(0, 68), { size: 10, bold: true, align: 'center', color: ink });
+    const lines = (t, size, top, bold) => { const l = wrap(t, size, bold, q[2] - q[1] - 30, 2); l.forEach((s, i) => pen.text((q[1] + q[2]) / 2, top + BLOCK / 4 + 4 + (i - (l.length - 1) / 2) * size * 1.22, s, { size, bold, align: 'center', color: ink })); };      // as on the page
+    tag('PROJECT', q[1], y0); if (fields.project) lines(fields.project, 9.5, y0);
+    tag('TITLE', q[1], mid); if (meta.title) lines(meta.title, 10, mid, true);
     tag('JOB NO.', q[2], y0); if (fields.job) pen.text(R - 5, y0 + 13.5, fields.job.slice(0, 18), { size: 8.5, align: 'right', color: ink });
     tag('REV.', q[2], y0 + row); if (fields.rev) pen.text(R - 5, y0 + row + 13.5, fields.rev.slice(0, 8), { size: 8.5, align: 'right', color: ink });
     tag('FIGURE', q[2], mid); pen.text(R - 8, mid + 27, String(meta.no || ''), { size: 19, bold: true, align: 'right', color: ink });
@@ -203,6 +204,7 @@ export async function buildPresetDeck(JSZip, { figures, fields = {}, logos = [],
     const logoIds = logos.map(l => l ? addMedia(rels, l.bytes) : null);
     const picMap = { logo0: logoIds[0], logo1: logoIds[1] };
 
+    let scale = f.scale;
     if (f.kind === 'grid4' && f.slots?.length) {
       const pad = 6, gap = 8, cw = (F.w - pad * 2 - gap) / 2, ch = (F.h - pad * 2 - gap) / 2;
       for (let j = 0; j < Math.min(4, f.slots.length); j++) {
@@ -222,13 +224,13 @@ export async function buildPresetDeck(JSZip, { figures, fields = {}, logos = [],
       }
     } else if (f.bytes) {
       const k = Math.min(F.w / f.w, F.h / f.h), w = f.w * k, h = f.h * k, px = F.x + (F.w - w) / 2, py = F.y + (F.h - h) / 2;
-      const rid = addMedia(rels, f.bytes);
+      const rid = addMedia(rels, f.bytes); scale = f.scaleAt?.(w) || scale;      // the slide is smaller than the page, so a map has another scale on it
       shapes.push(picXml(next(), 'Figure', `Figure ${f.no}. ${f.title}`, rid, { x: px * PT, y: py * PT, w: w * PT, h: h * PT }));
       if (f.map) picMap.map = addMedia(rels, f.map);
       if (f.draw) { const ep = shapePen(next, picMap); f.draw(ep, F, w); const g = ep.group(); if (g) shapes.push(g); }
     }
     const tb = shapePen(next, picMap);
-    drawTitleBlock(tb, f, logoIds);
+    drawTitleBlock(tb, { ...f, scale }, logoIds);
     shapes.push(...tb.out);
 
     const sPath = `ppt/slides/slide${i + 1}.xml`, rPath = `ppt/slides/_rels/slide${i + 1}.xml.rels`;

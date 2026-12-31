@@ -187,11 +187,14 @@ export async function forSlide(o) {
     const flat = await flatOf(o);
     const slots = [];
     for (const s of flat.slots) slots.push({ bytes: new Uint8Array(await s.blob.arrayBuffer()), w: s.naturalWidth, h: s.naturalHeight, label: s.label });
+    // The four as one picture, for a template with room for one
+    const F = { x: 0, y: 0, w: 744, h: 476 }, k = 3, c = canvas(F.w * k, F.h * k), g = c.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.imageSmoothingQuality = 'high';
+    drawGrid4(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => g.drawImage(flat.slots[+n.slice(4)], x * k, y * k, w * k, h * k) }), { grid4: slots, sheet: { F } }); const bytes = await jpeg(c), w = c.width, h = c.height; c.width = c.height = 0;
     freeFlat(flat);
-    return { kind: 'grid4', slots, scale: 'NTS' };
+    return { kind: 'grid4', slots, bytes, w, h, scale: 'NTS' };
   }
   const [flat, small] = await Promise.all([flatOf(o), o.map && !o.facts && v.map ? locate(o.map, 620, v.mapMode).catch(() => null) : null]), S = parts(o, v, small, []), bytes = new Uint8Array(await flat.blob.arrayBuffer()), w = flat.naturalWidth, h = flat.naturalHeight; freeFlat(flat);
-  return { bytes, w, h, map: small?.bytes, isPhoto: !!o.facts, scale: S.plan ? (S.plan.section > 1 ? 'AS SHOWN' : `1:${S.plan.S.toLocaleString('en-CA')}`) : 'NTS', draw: o.facts ? null : (D, F, wide) => extras(D, S, F, toScale(S, wide), 'slide') };
+  return { bytes, w, h, map: small?.bytes, isPhoto: !!o.facts, scale: 'NTS', scaleAt: wide => { const p = toScale(S, wide); return p ? p.section > 1 ? 'AS SHOWN' : `1:${p.S.toLocaleString('en-CA')}` : 'NTS'; }, draw: o.facts ? null : (D, F, wide) => extras(D, S, F, toScale(S, wide), 'slide') };
 }
 const fileName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf';
 
@@ -441,6 +444,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       if (numChanged) paintOne(i);
     });
   }
+  let secForm = '';
   function syncActive(scrollInto = false) {
     q('.fpDeck').dataset.view = view;
     if (view !== 'swipe' && zoom !== 1) { zoom = 1; q('.fpDeck').style.setProperty('--z', 1); q('.fpDeck').classList.remove('zoomed'); const pct = q('.fpZoomPct'); if (pct) pct.textContent = '100%'; }
@@ -466,7 +470,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         const sm = st.secMeta;
         const opt = (list, curV) => list.map(([k, lbl]) => `<option value="${k}"${String(k) === String(curV) ? ' selected' : ''}>${lbl}</option>`).join('');
         spEl.classList.remove('hidden');
-        spEl.innerHTML = `<div class="fpSecGrid">
+        const form = `<div class="fpSecGrid">
           <label><span>Page scale</span><select data-sec="S">${opt(sm.scales.map(v => [v, `1:${v.toLocaleString('en-CA')}`]), sm.S)}</select></label>
           <label><span>Heights</span><select data-sec="vex">${opt(sm.tall.map(v => [v, v === 1 ? 'True' : `${v} times`]), sm.vex)}</select></label>
           <label><span>Stations within</span><select data-sec="reach">${opt([5, 10, 25, 50, 100, 250].map(v => [v, `${v} m`]), sm.reach)}</select></label>
@@ -479,7 +483,10 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
             ${sm.notes?.length ? `<ul class="fpSecNotes">${sm.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
           ` : ''}
         </div>`;
-      } else { spEl.classList.add('hidden'); spEl.innerHTML = ''; }
+        // The person can be in the next field already: it keeps the focus and what is typed
+        const had = spEl.contains(document.activeElement) ? document.activeElement : null;
+        if (form !== secForm) { spEl.innerHTML = secForm = form; const e = had?.dataset.sec && spEl.querySelector(`[data-sec=${had.dataset.sec}]`); if (e) { if (e.type === 'number') e.value = had.value; e.focus({ preventScroll: true }); } }
+      } else { spEl.classList.add('hidden'); spEl.innerHTML = secForm = ''; }
     }
     const hrWrap = q('#fpHrdemWrap'), hrChk = q('#fpHrdem');
     if (hrWrap && hrChk) {
