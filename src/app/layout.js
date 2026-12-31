@@ -150,6 +150,7 @@ const LAYOUT = (() => {
   const bG = btn('tSet', 'gear', 'Settings');
   if (PHONE) top.appendChild(fold);
   document.body.appendChild(top);
+  top.addEventListener('wheel', e => { if (top.scrollWidth > top.clientWidth) top.scrollLeft += e.deltaX || e.deltaY; }, { passive: true });      // a narrow window: the wheel brings the rest of the bar
   // panels
   const panels = {};
   const pnl = (key, b, title) => { const p = h('div', { class: 'pnl', id: 'p_' + key, role: 'dialog', 'aria-label': title }, `<h4>${title}</h4>`); document.body.appendChild(p); panels[key] = { p, b }; return p; };

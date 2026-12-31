@@ -4,7 +4,7 @@ export const SECTIONS = {
   1: ['Layers and files', ['Layers panel', 'The Layers panel', 'Attribute table', 'Sites from a table', 'Two-way sync', 'Georeferenced PDF', 'Package', 'Dropping files', 'Dropping a large KMZ', 'Shapefile and DXF', 'LiDAR exports', 'Tables load', 'Exported zips', 'Several LiDAR files', 'A large site export', 'Terrain exports']],
   2: ['LiDAR and 3D ground', ['3D terrain', 'Imagery (Esri)', 'A chunk that arrives', 'Streaming continues', 'Streamed', 'A sun change repaints', 'The 3D view comes back', 'More than 16', 'LiDAR headers', 'When NRCan', 'Ground ends', 'A big lake', 'Crop LiDAR', 'Change detection', 'LiDAR sets']],
   3: ['2D map', ['2D LiDAR map', 'Turning the 2D', 'A sun change in 2D', 'The 2D LiDAR map', 'A wide 2D view', 'A 2D profile', 'Map tools', 'Two clicks', 'The space around', 'An empty identify', 'The wheel glides', 'Pipeline tiles', 'Watercourses', 'A watercourse', 'Identify', 'Draw', 'Crop: a layer']],
-  4: ['Moving around', ['The main address', 'The 3D tape', 'Walk and fly', 'A patrol', 'Settings has']],
+  4: ['Moving around', ['The main address', 'The 3D tape', 'Walk and fly', 'A patrol', 'Settings has', 'Moving around']],
   5: ['Multiplayer, photos and instruments', ['Pins', 'Room codes', 'The QR card', 'Photos', 'Mark up', 'Figure']],
 };
 export const sectionOf = name => Object.keys(SECTIONS).filter(k => SECTIONS[k][1].some(s => name.startsWith(s)));

@@ -1043,6 +1043,9 @@
   #busyCv{width:220px;height:150px}
   #busy #busyT{border:0;padding:0 2px 2px;min-width:0;font:500 14px/1.5 'Inter Tight',system-ui,sans-serif;letter-spacing:.02em;background:linear-gradient(90deg,#8f9ba2 0%,#8f9ba2 35%,#fff 50%,#8f9ba2 65%,#8f9ba2 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:busyShine 1.8s linear infinite}
   @media(max-width:1180px){#top .gb .t{display:none}#top .gb{padding:0 11px}}
+  /* half a screen: the map tools show their icons only, and what still does not fit scrolls, so Settings stays in reach */
+  @media(max-width:1000px){html:not(.phone) #top{overflow-x:auto;scrollbar-width:none} html:not(.phone) #top > *:not(.sp){flex:none} html:not(.phone) #top .brand,html:not(.phone) #top2d .nbtn:has(svg){font-size:0}}
+  @media(max-width:940px){html:not(.phone) #top{gap:5px} html:not(.phone) #top .gb{padding:0 7px}}
   @keyframes busyShine{from{background-position:120% 0}to{background-position:-130% 0}}
   /* ===== map: dark survey look, pin + Go card, peel a corner to put it away ===== */
   #mapWrap.mono .leaflet-tile-pane{filter:grayscale(.85) brightness(.82) contrast(1.08)}

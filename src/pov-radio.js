@@ -288,7 +288,7 @@ export function createRadio(ctx) {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (!AC) return;
         if (!actx) actx = new AC();
-        if (actx.state === 'suspended') actx.resume();
+        if (actx.state === 'suspended') actx.resume().catch(() => {});
         const dur = 0.22, sr = actx.sampleRate, buf = actx.createBuffer(1, Math.floor(sr * dur), sr), d = buf.getChannelData(0);
         for (let i = 0; i < d.length; i++) {
           const env = Math.sin((i / d.length) * Math.PI);

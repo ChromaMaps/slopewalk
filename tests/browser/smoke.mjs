@@ -1014,6 +1014,39 @@ await check('Identify shows the details of KMZ lines, polygons and points on the
   assert.equal(await in3D(550, 370), '');
 });
 
+await check('Moving around: standing still on foot draws only now and then, a message shows while loading, and only a real choice changes the mode', {}, async ({ page }) => {
+  // A message that comes while the tool is busy is not see-through
+  assert.equal(await page.evaluate(async () => { const c = await import('sw/core'); c.busy('Loading 1/4'); c.toast('Made-up message', 3000); await new Promise(r => setTimeout(r, 1500)); const o = getComputedStyle(document.getElementById('toast')).opacity; c.busy(null); return o; }), '1');
+  await app.openFiles(page); await app.loadArea(page, 200); await page.evaluate(() => { if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('walk'); });
+  const mode = () => page.evaluate(() => window.__slopeWalk.mode), draws = ms => page.evaluate(async t => { const R = window.__slopeWalk.renderer.info.render, a = R.frame; await new Promise(r => setTimeout(r, t)); return R.frame - a; }, ms);
+  await page.mouse.move(700, 500); await page.waitForTimeout(3000); assert.ok(await draws(3000) <= 3, 'Nothing moves, so nothing is drawn');
+  await page.keyboard.down('w'); const walking = await draws(2000); await page.keyboard.up('w'); assert.ok(walking >= 4, 'Walking is drawn');
+  // A finger that scrolls the bar chooses nothing. A click that slips a little opens the menu once, not open and shut
+  await page.evaluate(() => { const b = document.querySelector('#top .seg [data-mode=orbit]'), r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 8; for (const [t, dx] of [['pointerdown', 0], ['pointermove', -10], ['pointercancel', -10]]) b.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'touch', clientX: x + dx, clientY: y })); });
+  assert.equal(await mode(), 'walk');
+  const v = await page.locator('.vbtn').boundingBox(); await page.mouse.move(v.x + 20, v.y + 10); await page.mouse.down(); await page.mouse.move(v.x + 32, v.y + 10, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(500);
+  assert.ok(await page.locator('#vmenu').isVisible(), 'The vehicle menu stays open');
+});
+
+await check('Moving around: in the light palettes the choices, lists and cards can be read, and Settings stays in reach in half a window', {}, async ({ page }) => {
+  await app.openFiles(page); await page.waitForTimeout(400);
+  const low = sels => page.evaluate(sels => {      // contrast of the text with what lies under it, for solid colours
+    const P = s => { const a = s.match(/[\d.]+/g).map(Number), k = s.startsWith('color(') ? 255 : 1; return [a[0] * k, a[1] * k, a[2] * k, a[3] ?? 1]; }, over = (f, b) => [0, 1, 2].map(i => f[i] * f[3] + b[i] * (1 - f[3]));
+    const lum = c => { const [r, g, b] = c.map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; }, out = [];
+    for (const q of sels) { const e = [...document.querySelectorAll(q)].find(x => x.offsetWidth); if (!e) { out.push(q + ' is missing'); continue; }
+      const up = []; for (let n = e; n && n !== document.body; n = n.parentElement) up.unshift(getComputedStyle(n).backgroundColor);
+      const bg = up.reduce((b, c) => over(P(c), b), [110, 125, 110]), a = lum(over(P(getComputedStyle(e).color), bg)), b = lum(bg), r = (Math.max(a, b) + .05) / (Math.min(a, b) + .05); if (r < 3) out.push(q + ' ' + r.toFixed(2)); }
+    return out;
+  }, sels), look = p => page.evaluate(async p => (await import('sw/theme')).THEME.setPalette(p), p);
+  await page.evaluate(() => { if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); });
+  for (const p of ['daylight', 'topo']) { await look(p); await page.waitForTimeout(250);
+    assert.deepEqual(await low(['#radius', '#loadHere', '#goBtn', '#top2d .mswitch button:not(.on)']), [], p);
+    await page.click('#tSet'); await page.click('#p_set .prow button:nth-child(1)'); await page.waitForTimeout(900); assert.deepEqual(await low(['#meBody .on', '#tpSeg .on', '#meTow button:not(.on)', '#p_crew kbd']), [], p);
+    await page.keyboard.press('Escape'); await page.click('#tSet'); await page.click('#p_set .prow button:nth-child(2)'); assert.deepEqual(await low(['#ctrlDlg select', '#ctrlDlg .kb', '#ctrlDlg .crow span']), [], p); await page.keyboard.press('Escape');
+    await page.setInputFiles('#kmzIn', { name: 'odd.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b,x,y\nq,1,123456,654321\nw,2,123556,654421\n') }); await page.waitForSelector('#csvMapDlg #cmXCol'); assert.deepEqual(await low(['#cmXCol', '#cmCancel', '#cmX', '#csvMapDlg label']), [], p); await page.click('#cmCancel'); }
+  await page.setViewportSize({ width: 960, height: 700 }); await page.waitForTimeout(400); const r = await page.locator('#tSet').boundingBox(); assert.ok(r.x + r.width <= 960, 'Settings is on the screen');
+});
+
 await check('Settings has no intro buttons, and the helicopter and fly mode are fast', { stream: true }, async ({ page }) => {
   await app.openFiles(page);
   await app.loadArea(page);
