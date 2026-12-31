@@ -200,9 +200,13 @@ function renderStyleBar(styleEl, { k, m, moreOpen, popOpen = '' }) {
       <button type="button" class="muFillBtn${popOpen === 'sfill' ? ' on' : ''}" data-pop="sfill" title="Fill colour & opacity" aria-label="Fill colour and opacity" aria-expanded="${popOpen === 'sfill'}"><span class="muFillDot" style="--fc:${fillCol};opacity:${fPct ? Math.max(.25, m.f) : .15}"></span><span>Fill</span><em>${fPct ? fPct + '%' : 'Off'}</em></button>
     </div>${popOpen === 'sstyle' ? sStylePop : popOpen === 'sfill' ? sFillPop : ''}`;
   }
+  const labelCtrl = has('b') ? row('Label', 'b', seg('b', m.b, [
+    ['plain', '<span class="aa plain">Text</span>', 'Plain text'],
+    ['white', '<span class="aa white">White</span>', 'White pill'],
+    ['boxed', '<span class="aa boxed">Boxed</span>', 'Boxed label'],
+  ])) : '';
   const more = [
     row('Line', 'd', seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']])),
-    row('Label', 'b', seg('b', m.b, [aa('plain', 'Text only'), aa('white', 'White'), aa('boxed', 'Boxed'), aa('dark', 'Dark'), aa('colour', 'Colour')])),
     row('Edge', 'e', seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])),
   ].join('');
   const wVal = Math.max(1, m.w);
@@ -217,8 +221,9 @@ function renderStyleBar(styleEl, { k, m, moreOpen, popOpen = '' }) {
     ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
     ${row('Width', 'w', wide('w', wVal, 1, 12, .5, wVal, 'Thickness'))}
     ${sizeCtrl}
+    ${labelCtrl}
     ${tblBtns}
-    ${more ? `<button type="button" class="muMore${moreOpen ? ' on' : ''}" data-x="more" aria-expanded="${moreOpen}">More</button>` : ''}
+    ${more ? `<button type="button" class="muMore${moreOpen ? ' on' : ''}" data-x="more" aria-expanded="${moreOpen}">Style ▾</button>` : ''}
   </div>${more && moreOpen ? `<div class="muPop">${more}</div>` : ''}`;
 }
 
@@ -299,6 +304,32 @@ function renderPenFlyout(flyEl, { tool, P, card, used }) {
       <label class="pcRow"><span>Transparency</span><div class="pcCtrl"><input type="range" data-pk="op" min="10" max="100" step="5" value="${pct}"><output>${pct}</output></div></label>
       ${tool !== 'hl' ? `<div class="pcRow"><span>Line style</span><div class="muSeg pcLineSeg" role="group" aria-label="Line style">${[[0, 'Solid'], [1, 'Dashed'], [2, 'Dotted']].map(([v, lbl]) => `<button type="button" data-pd="${v}" class="${(pen.d || 0) === v ? 'on' : ''}" aria-pressed="${(pen.d || 0) === v}" title="${lbl}" aria-label="${lbl}">${lineIcon(v)}</button>`).join('')}</div></div>` : ''}
     </div>` : ''}`;
+}
+function renderShapeFlyout(flyEl, { tool, m, card }) {
+  const fPct = Math.round((m.f || 0) * 100), wVal = m.w ?? 3, fillCol = m.fc || m.c;
+  const dot = (k, cur, c) => `<button type="button" class="pcDot${c.toLowerCase() === (cur || '').toLowerCase() ? ' on' : ''}" data-sk="${k}" data-sv="${c}" style="--c:${c}" title="${colName(c)}" aria-label="${colName(c)}"></button>`;
+  flyEl.className = 'muFly muShapeTray';
+  flyEl.innerHTML = FLYOUT.shape.map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('') +
+    `<hr class="penDiv">
+    <div class="shSideRow">
+      <button type="button" class="penCol${card === 'scol' ? ' on' : ''}" data-pen="scol" style="--c:${m.c}" title="Shape colour" aria-label="Shape colour" aria-expanded="${card === 'scol'}"></button>
+      <button type="button" class="penCol shFillDot${card === 'sfill' ? ' on' : ''}" data-pen="sfill" style="--c:${fillCol}" title="Fill colour &amp; opacity (${fPct}%)" aria-label="Fill colour and opacity" aria-expanded="${card === 'sfill'}"></button>
+      <button type="button" class="penWtBtn${card === 'swt' ? ' on' : ''}" data-pen="swt" title="Weight &amp; transparency" aria-label="Weight and transparency" aria-expanded="${card === 'swt'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14" stroke-width="1.4"/><path d="M3 10h14" stroke-width="2.4"/><path d="M3 15.5h14" stroke-width="3.6"/></svg></button>
+    </div>` +
+    (card === 'scol' ? `<div class="muPenCard muColCard" role="group" aria-label="Shape colour">
+      <h5>Border &amp; shape colour</h5>
+      <div class="pcDots">${Object.keys(COLOURS).map(c => dot('c', m.c, c)).join('')}<label class="pcDot pcAny" title="Any colour">+<input type="color" data-sk="c" value="${m.c}" aria-label="Any colour"></label></div>
+    </div>` : '') +
+    (card === 'sfill' ? `<div class="muPenCard muColCard" role="group" aria-label="Fill colour and opacity">
+      <label class="pcRow"><span>Fill opacity</span><div class="pcCtrl"><input type="range" data-sk="f" min="0" max="1" step="0.05" value="${m.f || 0}"><output>${fPct ? fPct + '%' : 'Off'}</output></div></label>
+      <h5>Fill colour</h5>
+      <div class="pcDots"><button type="button" class="pcDot shSame${m.fc ? '' : ' on'}" data-sk="fc" data-sv="" title="Same as border" aria-label="Same as border">=</button>${Object.keys(COLOURS).map(c => dot('fc', m.fc, c)).join('')}<label class="pcDot pcAny" title="Any fill colour">+<input type="color" data-sk="fc" value="${fillCol}" aria-label="Any fill colour"></label></div>
+    </div>` : '') +
+    (card === 'swt' ? `<div class="muPenCard" role="group" aria-label="Shape weight and transparency">
+      <label class="pcRow"><span>Border weight</span><div class="pcCtrl"><input type="range" data-sk="w" min="0" max="12" step="0.5" value="${wVal}"><output>${wVal === 0 ? 'Off' : wVal}</output></div></label>
+      <label class="pcRow"><span>Fill opacity</span><div class="pcCtrl"><input type="range" data-sk="f" min="0" max="1" step="0.05" value="${m.f || 0}"><output>${fPct ? fPct + '%' : 'Off'}</output></div></label>
+      <div class="pcRow"><span>Line style</span><div class="muSeg pcLineSeg" role="group" aria-label="Line style">${[[0, 'Solid'], [1, 'Dashed'], [2, 'Dotted']].map(([v, lbl]) => `<button type="button" data-sk="d" data-sv="${v}" class="${(m.d || 0) === v ? 'on' : ''}" aria-pressed="${(m.d || 0) === v}" title="${lbl}" aria-label="${lbl}">${lineIcon(v)}</button>`).join('')}</div></div>
+    </div>` : '');
 }
 // The place of a mark on the picture, in pixels: [x, y, w, h]
 function boundsOf(m, w, h) {
@@ -428,6 +459,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = ''; return; }
     flyEl.hidden = false;
     if (fly === 'draw') { renderPenFlyout(flyEl, { tool, P, card: penCard, used: marks }); return; }
+    if (fly === 'shape') { renderShapeFlyout(flyEl, { tool, m: now(), card: penCard }); return; }
     flyEl.className = 'muFly';
     flyEl.innerHTML = FLYOUT[fly].map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('');
   }
@@ -574,6 +606,15 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   stage.addEventListener('wheel', e => { e.preventDefault(); const r = stage.getBoundingClientRect(); view(V.z * Math.exp(-Math.max(-120, Math.min(120, e.deltaY * (e.deltaMode ? 30 : 1))) * .002), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
 
   el.addEventListener('input', e => {
+    const sk = e.target.dataset.sk;
+    if (sk) {
+      set(sk, read(sk, e.target.value), false);
+      const o = e.target.nextElementSibling;
+      if (o?.tagName === 'OUTPUT') o.textContent = sk === 'f' ? (+e.target.value ? Math.round(+e.target.value * 100) + '%' : 'Off') : sk === 'w' && +e.target.value === 0 ? 'Off' : e.target.value;
+      if (sk === 'c') flyEl.querySelector('[data-pen="scol"]')?.style.setProperty('--c', e.target.value);
+      if (sk === 'fc') flyEl.querySelector('[data-pen="sfill"]')?.style.setProperty('--c', e.target.value || now().c);
+      return;
+    }
     const pk = e.target.dataset.pk; if (!pk) return;
     const v = pk === 'op' ? (+e.target.value) / 100 : pk === 'w' ? +e.target.value : e.target.value;
     const p = penOf(P, tool); if (!p) return; p[pk] = v; savePrefs(P);
@@ -581,7 +622,8 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;      // the slider stays: painting it again would stop the drag
   });
   el.addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return; const { t, x, kind: kindTo, go, pen, pc, pd } = b.dataset;
+    const b = e.target.closest('button'); if (!b) return; const { t, x, kind: kindTo, go, pen, pc, pd, sk, sv } = b.dataset;
+    if (sk !== undefined && sv !== undefined) { set(sk, read(sk, sv)); if (sk === 'c' || sk === 'fc') penCard = ''; bar(); return; }
     if (pen) { penCard = penCard === pen ? '' : pen; paintFly(); return; }
     if (pc) { penCard = ''; penOf(P, tool).c = pc; savePrefs(P); bar(); return; }
     if (pd !== undefined) { const p = penOf(P, tool); if (p) { p.d = +pd; savePrefs(P); paintFly(); } return; }
@@ -671,6 +713,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = ''; return; }
     flyEl.hidden = false;
     if (fly === 'draw') { renderPenFlyout(flyEl, { tool, P, card: penCard, used: usedMarks?.() || marksOf() }); return; }
+    if (fly === 'shape') { renderShapeFlyout(flyEl, { tool, m: now(), card: penCard }); return; }
     flyEl.className = 'muFly';
     flyEl.innerHTML = FLYOUT[fly].map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('');
   }
@@ -944,6 +987,15 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
   }
 
   railHost.addEventListener('input', e => {
+    const sk = e.target.dataset.sk;
+    if (sk) {
+      set(sk, read(sk, e.target.value), false);
+      const o = e.target.nextElementSibling;
+      if (o?.tagName === 'OUTPUT') o.textContent = sk === 'f' ? (+e.target.value ? Math.round(+e.target.value * 100) + '%' : 'Off') : sk === 'w' && +e.target.value === 0 ? 'Off' : e.target.value;
+      if (sk === 'c') flyEl.querySelector('[data-pen="scol"]')?.style.setProperty('--c', e.target.value);
+      if (sk === 'fc') flyEl.querySelector('[data-pen="sfill"]')?.style.setProperty('--c', e.target.value || now().c);
+      return;
+    }
     const pk = e.target.dataset.pk; if (!pk) return;
     const v = pk === 'op' ? (+e.target.value) / 100 : pk === 'w' ? +e.target.value : e.target.value;
     const p = penOf(P, tool); if (!p) return; p[pk] = v; savePrefs(P);
@@ -952,14 +1004,15 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
   });
   railHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const { t, kind: kindTo, pen, pc, pd } = b.dataset;
+    const { t, kind: kindTo, pen, pc, pd, sk, sv } = b.dataset;
+    if (sk !== undefined && sv !== undefined) { set(sk, read(sk, sv)); if (sk === 'c' || sk === 'fc') penCard = ''; bar(); return; }
     if (pen) { penCard = penCard === pen ? '' : pen; paintFly(); return; }
     if (pc) { penCard = ''; penOf(P, tool).c = pc; savePrefs(P); bar(); return; }
     if (pd !== undefined) { const p = penOf(P, tool); if (p) { p.d = +pd; savePrefs(P); paintFly(); } return; }
     if (t) {
       if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(t === 'draw' && !fly ? 'select' : P[t] || FLYOUT[t][0][0]); }
       else { fly = ''; pickTool(t); }
-    } else if (kindTo) { if (fly !== 'draw') fly = ''; penCard = ''; pickTool(kindTo); }
+    } else if (kindTo) { if (fly !== 'draw' && fly !== 'shape') fly = ''; penCard = ''; pickTool(kindTo); }
   });
   styleHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;

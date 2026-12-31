@@ -1,4 +1,4 @@
-import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=11';
+import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=12';
 import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=6';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
@@ -263,7 +263,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         <div class="wide fpMapMode${shared.map ? '' : ' hidden'}"><label for="fpv_mapMode">Location map style</label><select id="fpv_mapMode" data-f="mapMode"><option value="sat"${shared.mapMode !== 'lidar' ? ' selected' : ''}>Satellite (Esri)</option><option value="lidar"${shared.mapMode === 'lidar' ? ' selected' : ''}>LiDAR (Hillshade)</option></select></div></div>
       ${(onAddBlank || onDuplicate) ? `<div class="fpSideRow">${onAddBlank ? '<button type="button" class="gb" data-x="newfig">+ Add figure</button>' : ''}${onDuplicate ? '<button type="button" class="gb" data-x="dupfig" title="Duplicate current figure">Duplicate</button>' : ''}</div>` : ''}
       ${onAddPhotos ? '<button type="button" class="gb fpPptx" data-x="photos">+ Add photos (4-up)</button>' : ''}
-      <p class="muHint" role="status"></p></form>
+      </form>
     <div class="fpDeck" data-view="${view}">
       <div class="fpDeckBar">
         <div class="fpCx">
@@ -301,7 +301,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       </div>
     </div>`;
   document.body.appendChild(el);
-  const q = s => el.querySelector(s), cards = [...el.querySelectorAll('.fpCard')], say = t => { q('.muHint').textContent = t; };
+  const q = s => el.querySelector(s), cards = [...el.querySelectorAll('.fpCard')], say = () => {};
   const valFor = st => ({ ...shared, title: st.o?.title || '', fig: st.o?.no ?? '' });
 
   function positionInk(i) {

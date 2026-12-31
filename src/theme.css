@@ -190,11 +190,15 @@ html[data-surface="frosted"] :is(
   color: var(--ink);
 }
 
-/* Match Attribute Table sticky Name (.atC.pin), row number (.atC.num), and header (.atH) seamlessly to the rest of the table */
+/* Match Attribute Table cell borders, sticky Name (.atC.pin), row number (.atC.num), and header (.atH) consistently across the entire table */
+#attr .atC {
+  border-right: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+}
+#attr .atH .atC i { border-right-color: transparent; }
 #attr .atC.num,
 #attr .atC.pin {
   background: var(--panel-solid);
-  border-right: 1px solid var(--line);
+  border-right: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
 }
 #attr .atC.num { color: var(--mute); }
 #attr .atC.pin { color: var(--ink); }
@@ -308,8 +312,10 @@ html[data-palette]:not([data-palette="slate"]) :is(#markUp, #figPreview) :is(.mu
 html[data-palette]:not([data-palette="slate"]) :is(#figBar .fgFull, #figBar .fgCut, #figBar .fgList b, #figPreview .fpCurTag, #figPreview .fpCard figcaption b, #swipeUI .swPill span) {
   color: var(--acc) !important;
 }
-html[data-palette]:not([data-palette="slate"]) :is(#markUp .muDone, #figBar .fgGo, #figPage .muDone, #figPreview .muDone, .fgModCard .ft .pri) {
+:is(#markUp .muDone, #figBar .fgGo, #figPage .muDone, #figPreview .muDone, .fgModCard .ft .pri) {
   --gl: var(--acc);
+  color: var(--acc-ink) !important;
+  text-shadow: none !important;
 }
 html[data-palette]:not([data-palette="slate"]) #read #rCoordBtn {
   background: rgba(var(--acc-rgb), 0.16);
@@ -404,6 +410,13 @@ html[data-light="1"] #lySel button:not(.lyColBtn):hover,
 html[data-light="1"] .atTop button:hover {
   background: var(--btn-bg-hi);
 }
+html[data-light="1"] .pnl button.primary {
+  background: var(--acc);
+  color: var(--acc-ink);
+  border: 1px solid var(--acc);
+  box-shadow: 0 2px 8px -3px rgba(var(--acc-rgb), 0.42);
+}
+html[data-light="1"] .pnl button.primary:hover { filter: brightness(1.07); }
 html[data-light="1"] #lySel .lyCols button,
 html[data-light="1"] #lySel .lyCols button:hover {
   background: var(--c) !important;
@@ -474,6 +487,13 @@ html[data-light="1"] .site.sel {
   border-color: rgba(var(--acc-rgb), 0.50);
   color: var(--ink);
 }
+html[data-light="1"] .site.nocov { opacity: 0.78; }
+html[data-light="1"] .site.nocov .t { color: var(--mute); }
+html[data-light="1"] .badge {
+  background: var(--panel-sub);
+  color: var(--mute);
+  border: 1px solid var(--line);
+}
 html[data-light="1"] .site .sEd {
   background: var(--btn-bg);
   border-color: var(--line);
@@ -518,11 +538,11 @@ html[data-light="1"][data-palette] #attr .atH .atC.pin {
   color: var(--ink);
   border-bottom: 1px solid var(--line);
 }
-html[data-light="1"][data-palette] #attr .atH .atC i { border-right-color: var(--line); }
+html[data-light="1"][data-palette] #attr .atH .atC i { border-right-color: transparent; }
 html[data-light="1"][data-palette] #attr .atC.num,
 html[data-light="1"][data-palette] #attr .atC.pin {
   background: var(--panel-solid);
-  border-right: 1px solid var(--line);
+  border-right: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
 }
 html[data-light="1"][data-palette] #attr .atC.num { color: var(--mute); }
 html[data-light="1"][data-palette] #attr .atC.pin { color: var(--ink); }
@@ -758,8 +778,10 @@ html[data-light="1"] .fgSlotBar input {
   width: 12px; height: 12px; border-radius: 4px; background: var(--fc);
   border: 1px solid rgba(128, 128, 128, 0.45); flex: none;
 }
-/* Condensed Figure Preview Export dropdown */
+/* Condensed Figure Preview Export dropdown & compact Figure # matching Rev. */
 #figPreview .fpExpWrap { position: relative; margin-left: auto; }
+#figPreview .fpForm #fpCurNo,
+#figPreview .fpForm #fpv_rev { height: 36px; box-sizing: border-box; }
 #figPreview .fpExpMenu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
   width: 210px; padding: 5px; border-radius: 13px;
@@ -776,6 +798,39 @@ html[data-light="1"] .fgSlotBar input {
 #figPreview .fpExpMenu button:hover { background: var(--btn-bg-hi); }
 #figPreview .fpExpMenu button b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
 #figPreview .fpExpMenu button span { font-size: 11px; color: var(--mute); }
+
+/* Shape side flyout controls (colour, fill, weight/transparency) & clean Text/White/Boxed label chips */
+:is(#markUp, #figPreview) .muShapeTray .shSideRow {
+  display: flex; align-items: center; justify-content: space-around; gap: 6px; padding: 2px 4px;
+}
+:is(#markUp, #figPreview) .muShapeTray .penCol {
+  width: 24px; height: 24px; padding: 0; border-radius: 50%; background: var(--c) !important;
+  box-shadow: 0 0 0 2px var(--panel-hi), 0 0 0 3.5px var(--line);
+}
+:is(#markUp, #figPreview) .muShapeTray .penCol.on {
+  box-shadow: 0 0 0 2px var(--panel-hi), 0 0 0 4.5px var(--acc);
+}
+:is(#markUp, #figPreview) .muShapeTray .shFillDot { border-radius: 7px; }
+:is(#markUp, #figPreview) .muShapeTray .penWtBtn {
+  width: 28px; height: 28px; padding: 0; justify-content: center;
+}
+:is(#markUp, #figPreview) .muShapeTray .shSame {
+  display: inline-grid; place-items: center; font-size: 13px; font-weight: 700;
+  background: var(--btn-bg) !important; color: var(--ink); border: 1px solid var(--line);
+}
+:is(#markUp, #figPreview) .muSeg button:has(.aa) { padding: 2px 5px; height: 26px; }
+:is(#markUp, #figPreview) .aa {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 2px 7px; border-radius: 5px; font-size: 11.5px; font-weight: 600; line-height: 1.15;
+}
+:is(#markUp, #figPreview) .aa.plain { background: transparent; color: currentColor; }
+:is(#markUp, #figPreview) .aa.white { background: #ffffff; color: #14191d; box-shadow: 0 0 0 1px rgba(15, 28, 38, 0.16); }
+:is(#markUp, #figPreview) .aa.boxed { background: #ffffff; color: #14191d; border-radius: 2px; box-shadow: inset 0 0 0 1.5px #14191d; }
+:is(#markUp, #figPreview) .muSeg button.on:has(.aa.white),
+:is(#markUp, #figPreview) .muSeg button.on:has(.aa.boxed) {
+  background: rgba(var(--acc-rgb), 0.24) !important;
+  box-shadow: inset 0 0 0 1.5px var(--acc) !important;
+}
 
 /* ---------- Sleek Modern Capsule Sliders (replaces chunky 3D circle knobs) ---------- */
 input[type="range"] {

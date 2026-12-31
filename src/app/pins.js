@@ -25,7 +25,12 @@ const PINS = (() => {
     ['erosion', 'Erosion', '#f57c00'], ['bulge', 'Bulge', '#2e9e4f'], ['debris', 'Debris', '#8d6e63']];
   const TI = k => Math.max(0, TYPES.findIndex(t => t[0] === k));
   const list = [], group = new THREE.Group(); scene.add(group);
-  const stakeG = CREW.vox([[0.05, 1.3, 0.05, 0, 0.65, 0, '#d8dde0']]), flagG = CREW.plain([[0.02, 0.34, 0.52, 0, 1.12, 0.26]]);
+  // Sleek floating rotating diamond (octahedron) + subtle ground anchor dot (replaces survey pole)
+  const gemG = new THREE.OctahedronGeometry(0.32, 0); gemG.scale(0.86, 1.38, 0.86);
+  const gemEdgeG = new THREE.EdgesGeometry(gemG);
+  const gemEdgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 });
+  const baseDotG = new THREE.CircleGeometry(0.16, 20); baseDotG.rotateX(-Math.PI / 2);
+  const baseDotMat = new THREE.MeshBasicMaterial({ color: 0x0b1116, transparent: true, opacity: 0.42, depthWrite: false });
   const ripG = new THREE.RingGeometry(0.18, 0.34, 32); ripG.rotateX(-Math.PI / 2);
   let n = 0, mySeq = 0, lastMine = null, lastEdit = null, lastType = '';
   const sec = document.createElement('div'); sec.className = 'sec'; sec.id = 'pinsSec';
@@ -39,7 +44,12 @@ const PINS = (() => {
   function add(o) {
     const p = { n: ++n, key: o.key || 'me:' + n, mine: !o.key, seq: o.seq || 0, E: o.E, N: o.N, z: o.z, by: o.by, pc: o.color, type: o.type || '', note: o.note || '', photo: null, t: new Date().toISOString() };
     [p.lat, p.lon] = ll(p.E, p.N);
-    const g = new THREE.Group(); g.add(new THREE.Mesh(stakeG, CREW.bodyMat), new THREE.Mesh(flagG, new THREE.MeshLambertMaterial({ color: colorOf(p) }))); group.add(g); p.obj = g;
+    const g = new THREE.Group();
+    const gemMat = new THREE.MeshStandardMaterial({ color: colorOf(p), roughness: 0.28, metalness: 0.18, flatShading: true });
+    const gem = new THREE.Mesh(gemG, gemMat); gem.position.y = 0.82;
+    gem.add(new THREE.LineSegments(gemEdgeG, gemEdgeMat));
+    const dot = new THREE.Mesh(baseDotG, baseDotMat); dot.position.y = 0.04;
+    g.add(dot, gem); group.add(g); p.obj = g; p.gem = gem;
     if (o.animate && document.documentElement.dataset.motion !== 'reduced') {
       p.dropT = performance.now();
       const rip = new THREE.Mesh(ripG, new THREE.MeshBasicMaterial({ color: colorOf(p), transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
@@ -55,7 +65,7 @@ const PINS = (() => {
     for (const p of list) { if (shown) p.mk.addTo(map); else p.mk.remove(); }
     kick();
   }
-  function restyle(p) { const c = colorOf(p); p.obj.children[1].material.color.set(c); if (p.rip) p.rip.material.color.set(c); p.mk.setStyle({ fillColor: c }); }
+  function restyle(p) { const c = colorOf(p); (p.gem || p.obj.children[1]).material.color.set(c); if (p.rip) p.rip.material.color.set(c); p.mk.setStyle({ fillColor: c }); }
   function dropMine() {
     if (!T) return;
     let x, zz;
@@ -224,6 +234,16 @@ const PINS = (() => {
       const inA = inTerrain(p.E, p.N); p.obj.visible = inA; if (!inA) { if (p.rip) p.rip.visible = false; continue; }
       const bx = p.E - T.cx, by = (p.z - T.z0) * vex, bz = T.cy - p.N;
       const sc = Math.max(1, camera.position.distanceTo(p.obj.position.set(bx, by, bz)) / 40);   // stays visible from orbit height
+      if (p.gem) {
+        if (!reduced) {
+          p.gem.rotation.y = (now * 0.0014 + p.n * 1.1) % (Math.PI * 2);
+          p.gem.position.y = 0.82 + Math.sin(now * 0.0028 + p.n * 1.3) * 0.09;
+          kick();
+        } else {
+          p.gem.rotation.y = 0.4;
+          p.gem.position.y = 0.82;
+        }
+      }
       if (p.dropT && !reduced) {
         const age = (now - p.dropT) / 1000;
         if (age < 0.72) {

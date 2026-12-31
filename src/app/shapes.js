@@ -1,7 +1,7 @@
 import 'sw/sync';   // keeps the start-up order: this file runs right after sync.js
 import { $, PHONE, T, esc, toast, busy, tick } from 'sw/core';
 import { ll, map, toggleBig, PIN, MAP_TOOL, refreshSiteLabelsOnMap } from 'sw/map';
-import { SITES, SETS, selected, siteHidden, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
+import { SITES, SETS, selected, siteHidden, siteColor, PICKED, pickSites, addSet, putSet } from 'sw/sites-3d';
 import { AB_INFRA, PROF2D, BOX2D, MEAS2D, ZBOX, SITES_UI } from 'sw/controls-ui';
 import { CHG } from 'sw/change';
 import { LAYERS } from 'sw/layers';
@@ -66,6 +66,8 @@ const SHAPES = (() => {
   const bar = box.querySelector('.shBar'), hint = box.querySelector('.shHint'), btn = t => bar.querySelector(`[data-t="${t}"]`), pane = map.getContainer();
   let on = false, tool = '', pts = [], cursor = null, goal = null, crop = null, editSite = null;     // goal: the layer new shapes go to; crop: { name, sites }; editSite: site being reshaped/moved
   const undo = [];                                             // ways back, newest last
+  const accColor = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#4fd1c5';
+  const drawColor = () => target()?.color || accColor();
   const LINE = { color: '#4fd1c5', weight: 2.5, interactive: false }, draft = L.layerGroup(), editLayer = L.layerGroup();
   const path = L.polyline([], LINE), next = L.polyline([], { ...LINE, dashArray: '5 6', weight: 2 }), fill = L.polygon([], { stroke: false, fillColor: '#4fd1c5', fillOpacity: .16, interactive: false });
 
@@ -168,6 +170,8 @@ const SHAPES = (() => {
     show();
   }
   function show() {
+    const col = drawColor();
+    path.setStyle({ color: col }); next.setStyle({ color: col }); fill.setStyle({ fillColor: col });
     const at = pts.map(([x, y]) => [y, x]), c = cursor && pts.length ? [cursor[1], cursor[0]] : null, area = tool === 'area' || tool === 'crop' || tool === 'select';
     path.setLatLngs(at); next.setLatLngs(c ? (area && at.length > 1 ? [at.at(-1), c, at[0]] : [at.at(-1), c]) : area && at.length > 2 ? [at.at(-1), at[0]] : []); fill.setLatLngs(area ? (c ? [...at, c] : at) : []);
     draft.eachLayer(l => { if (l instanceof L.CircleMarker) draft.removeLayer(l); });
@@ -241,7 +245,7 @@ const SHAPES = (() => {
   function made(t, lonlat) {
     const used = new Set(SITES.map(s => s.name)); let n = 1; while (used.has(`${WORD[t]} ${n}`)) n++;
     const type = t === 'area' ? 'poly' : t, s = { name: `${WORD[t]} ${n}`, id: '', desc: '', data: {}, folder: '', color: '', kind: type, geoms: [unpackGeom({ type, lonlat })] }, k = target();
-    arm(''); clear(); if (k) { s.set = k.id; k.hide = false; k.off.delete(''); } else addSet('Drawings', [s]);
+    arm(''); clear(); if (k) { s.set = k.id; k.hide = false; k.off.delete(''); } else addSet('Drawings', [s], { color: accColor() });
     swap(new Map(), [s]); SITES_UI.openEditor(s); paint();
     setTimeout(() => { $('seName').focus(); $('seName').select(); }, 30);
   }
@@ -389,13 +393,13 @@ const SHAPES = (() => {
     if (!s || !live(s) || !s.geoms.length) return;
     editSite = s;
     editLayer.addTo(map);
-    const raw = cloneGeoms(s);
+    const raw = cloneGeoms(s), col = siteColor(s) || accColor();
     const preview = L.layerGroup().addTo(editLayer), preLayers = [];
     for (const g of raw) {
       if (g.type === 'point') { preLayers.push(null); continue; }
       const l = g.type === 'line'
-        ? L.polyline([], { color: '#4fd1c5', weight: 3, dashArray: '6 4', interactive: false })
-        : L.polygon([], { color: '#4fd1c5', weight: 2.5, fillColor: '#4fd1c5', fillOpacity: .16, interactive: false });
+        ? L.polyline([], { color: col, weight: 3, dashArray: '6 4', interactive: false })
+        : L.polygon([], { color: col, weight: 2.5, fillColor: col, fillOpacity: .16, interactive: false });
       l.addTo(preview); preLayers.push(l);
     }
     const drawPreview = () => {
@@ -544,7 +548,7 @@ const SHAPES = (() => {
           id: '', desc: `Buffer ${dist} m`, data: r.src?.data ? { ...r.src.data } : {}, folder: r.src?.folder || '', color: '',
           kind: 'poly', geoms: r.geoms.map(unpackGeom),
         }));
-        addSet(layerName, created);
+        addSet(layerName, created, { color: accColor() });
         swap(new Map(), created);
         choose(created);
         toast(`Created ${created.length} buffer polygon${created.length === 1 ? '' : 's'} (${dist} m)`, 2400);
