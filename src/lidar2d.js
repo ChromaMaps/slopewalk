@@ -1,4 +1,4 @@
-import { createLidar2DTools } from './lidar2d-tools.js?v=5';
+import { createLidar2DTools } from './lidar2d-tools.js?v=6';
 // ======================================================================
 //  2D LiDAR Map Suite (src/lidar2d.js)
 //  Exports createLidar2D(ctx) -> { LMAP, PROF2D, BOX2D, MEAS2D }

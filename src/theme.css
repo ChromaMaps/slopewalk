@@ -190,28 +190,25 @@ html[data-surface="frosted"] :is(
   color: var(--ink);
 }
 
-/* Match Attribute Table sticky Name (.atC.pin), row number (.atC.num), and header (.atH) across ALL non-slate palettes */
+/* Match Attribute Table sticky Name (.atC.pin), row number (.atC.num), and header (.atH) seamlessly to the rest of the table */
+#attr .atC.num,
+#attr .atC.pin {
+  background: var(--panel-solid);
+  border-right: 1px solid var(--line);
+}
+#attr .atC.num { color: var(--mute); }
+#attr .atC.pin { color: var(--ink); }
+#attr .atL.sel .atC.num,
+#attr .atL.sel .atC.pin {
+  background: color-mix(in srgb, var(--panel-solid) 82%, var(--acc) 18%);
+  color: var(--ink);
+}
 html[data-palette]:not([data-palette="slate"]) #attr .atH,
 html[data-palette]:not([data-palette="slate"]) #attr .atH .atC.num,
 html[data-palette]:not([data-palette="slate"]) #attr .atH .atC.pin {
   background: var(--panel-hi);
   color: var(--ink);
   border-bottom: 1px solid var(--line);
-}
-html[data-palette]:not([data-palette="slate"]) #attr .atC.num {
-  background: var(--bg);
-  color: var(--mute);
-  border-right: 1px solid var(--line);
-}
-html[data-palette]:not([data-palette="slate"]) #attr .atC.pin {
-  background: var(--bg);
-  color: var(--ink);
-  border-right-color: var(--line);
-}
-html[data-palette]:not([data-palette="slate"]) #attr .atL.sel .atC.num,
-html[data-palette]:not([data-palette="slate"]) #attr .atL.sel .atC.pin {
-  background: color-mix(in srgb, var(--bg) 78%, var(--acc) 22%);
-  color: var(--ink);
 }
 html[data-palette]:not([data-palette="slate"]) #attr .atTop select,
 html[data-palette]:not([data-palette="slate"]) #attr .atFind select {
@@ -462,6 +459,26 @@ html[data-light="1"] #attr #atQ::placeholder,
 html[data-light="1"] #mapHead #go::placeholder,
 html[data-light="1"] .pnl input::placeholder,
 html[data-light="1"] .pnl textarea::placeholder { color: var(--mute); }
+/* Light-mode Multiplayer inputs (#mpName, #mpCode) & Sites list selection (.site.sel) */
+html[data-light="1"] #p_mp #mpName,
+html[data-light="1"] #p_mp #mpCode {
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-light="1"] #p_mp #mpName::placeholder,
+html[data-light="1"] #p_mp #mpCode::placeholder { color: var(--mute); }
+html[data-light="1"] .site:hover { background: var(--btn-bg); }
+html[data-light="1"] .site.sel {
+  background: rgba(var(--acc-rgb), 0.16);
+  border-color: rgba(var(--acc-rgb), 0.50);
+  color: var(--ink);
+}
+html[data-light="1"] .site .sEd {
+  background: var(--btn-bg);
+  border-color: var(--line);
+  color: var(--ink);
+}
 /* Light-mode Sites panel tabs (.stabs) and fold button */
 html[data-light="1"] #p_sites .stabs {
   background: var(--panel-sub);
@@ -493,31 +510,26 @@ html[data-light="1"] #lidTools .lseg button:disabled { color: var(--mute); opaci
 html[data-light="1"] #lidTools .lseg button[data-c="chg"].ready { color: var(--acc); }
 html[data-light="1"] #lidTools .lbtn.has { border-color: rgba(217, 119, 6, 0.55); color: #9a3412; }
 html[data-light="1"] #lySel { background: var(--panel-sub); border-top-color: var(--line); }
-/* Light-mode Attribute Table including sticky Name (.atC.pin) & row number (.atC.num) columns */
-html[data-light="1"][data-palette] #attr .atH {
-  background: color-mix(in srgb, var(--panel-hi) 92%, var(--ink) 8%);
+/* Light-mode Attribute Table: uniform seamless surface across row #, Name, and all data columns */
+html[data-light="1"][data-palette] #attr .atH,
+html[data-light="1"][data-palette] #attr .atH .atC.num,
+html[data-light="1"][data-palette] #attr .atH .atC.pin {
+  background: color-mix(in srgb, var(--panel-solid) 92%, var(--ink) 8%);
   color: var(--ink);
   border-bottom: 1px solid var(--line);
 }
 html[data-light="1"][data-palette] #attr .atH .atC i { border-right-color: var(--line); }
-html[data-light="1"][data-palette] #attr .atC.num {
-  background: var(--panel-hi);
-  color: var(--mute);
+html[data-light="1"][data-palette] #attr .atC.num,
+html[data-light="1"][data-palette] #attr .atC.pin {
+  background: var(--panel-solid);
   border-right: 1px solid var(--line);
 }
-html[data-light="1"][data-palette] #attr .atC.pin {
-  background: var(--panel-hi);
-  color: var(--ink);
-  border-right-color: var(--line);
-}
-html[data-light="1"][data-palette] #attr .atH .atC.num,
-html[data-light="1"][data-palette] #attr .atH .atC.pin {
-  background: color-mix(in srgb, var(--panel-hi) 92%, var(--ink) 8%);
-  color: var(--ink);
-}
+html[data-light="1"][data-palette] #attr .atC.num { color: var(--mute); }
+html[data-light="1"][data-palette] #attr .atC.pin { color: var(--ink); }
+html[data-light="1"][data-palette] #attr .atL.sel,
 html[data-light="1"][data-palette] #attr .atL.sel .atC.num,
 html[data-light="1"][data-palette] #attr .atL.sel .atC.pin {
-  background: color-mix(in srgb, var(--panel-hi) 82%, var(--acc) 18%);
+  background: color-mix(in srgb, var(--panel-solid) 82%, var(--acc) 18%);
   color: var(--ink);
 }
 html[data-light="1"][data-palette] #attr .atL.off,
@@ -542,6 +554,12 @@ html[data-light="1"] .lyCtx button:hover,
 html[data-light="1"] #vmenu button:hover,
 html[data-light="1"] #vmenu button.on { background: rgba(var(--acc-rgb), 0.16); color: var(--ink); }
 html[data-light="1"] #lidScale .scBar { border-color: var(--ink); }
+html[data-light="1"] .measLbl {
+  background: var(--panel-hi) !important;
+  color: var(--ink) !important;
+  border-color: var(--acc) !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16) !important;
+}
 html[data-light="1"] #lidChgPop .shd,
 html[data-light="1"] #lidChgPop .srow .sv,
 html[data-light="1"] #lidSunPop .shd,
@@ -726,6 +744,38 @@ html[data-light="1"] .fgSlotBar input {
 }
 :is(#markUp, #figPreview) .pcLineSeg { width: 100%; }
 :is(#markUp, #figPreview) .pcLineSeg button { flex: 1; height: 28px; }
+:is(#markUp, #figPreview) .muPop .muSeg { width: 100%; display: flex; }
+:is(#markUp, #figPreview) .muPop .muSeg button { flex: 1; justify-content: center; }
+:is(#markUp, #figPreview) .muFillBtn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+  border-radius: 9px; border: 0; background: var(--btn-bg); color: var(--ink);
+  font: 500 12px/1 inherit; cursor: pointer;
+}
+:is(#markUp, #figPreview) .muFillBtn:hover { background: var(--btn-bg-hi); }
+:is(#markUp, #figPreview) .muFillBtn.on { background: rgba(var(--acc-rgb), 0.18); color: var(--acc); }
+:is(#markUp, #figPreview) .muFillBtn em { font-style: normal; font-size: 11px; color: var(--mute); font-variant-numeric: tabular-nums; }
+:is(#markUp, #figPreview) .muFillDot {
+  width: 12px; height: 12px; border-radius: 4px; background: var(--fc);
+  border: 1px solid rgba(128, 128, 128, 0.45); flex: none;
+}
+/* Condensed Figure Preview Export dropdown */
+#figPreview .fpExpWrap { position: relative; margin-left: auto; }
+#figPreview .fpExpMenu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+  width: 210px; padding: 5px; border-radius: 13px;
+  background: var(--panel-hi); border: 1px solid var(--line);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.42);
+  display: flex; flex-direction: column; gap: 2px;
+}
+#figPreview .fpExpMenu.hidden { display: none; }
+#figPreview .fpExpMenu button {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  width: 100%; padding: 7px 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--ink); text-align: left; cursor: pointer;
+}
+#figPreview .fpExpMenu button:hover { background: var(--btn-bg-hi); }
+#figPreview .fpExpMenu button b { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+#figPreview .fpExpMenu button span { font-size: 11px; color: var(--mute); }
 
 /* ---------- Sleek Modern Capsule Sliders (replaces chunky 3D circle knobs) ---------- */
 input[type="range"] {

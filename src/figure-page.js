@@ -1,4 +1,4 @@
-import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=10';
+import { flatten, loadImage, createCanvaAnnotator } from './mark-editor.js?v=11';
 import { draw as drawMarks, clean as cleanMarks, unit as markUnit } from './marks.js?v=6';
 import { PAPERS, MARGINS, BLOCK, sheetOf, pictureOf } from './figure-geom.js?v=6';
 import { Pdf, pdfPen, canvasPen, wrap, fit, textW } from './geopdf.js?v=5';
@@ -251,7 +251,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', customNo: !!it.customNo, secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, smallMode: '', dirty: false, picRect: null, err: '' }));
   const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}" draggable="true"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span><div class="fpGridActs">${onDuplicate ? '<button type="button" data-gact="dup" title="Duplicate figure" aria-label="Duplicate figure">⧉</button>' : ''}${onDelete ? '<button type="button" data-gact="del" title="Delete figure" aria-label="Delete figure">✕</button>' : ''}</div></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
   const el = document.createElement('div'); el.id = 'figPreview'; el.tabIndex = -1; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Figure preview');
-  el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><button type="submit" class="gb muDone">Save PDF</button></div>
+  el.innerHTML = `<form class="muSide"><div class="muTop"><button type="button" class="fpBack" data-x="back">‹ Back</button><div class="fpExpWrap"><button type="button" class="gb muDone fpExpBtn" data-x="expmenu" aria-expanded="false">Export ▾</button><div class="fpExpMenu hidden" role="menu"><button type="button" role="menuitem" data-x="pdf"><b>Save PDF</b><span>${items.length > 1 ? `All ${items.length} figures` : 'Current figure'}</span></button>${onPptx ? '<button type="button" role="menuitem" data-x="pptx"><b>PowerPoint (.pptx)</b><span>Editable slide deck</span></button>' : ''}<button type="button" role="menuitem" data-x="png"><b>PNG image</b><span>Current figure only</span></button></div></div></div>
       <div class="fpForm"><div class="wide fpCurRow"><label for="fpCurTitle">Title <span class="fpCurTag"></span></label><input type="text" id="fpCurTitle" data-cur="title" maxlength="160" autocomplete="off" placeholder="Enter figure title"></div>
         <div><label for="fpCurNo">Figure #</label><input type="text" id="fpCurNo" data-cur="no" maxlength="8" autocomplete="off"></div>
         <div class="fpEditWrap"><button type="button" class="gb fpEditBtn" data-x="reframe">Move view</button></div>
@@ -261,10 +261,8 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         ${['Client logo', 'Your logo'].map((t, i) => `<div class="wide fpLogo"><span>${t}</span><label class="fpPick">Choose<input type="file" accept="image/png,image/jpeg,image/webp" data-logo="${i}" aria-label="${t}"></label><button type="button" data-nologo="${i}" hidden>Remove</button></div>`).join('')}
         <label class="wide fpCheck"><input type="checkbox" data-c="map"${shared.map ? ' checked' : ''}>Location map</label>
         <div class="wide fpMapMode${shared.map ? '' : ' hidden'}"><label for="fpv_mapMode">Location map style</label><select id="fpv_mapMode" data-f="mapMode"><option value="sat"${shared.mapMode !== 'lidar' ? ' selected' : ''}>Satellite (Esri)</option><option value="lidar"${shared.mapMode === 'lidar' ? ' selected' : ''}>LiDAR (Hillshade)</option></select></div></div>
-      ${onAddBlank ? '<button type="button" class="gb fpPptx" data-x="newfig">+ Add figure</button>' : ''}
+      ${(onAddBlank || onDuplicate) ? `<div class="fpSideRow">${onAddBlank ? '<button type="button" class="gb" data-x="newfig">+ Add figure</button>' : ''}${onDuplicate ? '<button type="button" class="gb" data-x="dupfig" title="Duplicate current figure">Duplicate</button>' : ''}</div>` : ''}
       ${onAddPhotos ? '<button type="button" class="gb fpPptx" data-x="photos">+ Add photos (4-up)</button>' : ''}
-      <div class="fpSideRow"><button type="button" class="gb" data-x="png" title="Save current figure as PNG">Export PNG</button>${onDuplicate ? '<button type="button" class="gb" data-x="dupfig" title="Duplicate current figure">Duplicate</button>' : ''}</div>
-      ${onPptx ? '<button type="button" class="gb fpPptx" data-x="pptx">Export PowerPoint</button>' : ''}
       <p class="muHint" role="status"></p></form>
     <div class="fpDeck" data-view="${view}">
       <div class="fpDeckBar">
@@ -682,7 +680,28 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     (await import('./export-run.js?v=2')).saveBlob(blob, name);
     toast?.(`Saved ${name}`, 2800);
   }
+  const expMenu = q('.fpExpMenu'), expBtn = q('.fpExpBtn');
+  const setExpOpen = v => { if (!expMenu) return; expMenu.classList.toggle('hidden', !v); expBtn?.setAttribute('aria-expanded', v ? 'true' : 'false'); };
+  async function savePdf() {
+    if (busy) return; busy = true; if (expBtn) expBtn.disabled = true;
+    try {
+      const name = fileName(shared.project ? `${shared.project} figures` : 'Figures'), d = new Pdf(name.slice(0, -4));
+      for (let i = 0; i < state.length; i++) {
+        say(`Making page ${i + 1} of ${state.length}…`);
+        const st = state[i];
+        if (!st.o) st.o = await st.load();
+        const flat = await flatOf(st.o);
+        if (st.o.map && shared.map && (!st.small || st.smallMode !== shared.mapMode)) { st.small = await locate(st.o.map, 620, shared.mapMode).catch(() => null); st.smallMode = shared.mapMode; }
+        await toPdf(d, parts(withMargin(st.o), valFor(st), st.small, logos, flat), flat, st.small, logos);
+        freeFlat(flat);
+      }
+      (await import('./export-run.js?v=2')).saveBlob(await d.build(), name);
+      toast(`Saved ${name}`, 4000); say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
+    } catch (err) { console.error(err); toast('Could not save the PDF: ' + err.message, 6000); say('Could not save the PDF.'); }
+    finally { busy = false; if (expBtn) expBtn.disabled = false; el.focus({ preventScroll: true }); }
+  }
   el.addEventListener('click', async e => {
+    if (!e.target.closest('.fpExpWrap')) setExpOpen(false);
     const b = e.target.closest('button');
     if (b) {
       const { x, v, nav, nologo, z, gact } = b.dataset;
@@ -694,9 +713,11 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         if (gact === 'del') return doDelete(ci);
       }
       if (z !== undefined) { setZoom(+z === 0 ? 1 : zoom + +z); return; }
+      if (x === 'expmenu') { setExpOpen(expMenu?.classList.contains('hidden')); return; }
+      if (x === 'pdf') { setExpOpen(false); return savePdf(); }
       if (x === 'back') return shut();
       if (x === 'reframe') { const st = state[idx]; shut(true); if (st.kind === 'grid4') onEditSlots?.(st.id); else onReframe?.(st.id); return; }
-      if (x === 'png') return exportPng();
+      if (x === 'png') { setExpOpen(false); return exportPng(); }
       if (x === 'dupfig') return doDuplicate(idx);
       if (x === 'newfig' && onAddBlank) {
         const it = await onAddBlank(); if (!it) return;
@@ -713,7 +734,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         return;
       }
       if (x === 'photos') { shut(true); onAddPhotos?.(); return; }
-      if (x === 'pptx') { onPptx?.(); return; }
+      if (x === 'pptx') { setExpOpen(false); onPptx?.(); return; }
       if (v && b.closest('.fpSeg')) { view = v; syncActive(false); paintAll(); return; }
       if (nav) { goTo(idx + +nav); return; }
       if (nologo) { logos[+nologo] = null; b.hidden = true; kv.del('sheetLogo' + nologo); paintAll(); return; }
@@ -722,24 +743,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (card && !e.target.classList.contains('fpInk')) { const ci = +card.dataset.i; if (ci !== idx) goTo(ci, false); }
   });
 
-  q('form').onsubmit = async e => {
-    e.preventDefault(); if (busy) return; busy = true; const b = q('[type=submit]'); b.disabled = true;
-    try {
-      const name = fileName(shared.project ? `${shared.project} figures` : 'Figures'), d = new Pdf(name.slice(0, -4));
-      for (let i = 0; i < state.length; i++) {
-        say(`Making page ${i + 1} of ${state.length}…`);
-        const st = state[i];
-        if (!st.o) st.o = await st.load();
-        const flat = await flatOf(st.o);
-        if (st.o.map && shared.map && (!st.small || st.smallMode !== shared.mapMode)) { st.small = await locate(st.o.map, 620, shared.mapMode).catch(() => null); st.smallMode = shared.mapMode; }
-        await toPdf(d, parts(withMargin(st.o), valFor(st), st.small, logos, flat), flat, st.small, logos);
-        freeFlat(flat);
-      }
-      (await import('./export-run.js?v=2')).saveBlob(await d.build(), name);
-      toast(`Saved ${name}`, 4000); say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
-    } catch (err) { console.error(err); toast('Could not save the PDF: ' + err.message, 6000); say('Could not save the PDF.'); }
-    finally { busy = false; b.disabled = false; el.focus({ preventScroll: true }); }
-  };
+  q('form').onsubmit = e => { e.preventDefault(); savePdf(); };
 
   let sharp = 0; const ro = new ResizeObserver(() => { if (gone) return; canva.drawOverlay(); clearTimeout(sharp); sharp = setTimeout(() => { if (!gone) paintAll(); }, 200); });
   ro.observe(q('.fpPages'));

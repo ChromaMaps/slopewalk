@@ -339,9 +339,9 @@
   #fpanel > *{pointer-events:auto}
   /* full-screen map */
   #mapOv{position:fixed;z-index:22;inset:0;border-radius:0;overflow:hidden;border:0;
-         background:#0f1418;visibility:hidden;opacity:0;transform:none;transition:opacity .2s,visibility 0s .2s}
+         background:#0f1418;visibility:hidden;opacity:0;transform:none;transition:opacity .26s cubic-bezier(.22,1,.36,1),visibility 0s .26s}
   body:not(.bigmap) #mapOv,body:not(.bigmap) #mapOv *{pointer-events:none!important}   /* a closing map takes no clicks while it fades */
-  body.bigmap #mapOv{visibility:visible;opacity:1;transform:none;transition:opacity .2s}
+  body.bigmap #mapOv{visibility:visible;opacity:1;transform:none;transition:opacity .26s cubic-bezier(.22,1,.36,1)}
   #mapOv #mapWrap,body.bigmap #mapWrap{position:absolute!important;inset:0!important;height:auto!important;border:0!important;border-radius:0!important;z-index:auto!important}
   #mapHead{position:absolute;z-index:680;left:14px;top:calc(74px + env(safe-area-inset-top));right:14px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;pointer-events:none}
   #mapHead > *{pointer-events:auto}
@@ -763,6 +763,7 @@
   /* cleanup pass: vehicle menu, map switch, tucked buttons, tile info inside the readout */
   #tCrew{display:none!important} body.mp-guest #tCrew{display:inline-flex!important}
   .seg .vbtn{position:relative}
+  html:not(.phone) #top .seg .vbtn{min-width:82px;justify-content:center;text-align:center;box-sizing:border-box}
   #vmenu{position:fixed;z-index:60;display:flex;flex-direction:column;gap:2px;padding:5px;border-radius:12px;background:rgba(14,20,25,.95);border:1px solid rgba(255,255,255,.16)}
   #vmenu button{text-align:left;border:0;background:none;color:#eef2f4;padding:6px 14px;border-radius:8px;font:inherit;cursor:pointer} #vmenu button:hover,#vmenu button.on{background:rgba(var(--acc-rgb),.22)}
   /* context-aware top bar: in 2D desktop mode hide 3D-only controls & promote 2D map controls into #top */

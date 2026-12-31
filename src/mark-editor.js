@@ -182,14 +182,30 @@ function renderStyleBar(styleEl, { k, m, moreOpen, popOpen = '' }) {
       </div>
     </div>${popOpen === 'lstyle' ? lPop : popOpen === 'stip' ? capGrid('stip', curStip, true) : popOpen === 'tip' ? capGrid('tip', curTip, false) : ''}`;
   }
+  if (isShape) {
+    const wVal = m.w ?? 3, wOut = wVal === 0 ? 'Off' : wVal, fPct = Math.round((m.f || 0) * 100), fillCol = m.fc || m.c;
+    const sStylePop = `<div class="muPop muLPop">
+      <section><h4>Border weight</h4>${wide('w', wVal, 0, 12, .5, wOut, 'Border weight')}</section>
+      <section><h4>Line style</h4>${seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']])}</section>
+      ${realK === 'box' ? `<section><h4>Corners</h4>${seg('r', m.r, [[true, 'Round'], [false, 'Square']])}</section>` : ''}
+      <section><h4>Edge</h4>${seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])}</section>
+    </div>`;
+    const sFillPop = `<div class="muPop muLPop">
+      <section><h4>Fill opacity</h4>${wide('f', m.f, 0, 1, .05, fPct ? fPct + '%' : 'Off', 'Fill opacity')}</section>
+      <section><h4>Fill colour</h4>${swatches('fc', m.fc, `<button type="button" class="same${m.fc ? '' : ' on'}" data-k="fc" data-v="" aria-pressed="${!m.fc}" title="Same as border" aria-label="Same as border">=</button>`)}</section>
+    </div>`;
+    return `<div class="muBar">
+      <section>${swatches('c', m.c)}</section>
+      <button type="button" class="muIcoBtn${popOpen === 'sstyle' ? ' on' : ''}" data-pop="sstyle" title="Border weight & style" aria-label="Border weight and style" aria-expanded="${popOpen === 'sstyle'}"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M3 5h14" stroke-width="1.4"/><path d="M3 10h14" stroke-width="2.4"/><path d="M3 15.5h14" stroke-width="3.6"/></svg></button>
+      <button type="button" class="muFillBtn${popOpen === 'sfill' ? ' on' : ''}" data-pop="sfill" title="Fill colour & opacity" aria-label="Fill colour and opacity" aria-expanded="${popOpen === 'sfill'}"><span class="muFillDot" style="--fc:${fillCol};opacity:${fPct ? Math.max(.25, m.f) : .15}"></span><span>Fill</span><em>${fPct ? fPct + '%' : 'Off'}</em></button>
+    </div>${popOpen === 'sstyle' ? sStylePop : popOpen === 'sfill' ? sFillPop : ''}`;
+  }
   const more = [
-    row('Fill colour', 'f', swatches('fc', m.fc, `<button type="button" class="same${m.fc ? '' : ' on'}" data-k="fc" data-v="" aria-pressed="${!m.fc}" title="Same as outline" aria-label="Same as outline">=</button>`)),
     row('Line', 'd', seg('d', m.d, [[0, lineIcon(0), 'Solid'], [1, lineIcon(1), 'Dashed'], [2, lineIcon(2), 'Dotted']])),
     row('Label', 'b', seg('b', m.b, [aa('plain', 'Text only'), aa('white', 'White'), aa('boxed', 'Boxed'), aa('dark', 'Dark'), aa('colour', 'Colour')])),
-    row('Corners', 'r', seg('r', m.r, [[true, 'Round'], [false, 'Square']])),
     row('Edge', 'e', seg('e', m.e, [['none', 'None'], ['shadow', 'Shadow'], ['white', 'Outline']])),
   ].join('');
-  const wMin = isShape ? 0 : 1, wVal = isShape ? m.w : Math.max(1, m.w), wOut = wVal === 0 ? 'None' : wVal;
+  const wVal = Math.max(1, m.w);
   const fsVal = fontSizeOf(m);
   const sizeCtrl = realK === 'blur'
     ? row('Strength', 's', seg('s', m.s, [[0, 'S', 'Small'], [1, 'M', 'Medium'], [2, 'L', 'Large']]))
@@ -199,8 +215,7 @@ function renderStyleBar(styleEl, { k, m, moreOpen, popOpen = '' }) {
   const tblBtns = realK === 'table' ? `<section><h4>Rows</h4><div class="muSeg"><button type="button" data-tx="r-" title="Remove row">−</button><button type="button" data-tx="r+" title="Add row">+</button></div></section><section><h4>Cols</h4><div class="muSeg"><button type="button" data-tx="c-" title="Remove column">−</button><button type="button" data-tx="c+" title="Add column">+</button></div></section><button type="button" class="muMore" data-tx="edit">Edit table</button>` : '';
   return `<div class="muBar">
     ${has('c') ? `<section>${swatches('c', m.c)}</section>` : ''}
-    ${row(isShape ? 'Outline' : 'Width', 'w', `${isShape ? `<button type="button" class="muNoW${wVal === 0 ? ' on' : ''}" data-k="w" data-v="${wVal === 0 ? 3 : 0}" aria-pressed="${wVal === 0}" title="Toggle outline">None</button>` : ''}${wide('w', wVal, wMin, 12, .5, wOut, isShape ? 'Outline' : 'Thickness')}`)}
-    ${row('Fill', 'f', wide('f', m.f, 0, 1, .05, m.f ? Math.round(m.f * 100) + '%' : 'None', 'Fill'))}
+    ${row('Width', 'w', wide('w', wVal, 1, 12, .5, wVal, 'Thickness'))}
     ${sizeCtrl}
     ${tblBtns}
     ${more ? `<button type="button" class="muMore${moreOpen ? ' on' : ''}" data-x="more" aria-expanded="${moreOpen}">More</button>` : ''}
@@ -437,7 +452,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (last) { savePrefs(P); if (sel) commit(); else bar(); } else paint();
   }
   const read = (k, v) => ['w', 'f', 'd', 's', 'fs'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
-  style.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : k === 'w' && +e.target.value === 0 ? 'None' : e.target.value; });
+  style.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); const lbl = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'Off') : k === 'w' && +e.target.value === 0 ? 'Off' : e.target.value; if (o) o.textContent = lbl; if (k === 'f') { const em = style.querySelector('.muFillBtn em'); if (em) em.textContent = lbl; } });
   style.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); (saying ? say : el).focus({ preventScroll: true }); } });
   function commit() { const all = JSON.stringify(clean(marks)); if (all !== last) { undo.push(last); if (undo.length > 200) undo.shift(); redo = []; last = all; save(JSON.parse(all)); } bar(); }
   function turn(from, to) { if (!from.length) return; stopSay(); draft = null; to.push(last); last = from.pop(); marks = JSON.parse(last); sel = null; save(JSON.parse(last)); bar(); }
@@ -746,7 +761,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     if (lastVal) { savePrefs(P); if (sel) commit(); else bar(); } else { const t = curTarget(); if (sel && t) onMarksChange(t.id, clean(t.marks), true); drawOverlay(); }
   }
   const read = (k, v) => ['w', 'f', 'd', 's', 'fs'].includes(k) ? +v : k === 'r' ? v === 'true' : v;
-  styleHost.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); if (o) o.textContent = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'None') : k === 'w' && +e.target.value === 0 ? 'None' : e.target.value; });
+  styleHost.addEventListener('input', e => { const { k } = e.target.dataset; if (!k) return; set(k, read(k, e.target.value), false); const o = e.target.parentElement.querySelector('output'); const lbl = k === 'f' ? (+e.target.value ? Math.round(e.target.value * 100) + '%' : 'Off') : k === 'w' && +e.target.value === 0 ? 'Off' : e.target.value; if (o) o.textContent = lbl; if (k === 'f') { const em = styleHost.querySelector('.muFillBtn em'); if (em) em.textContent = lbl; } });
   styleHost.addEventListener('change', e => { const { k } = e.target.dataset; if (k) { set(k, read(k, e.target.value)); if (saying) say.focus({ preventScroll: true }); } });
 
   function pickTool(t) {

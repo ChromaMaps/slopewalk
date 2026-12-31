@@ -752,7 +752,11 @@ else if (id.startsWith('ep_')) {
   $('tLidar').setAttribute('aria-expanded', false); $('tLidar').setAttribute('aria-controls', 'layers');
   addEventListener('sw:figui', () => { if (open) paint(true); });
   setInterval(() => { if (open && !document.hidden) paint(false, true); }, 500);
-  if (!PHONE) requestAnimationFrame(() => { if (!open && !document.body.classList.contains('mp-guest') && !document.body.classList.contains('presenter')) toggle(true); });
+  if (!PHONE && !document.body.classList.contains('mp-guest') && !document.body.classList.contains('presenter')) {
+    open = true; el.classList.remove('hidden'); document.body.classList.add('lyOpen');
+    const b = $('tLidar'); b.classList.add('open'); b.setAttribute('aria-expanded', 'true');
+    queueMicrotask(() => { if (open) { LAYOUT.layers.paint(true); sig = selSig = fastSig = ''; paint(true); } });
+  }
   return { get open() { return open; }, toggle, frame, compare, menu: popup, takeOut, dropSites, refresh: () => { if (open) paint(true); },
     exportMenu: (some, at, note) => popup([...(note ? [{ note }] : []), ...VEC.map(([fmt, t]) => ({ t, go: () => save('', fmt, some) }))], at, true),
     get target() { return !open ? '' : sel.startsWith('k:') ? sel.slice(2) : fold(sel) ? parts(sel)[0] : ''; } };       // the layer new sites go to

@@ -7,6 +7,7 @@ export function createLidar2DTools(ctx, LMAP) {
     flyToLL, covLayer, drawMini, heightAt, cellVal, loadArea, applyColour,
     toast, PIN, MAP_TOOL, PHOTOS, CHG, CHG2D, HI2D, MAP2D, PUB_LIDAR, getT, getINDEX, getLoading,
   } = ctx;
+  const accColor = () => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#4fd1c5';
   let PROF2D, BOX2D, MEAS2D, ZBOX;
 
   // ---- PROF2D: 2D LiDAR cross-section profile (draggable A/B ends + Global Mapper slope angle tool) ----
@@ -58,7 +59,7 @@ export function createLidar2DTools(ctx, LMAP) {
 
     map.on('mousemove', e => {
       if (!armed || !ptA) return;
-      if (!prevLine) prevLine = L.polyline([ptA.ll, e.latlng], { color: '#4fd1c5', weight: 2, dashArray: '5 5', interactive: false }).addTo(grp);
+      if (!prevLine) prevLine = L.polyline([ptA.ll, e.latlng], { color: accColor(), weight: 2, dashArray: '5 5', interactive: false }).addTo(grp);
       else prevLine.setLatLngs([ptA.ll, e.latlng]);
     });
 
@@ -97,7 +98,7 @@ export function createLidar2DTools(ctx, LMAP) {
       armed = false; setCursor('');
       ptB = { E, N, ll: latlng };
       if (prevLine) { grp.removeLayer(prevLine); prevLine = null; }
-      profLine = L.polyline([ptA.ll, ptB.ll], { color: '#4fd1c5', weight: 2.5, interactive: false }).addTo(grp);
+      profLine = L.polyline([ptA.ll, ptB.ll], { color: accColor(), weight: 2.5, interactive: false }).addTo(grp);
       mkB = L.marker(latlng, { icon: endIcon('b', 'B'), draggable: true, keyboard: false, zIndexOffset: 500 }).addTo(grp);
       wireHandle(mkB, false);
       tracker = L.circleMarker(ptA.ll, { radius: 6, color: '#fff', weight: 2, fillColor: '#ffd27a', fillOpacity: 1, interactive: false });
@@ -473,7 +474,7 @@ export function createLidar2DTools(ctx, LMAP) {
       const r = mc.getBoundingClientRect();
       startLL = map.containerPointToLatLng(L.point(e.clientX - r.left, e.clientY - r.top));
       const isChg = $('colour').value === 'chg';
-      rect = L.rectangle([startLL, startLL], { color: isChg ? '#ff9f6b' : '#4fd1c5', weight: 2, dashArray: '5 5', fillOpacity: 0.08, interactive: false }).addTo(map);
+      rect = L.rectangle([startLL, startLL], { color: isChg ? '#ff9f6b' : accColor(), weight: 2, dashArray: '5 5', fillOpacity: 0.08, interactive: false }).addTo(map);
     }, true);
 
     addEventListener('mousemove', e => {
@@ -641,12 +642,12 @@ export function createLidar2DTools(ctx, LMAP) {
       }
       if (!map.hasLayer(grp)) grp.addTo(map);
       verts.push({ E, N, z, ll: latlng });
-      const first = verts.length === 1;
-      L.circleMarker(latlng, { radius: first ? 5.5 : 4.5, color: '#fff', weight: 2, fillColor: first ? '#4fd1c5' : '#ffd27a', fillOpacity: 1, interactive: false }).addTo(grp);
+      const first = verts.length === 1, ac = accColor();
+      L.circleMarker(latlng, { radius: first ? 5.5 : 4.5, color: '#fff', weight: 2, fillColor: first ? ac : '#ffd27a', fillOpacity: 1, interactive: false }).addTo(grp);
       if (verts.length >= 2) {
         const prev = verts[verts.length - 2];
         const segLen = Math.hypot(E - prev.E, N - prev.N);
-        if (!poly) poly = L.polyline(verts.map(v => v.ll), { color: '#4fd1c5', weight: 2.5, interactive: false }).addTo(grp);
+        if (!poly) poly = L.polyline(verts.map(v => v.ll), { color: ac, weight: 2.5, interactive: false }).addTo(grp);
         else poly.setLatLngs(verts.map(v => v.ll));
         const midLL = L.latLng((prev.ll.lat + latlng.lat) / 2, (prev.ll.lng + latlng.lng) / 2);
         L.tooltip({ permanent: true, direction: 'center', className: 'measLbl', interactive: false })
@@ -658,7 +659,7 @@ export function createLidar2DTools(ctx, LMAP) {
     map.on('mousemove', e => {
       if (!armed || !verts.length) return;
       const prev = verts[verts.length - 1];
-      if (!rubber) rubber = L.polyline([prev.ll, e.latlng], { color: '#4fd1c5', weight: 2, dashArray: '5 5', interactive: false }).addTo(grp);
+      if (!rubber) rubber = L.polyline([prev.ll, e.latlng], { color: accColor(), weight: 2, dashArray: '5 5', interactive: false }).addTo(grp);
       else rubber.setLatLngs([prev.ll, e.latlng]);
       const [E, N] = utm(e.latlng.lat, e.latlng.lng);
       const d = Math.hypot(E - prev.E, N - prev.N);
