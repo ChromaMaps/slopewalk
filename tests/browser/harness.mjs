@@ -79,6 +79,8 @@ export async function start(root = rootFromArgs()) {
     await context.addInitScript(on => {
       try { localStorage.setItem('sw.streamMode', on ? '1' : '0'); } catch (e) {}
     }, stream);
+    // A file of src/ as the app loads it: another ?v= would be a second copy with its own list of figures
+    await context.addInitScript(() => { window.__src = async file => { for (const from of ['app/figure.js', 'figure-core.js']) { const m = (await (await fetch('/src/' + from)).text()).match(new RegExp(file.replace('.', '\\.') + '\\?v=\\d+')); if (m) return import('/src/' + m[0]); } throw new Error('No ' + file); }; });
     const page = await context.newPage(), errors = [], hits = { total: 0, esri: 0, mapterhorn: 0, wms: 0, blocked: new Set() };
     page.on('pageerror', e => errors.push(e.stack || String(e)));
     page.on('request', r => { if (/^https?:/.test(r.url())) hits.total++; });

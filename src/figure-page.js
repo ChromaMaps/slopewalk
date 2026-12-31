@@ -195,11 +195,16 @@ export async function forSlide(o) {
 }
 const fileName = t => t.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 90) + '.pdf';
 
+// The page as the preview shows it: 6 mm margins on wide paper, and the picture as large as fits
+const withMargin = o => {
+  const pp = o.page?.paper || 'letter-l';
+  return { ...o, page: { ...(o.page || { paper: pp }), m: pp.endsWith('-p') ? (o.page?.m || 24) : LAND_M, w: null, h: null } };
+};
 export async function saveAll(list, { kv, step }) {
   const logos = await Promise.all([0, 1].map(i => kv.get('sheetLogo' + i).then(b => b instanceof Blob ? logoOf(b) : null).catch(() => null))), { project } = text({}), name = fileName(project ? `${project} figures` : 'Figures'), d = new Pdf(name.slice(0, -4)); let n = 0;
   for (const make of list) {
     step(++n, list.length); const o = await make(), v = text(o), [flat, small] = await Promise.all([flatOf(o), o.map && v.map ? locate(o.map, 620, v.mapMode).catch(() => null) : null]);
-    await toPdf(d, parts(o, v, small, logos, flat), flat, small, logos); freeFlat(flat); o.free?.();
+    await toPdf(d, parts(withMargin(o), v, small, logos, flat), flat, small, logos); freeFlat(flat); o.free?.();
   }
   (await import('./export-run.js?v=2')).saveBlob(await d.build(), name); return name;
 }
@@ -246,7 +251,6 @@ export async function open(o) {
 export async function openPreview(items, { kv, toast, esc, startAt = 0, initialView = '', onReframe, onSecUpdate, onMapBg, onEditSlots, onAddPhotos, onAddBlank, onDuplicate, onDelete, onReorder, onPptx, onMargin, onMarks, onTitle, onNo, back } = {}) {
   if (document.getElementById('figPreview') || !items?.length) return;
   const shared = text({}), keepShared = () => { try { const { title: t, date, fig, ...s } = shared; s.fig = JSON.parse(localStorage.getItem(STORE))?.fig || '1'; localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {} };
-  const marginPt = LAND_M; // Default 6 mm landscape margins
   let view = initialView || (items.length > 1 ? 'scroll' : 'swipe'), idx = Math.max(0, Math.min(items.length - 1, startAt)), zoom = 1, gone = false, busy = false;
   const logos = [null, null], state = items.map(it => ({ id: it.id, kind: it.kind || '', customNo: !!it.customNo, secMeta: it.secMeta || null, load: it.load, o: null, flat: null, small: null, smallMode: '', dirty: false, picRect: null, err: '' }));
   const cardHtml = (it, i) => `<figure class="fpCard${i === idx ? ' active' : ''}" data-i="${i}" draggable="true"><figcaption><b>Figure ${esc(it.num || String(i + 1))}</b><span>${esc(it.title || '')}</span><div class="fpGridActs">${onDuplicate ? '<button type="button" data-gact="dup" title="Duplicate figure" aria-label="Duplicate figure">⧉</button>' : ''}${onDelete ? '<button type="button" data-gact="del" title="Delete figure" aria-label="Delete figure">✕</button>' : ''}</div></figcaption><div class="fpPageWrap"><canvas class="fpPageCv" aria-label="Figure ${esc(it.num || String(i + 1))} preview"></canvas><canvas class="fpInk"></canvas></div></figure>`;
@@ -309,10 +313,6 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const ink = card.querySelector('.fpInk'), { x, y, w, h, W, H } = st.picRect;
     Object.assign(ink.style, { left: (x / W * 100) + '%', top: (y / H * 100) + '%', width: (w / W * 100) + '%', height: (h / H * 100) + '%' });
   }
-  const withMargin = o => {
-    const pp = o.page?.paper || 'letter-l';
-    return { ...o, page: { ...(o.page || { paper: pp }), m: pp.endsWith('-p') ? (o.page?.m || 24) : marginPt, w: null, h: null } };
-  };
   let paintRaf = 0; const dirtyQueue = new Set();
   function schedulePaint(i) {
     dirtyQueue.add(i);
@@ -322,7 +322,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       for (const j of todo) if (!gone && state[j]?.o) paintOne(j);
     });
   }
-  function paintOne(i) {
+  function paintOne(i, plain = false) {                                       // plain: without the hint on an empty page
     const st = state[i], card = cards[i]; if (gone || !st?.o || !card) return;
     if (st.o.slots && !st.flat) return;
     st.dirty = false;
@@ -340,7 +340,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     st.picRect = sheet(Object.assign(canvasPen(g, k), { pic: (n, x, y, w, h) => {
       if (n === 'blank') {
         g.save();
-        if (!st.o.marks?.length) {
+        if (plain && !st.o.marks?.length) {} else if (!st.o.marks?.length) {
           g.strokeStyle = '#d3dce1'; g.lineWidth = Math.max(1, k); g.setLineDash([6 * k, 5 * k]);
           g.strokeRect((x + 18) * k, (y + 18) * k, (w - 36) * k, (h - 36) * k);
           g.setLineDash([]); g.fillStyle = '#8b99a2'; g.font = `500 ${13 * k}px system-ui, Segoe UI, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -366,7 +366,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     cv.dataset.n = +(cv.dataset.n || 0) + 1;
     card.querySelector('figcaption b').textContent = `Figure ${v.fig || i + 1}`;
     card.querySelector('figcaption span').textContent = v.title || '';
-    if (i === idx) canva?.drawOverlay();
+    if (i === idx) canva?.drawOverlay(true);
   }
   const paintAll = () => {
     if (view === 'swipe') {
@@ -463,7 +463,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
         spEl.innerHTML = `<div class="fpSecGrid">
           <label><span>Page scale</span><select data-sec="S">${opt(sm.scales.map(v => [v, `1:${v.toLocaleString('en-CA')}`]), sm.S)}</select></label>
           <label><span>Heights</span><select data-sec="vex">${opt(sm.tall.map(v => [v, v === 1 ? 'True' : `${v} times`]), sm.vex)}</select></label>
-          <label><span>Stations within</span><select data-sec="reach">${opt([5, 10, 25, 50, 100].map(v => [v, `${v} m`]), sm.reach)}</select></label>
+          <label><span>Stations within</span><select data-sec="reach">${opt([5, 10, 25, 50, 100, 250].map(v => [v, `${v} m`]), sm.reach)}</select></label>
           <label class="fpSecChk"><input type="checkbox" data-sec="plan"${sm.plan ? ' checked' : ''}><span>Map above the section</span></label>
           ${sm.pipe ? `
             ${sm.cover ? `<label><span>Cover from</span><select data-sec="base">${opt([['lidar', sm.pubAll ? 'Public ground' : 'LiDAR ground'], ...(sm.cover.hasSurvey ? [['survey', 'Survey ground'], ['pipe', 'Survey pipe']] : [])], sm.cover.base)}</select></label>` : ''}
@@ -486,7 +486,8 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (view === 'swipe' && st.o) { ensureSmall(idx); if (st.dirty || !st.picRect) paintOne(idx); }
     canva.syncTarget();
   }
-  const goTo = (n, scrollInto = true) => { idx = Math.max(0, Math.min(items.length - 1, n)); syncActive(scrollInto); };
+  // What is half done belongs to the figure it was started on, so it is kept before another one is the active one
+  const goTo = (n, scrollInto = true) => { canva.settle(); idx = Math.max(0, Math.min(items.length - 1, n)); syncActive(scrollInto); };
 
   const shut = (skipBack = false) => {
     if (gone) return; gone = true; removeEventListener('keydown', key_, true);
@@ -495,9 +496,12 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     ro?.disconnect();
     canva.destroy();
     for (const st of state) { freeFlat(st.flat); st.o?.free?.(); }
+    for (const c of el.querySelectorAll('canvas')) c.width = c.height = 0;
     el.remove(); if (!skipBack) back?.();
   };
   const key_ = e => {
+    if (document.querySelector('.pxDlg')) return;                          // the PowerPoint window is on top and has its own keys
+    if (e.key === 'Escape' && expMenu && !expMenu.classList.contains('hidden')) { e.preventDefault(); setExpOpen(false); e.stopImmediatePropagation(); return; }
     if (canva.editing && e.target.matches?.('.fpSay')) return;            // the text being typed takes its own keys
     if (e.target.closest?.('.fpTblDock')) return;                          // table dock handles its own Esc/Enter/Arrows/Tab
     if (canva.onKey(e)) { e.stopImmediatePropagation(); return; }
@@ -520,7 +524,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       if (view !== 'swipe') { e.preventDefault(); q('.fpPages').scrollTop += dy; }
       return;
     }
-    e.preventDefault();
+    e.preventDefault(); if (drawing) return;
     const nowT = performance.now();
     if (nowT - wheelAt < 180 || Math.abs(dy) < 4) return;
     wheelAt = nowT;
@@ -546,7 +550,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     if (!card) { dragFrom = -1; return; }
     e.preventDefault();
     const to = +card.dataset.i, from = dragFrom; dragFrom = -1;
-    if (from === to || from < 0 || to < 0) return;
+    if (from === to || from < 0 || to < 0) return; canva.settle();
     const [it] = items.splice(from, 1); items.splice(to, 0, it);
     const [st] = state.splice(from, 1); state.splice(to, 0, st);
     const [cd] = cards.splice(from, 1); cards.splice(to, 0, cd);
@@ -621,8 +625,8 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       e.target.disabled = true;
       say(want ? 'Loading HRDEM outside LiDAR…' : 'Removing HRDEM outside LiDAR…');
       try {
-        const nextO = await onMapBg(st.id, want);
-        if (nextO && !gone) { st.o?.free?.(); st.o = nextO; paintOne(idx); syncActive(false); }
+        canva.settle(); const nextO = await onMapBg(st.id, want);
+        if (nextO && !gone) renew(st, nextO); else nextO?.free?.();
         say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
       } catch (err) { console.warn('HRDEM toggle', err); toast('Could not update background: ' + err.message, 4000); e.target.checked = !want; }
       finally { e.target.disabled = false; }
@@ -633,8 +637,8 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       const st = state[idx], val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
       say('Updating section…');
       try {
-        const res = await onSecUpdate(st.id, { [sk]: val });
-        if (res && !gone) { st.o?.free?.(); st.o = res.o; st.secMeta = res.secMeta; paintOne(idx); canva.resetSelection(); syncActive(false); }
+        canva.settle(); const res = await onSecUpdate(st.id, { [sk]: val });
+        if (res && !gone) { st.secMeta = res.secMeta; renew(st, res.o); } else res?.o.free?.();
         say(`${items.length} figure${items.length === 1 ? '' : 's'} ready.`);
       } catch (err) { console.warn('Section update', err); toast('Could not update section: ' + err.message, 4000); }
       return;
@@ -642,8 +646,13 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     const i = e.target.dataset.logo, f = e.target.files?.[0]; if (!i || !f) return; e.target.value = '';
     try { await logo(+i, f); await kv.keep('sheetLogo' + i, f); } catch (err) { toast('Could not use that logo: ' + err.message, 4000); }
   });
+  // A figure that was made again: the person can be at another one by now
+  function renew(st, o) {
+    st.o?.free?.(); st.o = o; const i = state.indexOf(st); if (i < 0) { o.free?.(); return; }
+    paintOne(i); if (i === idx) { canva.resetSelection(); syncActive(false); }
+  }
   async function doDuplicate(atIdx) {
-    if (!onDuplicate || !state[atIdx]) return;
+    if (!onDuplicate || !state[atIdx]) return; canva.settle();
     const res = await onDuplicate(state[atIdx].id); if (!res || gone) return;
     const { item: it, at } = res, ins = Math.min(items.length, at);
     items.splice(ins, 0, it);
@@ -660,21 +669,21 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
     toast?.('Duplicated figure.', 2000);
   }
   function doDelete(atIdx) {
-    if (!onDelete || !state[atIdx]) return;
+    if (!onDelete || !state[atIdx]) return; canva.settle();
     const [st] = state.splice(atIdx, 1);
     items.splice(atIdx, 1);
     const [cd] = cards.splice(atIdx, 1);
     cd.remove(); freeFlat(st.flat); st.o?.free?.();
     onDelete(st.id);
     if (!items.length) { shut(); return; }
-    idx = Math.min(idx, items.length - 1);
+    if (atIdx < idx) idx--; idx = Math.min(idx, items.length - 1);
     reindexCards(); syncActive(false);
     toast?.('Deleted figure.', 2000);
   }
   async function exportPng() {
-    const st = state[idx], card = cards[idx]; if (!st?.o || !card) return;
+    const st = state[idx], card = cards[idx]; if (!st?.o || !card) return; canva.settle(); paintOne(idx, true);
     const cv = card.querySelector('.fpPageCv'); if (!cv) return;
-    const blob = await new Promise(ok => cv.toBlob(ok, 'image/png'));
+    const wait = new Promise(ok => cv.toBlob(ok, 'image/png')); if (st.o.blank) paintOne(idx); const blob = await wait;
     if (!blob) return toast?.('Could not export PNG.', 3000);
     const name = fileName(`Figure ${st.o.no || idx + 1}${st.o.title ? ' ' + st.o.title : ''}`).replace(/\.pdf$/i, '.png');
     (await import('./export-run.js?v=2')).saveBlob(blob, name);
@@ -720,7 +729,7 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
       if (x === 'png') { setExpOpen(false); return exportPng(); }
       if (x === 'dupfig') return doDuplicate(idx);
       if (x === 'newfig' && onAddBlank) {
-        const it = await onAddBlank(); if (!it) return;
+        canva.settle(); const it = await onAddBlank(); if (!it) return;
         const ni = items.length;
         items.push(it);
         const st = { id: it.id, kind: it.kind || 'blank', customNo: false, secMeta: null, load: it.load, o: null, flat: null, small: null, picRect: null, err: '' };
@@ -750,17 +759,18 @@ export async function openPreview(items, { kv, toast, esc, startAt = 0, initialV
   syncActive(false); el.focus({ preventScroll: true });
   for (const i of [0, 1]) kv.get('sheetLogo' + i).then(b => b instanceof Blob && logo(i, b)).catch(() => {});
   say(`Rendering ${items.length} figure${items.length === 1 ? '' : 's'}…`);
-  for (let i = 0; i < state.length; i++) {
-    if (gone) return;
-    const st = state[i];
+  // The figure on the screen first, then those after it, then those before it. In Swipe a page is drawn when it is turned to
+  for (;;) {
+    const need = s => !s.o && !s.err, st = state.slice(idx).find(need) || state.find(need); if (gone || !st) break;
     try {
-      st.o = await st.load(); if (gone) return;
-      if (st.o.slots) st.flat = await flatOf(st.o);
-      if (gone) return;
-      paintOne(i);
+      const o = await st.load(); if (gone) { o.free?.(); return; } if (st.o) { o.free?.(); continue; }
+      if (o.slots) st.flat = await flatOf(o);
+      if (gone) { freeFlat(st.flat); o.free?.(); return; }
+      st.o = o; const i = state.indexOf(st); if (i < 0) { freeFlat(st.flat); o.free?.(); continue; }
+      if (view === 'swipe' && i !== idx) st.dirty = true; else paintOne(i);
       if (i === idx) syncActive(false);
-      if (st.o.map && shared.map) ensureSmall(i);
-    } catch (err) { st.err = err.message; console.warn('Preview figure', i, err); }
+      if (o.map && shared.map) ensureSmall(i);
+    } catch (err) { st.err = err.message; console.warn('Preview figure', st.id, err); if (st === state[idx]) toast(`The picture of this figure cannot be read.${['photo', 'sec', 'grid4'].includes(st.kind) ? '' : ' Move its view and freeze it again: its marks are still there.'}`, 6000); }
   }
   if (!gone) say(`${items.length} figure${items.length === 1 ? '' : 's'}. Draw directly on the figure, scroll or swipe, then Save PDF.`);
 }

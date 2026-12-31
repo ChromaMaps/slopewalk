@@ -30,6 +30,9 @@ async function openTool(page, id) {
   await page.click('#' + id);
 }
 
+// Export of the figure preview: pdf, pptx or png
+const outAs = async (page, kind) => { await page.click('#figPreview .fpExpBtn'); await page.click(`#figPreview .fpExpMenu [data-x=${kind}]`); };
+
 await check('3D terrain loads from the folder index with streaming off', {}, async ({ page }) => {
   await app.openFiles(page);
   assert.equal(await app.loadArea(page), true);
@@ -1546,10 +1549,10 @@ await check('Photos add up, one without a location can be dragged onto the groun
 await check('Figure: in the preview a drawn mark is picked, pens keep their own colour, and clicks never change Swipe to Scroll', {}, async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.evaluate(async () => {
-    const { openPreview } = await import('/src/figure-page.js?v=10'), c = document.createElement('canvas'); c.width = 1200; c.height = 750; c.getContext('2d').fillRect(0, 0, 1200, 750); const image = new Image(); image.src = c.toDataURL(); await image.decode(); window.kept = {};
+    const { openPreview } = await window.__src('figure-page.js'), c = document.createElement('canvas'); c.width = 1200; c.height = 750; c.getContext('2d').fillRect(0, 0, 1200, 750); const image = new Image(); image.src = c.toDataURL(); await image.decode(); window.kept = {};
     openPreview([1, 2].map(i => ({ id: 'f' + i, kind: '3d', num: String(i), title: 'Made up ' + i, load: async () => ({ image, marks: [], title: 'Made up ' + i, no: String(i), page: { paper: 'letter-l' }, pic: [744, 465] }) })), { kv: { get: async () => null, keep: async () => {}, del() {} }, toast() {}, esc: String, initialView: 'swipe', onMarks: (id, m) => { window.kept[id] = m; } });
   });
-  await page.waitForFunction(() => /Draw directly/.test(document.querySelector('#figPreview .muHint')?.textContent));
+  await page.waitForSelector('.fpCard.active .fpPageCv[data-n]');
   const at = async (x, y) => { const b = await page.locator('.fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; }, drag = async (a, b) => { await page.mouse.move(...await at(...a)); await page.mouse.down(); await page.mouse.move(...await at((a[0] + b[0]) / 2, b[1]), { steps: 4 }); await page.mouse.move(...await at(...b), { steps: 4 }); await page.mouse.up(); };
   const kept = () => page.evaluate(() => window.kept.f1 || []), now = () => page.evaluate(() => [document.querySelector('.fpDeck').dataset.view, document.querySelector('.fpCount').textContent, document.querySelector('.muTools .on').dataset.t, !document.querySelector('.muPick').hidden]), tool = async (t, k) => { await page.click(`.muTools [data-t=${t}]`); if (k) await page.click(`.muFly [data-kind=${k}]`); };
   // The tray does not cover the arrows. A pen goes on drawing, in its own colour, and shapes keep theirs
@@ -1575,7 +1578,16 @@ await check('Figure: in the preview a drawn mark is picked, pens keep their own 
   // Its menu: lock, copy, paste, align
   await page.mouse.click(...await at(.3, .7), { button: 'right' }); await page.click('.muMenu [data-pa=lock]'); await page.keyboard.press('Delete'); assert.equal((await kept()).length, 6); assert.equal((await kept())[5].lk, true); await page.click('.muPick [data-pa=lock]');
   await page.keyboard.press('Control+c'); await page.keyboard.press('Control+v'); assert.equal((await kept()).length, 7); await page.click('.muPick [data-pa=menu]'); await page.click('.muMenu [data-pa=al-c]'); assert.ok(Math.abs((await kept())[6].pts[0][0] - .5) < .02); await page.click('.muPick [data-pa=del]'); assert.equal((await kept()).length, 6);
-  await page.click('.fpArrow.next'); assert.equal((await now())[1], '2 / 2');
+  // Cells go to their own table, also when another mark is picked, and are one step to undo
+  const table = (await kept()).findIndex(m => m.t === 'table'), n = (await kept()).length; await page.mouse.dblclick(...await at(.72, .56)); await page.keyboard.type('Unit'); assert.equal((await kept())[table].rows[0][0].slice(0, 4), 'Unit'); await page.mouse.click(...await at(.3, .7)); assert.equal(await page.locator('.fpTblDock').count(), 0); assert.ok((await kept()).every(m => m.t === 'table' || !m.rows));
+  await page.keyboard.press('Control+z'); assert.equal((await kept())[table].rows?.[0][0] || 'Header 1', 'Header 1'); assert.equal((await kept()).length, n);
+  // A mark that is deleted while it is held, a circle with Shift, and a callout from the keyboard
+  await page.mouse.move(...await at(.3, .7)); await page.mouse.down(); await page.mouse.move(...await at(.32, .72), { steps: 3 }); await page.keyboard.press('Delete'); await page.mouse.move(...await at(.4, .8), { steps: 3 }); await page.mouse.up(); assert.equal((await kept()).length, n - 1); await page.keyboard.press('Control+z');
+  await tool('shape', 'oval'); await page.keyboard.down('Shift'); await drag([.1, .1], [.3, .2]); await page.keyboard.up('Shift'); const o = (await kept()).at(-1).pts; assert.ok(Math.abs(Math.abs(o[1][0] - o[0][0]) * 744 - Math.abs(o[1][1] - o[0][1]) * 465) < 8, 'Not a circle: ' + o); await page.keyboard.press('Delete');
+  await page.keyboard.press('c'); await drag([.15, .3], [.25, .15]); await page.keyboard.type('Toe'); await page.keyboard.press('Enter'); assert.deepEqual([(await kept()).at(-1).t, (await kept()).at(-1).text], ['call', 'Toe']); await page.keyboard.press('Delete');
+  // Text that is half typed when the wheel turns the page stays on its own figure
+  await tool('text'); await page.mouse.click(...await at(.5, .85)); await page.keyboard.type('Half'); const [wx, wy] = await at(.05, .05); await page.mouse.move(wx, wy); await page.mouse.wheel(0, 300); await page.waitForFunction(() => document.querySelector('.fpCount').textContent === '2 / 2');
+  assert.equal((await kept()).at(-1).text, 'Half'); assert.deepEqual(await page.evaluate(() => window.kept.f2 || []), []);
 });
 
 await check('Mark up: marks on a photo are kept, can be undone, are in the saved picture and the package, and never in the photo', {}, async ({ page }) => {
@@ -1604,7 +1616,7 @@ await check('Mark up: marks on a photo are kept, can be undone, are in the saved
   const seen = await page.evaluate(async t => { const b = await createImageBitmap(new Blob([Uint8Array.from(atob(t), c => c.charCodeAt(0))])), c = document.createElement('canvas'); c.width = b.width; c.height = b.height; const g = c.getContext('2d'); g.drawImage(b, 0, 0); const row = (x, y) => { const d = g.getImageData(x, y, 64, 1).data, v = []; for (let i = 0; i < 64; i++) v.push(d[i * 4]); return Math.max(...v) - Math.min(...v); }; return [b.width, b.height, row(200, 200), row(200, 500), g.getImageData(1000, 281, 1, 1).data[0]]; }, readFileSync(await d.path()).toString('base64'));
   assert.deepEqual(seen.slice(0, 2), [1200, 800], 'Full size'); assert.ok(seen[2] < 90 && seen[3] > 200, `The stripes are gone where it is blurred, and only there: ${seen}`); assert.ok(seen[4] > 240, 'The label box is in the picture');
   await page.click('#markUp button:has-text("PDF page")'); await page.waitForSelector('#figPage canvas[data-n]'); await page.fill('#fpTitle', 'Head scarp'); const [sheet] = await Promise.all([page.waitForEvent('download'), page.click('#figPage [type=submit]')]); assert.equal(sheet.suggestedFilename(), 'Figure 1 Head scarp.pdf'); await page.click('#figPage [data-x=add]'); await page.waitForSelector('#figPage [data-x=add]:has-text("Kept as figure 1")');
-  assert.deepEqual(await page.evaluate(async () => (await import('/src/figure-core.js?v=10')).FIG.list.map(f => [f.kind, f.title, f.marks.length > 0])), [['photo', 'Head scarp', true]]); await page.click('#figPage [data-x=back]');
+  assert.deepEqual(await page.evaluate(async () => (await window.__src('figure-core.js')).FIG.list.map(f => [f.kind, f.title, f.marks.length > 0])), [['photo', 'Head scarp', true]]); await page.click('#figPage [data-x=back]');
   await page.click('#markUp [data-x=done]'); assert.equal(await page.locator('#markUp').count(), 0); assert.equal(await page.evaluate(() => window.__slopeWalk.PHOTOS.list[0].file.size), before);
   // In the package, for someone else; and after a new visit here
   if (!await page.locator('#layers').isVisible()) await page.click('#tLidar');
@@ -1622,7 +1634,7 @@ await check('Figure: a frozen 3D view keeps its marks on the ground, shows boreh
   const stand = (x, y, z) => page.evaluate(p => { const s = window.__slopeWalk; s.cam.position.set(...p); s.orbit.target.set(0, 0, 0); s.orbit.update(); }, [x, y, z]);
   await page.evaluate(() => { delete window.showSaveFilePicker; if (document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); window.__slopeWalk.setMode('orbit'); }); await stand(180, 260, 420);
   const size = await page.evaluate(() => { const c = window.__slopeWalk.renderer.domElement; return [c.width, c.height, c.style.width]; });
-  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=10'); return new Function('F', 'return ' + src)(FIG); }, [f]);
+  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); const fig = f => page.evaluate(async ([src]) => { const { FIG } = await window.__src('figure-core.js'); return new Function('F', 'return ' + src)(FIG); }, [f]);
   await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]');
   assert.deepEqual(await page.evaluate(() => { const c = window.__slopeWalk.renderer.domElement; return [c.width, c.height, c.style.width]; }), size, 'The 3D view has its own size again');
   const at = async (x, y) => { const b = await page.locator('#figPreview .fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; };
@@ -1633,7 +1645,7 @@ await check('Figure: a frozen 3D view keeps its marks on the ground, shows boreh
   const { toGround } = await import('../../src/figure-geom.js'), H = await page.evaluate(() => { const { T } = window.__slopeWalk; return { H: [...T.H], nx: T.nx, ny: T.ny, x0: T.x0, y1: T.y1, cell: T.cell }; }), z = (E, N) => H.H[Math.floor((H.y1 - N) / H.cell) * H.nx + Math.floor((E - H.x0) / H.cell)] ?? NaN, [a, b] = [one, two].map(f => toGround(f.shot, f.tip[0], z, H.cell));
   assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 3, `The tip is on the same ground: ${a} and ${b}`); assert.ok(Math.abs(one.tip[0][0] - two.tip[0][0]) > .02, 'and at another place of the picture');
   await page.fill('#fpCurTitle', 'Example slope'); await page.fill('#fpCurNo', '3b');
-  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#figPreview [type=submit]')]); assert.equal(d.suggestedFilename(), 'Figures.pdf'); const pdf = readFileSync(await d.path()); assert.equal(pdf.subarray(0, 5).toString(), '%PDF-'); assert.ok(pdf.length > 50000);
+  const [d] = await Promise.all([page.waitForEvent('download'), outAs(page, 'pdf')]); assert.equal(d.suggestedFilename(), 'Figures.pdf'); const pdf = readFileSync(await d.path()); assert.equal(pdf.subarray(0, 5).toString(), '%PDF-'); assert.ok(pdf.length > 50000);
   await page.keyboard.press('Escape'); assert.equal(await page.locator('#figPreview').count(), 0); assert.equal(await page.locator('#tLidar').isVisible(), true);
   await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.FIGURE);
   await page.evaluate(() => window.__slopeWalk.FIGURE.preview()); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]');
@@ -1646,28 +1658,28 @@ await check('Figure: the 2D map is frozen to scale, its marks stay on the ground
   const kml = await page.evaluate(([e, n]) => { const p = (x, y) => { const [la, lo] = window.__slopeWalk.ll(e + x, n + y); return `${lo},${la},0`; }; return `<kml><Document><Placemark><name>BH26-01</name><Point><coordinates>${p(480, 500)}</coordinates></Point></Placemark><Placemark><name>Example line</name><LineString><coordinates>${p(300, 480)} ${p(700, 520)}</coordinates></LineString></Placemark></Document></kml>`; }, [AREA.x0, AREA.y0]);
   await page.setInputFiles('#kmzIn', { name: 'holes.kml', mimeType: 'text/xml', buffer: Buffer.from(kml) }); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 2);
   await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); document.getElementById('contours').value = '5'; }, [AREA.x0, AREA.y0]);
-  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=10'); return new Function('F', 'return ' + src)(FIG); }, [f]), freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]'); };
+  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await window.__src('figure-core.js'); return new Function('F', 'return ' + src)(FIG); }, [f]), freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]'); };
   await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); assert.equal(await fig('F.flat'), true); assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap')), true, 'The map stays');
-  await page.selectOption('#fgScale', '2000'); await freeze();
-  const one = await fig('({ shot: F.list[0].shot, at: F.list[0].at })'); assert.equal(one.at.S, 2000); assert.ok(Math.abs(one.shot.F[2] - 744 / 72 * .0254 * 2000) < .01, 'The page is to scale'); assert.equal(one.at.back, 'hill'); assert.match(one.at.credits.join(' '), /Contours every 5 m/);
+  const { S } = await fig('F.flatShot()'); await freeze();
+  const one = await fig('({ shot: F.list[0].shot, at: F.list[0].at, pic: F.list[0].pic })'); assert.equal(one.at.S, S); assert.ok(Math.abs(one.shot.F[2] - one.pic[0] / 72 * .0254 * S) < .01, 'The page is to scale'); assert.equal(one.at.back, 'hill'); assert.match(one.at.credits.join(' '), /Contours every 5 m/);
   const at = async (x, y) => { const b = await page.locator('#figPreview .fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; };
   await page.click('#figPreview .fpRail [data-t=text]'); await page.mouse.click(...await at(.6, .6)); await page.keyboard.type('Toe'); await page.keyboard.press('Enter');
   const { toGround } = await import('../../src/figure-geom.js'), tip = () => fig("({ s: F.list[0].shot, p: F.list[0].marks.find(m => m.text === 'Toe').pts[0] })").then(r => toGround(r.s, r.p)), a = await tip();
-  await page.click('#figPreview [data-x=reframe]'); await page.waitForSelector('#figBar [data-x=freeze]'); const back = await fig('F.flatShot()'); assert.equal(back.S, 2000); assert.ok(Math.hypot(back.F[0] - one.shot.F[0], back.F[1] - one.shot.F[1]) < 2, 'The map is back at the same place');
-  await page.selectOption('#fgScale', '3000'); await freeze(); assert.equal(await fig('F.list[0].at.S'), 3000); const b = await tip(); assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < .05, 'The tip is on the same ground'); assert.equal(await fig('F.list.length'), 1);
+  await page.click('#figPreview [data-x=reframe]'); await page.waitForSelector('#figBar [data-x=freeze]'); const back = await fig('F.flatShot()'); assert.equal(back.S, S); assert.ok(Math.hypot(back.F[0] - one.shot.F[0], back.F[1] - one.shot.F[1]) < 2, 'The map is back at the same place');
+  await page.evaluate(() => window.__slopeWalk.map.setZoom(window.__slopeWalk.map.getZoom() + 1, { animate: false })); await freeze(); assert.ok(Math.abs(await fig('F.list[0].at.S') / S - .5) < .06, 'Closer'); const b = await tip(); assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < .05, 'The tip is on the same ground'); assert.equal(await fig('F.list.length'), 1);
   await page.fill('#fpCurTitle', 'Example map');
-  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#figPreview [type=submit]')]); assert.equal(d.suggestedFilename(), 'Figures.pdf'); assert.ok(readFileSync(await d.path()).length > 50000);
+  const [d] = await Promise.all([page.waitForEvent('download'), outAs(page, 'pdf')]); assert.equal(d.suggestedFilename(), 'Figures.pdf'); assert.ok(readFileSync(await d.path()).length > 50000);
   await page.click('#figPreview [data-x=back]'); assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap') && !document.body.classList.contains('fig2')), true, 'Back gives the map back');
 });
 
 await check('Figure: the frame and the paper change shape, marks go to another figure, and the list is named, sorted, saved as one PDF and kept in a package', {}, async ({ page }) => {
   await app.openFiles(page); await app.lidarMap(page); await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); }, [AREA.x0, AREA.y0]);
-  const fig = (f, pg = page) => pg.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=10'); return new Function('F', 'return ' + src)(FIG); }, [f]), freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]'); }, open = async () => { await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); };
-  await open(); await page.selectOption('#fgScale', '2000');
+  const fig = (f, pg = page) => pg.evaluate(async ([src]) => { const { FIG } = await window.__src('figure-core.js'); return new Function('F', 'return ' + src)(FIG); }, [f]), freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]'); }, open = async () => { await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); };
+  await open(); const { S } = await fig('F.flatShot()'), full = (await fig('F.size'))[0];
   // Drag the right edge symmetrically: frame gets narrower at the same scale
   const box = await page.locator('.fgFrame').boundingBox(), y = box.y + box.height / 2; await page.mouse.move(box.x + box.width, y); await page.mouse.down(); await page.mouse.move(box.x + box.width * .75, y, { steps: 5 }); await page.mouse.up();
-  const w = (await fig('F.size'))[0]; assert.ok(Math.abs(w - 372) < 12, `Half as wide: ${w}`); assert.equal((await fig('F.flatShot()')).S, 2000);
-  await freeze(); const one = await fig('({ shot: F.list[0].shot, pic: F.list[0].pic })'); assert.ok(Math.abs(one.shot.F[2] - one.pic[0] / 72 * .0254 * 2000) < .01, 'Still to scale');
+  const w = (await fig('F.size'))[0]; assert.ok(Math.abs(w - full / 2) < 12, `Half as wide: ${w}`); assert.equal((await fig('F.flatShot()')).S, S);
+  await freeze(); const one = await fig('({ shot: F.list[0].shot, pic: F.list[0].pic })'); assert.ok(Math.abs(one.shot.F[2] - one.pic[0] / 72 * .0254 * S) < .01, 'Still to scale');
   const at = async (x, y) => { const b = await page.locator('#figPreview .fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; };
   await page.click('#figPreview .fpRail [data-t=text]'); await page.mouse.click(...await at(.5, .6)); await page.keyboard.type('Toe'); await page.keyboard.press('Enter');
   // Duplicate figure, rename, reorder in Grid, save all as PDF, and keep in a package
@@ -1675,7 +1687,7 @@ await check('Figure: the frame and the paper change shape, marks go to another f
   await page.fill('#fpCurTitle', 'Whole slope');
   await page.click('#figPreview [data-v=grid]'); await page.locator('#figPreview .fpCard[data-i="1"]').dragTo(page.locator('#figPreview .fpCard[data-i="0"]'));
   assert.deepEqual(await fig('F.list.map(f => f.title)'), ['Whole slope', '']);
-  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#figPreview [type=submit]')]); assert.equal(d.suggestedFilename(), 'Figures.pdf'); const pdf = readFileSync(await d.path()).toString('latin1'); assert.match(pdf, /\/Count 2 /);
+  const [d] = await Promise.all([page.waitForEvent('download'), outAs(page, 'pdf')]); assert.equal(d.suggestedFilename(), 'Figures.pdf'); const pdf = readFileSync(await d.path()).toString('latin1'); assert.match(pdf, /\/Count 2 /);
   await page.click('#figPreview [data-x=back]');
   if (!await page.locator('#layers').isVisible()) await page.click('#tLidar'); await page.locator('#layers [data-k^="n:ep_"]').first().click({ button: 'right' }); await page.locator('.lyCtx button', { hasText: 'Save as package' }).click(); await page.waitForSelector('[data-w=figs]');
   const [f] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Enter')]), pack = readFileSync(await f.path()).toString('base64'), next = await app.open();
@@ -1686,9 +1698,9 @@ await check('Figure: the frame and the paper change shape, marks go to another f
 
 await check('Figure: the list fills a PowerPoint template, one figure a slide, with the title block, and a map can be frozen to its size', {}, async ({ page }) => {
   await app.openFiles(page); await app.lidarMap(page); await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); }, [AREA.x0, AREA.y0]);
-  const freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]'); }, open = async () => { await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); }, ask = async () => { await page.click('#figPreview [data-x=pptx]'); await page.waitForSelector('.pxDlg'); };
-  await open(); await page.selectOption('#fgScale', '2000'); await freeze(); await page.fill('#fpCurTitle', 'Whole slope & toe');
-  await page.click('#figPreview [data-x=back]'); await open(); await page.selectOption('#fgScale', '1000'); await freeze();
+  const freeze = async () => { await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]'); }, open = async () => { await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); }, ask = async () => { await outAs(page, 'pptx'); await page.waitForSelector('.pxDlg'); };
+  await open(); await freeze(); await page.fill('#fpCurTitle', 'Whole slope & toe');
+  await page.click('#figPreview [data-x=back]'); await page.evaluate(() => window.__slopeWalk.map.setZoom(window.__slopeWalk.map.getZoom() + 1, { animate: false })); await open(); await freeze();
   const { deck } = await import('./deck.mjs'), file = { name: 'Example deck.pptx', mimeType: 'application/octet-stream', buffer: await deck() };
   await ask(); await page.click('.pxMode [data-m=custom]'); assert.equal(await page.locator('.pxDlg .pri').isDisabled(), true); await page.setInputFiles('#pxFile', { ...file, name: 'no.pptx', buffer: Buffer.from('no') }); await page.waitForSelector('.pxDlg .stat.bad'); await page.setInputFiles('#pxFile', file); await page.waitForSelector('#pxSlide');
   assert.deepEqual(await page.locator('.pxDlg .pxFields :is(input,textarea)').evaluateAll(l => l.map(e => e.value)), ['AB', 'Example project\nSecond line', 'May 2026']); assert.equal(await page.inputValue('#pxSlide'), '0'); await page.fill('.pxFields [data-i="2"]', 'June 2026');
@@ -1707,19 +1719,26 @@ await check('Figure: a profile becomes a section to scale with the holes near it
   await app.openFiles(page); await app.lidarMap(page); await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); }, [AREA.x0, AREA.y0]);
   const ll = await page.evaluate(([e, n]) => [[480, 505], [520, 700], [500, 400], [500, 600]].map(([x, y]) => window.__slopeWalk.ll(e + x, n + y)), [AREA.x0, AREA.y0]);
   await page.setInputFiles('#kmzIn', [{ name: 'holes.csv', mimeType: 'text/csv', buffer: Buffer.from(`Name,Latitude,Longitude,Depth (m)\nBH26-01,${ll[0]},20\nBH26-02,${ll[1]},30\n`) }, { name: 'line.kml', mimeType: 'text/xml', buffer: Buffer.from(`<kml><Document><Placemark><name>Example line</name><LineString><coordinates>${ll[2][1]},${ll[2][0]},0 ${ll[3][1]},${ll[3][0]},0</coordinates></LineString></Placemark></Document></kml>`) }]); await page.waitForFunction(() => window.__slopeWalk.SITES.length === 3);
-  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=10'); return new Function('F', 'return ' + src)(FIG); }, [f]);
+  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await window.__src('figure-core.js'); return new Function('F', 'return ' + src)(FIG); }, [f]);
   await page.evaluate(([e, n]) => { const w = window.__slopeWalk; w.PROF2D.toggle(true); for (const [x, y] of [[300, 500], [700, 500]]) { const [a, b] = w.ll(e + x, n + y); w.PROF2D.onMapClick(L.latLng(a, b)); } }, [AREA.x0, AREA.y0]); await page.waitForFunction(() => window.__slopeWalk.PROF2D.points.length > 20); await page.waitForTimeout(800);
   // Section skips intermediate framing page and opens straight in Preview with live section controls
   await page.click('#profFig'); await page.waitForSelector('#figPreview .fpSecPanel [data-sec=S]', { timeout: 60000 });
-  await page.selectOption('#figPreview [data-sec=S]', '2500'); await page.waitForFunction(() => /ready/.test(document.querySelector('#figPreview .muHint')?.textContent || ''));
-  await page.selectOption('#figPreview [data-sec=vex]', '2'); await page.waitForFunction(() => /ready/.test(document.querySelector('#figPreview .muHint')?.textContent || ''));
-  const one = await fig('({ at: F.list[0].at, X: F.list[0].shot.X, pic: F.list[0].pic, strip: !!F.list[0].sec.strip, letter: F.list[0].sec.letter })'); assert.deepEqual([one.at.S, one.at.vex, one.letter, one.strip], [2500, 2, 'A', true]);
+  const holes = () => fig("F.list[0].marks.filter(m => m.t === 'sta').map(m => m.text)"), change = async (k, v, ok) => { await page.selectOption(`#figPreview [data-sec=${k}]`, v); await page.waitForFunction(async src => new Function('F', 'return ' + src)((await window.__src('figure-core.js')).FIG), ok, { timeout: 60000 }); };
+  assert.deepEqual(await holes(), ['BH26-01'], 'Only the hole near the line');
+  // Text on the drawing stays on its ground when the scale changes. Two changes at once are both used
+  const at = async (x, y) => { const b = await page.locator('#figPreview .fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; }, { toGround } = await import('../../src/figure-geom.js'), toe = () => fig("({ X: F.list[0].shot.X, p: F.list[0].marks.find(m => m.text === 'Toe').pts[0] })").then(r => [toGround(r, r.p), r.p]);
+  await page.click('#figPreview .fpRail [data-t=text]'); await page.mouse.click(...await at(.35, .7)); await page.keyboard.type('Toe'); await page.keyboard.press('Enter'); const was = await toe();
+  await page.evaluate(() => { for (const [k, v] of [['S', '2500'], ['vex', '2']]) { const e = document.querySelector(`#figPreview [data-sec=${k}]`); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); } }); await page.waitForFunction(async () => { const { at } = (await window.__src('figure-core.js')).FIG.list[0]; return at.S === 2500 && at.vex === 2; }, null, { timeout: 60000 });
+  const now = await toe(); assert.ok(Math.hypot(...now[0].map((v, i) => v - was[0][i])) < .2 && Math.hypot(now[1][0] - was[1][0], now[1][1] - was[1][1]) > .01, `The text stays on its ground: ${was} and ${now}`);
+  const one = await fig('({ at: F.list[0].at, X: F.list[0].shot.X, pic: F.list[0].pic, sta: F.list[0].marks.find(m => m.t === "sta").pts[0], strip: !!F.list[0].sec.strip, letter: F.list[0].sec.letter })'); assert.deepEqual([one.at.S, one.at.vex, one.letter, one.strip], [2500, 2, 'A', true]);
   assert.ok(Math.abs((one.X.x[1] - one.X.x[0]) * one.pic[0] / 72 * .0254 * 2500 - 400) < .1, 'To scale along the line');
   assert.ok(Math.abs((one.X.y[1] - one.X.y[0]) * one.pic[1] / 72 * .0254 * 1250 - (one.X.z[0] - one.X.z[1])) < .1, 'and twice as high');
+  const g = toGround({ X: one.X }, one.sta), z = await page.evaluate(([e, n]) => window.__slopeWalk.LMAP.sampleAt(e + 480, n + 500).z, [AREA.x0, AREA.y0]); assert.ok(Math.abs(g[0] - AREA.x0 - 480) < .2 && Math.abs(g[2] - z) < .6, `The hole stands on the ground: ${g} and ${z}`);
+  await change('reach', '250', "F.list[0].at.credits.join().includes('within 250 m')"); assert.deepEqual((await holes()).sort(), ['BH26-01', 'BH26-02'], 'A wider reach finds the other hole');
   await page.click('#figPreview [data-x=back]');
   // Two photos of the list, on the map with the section
-  await page.evaluate(async ([a, b]) => { const { FIG } = await import('/src/figure-core.js?v=10'), c = document.createElement('canvas'); c.width = 80; c.height = 60; c.getContext('2d').fillRect(0, 0, 80, 60); const file = await new Promise(r => c.toBlob(r, 'image/jpeg')); for (const [k, p, dir] of [['a', a, 90], ['b', b, null]]) await FIG.addPhoto({ key: k, file, marks: [], title: 'Photo ' + k, facts: [], at: { lat: p[0], lon: p[1], dir }, page: { paper: 'letter-l', m: 24 } }); }, [ll[2], ll[3]]);
-  await page.click('#tFigure'); await page.waitForSelector('#fgPho'); assert.equal(await page.inputValue('#fgPho'), 'list'); await page.selectOption('#fgScale', '3000'); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]', { timeout: 60000 });
+  await page.evaluate(async ([a, b]) => { const { FIG } = await window.__src('figure-core.js'), c = document.createElement('canvas'); c.width = 80; c.height = 60; c.getContext('2d').fillRect(0, 0, 80, 60); const file = await new Promise(r => c.toBlob(r, 'image/jpeg')); for (const [k, p, dir] of [['a', a, 90], ['b', b, null]]) await FIG.addPhoto({ key: k, file, marks: [], title: 'Photo ' + k, facts: [], at: { lat: p[0], lon: p[1], dir }, page: { paper: 'letter-l', m: 24 } }); }, [ll[2], ll[3]]);
+  await page.click('#tFigure'); await page.waitForSelector('#fgPho'); assert.equal(await page.inputValue('#fgPho'), 'list'); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]', { timeout: 60000 });
   const pho = await fig("F.list[3].marks.filter(m => m.t === 'pho')"); assert.deepEqual(pho.map(m => m.text), ['2', '3']); assert.ok(pho[0].pts[1][0] > pho[0].pts[0][0] + .01 && Math.abs(pho[0].pts[1][1] - pho[0].pts[0][1]) < .01, 'It looks east'); assert.deepEqual(pho[1].pts[0], pho[1].pts[1], 'No arrow without a direction'); assert.ok((await fig('F.list[3].at.legend')).some(r => r[2] === 'Section'));
   await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.FIGURE); await page.evaluate(() => window.__slopeWalk.FIGURE.preview()); await page.waitForSelector('#figPreview .fpCard .fpPageCv[data-n]'); assert.equal(await fig('F.list[0].kind'), 'sec');
 });
@@ -1727,7 +1746,7 @@ await check('Figure: a profile becomes a section to scale with the holes near it
 await check('Figure: a pipe profile follows a bent centreline, holds the cover survey against it, and is frozen, changed and kept', {}, async ({ page }) => {
   await app.openFiles(page); await app.lidarMap(page); const ground = await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); return Array.from({ length: 401 }, (_, i) => { const x = e + 300 + Math.min(i, 200), y = n + 400 + Math.max(0, i - 200); return [x, y, w.LMAP.sampleAt(x, y).z, ...w.ll(x, y)]; }); }, [AREA.x0, AREA.y0]);
   const line = `X,Y,ELEVATION\n${ground.map(g => `${g[0]},${g[1]},${(g[2] - 2).toFixed(3)}`).join('\n')}`, cover = `Latitude,Longitude,DOC_Meters,Line,Elevation__Meters,ELEVATION\n${ground.filter((_, i) => i % 40 === 20).map(g => `${g[3]},${g[4]},2,7,${(g[2] - 2).toFixed(2)},${g[2].toFixed(2)}`).join('\n')}`, file = (name, t) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(t) });
-  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=10'); return new Function('F', 'return ' + src)(FIG); }, [f]);
+  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await window.__src('figure-core.js'); return new Function('F', 'return ' + src)(FIG); }, [f]);
   await page.click('#tFigure'); await page.click('#figBar [data-x=pipe]'); await page.waitForSelector('#ppFile'); assert.equal(await page.isDisabled('#packDlg .pri'), true); await page.setInputFiles('#ppFile', [file('notes.csv', 'Name,Note\na,b')]); await page.waitForSelector('#packDlg .stat.bad');
   await page.setInputFiles('#ppFile', [file('Example line.csv', line), file('Example cover.csv', cover)]); await page.waitForSelector('#ppHigh'); assert.deepEqual(await page.locator('#ppHigh option').allTextContents(), ['ELEVATION', 'Elevation__Meters']); await page.selectOption('#ppHigh', '1'); await page.click('#packDlg .pri');
   // Pipe profile goes straight into Preview with live controls
@@ -1744,22 +1763,29 @@ await check('Figure: a pipe profile follows a bent centreline, holds the cover s
 
 await check('Figure: double clicks, Esc, app shortcuts and lost pictures leave no stuck or doubled window', {}, async ({ page }) => {
   await app.openFiles(page); await app.lidarMap(page); await page.evaluate(([e, n]) => { delete window.showSaveFilePicker; const w = window.__slopeWalk; w.map.setView(w.ll(e + 500, n + 500), 16, { animate: false }); }, [AREA.x0, AREA.y0]);
-  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await import('/src/figure-core.js?v=10'); return new Function('F', 'return ' + src)(FIG); }, [f]);
+  const fig = f => page.evaluate(async ([src]) => { const { FIG } = await window.__src('figure-core.js'); return new Function('F', 'return ' + src)(FIG); }, [f]);
   await page.dblclick('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); assert.equal(await fig('F.stage'), 'move'); await page.keyboard.press('Tab'); await page.keyboard.press('m'); await page.keyboard.press('o'); assert.equal(await page.evaluate(() => document.body.classList.contains('bigmap') && !document.body.classList.contains('open3dMode')), true, 'Shortcuts of the app do not change what is behind the frame');
   await page.evaluate(() => document.querySelector('#figBar [data-x=freeze]').click()); await page.keyboard.press('Escape'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]', { timeout: 60000 });
   assert.equal(await page.locator('#figPreview').count(), 1);
   const at = async (x, y) => { const b = await page.locator('#figPreview .fpCard.active .fpInk').boundingBox(); return [b.x + b.width * x, b.y + b.height * y]; };
   await page.click('#figPreview .fpRail [data-t=text]'); await page.mouse.click(...await at(.5, .4)); await page.keyboard.type('Toe'); await page.keyboard.press('Enter');
-  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#figPreview [data-x=png]')]); assert.match(d.suggestedFilename(), /\.png$/);
+  const [d] = await Promise.all([page.waitForEvent('download'), outAs(page, 'png')]); assert.match(d.suggestedFilename(), /\.png$/);
   await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); assert.equal(await page.locator('#figPreview').count(), 0);
+  // A picture that is broken or gone: the view can be frozen again, and the marks come back with it
+  for (const bad of [true, false]) {
+    await page.evaluate(async b => { const { kv } = await import('sw/core'); for (const k of (await kv.startsWith('figpic:')).keys()) await (b ? kv.keep('figpic:' + k, new Blob(['x'])) : kv.del('figpic:' + k)); }, bad); await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.FIGURE?.items.length === 1);
+    await page.evaluate(() => { const { FIGURE } = window.__slopeWalk; FIGURE.preview(FIGURE.items[0].id); }); if (bad) { await page.waitForFunction(() => /cannot be read/.test(document.getElementById('toast').textContent)); await page.click('#figPreview [data-x=reframe]'); }
+    await page.waitForFunction(async () => (await window.__src('figure-core.js')).FIG.stage === 'move'); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]', { timeout: 60000 });
+    assert.equal(await fig("F.list[0].marks.filter(m => m.t === 'text').length"), 1, 'The marks come back with the new picture'); await page.click('#figPreview [data-x=back]');
+  }
 });
 
 await check('Figure: a photo page keeps its number, title and paper with the list, and typing never loses a click', {}, async ({ page }) => {
   await app.openFiles(page); await page.evaluate(async () => {
-    delete window.showSaveFilePicker; const { setSlide } = await import('/src/figure-geom.js?v=6'); setSlide([700, 400]); localStorage.setItem('sw.figPaper', JSON.stringify({ paper: 'slide', m: 24 }));
+    delete window.showSaveFilePicker; const { setSlide } = await window.__src('figure-geom.js'); setSlide([700, 400]); localStorage.setItem('sw.figPaper', JSON.stringify({ paper: 'slide', m: 24 }));
     const d = new DataTransfer(); for (const n of ['a.jpg', 'b.jpg']) { const c = document.createElement('canvas'); c.width = 900; c.height = 600; c.getContext('2d').fillRect(0, 0, 450, 600); d.items.add(new File([await new Promise(r => { c.toBlob(r, 'image/jpeg'); })], n, { type: 'image/jpeg', lastModified: 7000 })); } dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }));
   }); await page.waitForFunction(() => window.__slopeWalk.PHOTOS.list.length === 2);
-  const start = async i => { await page.evaluate(k => { const { PHOTOS } = window.__slopeWalk; PHOTOS.markUp(PHOTOS.list[k]); }, i); await page.waitForSelector('#markUp .muInk'); }, sheet = async () => { await page.click('#markUp button:has-text("PDF page")'); await page.waitForSelector('#figPage [type=submit]:not(:disabled)'); }, keep = async n => { await page.click('#figPage [data-x=add]'); await page.waitForFunction(v => document.querySelector('#figPage [data-x=add]').textContent === `Kept as figure ${v}`, n); }, list = () => page.evaluate(async () => (await import('/src/figure-core.js?v=10')).FIG.list.map(f => [f.title, f.page.paper, f.marks.length]));
+  const start = async i => { await page.evaluate(k => { const { PHOTOS } = window.__slopeWalk; PHOTOS.markUp(PHOTOS.list[k]); }, i); await page.waitForSelector('#markUp .muInk'); }, sheet = async () => { await page.click('#markUp button:has-text("PDF page")'); await page.waitForSelector('#figPage [type=submit]:not(:disabled)'); }, keep = async n => { await page.click('#figPage [data-x=add]'); await page.waitForFunction(v => document.querySelector('#figPage [data-x=add]').textContent === `Kept as figure ${v}`, n); }, list = () => page.evaluate(async () => (await window.__src('figure-core.js')).FIG.list.map(f => [f.title, f.page.paper, f.marks.length]));
   await start(0); await page.click('#markUp [data-t=text]'); await page.mouse.click(700, 350); await page.keyboard.type('Toe'); await page.click('#markUp [data-k=c][data-v="#e5484d"]'); assert.equal(await page.isVisible('#markUp .muSay'), true, 'Still typing'); await page.keyboard.press('Enter'); assert.deepEqual(await page.evaluate(() => window.__slopeWalk.PHOTOS.list[0].marks.map(m => [m.text, m.c])), [['Toe', '#e5484d']], 'A colour pressed while a label is typed is used');
   await sheet(); await keep(1); await page.fill('#fpTitle', 'Crest\nof slope'); assert.equal(await page.textContent('#figPage [data-x=add]'), 'Update figure 1'); assert.equal(await page.isDisabled('#figPage [data-x=add]'), false); await page.selectOption('#fpPaper', 'tabloid-l'); await keep(1); assert.deepEqual(await list(), [['Crest of slope', 'tabloid-l', 1]]);
   let saved = 0; page.on('download', () => saved++); await page.fill('#fp_drawn', 'AB'); await page.press('#fp_drawn', 'Enter'); await page.waitForTimeout(700); assert.equal(saved, 0, 'Enter in a field does not save'); assert.equal(await page.locator('#figPage').count(), 1); await page.keyboard.press('Escape'); await page.click('#markUp [data-x=done]');
@@ -1771,8 +1797,8 @@ await check('Figure: an ASCII grid that is on the 2D map is also on its page', {
   const n = 80, asc = `ncols ${n}\nnrows ${n}\nxllcorner 500000\nyllcorner 5600000\ncellsize 5\nNODATA_value -9999\n${Array.from({ length: n }, (_, j) => Array.from({ length: n }, (_, i) => (300 + 20 * Math.sin(i / 6) + j / 2).toFixed(2)).join(' ')).join('\n')}`;
   await page.setInputFiles('#fileIn', [{ name: 'grid.asc', mimeType: 'text/plain', buffer: Buffer.from(asc) }, { name: 'grid.prj', mimeType: 'text/plain', buffer: Buffer.from('PROJCS["NAD83 / UTM zone 12N",AUTHORITY["EPSG","26912"]]') }]); await page.waitForFunction(() => window.__slopeWalk.INDEX);
   await page.evaluate(() => { const w = window.__slopeWalk; if (!document.body.classList.contains('bigmap')) document.getElementById('bigBtn').click(); w.LMAP.setOn(true, true); w.map.setView(w.ll(500200, 5600200), 17, { animate: false }); }); await page.waitForTimeout(2500);
-  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); await page.selectOption('#fgScale', '1000'); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]');
-  const shades = await page.evaluate(async () => { const { FIG } = await import('/src/figure-core.js?v=10'), { MAKER } = await import('/src/mapmaker-core.js?v=3'), { F: [x0, y1, w, h], epsg } = FIG.list[0].shot, a = FIG.list[0].at, { H } = await MAKER.ground({ epsg, f: proj4('EPSG:4326', 'EPSG:' + epsg), x0, y1, x1: x0 + w, y0: y1 - h, lat: a.lat, lon: a.lon }, 186, 119, 'hill', { stop: false, waits: new Set() }); return H.filter(v => v === v).length / H.length; });
+  await page.click('#tFigure'); await page.waitForSelector('#figBar [data-x=freeze]'); await page.click('#figBar [data-x=freeze]'); await page.waitForSelector('#figPreview .fpCard.active .fpPageCv[data-n]');
+  const shades = await page.evaluate(async () => { const { FIG } = await window.__src('figure-core.js'), { MAKER } = await window.__src('mapmaker-core.js'), { F: [x0, y1, w, h], epsg } = FIG.list[0].shot, a = FIG.list[0].at, { H } = await MAKER.ground({ epsg, f: proj4('EPSG:4326', 'EPSG:' + epsg), x0, y1, x1: x0 + w, y0: y1 - h, lat: a.lat, lon: a.lon }, 186, 119, 'hill', { stop: false, waits: new Set() }); return H.filter(v => v === v).length / H.length; });
   assert.ok(shades > .6, `The page has heights on ${Math.round(shades * 100)} % of its dots`);
 });
 

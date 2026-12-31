@@ -158,10 +158,10 @@ const FIG = (() => {
     if (busy) return; busy = true; toast('Building section figure…', 3500);
     try {
       PEN ||= await import('./geopdf.js?v=5');
-      sec = s; P = paper(); cur = idle(); L = []; stripImg = null; stripKey = stripBad = '';
+      sec = s; P = paper(); cur = idle(); L = layers(); stripImg = null; stripKey = stripBad = '';
       unit.k = big();
       const { shot, blob, W, H, g, at, busy: secBusy } = await captureSec();
-      const st = stations(shot, W, H, g, [], secBusy);
+      const st = stations(shot, W, H, g, [], secBusy); g.canvas.width = g.canvas.height = 0;
       cur.kind = 'sec'; cur.sec = sec; cur.shot = shot; cur.away = []; cur.marks = st.marks; cur.at = at;
       cur.id = newId(); cur.n = (list.at(-1)?.n ?? list.length) + 1; list.push(cur);
       cur.pic = size(); cur.page = { ...P }; cur.t = Date.now(); cur.blob = blob;
@@ -171,9 +171,9 @@ const FIG = (() => {
       busy = false;
       await previewAll(frozenId, { initialView: 'swipe' });
     } catch (e) { console.error(e); toast('Could not make the figure: ' + e.message, 5000); sec = null; }
-    finally { busy = false; }
+    finally { busy = false; L = []; unit.k = 1; }
   }
-  function secMetaOf(f) {
+  function secMetaOf(f) {                                                      // L holds the stations while this runs
     if (f.kind !== 'sec' || !f.sec) return null;
     const prevSec = sec; sec = f.sec;
     try {
@@ -187,7 +187,10 @@ const FIG = (() => {
       };
     } finally { sec = prevSec; }
   }
-  async function updateSecInPreview(id, patch, E) {
+  const withHoles = go => { L = layers(); try { return go(); } finally { L = []; } };
+  // One change after another: each borrows the section, the figure and the paper of this file until it is done
+  let changes = Promise.resolve(); const inTurn = go => { const p = changes.then(go); changes = p.catch(() => {}); return p; };
+  const updateSecInPreview = (id, patch, E) => inTurn(async () => {
     const f = list.find(l => l.id === id); if (!f || f.kind !== 'sec' || !f.sec) return null;
     PEN ||= await import('./geopdf.js?v=5');
     const s = f.sec;
@@ -203,17 +206,17 @@ const FIG = (() => {
     if (s.cover && patch.base !== undefined) s.cover = { ...s.cover, base: patch.base };
     const prevSec = sec, prevCur = cur, prevP = P;
     try {
-      sec = s; cur = f; P = { ...paper(), ...f.page }; L = []; stripImg = null; stripKey = stripBad = '';
-      unit.k = big();
+      sec = s; cur = f; P = { ...paper(), ...f.page }; L = layers(); stripImg = null; stripKey = stripBad = ''; f.gone ||= []; f.names ||= {};
+      unit.k = big(); const from = f.shot;
       const { shot, blob, W, H, g, at, busy: secBusy } = await captureSec();
-      const userMarks = clean(f.marks).filter(m => !auto(m));
-      const st = stations(shot, W, H, g, userMarks, secBusy);
+      const own = follow([...anchor(clean(f.marks).filter(m => !auto(m)), from), ...(f.away || [])], shot), userMarks = own.marks; f.away = own.away;
+      const st = stations(shot, W, H, g, userMarks, secBusy); g.canvas.width = g.canvas.height = 0;
       f.shot = shot; f.at = at; f.marks = [...userMarks, ...st.marks]; f.t = Date.now();
       await kv.keep(PIC + f.id, blob).catch(() => {});
       await keepOne(f); notify();
       return { o: await loadPayload(f, E), secMeta: secMetaOf(f) };
-    } finally { sec = prevSec; cur = prevCur; P = prevP; stripImg = null; stripKey = stripBad = ''; }
-  }
+    } finally { sec = prevSec; cur = prevCur; P = prevP; L = []; stripImg = null; stripKey = stripBad = ''; unit.k = 1; }
+  });
   async function section() {
     const ends = PROF2D.ends, pts = PROF2D.points; if (!ends || pts.length < 2) return toast('Draw a profile first', 2200); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); if (on) close(); await ready;
     const [a, b] = ends, len = Math.hypot(b[0] - a[0], b[1] - a[1]), r = v => Number.isFinite(v) ? Math.round(v * 1000) / 1000 : null, local = !!INDEX, old = pts.some(p => Number.isFinite(p.zOld));
@@ -300,9 +303,9 @@ const FIG = (() => {
   async function updateMapBgInPreview(id, outsideBg, E) {
     const f = list.find(l => l.id === id); if (!f || !f.at?.flat || !f.shot?.F) return null;
     const [pw, ph] = sizeOf(f), s = { F: f.shot.F, epsg: f.shot.epsg || f.at.epsg, S: f.at.S, lat: f.at.lat, lon: f.at.lon };
-    const { blob, g, credits } = await renderFlatSnapshot({ s, pw, ph, back: f.at.back || 'hill', outsideBg: !!outsideBg });
+    const { blob, g, credits, legend } = await renderFlatSnapshot({ s, pw, ph, back: f.at.back || 'hill', outsideBg: !!outsideBg });
     if (g?.canvas) g.canvas.width = g.canvas.height = 0;
-    f.at = { ...f.at, outsideBg: !!outsideBg, credits }; f.t = Date.now();
+    f.at = { ...f.at, outsideBg: !!outsideBg, credits, legend: [...legend, ...f.at.legend.filter(r => r[0] === 'pho')] }; f.t = Date.now();
     await kv.keep(PIC + f.id, blob).catch(() => {});
     await keepOne(f); notify();
     return await loadPayload(f, E);
@@ -358,11 +361,11 @@ const FIG = (() => {
   const keepOne = f => { const { id, blob, ...r } = f; f.t ||= Date.now(); return kv.keep(KEY + id, { ...r, t: f.t, away: f.away || [] }).catch(() => {}); };
 
   // ---- mark up ----
-  function took(marks) {
-    if (cur.kind === 'photo') { cur.marks = marks; store(); return; }                                                       // what was done to stations in the editor is remembered for the next freeze
-    const was = cur.marks.filter(auto), now = new Map(marks.filter(auto).map(m => [m.id, m]));
-    for (const m of was) { const n = now.get(m.id); if (!n) { if (!cur.gone.includes(m.id)) cur.gone.push(m.id); continue; } cur.gone = cur.gone.filter(x => x !== m.id); if (JSON.stringify(n) !== JSON.stringify(m)) { const { t, id, pts, text, ...look } = n; cur.names[m.id] = { text, look, off: [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]] }; } }
-    for (const id of now.keys()) cur.gone = cur.gone.filter(x => x !== id); cur.marks = marks; store();
+  function took(marks, f = cur) {
+    if (f.kind === 'photo') { f.marks = marks; keepOne(f); notify(); return; }                                                       // what was done to stations in the editor is remembered for the next freeze
+    f.gone ||= []; f.names ||= {}; const was = f.marks.filter(auto), now = new Map(marks.filter(auto).map(m => [m.id, m]));
+    for (const m of was) { const n = now.get(m.id); if (!n) { if (!f.gone.includes(m.id)) f.gone.push(m.id); continue; } f.gone = f.gone.filter(x => x !== m.id); if (JSON.stringify(n) !== JSON.stringify(m)) { const { t, id, pts, text, ...look } = n; f.names[m.id] = { text, look, off: [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]] }; } }
+    for (const id of now.keys()) f.gone = f.gone.filter(x => x !== id); f.marks = marks; keepOne(f); notify();
   }
   async function edit() { try { await editNow(); } catch (e) { console.warn('Figure', e); noPicture(cur); } }
   function noPicture(f) {                                                      // its marks are still tied to their ground, so the view can be frozen again
@@ -490,33 +493,38 @@ const FIG = (() => {
     notify();
     return {
       at,
-      item: { id: copy.id, num: number(copy), title: copy.title || '', sub: titled(copy), kind: copy.kind || (copy.at?.flat ? 'map' : '3d'), secMeta: copy.kind === 'sec' ? secMetaOf(copy) : null, load: () => loadPayload(copy, E) },
+      item: { id: copy.id, num: number(copy), title: copy.title || '', sub: titled(copy), kind: copy.kind || (copy.at?.flat ? 'map' : '3d'), secMeta: copy.kind === 'sec' ? withHoles(() => secMetaOf(copy)) : null, load: () => loadPayload(copy, E) },
     };
   }
+  async function reframe(id) {                                                 // back into the scene, to move the view of a figure of the list
+    const f = list.find(l => l.id === id); if (!f) return; await changes;
+    cur = f; cur.gone ||= []; cur.names ||= {};
+    if (!on) {
+      on = true; sec = null; want = null; P = paper(); LAYOUT.close?.();
+      const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
+      hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; };
+      if (!raf) tick(); $('tFigure').classList.add('open');
+    }
+    moveOn();
+  }
   async function previewAll(startId = '', { initialView = '' } = {}) {
-    if (busy) return; if (on) close(); await ready;
+    if (busy) return; if (on) close(); await ready; await changes;
     const [{ openPreview }, E] = await Promise.all([import('./figure-page.js?v=14'), import('./mark-editor.js?v=12')]);
     const found = []; for (const f of list) if (await hasPicture(f)) found.push(f);
-    if (!found.length) return toast('No figures with pictures yet', 3000);
+    // Its picture is gone from this browser. The marks are not: the view can be frozen again
+    const lost = list.find(f => f.id === startId && !found.includes(f)); if (lost && lost.shot && lost.kind !== 'photo' && lost.kind !== 'sec') { toast('The picture of this figure is gone from this browser. Freeze it again: its marks are still there.', 6000); return reframe(startId); }
+    if (lost) toast('The picture of this figure is gone from this browser.', 5000);
+    if (!found.length) return lost || toast('No figures with pictures yet', 3000);
     const startAt = Math.max(0, found.findIndex(f => f.id === startId));
+    if (found.some(f => f.kind === 'sec')) L = layers();
     const items = found.map(f => ({
       id: f.id, num: number(f), customNo: !!f.no, title: f.title || '', sub: titled(f), kind: f.kind || (f.at?.flat ? 'map' : '3d'),
       secMeta: f.kind === 'sec' ? secMetaOf(f) : null,
       load: () => loadPayload(f, E),
-    }));
+    })); L = [];
     openPreview(items, {
       kv, toast, esc, startAt, initialView,
-      onReframe: async id => {
-        const f = list.find(l => l.id === id); if (!f) return;
-        cur = f; cur.gone ||= []; cur.names ||= {};
-        if (!on) {
-          on = true; sec = null; want = null; P = paper(); LAYOUT.close?.();
-          const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
-          hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; };
-          if (!raf) tick(); $('tFigure').classList.add('open');
-        }
-        moveOn();
-      },
+      onReframe: reframe,
       onSecUpdate: (id, patch) => updateSecInPreview(id, patch, E),
       onMapBg: (id, outsideBg) => updateMapBgInPreview(id, outsideBg, E),
       onEditSlots: id => openId(id),
@@ -527,7 +535,7 @@ const FIG = (() => {
       onAddPhotos: PHOTOS.list.length ? () => pickPhotos({ reopenPreview: true }) : null,
       onPptx: () => toSlides(),
       onMargin: m => { P = { ...P, m }; paper(P); for (const f of list) { f.page = { ...(f.page || { paper: 'letter-l' }), m }; keepOne(f); } },
-      onMarks: (id, marks) => { const f = list.find(l => l.id === id); if (!f) return; f.marks = marks; keepOne(f); notify(); },
+      onMarks: (id, marks) => { const f = list.find(l => l.id === id); if (f) took(marks, f); },
       onTitle: (id, t) => renameId(id, t),
       onNo: (id, no) => { const f = list.find(l => l.id === id); if (!f) return; setNo(f, no); keepOne(f); if (stage === 'move') show(); notify(); },
     });
@@ -612,7 +620,7 @@ const FIG = (() => {
   function setStage(s) { stage = s; el.classList.toggle('hidden', s !== 'move'); document.body.classList.toggle('figOn', !!s); q('.fgBack').classList.toggle('hidden', !sec); if (s === 'move') { L = []; show(); fit(); } seenAt = ''; kick(); }
   let opening = false;                                                         // a double click opens it once
   async function toggle(line = null) {
-    if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; } finally { opening = false; } on = true; sec = line; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
+    if (opening) return; if (on) return close(); if (document.body.classList.contains('mp-guest')) return toast('Only the host can make figures in a room', 2500); opening = true; try { await ready; await slideReady; await changes; } finally { opening = false; } on = true; sec = line; turn(!!line || document.body.classList.contains('bigmap')); want = null; P = paper(); LAYOUT.close?.(); if (!flat && T && mode !== 'orbit') setMode('orbit');
     cur = idle(); ties = []; const h0 = [scene.onBeforeRender, scene.onAfterRender]; let back = null; scene.onBeforeRender = () => { if (stage === 'move' && !flat) { back?.(); back = strip(); } }; scene.onAfterRender = () => { back?.(); back = null; };
     hook = () => { back?.(); [scene.onBeforeRender, scene.onAfterRender] = h0; }; setStage('move'); if (!raf) tick(); $('tFigure').classList.add('open');
   }

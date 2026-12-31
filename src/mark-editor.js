@@ -112,7 +112,7 @@ function handleStyleClick(b, ctx) {
     else if (tx === 'r-' && ctx.sel.rows.length > 1) ctx.sel.rows.pop();
     else if (tx === 'c+' && cn < 8) ctx.sel.rows.forEach((r, i) => r.push(i === 0 ? `Header ${cn + 1}` : ''));
     else if (tx === 'c-' && cn > 1) ctx.sel.rows.forEach(r => r.pop());
-    ctx.commit(); return true;
+    ctx.commit(); ctx.tableChanged(); return true;
   }
   if (k) { if (k === 'stip' || k === 'tip') ctx.setPop(''); ctx.set(k, ctx.read(k, v)); return true; }
   if (x === 'swap') {
@@ -279,7 +279,22 @@ function openTableEditor(m, onSave, host = null, onClose = null) {
     else if (a === 'c-' && cn > 1) rows.forEach(r => r.pop());
     render(); onSave(rows);
   });
-  return { close: shut };
+  return { close: shut, show(from) { rows.splice(0, rows.length, ...from.map(r => [...r])); render(); } };
+}
+// What is typed in the dock goes to the table it was opened for, whatever is picked by then, and is one step to undo.
+// marks(): the marks now · steps(): the undo list · picked(): the picked mark
+function tableDock({ marks, steps, picked, commit, host }) {
+  let dock = null, at = -1, mine = -1;
+  return {
+    get on() { return !!dock; },
+    open(m) {
+      at = marks().indexOf(m); mine = -1;
+      dock = openTableEditor(m, rows => { const t = marks()[at]; if (t?.t !== 'table') return; const n = steps().length; t.rows = rows.map(r => [...r]); commit(); if (steps().length === n) return; if (n === mine) steps().pop(); else mine = steps().length; }, host(), () => { dock = null; });
+    },
+    changed() { const t = marks()[at]; if (dock && t?.rows) dock.show(t.rows); },
+    follow() { const m = picked(); if (dock && (!m || m.lk || marks()[at] !== m)) this.close(); },      // another mark, or none, is picked
+    close() { const d = dock; dock = null; d?.close(false); },                 // every key was kept already
+  };
 }
 
 const coloursIn = (marks, own) => { const n = new Map(); for (const m of marks) if (m.t !== 'blur') for (const c of [m.c, m.fc]) if (c) n.set(c.toLowerCase(), (n.get(c.toLowerCase()) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1]).map(([c]) => c).slice(0, 11).concat(own && !n.has(own) ? [own] : []); };
@@ -400,6 +415,12 @@ function sitOn(say, m, w, h, x0, y0) {
   const b = labelBox(m); if (!b) return; const { size, font, line, ink } = letters(m, w, h), n = m.text.split('\n').length;
   Object.assign(say.style, { left: x0 + b[0] - 6 + 'px', top: y0 + b[1] + (b[3] - n * line) / 2 + size * .02 + 'px', width: b[2] + 12 + 'px', height: n * line + 2 + 'px', font, lineHeight: line + 'px', caretColor: ink });
 }
+const onLabel = (m, x, y) => { const b = labelBox(m); return !!b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3; };
+// With Shift: a circle or a square, or a line in steps of 45 degrees
+function square(t, a, b, w, h) {
+  const inside = p => p.map(v => Math.max(0, Math.min(1, v))), dx = (b[0] - a[0]) * w, dy = (b[1] - a[1]) * h; if (['box', 'oval', 'tri', 'blur'].includes(t)) { const s = Math.min(Math.abs(dx), Math.abs(dy)); return inside([a[0] + Math.sign(dx) * s / w, a[1] + Math.sign(dy) * s / h]); }
+  const r = Math.hypot(dx, dy), q = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4; return inside([a[0] + r * Math.cos(q) / w, a[1] + r * Math.sin(q) / h]);
+}
 const typed = (say, m) => { m.text = say.value.replace(/[^\S\n]+/g, ' ') || (m.t === 'text' ? GHOST : ' '); };
 const sayKey = (e, m, stop) => { e.stopPropagation(); if (e.isComposing) return; if (e.key === 'Enter' && !(e.shiftKey && m?.t === 'text')) { e.preventDefault(); stop(); } else if (e.key === 'Escape') { e.preventDefault(); stop(); } };
 function drawSelection(g, sel, w, h, image, frameOnly) {
@@ -453,8 +474,8 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
 
   const kind = () => sel ? sel.t : tool === 'select' ? '' : tool, now = () => sel || withPen(P, tool);
-  let penCard = '', popOpen = '', tblDock = null;
-  const closeTblDock = () => { if (tblDock) { tblDock.close(); tblDock = null; } };
+  let penCard = '', popOpen = '';
+  const table = tableDock({ marks: () => marks, steps: () => undo, picked: () => sel, commit: () => commit(), host: () => el });
   function paintFly() {
     if (!fly || !FLYOUT[fly]) { flyEl.hidden = true; penCard = ''; return; }
     flyEl.hidden = false;
@@ -466,7 +487,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   function bar() {
     const activeRail = groupOf(tool) || tool;
     for (const b of el.querySelectorAll('.muTools [data-t]')) { const on = b.dataset.t === activeRail; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
-    paintFly();
+    paintFly(); table.follow();
     const html = renderStyleBar(style, { k: !sel && penOf(P, tool) || sel?.lk ? '' : kind(), m: now(), moreOpen: P.more, popOpen });
     if (html !== drawn) style.innerHTML = drawn = html;
     q('[data-x=undo]').disabled = !undo.length; q('[data-x=redo]').disabled = !redo.length;
@@ -555,11 +576,11 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (realT === 'area' || tool === 'pline') { tap = { a, next: true }; draft = { ...base, corners: [a], pts: [a, a] }; paint(); return; }
     tap = { a }; draft = realT === 'call' ? { ...base, text: 'Label', pts: [a, a] } : realT === 'table' ? { ...base, rows: DEFAULT_TABLE(), pts: [a, a] } : { ...base, pts: [a, a] }; paint();
   });
-  const onLabel = (m, x, y) => { const b = labelBox(m); return !!b && x >= b[0] - 3 && x <= b[0] + b[2] + 3 && y >= b[1] - 3 && y <= b[1] + b[3] + 3; };
   const spread = () => { const [a, b] = [...fingers.values()], r = stage.getBoundingClientRect(); return { d: Math.hypot(a[0] - b[0], a[1] - b[1]), x: (a[0] + b[0]) / 2 - r.left, y: (a[1] + b[1]) / 2 - r.top, z: V.z }; };
   ink.addEventListener('pointermove', e => {
     if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
     if (pinch) { if (fingers.size < 2) return; const n = spread(); V.x += n.x - pinch.x; V.y += n.y - pinch.y; pinch.x = n.x; pinch.y = n.y; view(pinch.z * n.d / Math.max(1, pinch.d), n.x, n.y); return; }
+    if ((drag?.move || drag?.from) && !sel) drag = null;                        // deleted or undone while it was held
     if (drag?.pan) { panned ||= Math.hypot(e.clientX - V.x - drag.pan[0], e.clientY - V.y - drag.pan[1]) > 4; if (!panned) return; V.x = e.clientX - drag.pan[0]; V.y = e.clientY - drag.pan[1]; hold(); return; }
     const p = at(e);
     if (drag?.erase) {
@@ -577,18 +598,14 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (draft && tap) {
       const a = inside(p), free = draft.t === 'pen' || draft.t === 'hl';
       if (free) { for (const ev of e.getCoalescedEvents?.() || [e]) { const v = inside(at(ev)); if (far(v, draft.pts.at(-1)) > 3 && draft.pts.length < 2900) draft.pts.push(v); } }
-      else draft.pts = [draft.pts[0], e.shiftKey ? square(draft.pts[0], a) : a];
+      else draft.pts = [draft.pts[0], e.shiftKey ? square(draft.t, draft.pts[0], a, V.w, V.h) : a];
       paint(); return;
     }
     if (tool === 'select' || sel) { const X = p[0] * V.w, Y = p[1] * V.h, h = sel && !sel.lk && grips(sel, V.w, V.h).find(([x, y]) => Math.hypot(x * V.w - X, y * V.h - Y) <= 10), on = !!h || tool === 'select' && hit(marks, X, Y, V.w, V.h) >= 0; if (on !== over) { over = on; stage.classList.toggle('grab', on); } ink.style.cursor = h?.[3] || ''; }
   });
-  function square(a, b) {
-    const dx = (b[0] - a[0]) * V.w, dy = (b[1] - a[1]) * V.h; if (['box', 'oval', 'tri', 'blur'].includes(draft.t)) { const s = Math.min(Math.abs(dx), Math.abs(dy)); return inside([a[0] + Math.sign(dx) * s / V.w, a[1] + Math.sign(dy) * s / V.h]); }
-    const r = Math.hypot(dx, dy), w = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4; return inside([a[0] + r * Math.cos(w) / V.w, a[1] + r * Math.sin(w) / V.h]);
-  }
   function release(e) {
     fingers.delete(e.pointerId); if (pinch) { if (!fingers.size) pinch = null; return; }
-    if (drag) { const d = drag; drag = null; stage.classList.remove('pan'); if (d.erase) { if (d.did) commit(); return; } if (e.type === 'pointercancel' && d.was) { sel.pts = d.was; if (d.move) sel.z = d.z; } if (!d.pan) commit(); if (d.again && !d.on && e.type === 'pointerup' && sel) ask(sel); return; }
+    if (drag) { const d = drag; drag = null; stage.classList.remove('pan'); if ((d.move || d.from) && !sel) return; if (d.erase) { if (d.did) commit(); return; } if (e.type === 'pointercancel' && d.was) { sel.pts = d.was; if (d.move) sel.z = d.z; } if (!d.pan) commit(); if (d.again && !d.on && e.type === 'pointerup' && sel) ask(sel); return; }
     if (!draft || !tap) return; const t = tap; tap = null; if (e.type === 'pointercancel') { if (!t.next) draft = null; paint(); return; } if (t.next) return;
     const m = draft, b = inside(at(e)), moved = m.t === 'pen' || m.t === 'hl' ? m.pts.length > 3 : far(t.a, b) > 5;
     if (m.t === 'line' && !moved) { m.corners = [t.a]; m.pts = [t.a, t.a]; paint(); return; }
@@ -597,7 +614,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   }
   ink.addEventListener('pointerup', release); ink.addEventListener('pointercancel', release);
   ink.addEventListener('dblclick', e => {
-    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && !m.lk && NAMED.has(m.t)) ask(m); else if (tool === 'select' && m?.t === 'table' && !m.lk) { sel = m; tblDock = openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, el, () => { tblDock = null; }); }
+    if (draft?.corners) { finish(); return; } const p = at(e), i = hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h), m = marks[i]; if (tool === 'select' && m && !m.lk && NAMED.has(m.t)) ask(m); else if (tool === 'select' && m?.t === 'table' && !m.lk) { sel = m; table.open(m); }
   });
   ink.addEventListener('contextmenu', e => {
     e.preventDefault(); if (saying || draft || panned) return; const p = at(e), m = marks[hit(marks, p[0] * V.w, p[1] * V.h, V.w, V.h, 8)] || null;
@@ -621,6 +638,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     if (pk === 'c') flyEl.querySelector('.penCol')?.style.setProperty('--c', v);
     const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;      // the slider stays: painting it again would stop the drag
   });
+  el.addEventListener('change', e => { if (e.target.dataset.sk) savePrefs(P); });
   el.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return; const { t, x, kind: kindTo, go, pen, pc, pd, sk, sv } = b.dataset;
     if (sk !== undefined && sv !== undefined) { set(sk, read(sk, sv)); if (sk === 'c' || sk === 'fc') penCard = ''; bar(); return; }
@@ -632,9 +650,9 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
       if (FLYOUT[t]) { fly = fly === t ? '' : t; pickTool(t === 'draw' && !fly ? 'select' : P[t] || FLYOUT[t][0][0]); }
       else { fly = ''; pickTool(t); }
     } else if (kindTo) { if (fly !== 'draw') fly = ''; penCard = ''; pickTool(kindTo); }
-    else if (handleStyleClick(b, { P, sel, now, kind, set, read, commit, bar, getPop: () => popOpen, setPop: v => { popOpen = v; }, openTable: () => { tblDock = openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, el, () => { tblDock = null; }); } })) {}
+    else if (handleStyleClick(b, { P, sel, now, kind, set, read, commit, bar, getPop: () => popOpen, setPop: v => { popOpen = v; }, openTable: () => table.open(sel), tableChanged: () => table.changed() })) {}
     else if (x === 'undo') turn(undo, redo); else if (x === 'redo') turn(redo, undo); else if (x === 'done') close(); else if (x) await give(x, b);
-    if (el.isConnected && !saying && !tblDock && !e.target.closest?.('.fpTblDock')) el.focus({ preventScroll: true });
+    if (el.isConnected && !saying && !table.on && !e.target.closest?.('.fpTblDock')) el.focus({ preventScroll: true });
   });
   async function give(x, b) {
     stopSay(); finish(); b.disabled = true;
@@ -655,7 +673,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
     const pk = pickedKey(e, sel); if (pk) { e.preventDefault(); act(pk); return; }
     if (e.ctrlKey || e.metaKey) { if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) turn(redo, undo); else turn(undo, redo); } else if (k === 'd' && sel) { e.preventDefault(); dup(); } return; }
     if (e.altKey) return;
-    if (k === 'escape') { e.preventDefault(); if (picked.shut()) {} else if (popOpen) { popOpen = ''; bar(); } else if (tblDock) { closeTblDock(); } else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); } else if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
+    if (k === 'escape') { e.preventDefault(); if (picked.shut()) {} else if (popOpen) { popOpen = ''; bar(); } else if (table.on) { table.close(); } else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); } else if (draft) { draft = null; tap = null; paint(); } else if (sel) { sel = null; bar(); } else close(); }
     else if (k === 'enter') { if (draft?.corners) finish(); else if (sel && !sel.lk && NAMED.has(sel.t)) { e.preventDefault(); ask(sel); } }
     else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (draft?.corners) { draft.corners.pop(); if (draft.corners.length) draft.pts = [...draft.corners, draft.pts.at(-1)]; else draft = null; paint(); } else remove(); }
     else if (k === '0') view(1); else if (k === '+' || k === '=') view(V.z * 1.4); else if (k === '-') view(V.z / 1.4);
@@ -665,7 +683,7 @@ export async function open({ name, src, marks: given, save, done, toast, esc, mo
   el.addEventListener('keydown', e => { e.stopPropagation(); key(e); }); el.addEventListener('keyup', e => e.stopPropagation());
   const size = new ResizeObserver(measure); size.observe(stage); measure(); bar(); el.focus({ preventScroll: true });
   let shut = false;
-  function close() { if (shut) return; stopSay(); finish(); closeTblDock(); shut = true; unit.k = 1; size.disconnect(); picked.destroy(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
+  function close() { if (shut) return; stopSay(); finish(); table.close(); shut = true; unit.k = 1; size.disconnect(); picked.destroy(); cancelAnimationFrame(raf); el.remove(); for (const c of [pic, ink]) c.width = c.height = 0; back?.focus?.({ preventScroll: true }); done?.(); }
   return { key, close, get marks() { return JSON.parse(last); } };
 }
 
@@ -702,7 +720,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     const t = curTarget();
     const id = t?.id || '';
     if (id !== activeId) {
-      stopSay(); finish(); picked.shut(); if (tblDock) { tblDock.close(false); tblDock = null; }
+      stopSay(); finish(); picked.shut(); table.close();
       activeId = id; sel = null; draft = null; drag = null; popOpen = '';
       undo = []; redo = [];
       last = JSON.stringify(clean(marksOf()));
@@ -717,13 +735,13 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     flyEl.className = 'muFly';
     flyEl.innerHTML = FLYOUT[fly].map(([k, lbl]) => `<button type="button" data-kind="${k}" class="${k === tool ? 'on' : ''}" title="${lbl}" aria-label="${lbl}">${svg(k)}<span>${lbl}</span></button>`).join('');
   }
-  let popOpen = '', tblDock = null;
-  const closeTblDock = () => { if (tblDock) { tblDock.close(); tblDock = null; } };
+  let popOpen = '';
+  const table = tableDock({ marks: marksOf, steps: () => undo, picked: () => sel, commit: () => commit(), host: () => dockHost || root });
   const uBtnOf = () => root.querySelector('[data-cx=undo]');
   function bar() {
     const activeRail = groupOf(tool) || tool;
     for (const b of railHost.querySelectorAll('.muTools [data-t]')) { const on = b.dataset.t === activeRail; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
-    paintFly();
+    paintFly(); table.follow();
     const t = curTarget();
     const uBtn = uBtnOf(), rBtn = root.querySelector('[data-cx=redo]'), cBtn = root.querySelector('[data-cx=cpstyle]'), dBtn = root.querySelector('[data-cx=del]'), pBtn = root.querySelector('[data-cx=dup]');
     if (uBtn) uBtn.disabled = !undo.length;
@@ -738,7 +756,8 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     if (tool !== 'eraser') eraseHover = null;
     drawOverlay();
   }
-  function drawOverlay() { names(); paintInk(); if (saying) sit(); picked.draw(); }
+  function drawOverlay(fresh = false) { names(undefined, fresh === true); paintInk();      // fresh: the page was drawn, at its own size
+    if (saying) sit(); picked.draw(); }
   function paintInk() {
     const t = curTarget();
     if (!t?.ink) return;
@@ -779,7 +798,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     const selIdx = sel ? t.marks.indexOf(sel) : -1;
     const cleaned = clean(t.marks), all = JSON.stringify(cleaned);
     if (all !== last) {
-      undo.push(last); if (undo.length > 150) undo.shift(); redo = []; last = all;
+      undo.push(last); if (undo.length > 150) undo.shift(); redo = []; last = all; namesKey = '';
       t.marks.splice(0, t.marks.length, ...JSON.parse(all));
       sel = selIdx >= 0 && selIdx < t.marks.length ? t.marks[selIdx] : null;
       onMarksChange(t.id, JSON.parse(all));
@@ -788,7 +807,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
   }
   function turn(from, to) {
     const t = curTarget(); if (!t?.editable || !from.length) return;
-    stopSay(); draft = null; to.push(last); last = from.pop();
+    stopSay(); draft = drag = null; to.push(last); last = from.pop(); namesKey = '';
     const nextMarks = JSON.parse(last);
     t.marks.splice(0, t.marks.length, ...nextMarks); sel = null;
     onMarksChange(t.id, JSON.parse(last));
@@ -850,7 +869,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
   const far = (a, b, t) => Math.hypot((a[0] - b[0]) * t.w, (a[1] - b[1]) * t.h);
   // A pen goes on drawing. After anything else the new mark is picked, ready to move or restyle
   const settle = m => { if (FREE.has(m.t)) { sel = null; return; } sel = m; tool = 'select'; fly = ''; };
-  function add(m) { const t = curTarget(); if (!t?.editable) return; t.marks.push(m); settle(m); if (m.t === 'text') ask(m); else commit(); }
+  function add(m) { const t = curTarget(); if (!t?.editable) return; t.marks.push(m); settle(m); if (m.t === 'text' || m.t === 'call') ask(m); else commit(); }
   function finish() {
     const t = curTarget();
     if (!draft?.corners) { draft = null; return; }
@@ -883,7 +902,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
         sel = t.marks[i] || null;
         if (painted(sel)) return true;
         if (sel?.lk) { bar(); return true; }
-        if (sel) { drag = { from: p, was: sel.pts, again, hidBase: false }; e.preventDefault(); bar(); return true; }
+        if (sel) { drag = { from: p, was: sel.pts, again, label: sel.t === 'sta' || sel.t === 'call' && onLabel(sel, X, Y), hidBase: false }; e.preventDefault(); bar(); return true; }
         bar(); return false;
       }
       e.preventDefault();
@@ -895,11 +914,12 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
         tap = { a, next: true }; c.push(a); draft.pts = [...c, a]; drawOverlay(); return true;
       }
       if (realT === 'area' || tool === 'pline') { tap = { a, next: true }; draft = { ...base, corners: [a], pts: [a, a] }; drawOverlay(); return true; }
-      tap = { a }; draft = realT === 'table' ? { ...base, rows: DEFAULT_TABLE(), pts: [a, a] } : { ...base, pts: [a, a] }; drawOverlay(); return true;
+      tap = { a }; draft = realT === 'call' ? { ...base, text: 'Label', pts: [a, a] } : realT === 'table' ? { ...base, rows: DEFAULT_TABLE(), pts: [a, a] } : { ...base, pts: [a, a] }; drawOverlay(); return true;
     } finally { unit.k = wasK; }
   }
   function onMove(e) {
     const t = curTarget(); if (!t?.editable) return;
+    if (drag && !drag.erase && !sel) drag = null;                              // deleted or undone while it was held
     if (!drag && !draft) return;
     const rr = t.ink.getBoundingClientRect(), p = [(e.clientX - rr.left) / t.w, (e.clientY - rr.top) / t.h];
     if (drag?.erase) {
@@ -922,15 +942,15 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
       const xs = drag.was.map(v => v[0]), ys = drag.was.map(v => v[1]);
       dx = Math.max(-Math.max(...xs), Math.min(1 - Math.min(...xs), dx));
       dy = Math.max(-Math.max(...ys), Math.min(1 - Math.min(...ys), dy));
-      sel.pts = drag.was.map(v => [v[0] + dx, v[1] + dy]);
+      sel.pts = drag.was.map((v, i) => drag.label && !i ? v : [v[0] + dx, v[1] + dy]);      // the name of a station moves, its place does not
       if (!drag.hidBase) { drag.hidBase = true; onMarksChange(t.id, t.marks, true); }
       paintInk(); return;
     }
     if (draft?.corners) { draft.pts = [...draft.corners, inside(p)]; paintInk(); return; }
     if (draft && tap) {
       const a = inside(p), free = draft.t === 'pen' || draft.t === 'hl';
-      if (free) { if (far(a, draft.pts.at(-1), t) > 3 && draft.pts.length < 2900) draft.pts.push(a); }
-      else draft.pts = [draft.pts[0], a];
+      if (free) { for (const ev of e.getCoalescedEvents?.() || [e]) { const v = inside([(ev.clientX - rr.left) / t.w, (ev.clientY - rr.top) / t.h]); if (far(v, draft.pts.at(-1), t) > 3 && draft.pts.length < 2900) draft.pts.push(v); } }
+      else draft.pts = [draft.pts[0], e.shiftKey ? square(draft.t, draft.pts[0], a, t.w, t.h) : a];
       paintInk();
     }
   }
@@ -956,7 +976,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
   }
   function onUp(e) {
     const t = curTarget();
-    if (drag) { const d = drag; drag = null; if (d.erase) { if (d.did) { namesKey = ''; commit(); } return; } if (e.type === 'pointercancel' && d.was) { sel.pts = d.was; if (d.move) sel.z = d.z; } namesKey = ''; commit(); if (d.again && !d.on && e.type === 'pointerup' && sel) ask(sel); return; }
+    if (drag) { const d = drag; drag = null; if (!d.erase && !sel) { drawOverlay(); return; } if (d.erase) { if (d.did) { namesKey = ''; commit(); } return; } if (e.type === 'pointercancel' && d.was) { sel.pts = d.was; if (d.move) sel.z = d.z; } namesKey = ''; commit(); if (d.again && !d.on && e.type === 'pointerup' && sel) ask(sel); return; }
     if (!draft || !tap || !t) return;
     const tp = tap; tap = null;
     if (e.type === 'pointercancel') { if (!tp.next) draft = null; drawOverlay(); return; }
@@ -964,7 +984,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     const rr = t.ink.getBoundingClientRect(), b = inside([(e.clientX - rr.left) / t.w, (e.clientY - rr.top) / t.h]);
     const m = draft, moved = m.t === 'pen' || m.t === 'hl' ? m.pts.length > 3 : far(tp.a, b, t) > 5;
     if (m.t === 'line' && !moved) { m.corners = [tp.a]; m.pts = [tp.a, tp.a]; drawOverlay(); return; }
-    draft = null; if (!moved) { drawOverlay(); return; }
+    draft = null; if (m.t === 'call') m.text = ''; if (!moved) { drawOverlay(); return; }
     add(m);
   }
   function onMenu(e) {
@@ -982,7 +1002,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     try { const i = hit(t.marks, X, Y, t.w, t.h); m = t.marks[i]; } finally { unit.k = wasK; }
     if (m?.lk) return true;
     if (m && NAMED.has(m.t)) { ask(m); return true; }
-    if (m && m.t === 'table') { sel = m; tblDock = openTableEditor(m, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, dockHost || root, () => { tblDock = null; }); return true; }
+    if (m && m.t === 'table') { sel = m; bar(); table.open(sel); return true; }
     return false;
   }
 
@@ -1002,6 +1022,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     if (pk === 'c') flyEl.querySelector('.penCol')?.style.setProperty('--c', v);
     const o = e.target.nextElementSibling; if (o?.tagName === 'OUTPUT') o.textContent = e.target.value;      // the slider stays: painting it again would stop the drag
   });
+  railHost.addEventListener('change', e => { if (e.target.dataset.sk) savePrefs(P); });
   railHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     const { t, kind: kindTo, pen, pc, pd, sk, sv } = b.dataset;
@@ -1016,7 +1037,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
   });
   styleHost.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    handleStyleClick(b, { P, sel, now, kind, set, read, commit, bar, getPop: () => popOpen, setPop: v => { popOpen = v; }, openTable: () => { tblDock = openTableEditor(sel, rows => { if (sel) { sel.rows = rows.map(r => [...r]); commit(); } }, root.querySelector('.fpDeck'), () => { tblDock = null; }); } });
+    handleStyleClick(b, { P, sel, now, kind, set, read, commit, bar, getPop: () => popOpen, setPop: v => { popOpen = v; }, openTable: () => table.open(sel), tableChanged: () => table.changed() });
   });
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-cx]'); if (!b) return;
@@ -1040,7 +1061,7 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     }
     if (e.altKey) return false;
     if (k === 'escape') {
-      if (picked.shut()) {} else if (popOpen) { popOpen = ''; bar(); return true; } else if (tblDock) { closeTblDock(); return true; } else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); return true; }
+      if (picked.shut()) {} else if (popOpen) { popOpen = ''; bar(); return true; } else if (table.on) { table.close(); return true; } else if (brush) { brush = null; bar(); } else if (penCard) { penCard = ''; paintFly(); } else if (fly) { fly = ''; if (groupOf(tool) === 'draw') pickTool('select'); else paintFly(); return true; }
       if (draft) { draft = null; tap = null; drawOverlay(); return true; }
       if (sel) { sel = null; bar(); return true; }
       return false;
@@ -1064,9 +1085,12 @@ export function createCanvaAnnotator({ root, railHost, styleHost, dockHost, hint
     get tool() { return tool; },
     get editing() { return saying; },
     get draggingMark() { return drag && !drag.erase && sel ? sel : null; },
-    resetSelection() { stopSay(); closeTblDock(); sel = null; eraseHover = null; namesKey = ''; popOpen = ''; last = JSON.stringify(clean(marksOf())); bar(); },
+    // Ends what is half done, on the figure it was started on: typed text, a line of many points, a mark that is held
+    settle() { stopSay(); finish(); tap = null; const d = drag; drag = null; if (d && (d.erase ? d.did : sel)) { if (!d.erase && sel) namesKey = ''; commit(); } table.close(); },
+    // The marks were made again, for another scale: steps back would put them at their old places
+    resetSelection() { stopSay(); table.close(); sel = null; eraseHover = null; namesKey = ''; popOpen = ''; const all = JSON.stringify(clean(marksOf())); if (all !== last) { undo = []; redo = []; last = all; } bar(); },
     syncTarget, drawOverlay, onDown, onMove, onHover, onUp, onDbl, onMenu, onKey,
     get busy() { return !!(draft || drag || saying || tool !== 'select'); },
-    destroy() { stopSay(); finish(); closeTblDock(); picked.destroy(); say.remove(); },
+    destroy() { this.settle(); picked.destroy(); say.remove(); },
   };
 }
