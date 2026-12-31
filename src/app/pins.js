@@ -20,42 +20,32 @@ import { TAPE } from 'sw/tape-walks';
 //  room arrive with each player's state. Export as CSV or KMZ from Sites. Kept only in this tab — export to keep them.
 // ======================================================================
 const PINS = (() => {
-  // inspection types: each has its own flag colour. '' = a plain survey pin (my room colour)
-  const TYPES = [['', 'Pin', '#f2c300'], ['crack', 'Crack', '#e53935'], ['scarp', 'Scarp', '#8e44ad'], ['seepage', 'Seepage', '#1e88e5'],
-    ['erosion', 'Erosion', '#f57c00'], ['bulge', 'Bulge', '#2e9e4f'], ['debris', 'Debris', '#8d6e63']];
-  const TI = k => Math.max(0, TYPES.findIndex(t => t[0] === k));
+  // A pin is a pin: only its colour changes. '' = my colour (yellow, or my room colour). Rooms send the place in this list, so keep the order
+  const COLOURS = [['', 'My colour', '#f2c300'], ['red', 'Red', '#e53935'], ['purple', 'Purple', '#8e44ad'], ['blue', 'Blue', '#1e88e5'],
+    ['orange', 'Orange', '#f57c00'], ['green', 'Green', '#2e9e4f'], ['brown', 'Brown', '#8d6e63']];
+  const CI = k => Math.max(0, COLOURS.findIndex(t => t[0] === k));
   const list = [], group = new THREE.Group(); scene.add(group);
-  // Sleek floating rotating diamond (octahedron) + subtle ground anchor dot (replaces survey pole)
-  const gemG = new THREE.OctahedronGeometry(0.32, 0); gemG.scale(0.86, 1.38, 0.86);
-  const gemEdgeG = new THREE.EdgesGeometry(gemG);
-  const gemEdgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72 });
-  const baseDotG = new THREE.CircleGeometry(0.16, 20); baseDotG.rotateX(-Math.PI / 2);
-  const baseDotMat = new THREE.MeshBasicMaterial({ color: 0x0b1116, transparent: true, opacity: 0.42, depthWrite: false });
+  // A survey flag: a stake with a coloured flag. The turning diamond is for sites from a file (sites-3d.js)
+  const stakeG = CREW.vox([[0.05, 1.3, 0.05, 0, 0.65, 0, '#d8dde0']]), flagG = CREW.plain([[0.02, 0.34, 0.52, 0, 1.12, 0.26]]);
   const ripG = new THREE.RingGeometry(0.18, 0.34, 32); ripG.rotateX(-Math.PI / 2);
-  let n = 0, mySeq = 0, lastMine = null, lastEdit = null, lastType = '';
+  let n = 0, mySeq = 0, lastMine = null, lastEdit = null, lastColour = '';
   const sec = document.createElement('div'); sec.className = 'sec'; sec.id = 'pinsSec';
-  sec.innerHTML = `<h3>Inspection pins <span class="k" id="pinN"></span></h3>
+  sec.innerHTML = `<h3>Pins <span class="k" id="pinN"></span></h3>
     <div class="row"><button id="pinCsv" disabled>Report CSV</button><button id="pinKmz" disabled>Export KMZ</button><button id="pinClr" disabled>Clear</button></div>
     <div class="stat">F or the flag drops a pin. Click one to edit. Export to keep.</div><div id="pinList"></div>`;
   ($('p_sites') || document.body).appendChild(sec);
-  const colorOf = p => p.type ? TYPES[TI(p.type)][2] : p.pc;
+  const colorOf = p => p.colour ? COLOURS[CI(p.colour)][2] : p.pc, colourName = p => p.colour ? COLOURS[CI(p.colour)][1] : p.pc === COLOURS[0][2] ? 'Yellow' : p.pc;
   const pid = p => 'P-' + String(p.n).padStart(2, '0');
-  const label = p => pid(p) + (p.type ? ' · ' + TYPES[TI(p.type)][1] : '');
   function add(o) {
-    const p = { n: ++n, key: o.key || 'me:' + n, mine: !o.key, seq: o.seq || 0, E: o.E, N: o.N, z: o.z, by: o.by, pc: o.color, type: o.type || '', note: o.note || '', photo: null, t: new Date().toISOString() };
+    const p = { n: ++n, key: o.key || 'me:' + n, mine: !o.key, seq: o.seq || 0, E: o.E, N: o.N, z: o.z, by: o.by, pc: o.color, colour: o.colour || '', note: o.note || '', photo: null, t: new Date().toISOString() };
     [p.lat, p.lon] = ll(p.E, p.N);
-    const g = new THREE.Group();
-    const gemMat = new THREE.MeshStandardMaterial({ color: colorOf(p), roughness: 0.28, metalness: 0.18, flatShading: true });
-    const gem = new THREE.Mesh(gemG, gemMat); gem.position.y = 0.82;
-    gem.add(new THREE.LineSegments(gemEdgeG, gemEdgeMat));
-    const dot = new THREE.Mesh(baseDotG, baseDotMat); dot.position.y = 0.04;
-    g.add(dot, gem); group.add(g); p.obj = g; p.gem = gem;
+    const g = new THREE.Group(); g.add(new THREE.Mesh(stakeG, CREW.bodyMat), new THREE.Mesh(flagG, new THREE.MeshLambertMaterial({ color: colorOf(p) }))); group.add(g); p.obj = g;
     if (o.animate && document.documentElement.dataset.motion !== 'reduced') {
       p.dropT = performance.now();
       const rip = new THREE.Mesh(ripG, new THREE.MeshBasicMaterial({ color: colorOf(p), transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
       rip.visible = false; group.add(rip); p.rip = rip;
     }
-    p.mk = L.circleMarker([p.lat, p.lon], { radius: 5.5, color: '#0f1418', weight: 1.5, fillColor: colorOf(p), fillOpacity: 1 }).bindTooltip(() => esc(label(p) + ' · ' + p.by)).addTo(map);
+    p.mk = L.circleMarker([p.lat, p.lon], { radius: 5.5, color: '#0f1418', weight: 1.5, fillColor: colorOf(p), fillOpacity: 1 }).bindTooltip(() => esc(pid(p) + ' · ' + p.by)).addTo(map);
     p.mk.on('click', e => { if (!toolTook(e)) openCard(p); });
     list.push(p); if (!shown) setVisible(true); render(); kick(); return p;
   }
@@ -65,7 +55,7 @@ const PINS = (() => {
     for (const p of list) { if (shown) p.mk.addTo(map); else p.mk.remove(); }
     kick();
   }
-  function restyle(p) { const c = colorOf(p); (p.gem || p.obj.children[1]).material.color.set(c); if (p.rip) p.rip.material.color.set(c); p.mk.setStyle({ fillColor: c }); }
+  function restyle(p) { const c = colorOf(p); p.obj.children[1].material.color.set(c); if (p.rip) p.rip.material.color.set(c); p.mk.setStyle({ fillColor: c }); }
   function dropMine() {
     if (!T) return;
     let x, zz;
@@ -76,17 +66,17 @@ const PINS = (() => {
     const E = x + T.cx, N = T.cy - zz, z = heightAt(E, N);
     if (!isFinite(z)) return toast('No ground here to pin', 1500);
     const me = $('mpName').value.trim() || 'Me';
-    const p = add({ E, N, z, by: MP.active ? me : 'Me', color: (MP.active && MP.color) || '#f2c300', type: lastType, seq: mySeq + 1, animate: true });
+    const p = add({ E, N, z, by: MP.active ? me : 'Me', color: (MP.active && MP.color) || '#f2c300', colour: lastColour, seq: mySeq + 1, animate: true });
     MYCREW.pinAnim(); mySeq++; p.seq = mySeq; lastMine = [mySeq, Math.round(E * 100) / 100, Math.round(N * 100) / 100, Math.round(z * 100) / 100]; share(p);
     navigator.vibrate?.(12); openCard(p, true);
   }
-  function share(p) { if (!p.mine) return; lastEdit = [p.seq, TI(p.type), 0, p.note.slice(0, 80)]; MP.force?.(); }
+  function share(p) { if (!p.mine) return; lastEdit = [p.seq, CI(p.colour), 0, p.note.slice(0, 80)]; MP.force?.(); }
   function addRemote(key, by, color, E, N, z) { if (list.some(p => p.key === key)) return; add({ key, by, color, E, N, z }); }
-  function updRemote(key, ti, _, note) {                    // a teammate set the type / note on their pin
+  function updRemote(key, ti, _, note) {                    // a teammate set the colour / note on their pin
     const p = list.find(q => q.key === key); if (!p || p === cur) return;
-    const type = (TYPES[ti] || TYPES[0])[0], nt = String(note || '').slice(0, 80);
-    if (p.type === type && p.note === nt) return;
-    p.type = type; p.note = nt; restyle(p); render(); kick();
+    const colour = (COLOURS[ti] || COLOURS[0])[0], nt = String(note || '').slice(0, 80);
+    if (p.colour === colour && p.note === nt) return;
+    p.colour = colour; p.note = nt; restyle(p); render(); kick();
   }
   function remove(p) { if (cur === p) closeCard(); setPhoto(p, null); group.remove(p.obj); p.obj.children[1].material.dispose(); if (p.rip) { group.remove(p.rip); p.rip.material.dispose(); p.rip = null; } map.removeLayer(p.mk); list.splice(list.indexOf(p), 1); render(); kick(); }
   // Removes every pin and returns the way back (Layers panel). Pins keep their markers and photos until then.
@@ -103,7 +93,7 @@ const PINS = (() => {
   function render() {
     $('pinN').textContent = list.length ? `(${list.length})` : '';
     for (const id of ['pinCsv', 'pinKmz', 'pinClr']) $(id).disabled = !list.length;
-    $('pinList').innerHTML = list.map(p => `<div class="pn" data-n="${p.n}"><i style="background:${esc(colorOf(p))}"></i><div class="t"><div><b>${esc(label(p))}</b> · ${esc(p.by)}${p.photo ? ' · 📷' : ''}</div>
+    $('pinList').innerHTML = list.map(p => `<div class="pn" data-n="${p.n}"><i style="background:${esc(colorOf(p))}"></i><div class="t"><div><b>${esc(pid(p))}</b> · ${esc(p.by)}${p.photo ? ' · 📷' : ''}</div>
       <div class="s">${p.note ? esc(p.note) + ' · ' : ''}E ${p.E.toFixed(1)} N ${p.N.toFixed(1)} · ${p.z.toFixed(1)} m</div></div><button type="button" title="Remove this pin">✕</button></div>`).join('');
   }
   $('pinList').addEventListener('click', e => { const r = e.target.closest('.pn'); if (!r) return; const p = list.find(q => q.n === +r.dataset.n); if (!p) return;
@@ -111,10 +101,10 @@ const PINS = (() => {
     openCard(p); if (typeof flyToLL === 'function' && !T) flyToLL(p.lat, p.lon, pid(p)); });
   $('pinClr').onclick = () => { if (confirm(`Remove all ${list.length} pins?`)) [...list].forEach(remove); };
 
-  // ---- the pin card: type, description, photo ----
+  // ---- the pin card: colour, description, photo ----
   const card = document.createElement('div'); card.id = 'pinCard'; card.className = 'hidden';
   card.innerHTML = `<div class="hd"><b id="pcT"></b><span id="pcPos"></span><button id="pcX" title="Close (Esc)">✕</button></div>
-    <div class="ty" id="pcTypes">${TYPES.map(t => `<button type="button" data-t="${t[0]}"><i style="background:${t[2]}"></i>${t[1]}</button>`).join('')}</div>
+    <div class="ty" id="pcCols" role="group" aria-label="Pin colour">${COLOURS.map(t => `<button type="button" data-t="${t[0]}" title="${t[1]}" aria-label="${t[1]}" style="--c:${t[2]}"></button>`).join('')}</div>
     <textarea id="pcNote" rows="2" placeholder="Description (what, size, trend)"></textarea>
     <div class="ph"><img id="pcImg" alt=""><span id="pcPh">No photo</span><button type="button" id="pcNear">Nearest linked</button><button type="button" id="pcAtt">Attach</button><button type="button" id="pcRm" title="Unlink photo">✕</button>
       <input type="file" id="pcFile" accept="image/*" capture="environment" hidden></div>
@@ -122,8 +112,8 @@ const PINS = (() => {
   document.body.appendChild(card);
   let cur = null;
   function fillCard() {
-    const p = cur; $('pcT').textContent = label(p); $('pcPos').textContent = `${p.by} · E ${p.E.toFixed(1)} N ${p.N.toFixed(1)} · ${p.z.toFixed(1)} m`;
-    card.querySelectorAll('#pcTypes button').forEach(b => b.classList.toggle('on', b.dataset.t === p.type));
+    const p = cur; $('pcT').textContent = pid(p); $('pcPos').textContent = `${p.by} · E ${p.E.toFixed(1)} N ${p.N.toFixed(1)} · ${p.z.toFixed(1)} m`;
+    card.querySelectorAll('#pcCols button').forEach(b => { const on = b.dataset.t === p.colour; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); if (!b.dataset.t) b.style.setProperty('--c', p.pc); });
     if (document.activeElement !== $('pcNote')) $('pcNote').value = p.note;
     $('pcPh').textContent = p.photo ? p.photo.name + (p.photo.d != null ? ` · ${Math.round(p.photo.d)} m away` : '') : 'No photo';
     $('pcRm').classList.toggle('hidden', !p.photo); $('pcImg').classList.toggle('hidden', !p.photo); if (p.photo) $('pcImg').src = p.photo.url;
@@ -132,13 +122,13 @@ const PINS = (() => {
   function openCard(p, fresh) {
     cur = p; if (typeof plc !== 'undefined' && plc.isLocked) plc.unlock();
     card.classList.remove('hidden'); fillCard();
-    if (fresh) toast(`${pid(p)} dropped · pick a type`, 1400);
+    if (fresh) toast(`${pid(p)} dropped`, 1400);
   }
   function closeCard() { if (!cur) return; const p = cur; cur = null; card.classList.add('hidden'); $('pcNote').blur(); share(p); render(); }
   function changed() { restyle(cur); fillCard(); render(); share(cur); kick(); }
   card.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b || !cur) return; b.blur();
-    if (b.dataset.t != null) { cur.type = b.dataset.t; if (cur.mine) lastType = cur.type; return changed(); }
+    if (b.dataset.t != null) { cur.colour = b.dataset.t; if (cur.mine) lastColour = cur.colour; return changed(); }
     if (b.id === 'pcX' || b.id === 'pcDone') return closeCard();
     if (b.id === 'pcDel') return remove(cur);
     if (b.id === 'pcRm') { setPhoto(cur, null); return changed(); }
@@ -168,14 +158,14 @@ const PINS = (() => {
     setPhoto(p, { file: best.file, name: best.name, url: URL.createObjectURL(best.file), own: true, d: bd }); changed();
   }
 
-  // ---- export: a report table (CSV) and a KMZ with each pin styled by type and its photo inside ----
+  // ---- export: a report table (CSV) and a KMZ with each pin in its colour and its photo inside ----
   const stamp = () => { const d = new Date(), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}`; };
   const local = iso => { const d = new Date(iso), z = v => String(v).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
   const q = v => { const t = String(v ?? ''); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   const phName = p => p.photo ? `${pid(p)}_${p.photo.name.replace(/[^\w.\-]+/g, '_')}` : '';
   function csv() {
-    const rows = [['ID', 'Type', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation (m)', 'Date/time (local)', 'Observer', 'Photo']];
-    for (const p of list) rows.push([pid(p), p.type ? TYPES[TI(p.type)][1] : '', p.note, p.lat.toFixed(7), p.lon.toFixed(7), p.E.toFixed(2), p.N.toFixed(2), WORK_EPSG, p.z.toFixed(2), local(p.t), p.by, p.photo ? p.photo.name : '']);
+    const rows = [['ID', 'Colour', 'Description', 'Latitude', 'Longitude', 'Easting', 'Northing', 'EPSG', 'Elevation (m)', 'Date/time (local)', 'Observer', 'Photo']];
+    for (const p of list) rows.push([pid(p), colourName(p), p.note, p.lat.toFixed(7), p.lon.toFixed(7), p.E.toFixed(2), p.N.toFixed(2), WORK_EPSG, p.z.toFixed(2), local(p.t), p.by, p.photo ? p.photo.name : '']);
     return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
   }
   const xe = t => String(t).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
@@ -185,8 +175,8 @@ const PINS = (() => {
     const D = (k, v) => `<Data name="${k}"><value>${xe(v)}</value></Data>`;
     return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>SlopeWalk inspection ${stamp()}</name>\n` +
       cols.map((c, i) => `<Style id="c${i}"><IconStyle><color>${kc(c)}</color><scale>1.1</scale><Icon><href>http://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon></IconStyle></Style>`).join('\n') + '\n' +
-      list.map(p => `<Placemark><name>${xe(label(p))}</name><description><![CDATA[${xe(p.note)}${p.photo ? `<br><img src="files/${phName(p)}" width="480">` : ''}]]></description><styleUrl>#c${cols.indexOf(colorOf(p))}</styleUrl><TimeStamp><when>${p.t}</when></TimeStamp>` +
-        `<ExtendedData>${D('type', p.type ? TYPES[TI(p.type)][1] : '')}${D('observer', p.by)}${D('easting', p.E.toFixed(2))}${D('northing', p.N.toFixed(2))}${D('epsg', WORK_EPSG)}${D('elevation_m', p.z.toFixed(2))}${D('photo', p.photo ? p.photo.name : '')}</ExtendedData>` +
+      list.map(p => `<Placemark><name>${xe(pid(p))}</name><description><![CDATA[${xe(p.note)}${p.photo ? `<br><img src="files/${phName(p)}" width="480">` : ''}]]></description><styleUrl>#c${cols.indexOf(colorOf(p))}</styleUrl><TimeStamp><when>${p.t}</when></TimeStamp>` +
+        `<ExtendedData>${D('colour', colourName(p))}${D('observer', p.by)}${D('easting', p.E.toFixed(2))}${D('northing', p.N.toFixed(2))}${D('epsg', WORK_EPSG)}${D('elevation_m', p.z.toFixed(2))}${D('photo', p.photo ? p.photo.name : '')}</ExtendedData>` +
         `<Point><altitudeMode>clampToGround</altitudeMode><coordinates>${p.lon.toFixed(7)},${p.lat.toFixed(7)},${p.z.toFixed(2)}</coordinates></Point></Placemark>`).join('\n') + '\n</Document></kml>\n';
   }
   async function kmz() {
@@ -234,16 +224,6 @@ const PINS = (() => {
       const inA = inTerrain(p.E, p.N); p.obj.visible = inA; if (!inA) { if (p.rip) p.rip.visible = false; continue; }
       const bx = p.E - T.cx, by = (p.z - T.z0) * vex, bz = T.cy - p.N;
       const sc = Math.max(1, camera.position.distanceTo(p.obj.position.set(bx, by, bz)) / 40);   // stays visible from orbit height
-      if (p.gem) {
-        if (!reduced) {
-          p.gem.rotation.y = (now * 0.0014 + p.n * 1.1) % (Math.PI * 2);
-          p.gem.position.y = 0.82 + Math.sin(now * 0.0028 + p.n * 1.3) * 0.09;
-          kick();
-        } else {
-          p.gem.rotation.y = 0.4;
-          p.gem.position.y = 0.82;
-        }
-      }
       if (p.dropT && !reduced) {
         const age = (now - p.dropT) / 1000;
         if (age < 0.72) {
@@ -271,7 +251,7 @@ const PINS = (() => {
       }
     }
   }
-  return { get visible() { return shown; }, setVisible, removeAll, frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, TYPES, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
+  return { get visible() { return shown; }, setVisible, removeAll, frame, dropMine, addRemote, updRemote, csv, kml, kmz, openCard, closeCard, COLOURS, get card() { return cur; }, get list() { return list; }, get lastMine() { return lastMine; }, get lastEdit() { return lastEdit; } };
 })();
 
 export { PINS };

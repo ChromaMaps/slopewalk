@@ -1195,6 +1195,18 @@ await check('Draw: a polygon and a line on the 2D map, split, combine and Undo, 
   await page.reload(); await page.waitForFunction(() => window.__slopeWalk?.SITES.length === 3); assert.deepEqual(await list(), ['Slide poly 1', 'Line 1 line 1', 'Line 2 line 1']);
 });
 
+await check('Pins: a dropped pin is a flag with a colour and no type, and sites from a CSV are diamonds that turn and then rest', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  await page.keyboard.press('f'); await page.waitForSelector('#pinCard:not(.hidden)'); assert.doesNotMatch(await page.innerText('#pinCard'), /Bulge|Debris|Crack|Scarp/i);
+  assert.equal(await page.locator('#pcCols button').count(), 7); await page.fill('#pcNote', 'Wet ground'); await page.click('#pcCols [title=Blue]');
+  assert.deepEqual(await page.evaluate(() => { const { PINS } = window.__slopeWalk, p = PINS.list[0]; return [p.obj.children[1].material.color.getHexString(), PINS.lastEdit[1], PINS.csv().split('\r\n')[1].split(',').slice(0, 3)]; }), ['1e88e5', 3, ['P-01', 'Blue', 'Wet ground']]);
+  await page.click('#pcDone'); await page.evaluate(() => window.__slopeWalk.setMode('orbit')); const still = await page.evaluate(async () => { const { renderer } = window.__slopeWalk; await new Promise(r => setTimeout(r, 1500)); const a = renderer.info.render.frame; await new Promise(r => setTimeout(r, 1200)); return renderer.info.render.frame - a; }); assert.ok(still <= 2, `A flag keeps the view drawing: ${still}`);
+  await page.evaluate(async () => { const { T, ll, loadKmz } = window.__slopeWalk, [lat, lon] = ll((T.x0 + T.x1) / 2, (T.y0 + T.y1) / 2); await loadKmz(new File([`Name,Latitude,Longitude\nMade up 1,${lat},${lon}\nMade up 2,${lat + .0003},${lon}\n`], 'made-up.csv')); });
+  const head = () => page.evaluate(() => { let o; window.__slopeWalk.scene.traverse(x => { if (x.userData.pinSites) o = x; }); return o && [o.geometry.type, o.count]; }); await page.waitForFunction(() => { let n = 0; window.__slopeWalk.scene.traverse(x => { if (x.userData.pinSites) n++; }); return n; });
+  assert.deepEqual(await head(), ['OctahedronGeometry', 2]); const turning = await page.evaluate(async () => { const { renderer } = window.__slopeWalk; dispatchEvent(new PointerEvent('pointermove')); await new Promise(r => setTimeout(r, 300)); const a = renderer.info.render.frame; await new Promise(r => setTimeout(r, 1500)); return renderer.info.render.frame - a; }); assert.ok(turning >= 3, `The diamonds do not turn: ${turning}`);
+  await page.evaluate(() => { document.documentElement.dataset.motion = 'reduced'; });
+});
+
 await check('Crop: a layer keeps what is inside a polygon, Delete and Escape work, and a click still places the pin when Draw is closed', {}, async ({ page }) => {
   await app.openFiles(page); await app.loadArea(page);
   const at = (x, y) => page.evaluate(([e, n]) => { const [a, b] = window.__slopeWalk.ll(e, n); return `${b},${a}`; }, [AREA.x0 + x, AREA.y0 + y]), pt = async (n, x, y) => `<Placemark><name>${n}</name><Point><coordinates>${await at(x, y)}</coordinates></Point></Placemark>`;

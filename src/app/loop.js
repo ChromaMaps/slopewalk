@@ -5,6 +5,7 @@ import {
   set_lastDraw, kick, T, mesh, mode
 } from 'sw/core';
 import { heightAt } from 'sw/load-terrain';
+import { turnPins } from 'sw/sites-3d';
 import { updateCamMarker } from 'sw/map';
 import { setMode, groundWalker, keys, updateReadout } from 'sw/view';
 import { driveFrame } from 'sw/truck';
@@ -166,7 +167,7 @@ function loop(now) {
     if (T && p) padOrbit(p, dt);
     if (orbit.update()) kick();
   }
-  MYCREW.frame(dt); PINS.frame(); TAPE.frame(); WALKS.frame(dt); INSTR.frame(dt); SIM.frame(dt);
+  MYCREW.frame(dt); PINS.frame(); turnPins(now || 0); TAPE.frame(); WALKS.frame(dt); INSTR.frame(dt); SIM.frame(dt);
   if (T) { updateReadout(now || 0); }
   TOD.frame(dt); WEATHER.frame(dt); SNOW.frame(dt); PHOTOS.frame(dt); WATER.frame(dt); MP.frame(now || 0);
   if (STREAM) STREAM.frame(dt);

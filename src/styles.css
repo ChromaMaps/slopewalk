@@ -973,8 +973,8 @@
   #pinCard .hd span{flex:1;color:var(--mute);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #pinCard button{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);color:#eef2f4;border-radius:9px;padding:5px 9px;font:inherit;font-size:12.5px;cursor:pointer}
   #pinCard button.on{background:rgba(var(--acc-rgb),.28);border-color:var(--acc)}
-  #pinCard .ty{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
-  #pinCard .ty i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+  #pinCard .ty{display:flex;gap:8px;margin:2px 0 10px}
+  #pinCard #pcCols button{width:28px;height:28px;padding:0;border-radius:50%;background:var(--c);border:2px solid rgba(255,255,255,.28)} #pinCard #pcCols button.on{border-color:#fff;box-shadow:0 0 0 2px var(--acc)} @media(pointer:coarse){#pinCard #pcCols button{width:36px;height:36px}}
   #pinCard textarea{width:100%;box-sizing:border-box;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:9px;color:#fff;padding:6px 8px;font:inherit;resize:vertical}
   #pinCard .ph{display:flex;align-items:center;gap:6px;margin:8px 0}
   #pinCard .ph span{flex:1;min-width:0;color:var(--mute);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

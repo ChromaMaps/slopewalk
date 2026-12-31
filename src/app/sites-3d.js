@@ -417,6 +417,16 @@ function syncLabels3D(setId = null) {
   }
   if (changed) kick();
 }
+// Turning the diamonds. A still orbit view draws nothing, so there they turn at 30 pictures a second and rest 30 s after the last input
+const TURN = { value: 0.4 };
+let turnAt = 0, inputAt = performance.now();
+for (const ev of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart']) addEventListener(ev, () => { inputAt = performance.now(); }, { passive: true, capture: true });
+function turnPins(now) {
+  if (document.documentElement.dataset.motion === 'reduced' || now - turnAt < 32) return;
+  const dt = Math.min(0.1, (now - turnAt) / 1000); turnAt = now;
+  if (mode === 'orbit' && now - inputAt > 30000 || !overlay.children.some(o => o.visible && o.userData.pinSites)) return;
+  TURN.value = (TURN.value + dt * 1.4) % (Math.PI * 2); kick();
+}
 // One instanced mesh for the pin bodies. Labels remain separate click targets.
 function updatePinColors(pins) {
   const color = new THREE.Color();
@@ -437,11 +447,17 @@ function addSitePins(points, pinH, set) {
   baseDisc.dispose(); pole.dispose(); collar.dispose();
   const stems = new THREE.InstancedMesh(stemGeo, new THREE.MeshStandardMaterial({ color: 0x1e2830, roughness: 0.45, metalness: 0.35 }), points.length);
   stems.userData.set = set;
-  // Sleek lit teardrop/diamond beacon head colored per site
-  const headGeo = new THREE.SphereGeometry(headR, 18, 14);
-  headGeo.scale(1, 1.22, 1);
-  headGeo.translate(0, pinH, 0);
-  const pins = new THREE.InstancedMesh(headGeo, new THREE.MeshStandardMaterial({ roughness: 0.32, metalness: 0.12 }), points.length);
+  // The head is a diamond in the colour of its site. It turns in the shader, so thousands of them cost no more than one
+  const headGeo = new THREE.OctahedronGeometry(headR * 1.5, 0).scale(0.86, 1.38, 0.86).translate(0, pinH + headR, 0);
+  const headMat = new THREE.MeshStandardMaterial({ roughness: 0.28, metalness: 0.18, flatShading: true });
+  headMat.onBeforeCompile = sh => {
+    sh.uniforms.uTurn = TURN;
+    sh.vertexShader = 'uniform float uTurn;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float turn = uTurn + float(gl_InstanceID) * 1.1, cT = cos(turn), sT = sin(turn);
+      transformed.xz = mat2(cT, sT, -sT, cT) * transformed.xz;`);
+  };
+  headMat.customProgramCacheKey = () => 'siteDiamond';
+  const pins = new THREE.InstancedMesh(headGeo, headMat, points.length);
   const transform = new THREE.Matrix4();
   pins.userData.pinH = pinH; pins.userData.set = set;
   pins.userData.pinSites = points.map(({ base, site }, i) => {
@@ -478,7 +494,7 @@ function buildOverlay() {
         const base = toWorld(E, N, z);
         pins.push({ base, site: s });
         const lbl = makeLabel(s);
-        lbl.position.copy(base); lbl.position.y += pinH + headR * 2.1;
+        lbl.position.copy(base); lbl.position.y += pinH + headR * 3.4; lbl.center.set(0.5, 1);      // the name stands on the diamond
         overlay.add(lbl);
       } else {
         const color = new THREE.Color(siteColor(s) || (g.type === 'line' ? 0xe8603c : 0x4fd1c5));
@@ -597,5 +613,5 @@ export function set_selected(v) { return selected = v; }
 
 export {
   SITES, selected, sitesChanged, loadKmz, parseKml, setWorkCRS, projectSites, markCoverage, renderSites, goSite,
-  clearOverlay, geoBox, groundBox, buildOverlay, updateLabelSel, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet, styleSet3D, recolorSet, syncLabels3D
+  turnPins, clearOverlay, geoBox, groundBox, buildOverlay, updateLabelSel, siteHidden, siteColor, sitePicked, PICKED, pickSites, groupSites, groupOf, groupBy, SETS, SET_COLORS, addSet, putSet, pruneSets, freeName, hideSets, hideFolder, fadeSet, styleSet3D, recolorSet, syncLabels3D
 };
