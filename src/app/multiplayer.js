@@ -116,7 +116,7 @@ const MP = (() => {
     presenter(false); st.locked = false; $('mpLock').classList.remove('on'); $('mpLock').innerHTML = SVGI.lock + '<span>Lock room</span>'; $('sayPop').classList.add('hidden');
     disconnect();
     clearTimeout(shareT); clearTimeout(st.kickT); clearTimeout(lp); down = null;
-    Object.assign(st, { session:null, areaT:null, packed:null, sentFor:null, areaSig:'', queue:null, last:null,
+    Object.assign(st, { session:null, areaT:null, packed:null, areaSlow:0, sentFor:null, areaSig:'', queue:null, last:null,
       lastPing:null, hostId:null, hostOnline:false, followLast:null, kickArm:null, tries:0,
       lastCheck:0, lastV:0, placed:false, listDirty:false });
     $('mpPlayers').replaceChildren(); $('feed').replaceChildren(); $('mpQR').replaceChildren();
@@ -183,8 +183,9 @@ const MP = (() => {
           status('Receiving terrain…');
           st.areaDeadline = setTimeout(() => {
             if (!st.expect) return;
+            st.areaSlow = Math.min(2, (st.areaSlow || 0) + 1);
             disconnect(); net(false); status('Terrain transfer timed out — reconnecting…'); retry();
-          }, 150000);   // it starts from zero again, so leave time for a full room on one slow Wi-Fi
+          }, 60000 * 2 ** (st.areaSlow || 0));   // it starts from zero again, so a slow Wi-Fi gets more time each round
         }
         break;
       case 'area-ok': st.sending = false; toast('Room ready', 1400); break;
@@ -258,7 +259,7 @@ const MP = (() => {
     const session = st.session, current = () => session === st.session;
     const openShared = async () => (await AREA.openBuffer(buf, 'Shared area', false, current)) && current();
     let sig = qsig;
-    if (sig === undefined) { clearTimeout(st.areaDeadline); sig = st.expect ? `${st.expect.name}:${st.expect.size}` : ''; st.expect = null; }
+    if (sig === undefined) { clearTimeout(st.areaDeadline); st.areaSlow = 0; sig = st.expect ? `${st.expect.name}:${st.expect.size}` : ''; st.expect = null; }
     if (st.role === 'host') {                                  // I reloaded the page: take my area back from the room
       if (T) return;
       if (loading) { st.queue = { buf, sig }; return; }
