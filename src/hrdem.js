@@ -215,16 +215,14 @@ function getMtCtx(size) {
   return mtCtx;
 }
 
-async function fetchMtTile(z, x, y, signal = null) {
+// One tile covers many chunks, so a chunk that is dropped does not stop the download that its neighbours wait for.
+async function fetchMtTile(z, x, y) {
   const key = `${z}/${x}/${y}`;
   if (mtCache.has(key)) return mtCache.get(key);
-  if (signal?.aborted) return null;
   const p = (async () => {
-    const sig = signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([AbortSignal.timeout(12000), signal]) : (signal || AbortSignal.timeout(12000));
-    const r = await fetch(`${MAPTERHORN}/${key}.webp`, { signal: sig });
+    const r = await fetch(`${MAPTERHORN}/${key}.webp`, { signal: AbortSignal.timeout(12000) });
     if (!r.ok) return null;
     const blob = await r.blob();
-    if (signal?.aborted) return null;
     const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const size = bmp.width;
     if (size !== 512 || bmp.height !== 512) { bmp.close(); return null; }
@@ -260,7 +258,7 @@ async function fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, zoom, onlyNaN
   if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 49) return 0;
   const jobs = [], tiles = new Map();
   for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) jobs.push([tx, ty]);
-  await Promise.all(jobs.map(async ([tx, ty]) => { const t = await fetchMtTile(zoom, tx, ty, signal); if (t) tiles.set(`${tx}/${ty}`, t); }));
+  await Promise.all(jobs.map(async ([tx, ty]) => { const t = await fetchMtTile(zoom, tx, ty); if (t) tiles.set(`${tx}/${ty}`, t); }));
   if (signal?.aborted || !tiles.size) return 0;
   const at = (px, py) => {
     const tx = Math.floor(px / size), ty = Math.floor(py / size), t = tiles.get(`${tx}/${ty}`);
@@ -384,13 +382,13 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
     }
   }
 
-  // Fill remaining NaN gaps: skip MRDEM-30 network fetch when HRDEM already covers >= 99.5% of cells!
-  const hasBigGaps = () => {
-    if (lidarHits >= H.length * 0.995) return false;
+  // Fill the gaps that are left, also small ones: 0.5% of a large area is a hole of 70 m.
+  const hasGaps = () => {
+    if (lidarHits >= H.length) return false;
     for (let i = 0; i < H.length; i++) if (H[i] !== H[i]) return true;
     return false;
   };
-  if (hasBigGaps() && ca) {
+  if (hasGaps() && ca) {
     onStatus(lidarHits ? 'Filling HRDEM gaps (MRDEM-30)…' : 'Loading public MRDEM-30 (NRCan)…');
     try {
       const { lcc } = frameRingBounds(crsStr, box[0], box[1], box[2], box[3], 90);
@@ -404,7 +402,7 @@ export async function loadPublicDem({ lat, lon, radius = 500, targetEpsg = null,
     }
   }
 
-  if (hasBigGaps()) {
+  if (hasGaps()) {
     onStatus('Loading global terrain tiles…');
     // Try finest Mapterhorn zoom first (z15/z14/z13 for lidar areas, z12 Copernicus 30 m everywhere)
     const wantZ = !lidarHits ? (mercRes(lat, 14) > cell * 1.1 ? 15 : 14) : 12;
@@ -463,7 +461,7 @@ export async function loadPublicChunk({ x0, y0, size, cell, epsg, signal = null 
   }
   if (signal?.aborted) return null;
 
-  if (hits < H.length * 0.995) {
+  if (hits < H.length) {                                   // any gap, or a small one stays a hole in the ground
     if (ca) {
       try {
         const { lcc } = frameRingBounds(crsStr, x0, y0, x1, y1, 90);
@@ -473,7 +471,7 @@ export async function loadPublicChunk({ x0, y0, size, cell, epsg, signal = null 
       } catch (e) {}
     }
     if (signal?.aborted) return null;
-    if (hits < H.length * 0.995) {
+    if (hits < H.length) {
       await fillFromMapterhorn(crsStr, x0, y1, nx, ny, cell, H, 12, true, signal);
     }
   }

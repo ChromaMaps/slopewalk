@@ -297,7 +297,7 @@ const MESH_W = (() => {
   addEventListener('pagehide', () => {
     for (const p of pend.values()) p.rej(new Error('unload'));
     pend.clear();
-    if (w) { try { w.terminate(); } catch (_) {} w = null; }
+    if (w) { try { w.terminate(); } catch (_) {} w = null; sentGid = 0; }   // after the Back button a new worker needs the grid again
   });
   return {
     mesh: (t, step, texKind, sun, curvScale) => call(t, { op: 'mesh', step, texKind, sun, curvScale }),

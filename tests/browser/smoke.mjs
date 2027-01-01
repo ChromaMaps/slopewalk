@@ -187,6 +187,12 @@ await check('Streaming continues after returning with the Back button', { stream
   await page.waitForFunction(() => window.__left && window.__slopeWalk.STREAM.stats.ready >= 9, null, { timeout: 25000 });
 });
 
+await check('3D terrain is still coloured by its worker after returning with the Back button', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const tex = () => page.evaluate(async () => { const { MESH_W } = await import('sw/terrain-mesh'); return MESH_W.tex(window.__slopeWalk.T, 'hill', { az: 100, alt: 45, multi: false }, 0).then(r => r.nx > 0, e => e.message); });
+  assert.equal(await tex(), true); await page.evaluate(leaveAndReturn); assert.equal(await tex(), true, 'The new worker does not have the ground');
+});
+
 await check('The 2D LiDAR map is still drawn after returning with the Back button', {}, async ({ page }) => {
   await app.openFiles(page);
   await app.lidarMap(page);
@@ -1304,6 +1310,13 @@ await check('Change detection: Info works on the 2D map before any 3D area is op
     const at = await page.evaluate(([e, n]) => { const s = window.__slopeWalk, p = s.map.latLngToContainerPoint(s.ll(e, n)), r = s.map.getContainer().getBoundingClientRect(); return [p.x + r.x, p.y + r.y]; }, [AREA.x0 + 150, AREA.y0 + 100]);
     await page.mouse.click(...at); await page.waitForSelector('#chProbe'); assert.match(await page.innerText('#chProbe'), /2025 − 2022\): 2\.000 m/);
   } finally { f.done(); }
+});
+
+await check('Change detection: Escape puts Info away in 3D', {}, async ({ page }) => {
+  await app.openFiles(page); await app.loadArea(page);
+  const armed = () => page.evaluate(() => window.__slopeWalk.CHG.armed);
+  await page.evaluate(() => window.__slopeWalk.CHG.arm(true)); assert.equal(await armed(), true);
+  await page.keyboard.press('Escape'); assert.equal(await armed(), false);
 });
 
 await check('LiDAR sets: switching or removing the main one changes the ground too, also while an area loads, and gain stays gain', {}, async ({ page }) => {

@@ -818,6 +818,7 @@ const CHG = (() => {
     e.stopImmediatePropagation();
     await probeAt(h.x + T.cx, T.cy - h.z);
   }, true);
+  addEventListener('keydown', e => { if (e.key === 'Escape' && armed && !document.body.classList.contains('bigmap')) { arm(false); e.preventDefault(); } });      // on the 2D map: layout.js
   let thrT = 0, legPos = null;
   function wireDrag(el, handle, onMove) {
     if (!handle || handle._dragWired) return;

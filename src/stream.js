@@ -386,7 +386,7 @@ export function createStream(ctx) {
     }
   }
   function syncBaseMeshVisibility() {
-    const mesh = getMesh();
+    const mesh = getMesh(), T = getT();
     if (!mesh) return;
     const f = focusEN();
     if (!f) return;
@@ -402,7 +402,8 @@ export function createStream(ctx) {
       }
     }
     if (innerReady && mesh.visible) { mesh.visible = false; setBaseOffset(mesh, false); kick(); }
-    else if (!innerReady && !mesh.visible && readyCount === 0) { mesh.visible = true; setBaseOffset(mesh, false); kick(); }
+    // Back over the loaded area before its chunks have returned: show its own ground meanwhile, not a hole.
+    else if (!innerReady && !mesh.visible && (readyCount === 0 || (cur?.state !== 'ready' && f[0] > T.x0 && f[0] < T.x1 && f[1] > T.y0 && f[1] < T.y1))) { mesh.visible = true; setBaseOffset(mesh, readyCount > 0); kick(); }
     else if (mesh.visible) setBaseOffset(mesh, readyCount > 0);
   }
 

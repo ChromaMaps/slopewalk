@@ -48,3 +48,8 @@ test('No file assigns to a name it imported', () => {
     }
   }
 });
+
+test('The colours that a controller steps through are all in the colour menu', () => {
+  const menu = /<select id="colour"[\s\S]*?<\/select>/.exec(html)[0], steps = /const COLOURS = \[([^\]]+)\]/.exec(files.get('gamepad-touch'))[1];
+  for (const [, k] of steps.matchAll(/'(\w+)'/g)) assert.ok(menu.includes(`value="${k}"`), `${k} is not in the menu`);
+});

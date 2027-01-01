@@ -25,7 +25,7 @@ import { TAPE } from 'sw/tape-walks';
 const PAD = { idx: null, prev: new Uint8Array(32), cur: new Uint8Array(32), lastUse: 0 };
 const DEAD = 0.15;
 const dz = v => { const D = CTRL.get().dead ?? DEAD; return Math.abs(v) < D ? 0 : (v - Math.sign(v) * D) / (1 - D); };
-const COLOURS = ['img', 'hill', 'slope', 'curv', 'elev', 'wet'];
+const COLOURS = ['img', 'hill', 'slope', 'elev', 'wet'];
 addEventListener('gamepadconnected', e => {
   PAD.idx = e.gamepad.index;
   $('help').innerHTML = HELP_PAD[mode];

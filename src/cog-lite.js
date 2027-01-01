@@ -145,6 +145,7 @@ export class Cog {
   constructor(url) { this.url = url; this.blocks = new Map(); this.pending = new Map(); }
 
   // Bytes [off, off + len) from LRU-bounded 64 KB blocks (max 128 blocks = 8 MB/COG; disk Cache API keeps evicted blocks).
+  // Other reads may wait for the same block, so a stopped read never stops its download. Blocks are small and serve later reads too.
   async bytes(off, len, signal = null) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const b0 = Math.floor(off / BLOCK), b1 = Math.floor((off + len - 1) / BLOCK);
@@ -160,7 +161,7 @@ export class Cog {
       const p = (async () => {
         const cached = await Promise.all(Array.from({ length: n }, (_, k) => cacheGet(this.url, `b${s + k}`, BLOCK)));
         if (cached.every(Boolean)) return cached;
-        const a = new Uint8Array(await fetchRange(this.url, s * BLOCK, n * BLOCK, null, 3, signal));
+        const a = new Uint8Array(await fetchRange(this.url, s * BLOCK, n * BLOCK, null));
         const parts = Array.from({ length: n }, (_, k) => a.subarray(k * BLOCK, (k + 1) * BLOCK));
         parts.forEach((b, k) => { if (b.length === BLOCK) cachePut(this.url, `b${s + k}`, b.slice()); });
         return parts;
@@ -174,6 +175,7 @@ export class Cog {
       i = j + 1;
     }
     const parts = await Promise.all(Array.from({ length: b1 - b0 + 1 }, (_, k) => this.blocks.get(b0 + k)));
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const out = new Uint8Array(len); let w = 0;
     for (let k = 0; k < parts.length; k++) {
       const a = parts[k], from = k === 0 ? off - b0 * BLOCK : 0, to = Math.min(a.length, from + (len - w));
@@ -319,10 +321,12 @@ export class Cog {
       // Reference-counted abort: only cancel the shared range fetch when ALL waiters on this run have aborted.
       const runCtrl = new AbortController();
       let activeWaiters = 0;
+      const drop = t => { if (this.pending.get(t.off)?.retain === retain) this.pending.delete(t.off); };
       const retain = sig => {
         activeWaiters++;
         if (sig) {
-          const onAb = () => { if (--activeWaiters <= 0) runCtrl.abort(); };
+          // Forget a stopped download at once: it can take a second to end, and a new read must not wait for it and fail.
+          const onAb = () => { if (--activeWaiters <= 0) { runCtrl.abort(); r.tiles.forEach(drop); } };
           if (sig.aborted) onAb();
           else sig.addEventListener('abort', onAb, { once: true });
         }
@@ -331,7 +335,7 @@ export class Cog {
       r.data = fetchRange(this.url, r.start, r.end - r.start, onBytes, 3, runCtrl.signal).then(b => new Uint8Array(b));
       for (const t of r.tiles) {
         const p = r.data.then(buf => buf.subarray(t.off - r.start, t.off - r.start + t.len));
-        this.pending.set(t.off, { p, retain }); p.finally(() => this.pending.delete(t.off)).catch(() => {});
+        this.pending.set(t.off, { p, retain }); p.finally(() => drop(t)).catch(() => {});
       }
     }
 
