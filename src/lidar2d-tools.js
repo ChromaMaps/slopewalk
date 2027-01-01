@@ -285,7 +285,7 @@ export function createLidar2DTools(ctx, LMAP) {
           <line id="profCur" x1="-10" y1="${pt}" x2="-10" y2="${H - pb}" stroke="rgba(255,210,122,.85)" stroke-width="1.2"/>
           <circle id="profDot" cx="-10" cy="-10" r="3.8" fill="#ffd27a" stroke="#0d1418" stroke-width="1.2"/>
         </svg>
-        <div class="pread" id="profRead">Drag on chart to measure a slope angle · drag A/B on map to adjust · hover to inspect.${hasPub ? ' <span style="color:#ffd27a">Yellow dashes: public elevation where your LiDAR has none.</span>' : ''}${hasGap ? ' Gaps: no elevation found.' : ''}</div>`;
+        <div class="pread" id="profRead">Drag on chart to measure a slope angle · drag A/B on map to adjust · hover to inspect.${hasPub ? ' <span style="color:var(--warn,#ffd27a)">Yellow dashes: public elevation where your LiDAR has none.</span>' : ''}${hasGap ? ' Gaps: no elevation found.' : ''}</div>`;
       document.body.appendChild(box);
       const phd = box.querySelector('.phd');
       phd.addEventListener('pointerdown', e => {
